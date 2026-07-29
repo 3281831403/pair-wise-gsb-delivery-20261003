@@ -1,0 +1,8 @@
+getting-started:
+  order: 1
+policies:
+  order: 2
+systemd-integration:
+  order: 3
+kubernetes-integration:
+  order: 4
