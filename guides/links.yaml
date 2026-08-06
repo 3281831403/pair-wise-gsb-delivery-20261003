@@ -1,0 +1,10 @@
+getting-started:
+  order: 1
+policies:
+  order: 2
+service-architecture:
+  order: 3
+best-practices:
+  order: 4
+deployment:
+  order: 5
