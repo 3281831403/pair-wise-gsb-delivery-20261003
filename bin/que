@@ -1,0 +1,14 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'que/command_line_interface'
+
+$stdout.sync = true
+
+exit_code =
+  Que::CommandLineInterface.parse(
+    args:   ARGV.dup,
+    output: $stdout,
+  )
+
+exit(exit_code)
