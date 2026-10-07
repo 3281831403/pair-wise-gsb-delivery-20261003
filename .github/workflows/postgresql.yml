@@ -1,0 +1,94 @@
+name: Test PostgreSQL
+on: [push, pull_request]
+
+jobs:
+  test-latest:
+    name: "Active Record 8.1 + Ruby 4.0"
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_DB: active_record_doctor_primary
+          POSTGRES_USER: github
+          POSTGRES_PASSWORD: github
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/Gemfile.activerecord-8.1.x
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - name: Prepare PostgreSQL
+        run: createdb active_record_doctor_secondary
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: github
+          PGPASSWORD: github
+          PGDATABASE: postgres
+      - name: Run the test suite against PostgreSQL
+        run: bundle exec rake test:postgresql
+        env:
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_USERNAME: github
+          DATABASE_PASSWORD: github
+
+  test-supported:
+    name: "Active Record ${{ matrix.active_record }} + Ruby ${{ matrix.ruby }}"
+    needs: [test-latest]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres
+        env:
+          POSTGRES_DB: active_record_doctor_primary
+          POSTGRES_USER: github
+          POSTGRES_PASSWORD: github
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    strategy:
+      matrix:
+        ruby: ["3.3", "3.4", "4.0"]
+        active_record: ["7.2", "8.0", "8.1"]
+        exclude:
+          - ruby: "4.0"
+            active_record: "8.1"
+    env:
+      BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/Gemfile.activerecord-${{ matrix.active_record }}.x
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          rubygems: ${{ matrix.rubygems }}
+          bundler-cache: true
+      - name: Prepare PostgreSQL
+        run: createdb active_record_doctor_secondary
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: github
+          PGPASSWORD: github
+          PGDATABASE: postgres
+      - name: Run the test suite against PostgreSQL
+        run: bundle exec rake test:postgresql
+        env:
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_USERNAME: github
+          DATABASE_PASSWORD: github
