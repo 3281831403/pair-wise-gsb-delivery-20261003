@@ -1,0 +1,59 @@
+[project]
+name = "python-engineio"
+version = "4.15.1"
+authors = [{name = "Miguel Grinberg", email = "miguel.grinberg@gmail.com"}]
+description = "Engine.IO server and client for Python"
+classifiers = [
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+license = "MIT"
+requires-python = ">=3.8"
+dependencies = ["simple-websocket >= 0.10.0"]
+
+[project.readme]
+file = "README.md"
+content-type = "text/markdown"
+
+[project.urls]
+Homepage = "https://code.miguelgrinberg.com/miguelgrinberg/python-engineio"
+Documentation = "https://python-engineio.readthedocs.io/"
+"Source Code" = "https://code.miguelgrinberg.com/miguelgrinberg/python-engineio"
+"Issue Tracker" = "https://code.miguelgrinberg.com/miguelgrinberg/python-engineio/issues"
+Changelog = "https://code.miguelgrinberg.com/miguelgrinberg/python-engineio/src/branch/main/CHANGES.md"
+Funding = "https://code.miguelgrinberg.com/miguelgrinberg/python-engineio#sponsor-this-project"
+
+[project.optional-dependencies]
+client = [
+    "requests >= 2.21.0",
+    "websocket-client >= 0.54.0",
+]
+asyncio_client = [
+    "aiohttp >= 3.11"
+]
+dev = [
+    "tox",
+]
+docs = [
+    "sphinx",
+    "furo",
+]
+
+[tool.setuptools]
+zip-safe = false
+include-package-data = true
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[build-system]
+requires = ["setuptools>=61.2"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
