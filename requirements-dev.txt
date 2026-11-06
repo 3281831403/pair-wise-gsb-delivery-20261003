@@ -1,0 +1,40 @@
+-e .[all]
+
+azure-identity
+black[jupyter]>=24.1.0
+botocore[crt]  # required for S3 Multi-Region Access Point (MRAP) tests
+build
+flake8
+ipytest
+ipython
+jupyter
+loguru
+matplotlib
+mike
+mkdocs>=1.2.2
+mkdocs-jupyter
+mkdocs-material>=7.2.6
+mkdocstrings[python]>=0.19.0
+mypy
+nbautoexport
+pandas
+pillow
+psutil
+pyarrow; python_version < "3.15"  # no 3.15 wheels yet; the parquet test skips without it
+pydantic
+pytest<9.1
+pytest-cases>=3.9.1
+pytest-cov
+pytest-duration-insights
+pytest-reportlog
+pytest-rerunfailures!=16.0
+pytest-xdist
+python-dotenv
+pywin32; sys_platform == 'win32'
+rich
+shortuuid
+tabulate
+tenacity
+tqdm
+typer
+wheel
