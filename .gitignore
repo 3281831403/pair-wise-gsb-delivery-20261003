@@ -1,0 +1,10 @@
+tmp/
+doc/
+gemfiles/*.lock
+coverage/
+pkg/
+Gemfile.lock
+.rbenv-vars
+java.hprof.txt
+.yardoc
+.bundle/
