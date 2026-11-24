@@ -1,0 +1,28 @@
+name: Run rubocop
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '3 20 * * SUN'
+
+permissions: {}
+
+jobs:
+  rubocop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # zizmor complains that 'v1' is a ref that can be provided by both the branch and tag namespaces.
+      # specify that we want the v1 branch.
+      - uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        with:
+          ruby-version: 3.4
+
+      - run: bundle install
+        env:
+          BUNDLE_FROZEN: true
+      - run: bundle exec rake -t rubocop
