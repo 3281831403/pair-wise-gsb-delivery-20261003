@@ -1,0 +1,11 @@
+/.bundle/
+/.yardoc
+/_yardoc/
+/coverage/
+/rdoc/
+/logs/
+/pkg/
+/spec/reports/
+/tmp/
+/Gemfile.lock
+/ChangeLog
