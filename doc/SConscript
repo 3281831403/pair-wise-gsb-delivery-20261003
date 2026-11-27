@@ -1,0 +1,765 @@
+# MIT License
+#
+# Copyright The SCons Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining
+# a copy of this software and associated documentation files (the
+# "Software"), to deal in the Software without restriction, including
+# without limitation the rights to use, copy, modify, merge, publish,
+# distribute, sublicense, and/or sell copies of the Software, and to
+# permit persons to whom the Software is furnished to do so, subject to
+# the following conditions:
+#
+# The above copyright notice and this permission notice shall be included
+# in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+# KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+# WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+# LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+# OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+# WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE
+
+"""Build SCons documentation."""
+
+import glob
+import os.path
+import re
+import shutil
+import sys
+import time
+
+import SCons.Builder
+import SCons.Util
+
+Import('command_line', 'env', 'whereis', 'revaction')
+
+# Check prerequisites and flags for building the documentation.  There are
+# several combinations in play. Conceptually there are five builds:
+# - manpage and user guide output in html (and manpage in roff-style "source")
+# - manpage and user guide output in pdf
+# - API docs with Sphinx output in html
+# - API docs with Sphinx output in pdf
+# - Bundle up the built bits into the tarball for upload to the website.
+#
+# These are sometimes a bit in tension. For example, we shouldn't need any
+# doc bits to build the wheel for testing or uploading, except that the
+# manpages (.1 format) are built and dropped into the top directory for
+# use by distribution packagers - even though that's not really a suitable
+# place for them.  And since we're often building the wheel to make a release,
+# we actually may end up wanting the docs anyway.
+#
+# We want to be able to have some choice in combinations, so that for example
+# there's a command to build just the manpages for distros without having
+# to have the whole fop (for pdf) and Sphinx (for API docs) chains setup
+# just to do a successful build, since those won't be part of those
+# packages anyway.
+
+skip_doc_build = False
+skip_pdf_build = False
+skip_api_build = False
+
+# SKIP_DOC is a csv with various options. It doesn't seem necessary
+# to do a very sophisticated decode of it, but could add that later.
+skip_doc_args = ARGUMENTS.get('SKIP_DOC', 'none').split(',')
+if 'none' not in skip_doc_args:
+    if 'all' in skip_doc_args:
+        skip_doc_build = skip_pdf_build = skip_api_build = True
+    if 'api' in skip_doc_args:
+        skip_api_build = True
+    if 'pdf' in skip_doc_args:
+        skip_pdf_build = True
+
+if not skip_doc_build:
+    try:
+        import SConsDoc
+        import SConsExamples
+    except ImportError as exc:
+        print("doc: SConsDoc failed to import, the error was:")
+        print(f"         ImportError: {exc}")
+        print("     Please make sure the Python lxml package is installed.")
+        print("     Skipping documentation build.")
+        skip_doc_build = skip_pdf_build = skip_api_build = True
+
+if not skip_pdf_build:
+    fop = whereis('fop')
+    xep = whereis('xep')
+
+    if not fop and not xep:
+        print("doc: No PDF renderer found (fop|xep)!")
+        print("     Skipping PDF generation.")
+        skip_pdf_build = True
+
+if not skip_api_build:
+    ctx = env.Configure()
+    sphinx = ctx.CheckProg("sphinx-build")
+    if sphinx is None:
+        print("doc: Configure did not find sphinx-build")
+        print("     Skipping API docs generation.")
+        skip_api_build = True
+    ctx.Finish()
+
+#
+# --- Configure build
+#
+build = os.path.join(command_line.build_dir, 'doc')
+gs = whereis('gs')
+lynx = whereis('lynx')
+dist_doc_tar_gz = '$DISTDIR/scons-doc-${VERSION}.tar.gz'
+tar_deps = []
+tar_list = []
+
+orig_env = env
+env = orig_env.Clone(SCONS_PY=File('#/scripts/scons.py').rfile())
+
+#
+# --- Condensed MAN page for AI consumption ---
+#
+# A token-minimized rendering of the MAN page, for feeding to a language
+# model: every documented entry is kept, but markup, cross-reference chrome,
+# examples and version history are dropped, which cuts it to roughly half the
+# tokens of scons.1.  The input is the checked-in DocBook source rather than
+# the built documentation, so this does not need the DocBook toolchain and is
+# produced even when the rest of the doc build is skipped.
+#
+# Like the other doc/generated/*.gen and *.mod files, the rendered Markdown
+# is checked into the source tree and only regenerated (and committed) when
+# its inputs change; the build just installs a copy alongside the other
+# rendered formats in build/doc/MD.
+#
+ai_man_generator = File('#/bin/scons-man-to-ai.py')
+ai_man_generated_md = File('#/doc/generated/scons-ai.md')
+ai_man_md = os.path.join(build, 'MD', 'scons-ai.md')
+ai_man_page = env.Command(
+    target=ai_man_generated_md,
+    source=File('#/doc/man/scons.xml'),
+    action=(
+        '$PYTHON %s -i ${SOURCE.abspath} -o ${TARGET.abspath}'
+        % ai_man_generator.abspath
+    ),
+)
+# It's checked-in source like the other doc/generated/*.gen and *.mod files,
+# so 'scons -c' must not delete it.
+env.Precious(ai_man_page)
+env.NoClean(ai_man_page)
+# The bulk of the content arrives by XInclude, and the link entities by
+# parameter entity, so those files are dependencies too.  SCons/__init__.py
+# supplies the version stamp but is deliberately not listed: it is itself
+# regenerated on every run, which would rebuild this target every time.
+env.Depends(
+    ai_man_page,
+    [ai_man_generator]
+    + [File(f'#/doc/generated/{n}.gen') for n in ('builders', 'functions', 'tools', 'variables')]
+    + [File(f'#/doc/generated/{n}.mod') for n in ('builders', 'functions', 'tools', 'variables')],
+)
+
+# Install it alongside the other rendered formats, and include it in the
+# documentation tarball.
+env.InstallAs(target=env.File(ai_man_md), source=ai_man_page)
+tar_deps.append(ai_man_md)
+tar_list.append(ai_man_md)
+Local(ai_man_md)
+
+Alias('ai-manpage', [ai_man_page, ai_man_md])
+Alias('doc', [ai_man_page, ai_man_md])
+
+#
+# --- Helpers ---
+#
+def writeVersionXml(verfile, date, ver, rev, copyright_years):
+    """Helper function: Write a version.xml file."""
+    try:
+        os.unlink(verfile)
+    except OSError:
+        pass  # okay if the file didn't exist
+    dir, f = os.path.split(verfile)
+    os.makedirs(dir, exist_ok=True)
+    with open(verfile, "w") as vf:
+        vf.write(f"""\
+<!--
+THIS IS AN AUTOMATICALLY-GENERATED FILE.  DO NOT EDIT.
+-->
+<!ENTITY builddate "{date}">
+<!ENTITY buildversion "{ver}">
+<!ENTITY buildrevision "{rev}">
+<!ENTITY copyright_years "{copyright_years}">
+""")
+
+
+# The names of the target files for the MAN pages
+man_page_list = ['scons.1', 'scons-time.1', 'sconsign.1']
+
+# Template for the MAN page texts when we can't properly
+# create them because the skip_doc_build flag is set (required
+# modules/tools aren't installed in the current system)
+man_replace_tpl = r""".TH "%(uctitle)s" "1" "%(today)s" "SCons %(version)s" "SCons %(version)s"
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.nh
+.ad l
+.SH "NOTE"
+%(title)s \- This is a replacement file, stemming from an incomplete
+packaging process without the required doc modules installed. Please
+update the system and try running the build again.
+"""
+
+#
+# --- Processing ---
+#
+if skip_doc_build:
+    print("doc: ...skipping building User Guide.")
+    print("     ...creating fake MAN pages.")
+
+    # Since the top-level SConstruct requires the MAN
+    # pages to exist for the basic packaging, we create simple
+    # stub texts here as replacement...
+    scdir = os.path.join(build, 'man')
+    if not os.path.isdir(scdir):
+        os.makedirs(scdir)
+
+    today = time.strftime(
+        "%Y-%m-%d", time.gmtime(int(os.environ.get('SOURCE_DATE_EPOCH', time.time())))
+    )
+    version = env.subst('$VERSION')
+    for m in man_page_list:
+        man, _ = os.path.splitext(m)
+        # TODO: add these to Alias?
+        with open(os.path.join(scdir, m), "w") as fman:
+            fman.write(
+                man_replace_tpl
+                % {
+                    'uctitle': man.upper().replace("-", "\\-"),
+                    'today': today,
+                    'title': man,
+                    'version': version,
+                }
+            )
+else:
+    if not lynx:
+        print(
+            "doc: Warning, lynx is not installed. "
+            "Created release packages will not be complete!"
+        )
+
+    # Always create a version.xml file containing the version information
+    # for this run.  Ignore it for dependency purposes so we don't
+    # rebuild all the docs every time just because the date changes.
+    # TODO: couldn't we use Textfile + Ignore?
+    date, ver, rev, copyright_years = env.Dictionary(
+        'DATE', 'VERSION', 'REVISION', 'COPYRIGHT_YEARS'
+    )
+    version_xml = File(os.path.join(build, "version.xml"))
+    writeVersionXml(str(version_xml), date, ver, rev, copyright_years)
+
+    def _glob_install_action(target, source, env):
+        """Builder for copying files to an Install dir.
+
+        Selection is based on globbing for filename extension.
+        """
+        if not SCons.Util.is_List(target):
+            target = [target]
+        if not SCons.Util.is_List(source):
+            source = [source]
+        for t, s in zip(target, source):
+            shutil.copy(str(s), str(t))
+
+    def _glob_install_emitter(target, source, env):
+        """Emitter for GlobInstall Builder."""
+        if not SCons.Util.is_List(target):
+            target = [target]
+        if not SCons.Util.is_List(source):
+            source = [source]
+
+        res = []
+        res_src = []
+        tdir = env.Dir(target[0])
+        for g in glob.glob(str(source[0])):
+            head, tail = os.path.split(g)
+            res.append(os.path.join(str(tdir), tail))
+            res_src.append(g)
+        return res, res_src
+
+    _glob_install_builder = SCons.Builder.Builder(
+        action=_glob_install_action, emitter=_glob_install_emitter
+    )
+    env['BUILDERS']['GlobInstall'] = _glob_install_builder
+
+    def _chunked_install_action(target, source, env):
+        """Builder for copying ChunkedHTML files to an Install dir."""
+        if not SCons.Util.is_List(target):
+            target = [target]
+        if not SCons.Util.is_List(source):
+            source = [source]
+        tdir, tail = os.path.split(str(target[0]))
+        spattern = os.path.join(os.path.split(str(source[0]))[0], '*.html')
+        for g in glob.glob(spattern):
+            shutil.copy(g, tdir)
+
+    def _chunked_install_emitter(target, source, env):
+        """Emitter for ChunkedInstall Builder."""
+        if not SCons.Util.is_List(target):
+            target = [target]
+        if not SCons.Util.is_List(source):
+            source = [source]
+
+        tdir = env.Dir(target[0])
+        head, tail = os.path.split(str(source[0]))
+        return os.path.join(str(tdir), tail), source
+
+    _chunked_install_builder = SCons.Builder.Builder(
+        action=_chunked_install_action, emitter=_chunked_install_emitter
+    )
+    env['BUILDERS']['ChunkedInstall'] = _chunked_install_builder
+
+    if not env.GetOption('clean'):
+        #
+        # Ensure that all XML files are valid against our XSD, and
+        # that all example names and example output suffixes are unique
+        #
+        print("Validating files against SCons XSD...")
+        if SConsDoc.validate_all_xml(['SCons'], xsdfile='xsd/scons.xsd'):
+            print("OK")
+        else:
+            print("Validation failed! Please correct the errors above and try again.")
+            sys.exit(1)
+
+        print("Checking whether all example names are unique...")
+        if SConsExamples.exampleNamesAreUnique(os.path.join('doc', 'user')):
+            print("OK")
+        else:
+            print(
+                "Not all example names and suffixes are unique! "
+                "Please correct the errors listed above and try again."
+            )
+            sys.exit(1)
+
+    # List of prerequisite files in the build/doc folder
+    buildsuite = []
+
+    def copy_dbfiles(env, toolpath, paths, fpattern, use_builddir=True):
+        """Helper function, copies a bunch of files matching
+        the given fpattern to a target directory.
+        """
+        global buildsuite
+        if not SCons.Util.is_List(toolpath):
+            toolpath = [toolpath]
+        if not SCons.Util.is_List(paths):
+            paths = [paths]
+        if not SCons.Util.is_List(fpattern):
+            fpattern = [fpattern]
+
+        if use_builddir:
+            target_dir = env.Dir(
+                os.path.join(command_line.build_dir, *(toolpath + paths))
+            )
+            buildsuite.extend(
+                env.GlobInstall(
+                    target_dir, os.path.join('..', *(toolpath + paths + fpattern))
+                )
+            )
+        else:
+            target_dir = env.Dir(os.path.join(*(toolpath + paths)))
+            buildsuite.extend(
+                env.GlobInstall(target_dir, os.path.join(*(paths + fpattern)))
+            )
+
+    #
+    # Copy generated files (.gen/.mod/.xml) to the build folder
+    #
+    copy_dbfiles(env, build, 'generated', '*.gen', False)
+    copy_dbfiles(env, build, 'generated', '*.mod', False)
+    copy_dbfiles(env, build, ['generated', 'examples'], '*', False)
+
+    #
+    # Copy XSLT files (.xslt) to the build folder
+    #
+    copy_dbfiles(env, build, 'xslt', '*.*', False)
+
+    #
+    # Copy DocBook stylesheets and Tool to the build folder
+    #
+    dbtoolpath = ['SCons', 'Tool', 'docbook']
+    copy_dbfiles(env, dbtoolpath, [], '__init__.py')
+    copy_dbfiles(env, dbtoolpath, 'utils', 'xmldepend.xsl')
+    dbpath = dbtoolpath + ['docbook-xsl-1.76.1']
+    copy_dbfiles(env, dbpath, [], 'VERSION')
+    copy_dbfiles(env, dbpath, ['common'], '*.*')
+    copy_dbfiles(env, dbpath, ['lib'], '*.*')
+    copy_dbfiles(env, dbpath, ['html'], '*.*')
+    copy_dbfiles(env, dbpath, ['fo'], '*.*')
+    copy_dbfiles(env, dbpath, ['manpages'], '*.*')
+    copy_dbfiles(env, dbpath, ['epub'], '*.xsl')
+    copy_dbfiles(env, dbpath, ['xhtml-1_1'], '*.*')
+
+    #
+    # Copy additional Tools (gs, zip)
+    #
+    toolpath = ['SCons', 'Tool']
+    copy_dbfiles(env, toolpath, [], 'gs.py')
+    copy_dbfiles(env, toolpath, [], 'zip.py')
+
+    # Each document will build in its own subdirectory of "build/doc/".
+    # The *docs* dictionary entries have the document (and thus directory)
+    # name as the key, and a tuple of lists as the value.
+    #
+    # The first list is the document formats enabled ("targets").  Note this
+    # isn't what gets built, but what gets installed into the build folder
+    # source/target lists.
+    #
+    # The second list ("depends") is for dependency information. Dependencies
+    # are extracted from each local "MANIFEST" and added to this list.
+    # This basically links the original sources to the respective build folder.
+    #
+    # The third list ("nodes") stores the created PDF and HTML files,
+    # so that we can  then install them in the proper places for getting
+    # picked up by the archiving/packaging stages.
+    #
+    docs = {
+        # 'design': (['chunked', 'pdf'], [], []),
+        # 'python10' : (['chunked','html','pdf'], [], []),
+        # 'reference': (['chunked', 'html', 'pdf'], [], []),
+        # 'developer' : (['chunked','html','pdf'], [], []),
+        'user': (['chunked', 'html', 'pdf', 'epub', 'text'], [], []),
+        'man': (['man', 'epub', 'text'], [], []),
+    }
+
+    #
+    # We have to tell SCons to scan the top-level XML files which
+    # get included by the document XML files in the subdirectories.
+    #
+
+    def _parse_manifest_lines(basedir, manifest) -> list:
+        """
+        Scans a MANIFEST file, and returns the list of source files.
+
+        Has basic support for recursive globs '**',
+        filename wildcards of the form '*.xml' and
+        comment lines, starting with a '#'.
+
+        Args:
+           basedir: base path to find files in. Note this does not
+              run in an SCons context so path must not need
+              further processing (e.g. no '#' signs)
+           manifest: path to manifest file
+        """
+        sources = []
+        basewd = os.path.abspath(basedir)
+        with open(manifest) as m:
+            lines = m.readlines()
+        for l in lines:
+            if l.startswith('#'):
+                # Skip comments
+                continue
+            l = l.rstrip('\n')
+            if l.endswith('**'):
+                # Glob all files recursively
+                globwd = os.path.dirname(os.path.join(basewd, l))
+                for path, dirs, files in os.walk(globwd):
+                    for f in files:
+                        fpath = os.path.join(globwd, path, f)
+                        sources.append(os.path.relpath(fpath, basewd))
+            elif '*' in l:
+                # Glob file pattern
+                files = glob.glob(os.path.join(basewd, l))
+                for f in files:
+                    sources.append(os.path.relpath(f, basewd))
+            else:
+                sources.append(l)
+
+        return sources
+
+
+    manifest = File('MANIFEST').rstr()
+    src_files = _parse_manifest_lines('.', manifest)
+    for s in src_files:
+        if not s:
+            continue
+        base, ext = os.path.splitext(s)
+        if ext in ['.fig', '.jpg']:
+            buildsuite.extend(
+                env.Command(os.path.join(build, s), s, Copy("$TARGET", "$SOURCE"))
+            )
+        else:
+            revaction([env.File(os.path.join(build, s))], [env.File(s)], env)
+
+    for doc, (targets, depends, nodes) in docs.items():
+        # Read MANIFEST file and copy the listed files to the build directory,
+        # while branding them with the SCons copyright and the current
+        # revision number...
+        if not os.path.exists(os.path.join(build, doc)):
+            env.Execute(Mkdir(os.path.join(build, doc)))
+        if not os.path.exists(os.path.join(build, doc, 'titlepage')):
+            env.Execute(Mkdir(os.path.join(build, doc, 'titlepage')))
+        manifest = File(os.path.join(doc, 'MANIFEST')).rstr()
+        src_files = _parse_manifest_lines(doc, manifest)
+        for s in src_files:
+            if not s:
+                continue
+            doc_s = os.path.join(doc, s)
+            build_s = os.path.join(build, doc, s)
+            base, ext = os.path.splitext(doc_s)
+            head, tail = os.path.split(s)
+            if head:
+                target_dir = os.path.join(build, doc, head)
+            else:
+                target_dir = os.path.join(build, doc)
+            if ext in ['.fig', '.jpg', '.svg']:
+                depends.extend(
+                    env.Command(build_s, doc_s, Copy("$TARGET", "$SOURCE"))
+                )
+            else:
+                btarget = env.File(build_s)
+                depends.append(btarget)
+                revaction([btarget], [env.File(doc_s)], env)
+
+    # For each document, add targets for each of the selected formats
+    for doc, (targets, depends, nodes) in docs.items():
+        # Call SCons in each local doc folder
+        cleanopt = ''
+        if env.GetOption('clean'):
+            cleanopt = ' -c'
+        scdir = os.path.join(build, doc)
+        sctargets = []
+        if 'html' in targets:
+            sctargets.append(env.File(os.path.join(scdir, 'index.html')))
+        if 'chunked' in targets:
+            sctargets.append(
+                env.File(os.path.join(scdir, f'scons-{doc}', 'index.html'))
+            )
+        if 'pdf' in targets and not skip_pdf_build:
+            sctargets.append(env.File(os.path.join(scdir, f'scons-{doc}.pdf')))
+        if 'epub' in targets:
+            sctargets.append(env.File(os.path.join(scdir, f'scons-{doc}.epub')))
+
+        if 'man' in targets:
+            for m in man_page_list:
+                # TODO: add targets to an alias?
+                sctargets.append(os.path.join(scdir, m))
+                man, _1 = os.path.splitext(m)
+                if not skip_pdf_build:
+                    sctargets.append(os.path.join(scdir, f'scons-{man}.pdf'))
+                sctargets.append(os.path.join(scdir, f'scons-{man}.html'))
+
+        # pass on the information to skip PDF/EPUB when calling man/guide SConstruct
+        skip_str = "SKIP_PDF=1" if skip_pdf_build else ""
+        nodes.extend(
+            env.Command(
+                target=sctargets,
+                source=buildsuite + depends,
+                action="cd %s && $PYTHON ${SCONS_PY.abspath}%s %s" % (scdir, cleanopt, skip_str),
+            )
+        )
+
+    install_css = False
+    for doc, (targets, depends, nodes) in docs.items():
+        # Collect the output files for this subfolder
+        htmldir = os.path.join(build, 'HTML', f'scons-{doc}')
+        htmlindex = os.path.join(htmldir, 'index.html')
+        html = os.path.join(build, 'HTML', f'scons-{doc}.html')
+        pdf = os.path.join(build, 'PDF', f'scons-{doc}.pdf')
+        epub = os.path.join(build, 'EPUB', f'scons-{doc}.epub')
+        text = os.path.join(build, 'TEXT', f'scons-{doc}.txt')
+        if 'chunked' in targets:
+            installed_chtml = env.ChunkedInstall(
+                env.Dir(htmldir),
+                os.path.join(build, doc, f'scons-{doc}', 'index.html'),
+            )
+            installed_chtml_css = env.Install(
+                env.Dir(htmldir), os.path.join(build, doc, 'scons.css')
+            )
+            env.Depends(installed_chtml, nodes)
+            env.Depends(installed_chtml_css, nodes)
+
+            tar_deps.extend([htmlindex, installed_chtml_css])
+            tar_list.extend([htmldir])
+            Local(htmlindex)
+            env.Ignore(htmlindex, version_xml)
+
+        if 'html' in targets:
+            env.InstallAs(
+                target=env.File(html),
+                source=env.File(os.path.join(build, doc, 'index.html')),
+            )
+            tar_deps.append(html)
+            tar_list.append(html)
+            Local(html)
+            env.Ignore(html, version_xml)
+            install_css = True
+
+        if 'pdf' in targets and not skip_pdf_build:
+            env.InstallAs(
+                target=env.File(pdf),
+                source=env.File(os.path.join(build, doc, f'scons-{doc}.pdf')),
+            )
+            Local(pdf)
+            env.Ignore(pdf, version_xml)
+
+            tar_deps.append(pdf)
+            tar_list.append(pdf)
+
+        if 'epub' in targets and not skip_pdf_build and gs:
+            env.InstallAs(
+                target=env.File(epub),
+                source=env.File(os.path.join(build, doc, f'scons-{doc}.epub')),
+            )
+            Local(epub)
+            env.Ignore(epub, version_xml)
+
+            tar_deps.append(epub)
+            tar_list.append(epub)
+
+        if (
+            'text' in targets
+            and lynx
+            and ('html' in targets or doc == 'man')
+        ):
+            texthtml = os.path.join(build, doc, 'index.html')
+            if doc == 'man':
+                # Special handling for single MAN file
+                texthtml = os.path.join(build, doc, 'scons-scons.html')
+
+            env.Command(
+                target=text,
+                source=env.File(texthtml),
+                action="lynx -dump ${SOURCE.abspath} > $TARGET",
+            )
+            Local(text)
+
+            env.Ignore(text, version_xml)
+
+            tar_deps.append(text)
+            tar_list.append(text)
+
+        if 'man' in targets:
+            for m in man_page_list:
+                manpage = os.path.join(build, 'man', m)
+                tar_deps.append(manpage)
+                tar_list.append(manpage)
+                man, _1 = os.path.splitext(m)
+
+                pdf = os.path.join(build, 'PDF', f'{man}-man.pdf')
+                html = os.path.join(build, 'HTML', f'{man}-man.html')
+
+                if not skip_pdf_build:
+                    env.InstallAs(
+                        target=env.File(pdf),
+                        source=env.File(os.path.join(build, 'man', f'scons-{man}.pdf')),
+                    )
+                env.InstallAs(
+                    target=env.File(html),
+                    source=env.File(os.path.join(build, 'man', f'scons-{man}.html')),
+                )
+
+                tar_deps.append(html)
+                tar_list.append(html)
+                if not skip_pdf_build:
+                    tar_deps.append(pdf)
+                    tar_list.append(pdf)
+
+    # Install CSS file, common to all single HTMLs
+    if install_css:
+        css_file = os.path.join(build, 'HTML', 'scons.css')
+        env.InstallAs(
+            target=env.File(css_file),
+            source=env.File(os.path.join(build, 'user', 'scons.css')),
+        )
+        tar_deps.append(css_file)
+        tar_list.append(css_file)
+        Local(css_file)
+
+if skip_api_build:
+    Alias("apidoc")
+else:
+    # Build API DOCS
+    # TODO: Better specify dependencies on source files
+    if not skip_pdf_build:
+        pdf_file = env.Command(
+            target='#/build/doc/api/scons-api.pdf',
+            source=env.Glob('#/SCons/*'),
+            action=[Delete("#/build/doc/api"), "cd doc && make pdf"],
+        )
+        pdf_install = os.path.join(build, 'PDF', 'scons-api.pdf')
+        env.InstallAs(target=pdf_install, source=pdf_file)
+        tar_deps.append(pdf_install)
+        tar_list.append(pdf_install)
+        Alias('apidoc', pdf_file)
+
+    htmldir = os.path.join(build, 'HTML', 'scons-api')
+    html_files = env.Command(
+        target='#/build/doc/HTML/scons-api/index.html',
+        source=env.Glob('#/SCons/*'),
+        action="cd doc && make dirhtml BUILDDIR=${HTMLDIR}",
+        HTMLDIR=htmldir,
+    )
+    tar_deps.append(htmldir)
+    tar_list.append(htmldir)
+    Alias('apidoc', html_files)
+
+#
+# --- Local web server for browsing the built documentation ---
+#
+# The docs build drops static files into build/doc, which is good enough
+# for the user guide and the man pages, but the Sphinx API docs are really
+# meant to be fetched over HTTP: the search index, the module pages and
+# the relative links between them are all built around living at a URL,
+# and a browser won't load the search index from a file:// URL at all.
+#
+# So provide a small standalone web server for the doc build directory,
+# with aliases to start and stop it.  The server is detached from the
+# build: scons exits as soon as it has started it, and the server keeps
+# running until "scons stop-docs" is used.
+#
+# The aliases deliberately don't force a doc build: they serve whatever
+# is already in the build directory, so viewing freshly built docs is
+# instant, and environments with only part of the toolchain (or none of
+# it) can still serve an existing doc build.  Just run the desired doc
+# build first, e.g. "scons doc" or "scons apidoc".
+#
+# Neither alias is part of any default target, they only act when
+# explicitly requested.  The server listens on port 8000 by default, use
+# e.g. "scons serve-docs PORT=8123" for a different one.
+#
+doc_port = ARGUMENTS.get('PORT', '8000')
+doc_url = f'http://127.0.0.1:{doc_port}'
+doc_pidfile = os.path.join(command_line.build_dir, 'doc-serve.pid')
+doc_logfile = os.path.join(command_line.build_dir, 'doc-serve.log')
+
+doc_serve_action = f"""\
+@if [ -f {doc_pidfile} ]; then kill `cat {doc_pidfile}` 2>/dev/null; sleep 1; fi
+@if [ ! -d {build}/HTML ]; then echo "doc: no HTML documentation built in {build} (run 'scons doc' first?)"; exit 1; fi
+@nohup $PYTHON -m http.server {doc_port} --bind 127.0.0.1 --directory {build} > {doc_logfile} 2>&1 < /dev/null & echo $$! > {doc_pidfile}
+@sleep 1
+@if ! kill -0 `cat {doc_pidfile}` 2>/dev/null; then rm -f {doc_pidfile}; echo "doc: web server did not start, see {doc_logfile}"; exit 1; fi
+@echo "doc: serving {build} at {doc_url}/"
+@if [ -f {build}/HTML/scons-api/index.html ]; then echo "doc:   API docs:   {doc_url}/HTML/scons-api/"; fi
+@if [ -f {build}/HTML/scons-user/index.html ]; then echo "doc:   user guide: {doc_url}/HTML/scons-user/"; fi
+@echo "doc: stop with: scons stop-docs"
+"""
+
+doc_serve = env.Alias('serve-docs', action=doc_serve_action)
+env.AlwaysBuild(doc_serve)
+
+doc_stop_action = f"""\
+@if [ -f {doc_pidfile} ]; then kill `cat {doc_pidfile}` 2>/dev/null; rm -f {doc_pidfile}; echo "doc: stopped the documentation server"; else echo "doc: no documentation server is running"; fi
+"""
+
+doc_stop = env.Alias('stop-docs', action=doc_stop_action)
+env.AlwaysBuild(doc_stop)
+
+#
+# Now actually create the tar file of the documentation,
+# for easy distribution to the web site.
+#
+if tar_deps:
+    tar_list = ' '.join([x.replace(build + '/', '') for x in tar_list])
+    t = env.Command(
+        target=dist_doc_tar_gz,
+        source=tar_deps,
+        action="tar cf${TAR_HFLAG} - -C %s %s | gzip > $TARGET" % (build, tar_list),
+    )
+    AddPostAction(dist_doc_tar_gz, Chmod(dist_doc_tar_gz, 0o644))
+    Local(t)
+    Alias('doc', t)
+else:
+    Alias('doc', os.path.join(command_line.build_dir, 'doc'))

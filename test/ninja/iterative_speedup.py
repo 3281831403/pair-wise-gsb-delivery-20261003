@@ -1,0 +1,226 @@
+#!/usr/bin/env python
+#
+# Copyright The SCons Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining
+# a copy of this software and associated documentation files (the
+# "Software"), to deal in the Software without restriction, including
+# without limitation the rights to use, copy, modify, merge, publish,
+# distribute, sublicense, and/or sell copies of the Software, and to
+# permit persons to whom the Software is furnished to do so, subject to
+# the following conditions:
+#
+# The above copyright notice and this permission notice shall be included
+# in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+# KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+# WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+# LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+# OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+# WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#
+
+import os
+import random
+import time
+
+import TestSCons
+from TestCmd import IS_WINDOWS
+
+test = TestSCons.TestSCons()
+
+try:
+    import ninja
+except ImportError:
+    test.skip_test("Could not find module in python")
+
+_python_ = TestSCons._python_
+_exe = TestSCons._exe
+
+ninja_bin = TestSCons.NINJA_BINARY
+
+test.dir_fixture('ninja-fixture')
+
+test.write('source_0.c', """
+#include <stdio.h>
+#include <stdlib.h>
+#include "source_0.h"
+
+int
+print_function0()
+{
+    printf("main print");
+    return 0;
+}
+""")
+
+test.write('source_0.h', """
+#include <stdio.h>
+#include <stdlib.h>
+
+int
+print_function0();
+""")
+
+
+def generate_source(parent_source, current_source):
+    test.write('source_{}.c'.format(current_source), """
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "source_%(parent_source)s.h"
+        #include "source_%(current_source)s.h"
+
+        int
+        print_function%(current_source)s()
+        {
+            return print_function%(parent_source)s();
+        }
+        """ % locals())
+
+    test.write('source_{}.h'.format(current_source), """
+        #include <stdio.h>
+        #include <stdlib.h>
+
+        int
+        print_function%(current_source)s();
+        """ % locals())
+
+
+def mod_source_return(test_num):
+    parent_source = test_num - 1
+    test.write('source_{}.c'.format(test_num), """
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "source_%(parent_source)s.h"
+        #include "source_%(test_num)s.h"
+
+        int
+        print_function%(test_num)s()
+        {
+            int test = 5 + 5;
+            print_function%(parent_source)s();
+            return test;
+        }
+        """ % locals())
+
+
+def mod_source_orig(test_num):
+    parent_source = test_num - 1
+    test.write('source_{}.c'.format(test_num), """
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include "source_%(parent_source)s.h"
+        #include "source_%(test_num)s.h"
+
+        int
+        print_function%(test_num)s()
+        {
+            return print_function%(parent_source)s();
+        }
+        """ % locals())
+
+
+num_source = 250
+for i in range(1, num_source + 1):
+    generate_source(i - 1, i)
+
+test.write('main.c', """
+#include <stdio.h>
+#include <stdlib.h>
+#include "source_%(num_source)s.h"
+int
+main()
+{
+    print_function%(num_source)s();
+    exit(0);
+}
+""" % locals())
+
+test.write('SConstruct', """
+SetOption('experimental','ninja')
+DefaultEnvironment(tools=[])
+
+env = Environment()
+env.Tool('ninja')
+sources = ['main.c'] + env.Glob('source*.c')
+env.Program(target = 'print_bin', source = sources)
+""")
+
+test.write('SConstruct_no_ninja', """
+env = Environment()
+sources = ['main.c'] + env.Glob('source*.c')
+env.Program(target = 'print_bin', source = sources)
+""")
+
+tests_mods = []
+ninja_times = []
+scons_times = []
+tests_mods = random.sample(range(1, num_source), 10)
+jobs = '-j' + str(os.cpu_count() or 1)
+
+ninja_program = [test.workpath('run_ninja_env.bat'), jobs] if IS_WINDOWS else [ninja_bin, jobs]
+
+test.run(arguments='--disable-execute-ninja', stdout=None)
+test.run(program=ninja_program, arguments='run-ninja-scons-daemon', stdout=None)
+start = time.perf_counter()
+test.run(program=ninja_program, stdout=None)
+stop = time.perf_counter()
+ninja_times += [stop - start]
+test.run(program=test.workpath('print_bin'), stdout="main print")
+
+
+for test_mod in tests_mods:
+    mod_source_return(test_mod)
+    start = time.perf_counter()
+    test.run(program=ninja_program, stdout=None)
+    stop = time.perf_counter()
+    ninja_times += [stop - start]
+
+for test_mod in tests_mods:
+    mod_source_orig(test_mod)
+
+# clean build and ninja files
+test.run(arguments='-c', stdout=None)
+test.must_contain_all_lines(test.stdout(), [
+    'Removed build.ninja'])
+
+start = time.perf_counter()
+test.run(arguments=["-f", "SConstruct_no_ninja", jobs], stdout=None)
+stop = time.perf_counter()
+scons_times += [stop - start]
+test.run(program=test.workpath('print_bin'), stdout="main print")
+
+for test_mod in tests_mods:
+    mod_source_return(test_mod)
+    start = time.perf_counter()
+    test.run(arguments=["-f", "SConstruct_no_ninja", jobs], stdout=None)
+    stop = time.perf_counter()
+    scons_times += [stop - start]
+
+# The clean build is dominated by compiler time, so ninja's lead there is small
+# (~20% locally) and flips under CI load or on few-core runners. The point of
+# this test is the incremental speedup (~5x), so only allow slack on the clean build.
+CLEAN_BUILD_SLACK = 1.5
+
+full_build_print = True
+failures = []
+for ninja_time, scons_time in zip(ninja_times, scons_times):
+    if full_build_print:
+        full_build_print = False
+        print("Clean build {} files - SCons: {:.3f}s Ninja: {:.3f}s".format(num_source, scons_time, ninja_time))
+        if ninja_time > scons_time * CLEAN_BUILD_SLACK:
+            failures.append("clean build")
+    else:
+        print("Single File Rebuild   - SCons: {:.3f}s Ninja: {:.3f}s".format(scons_time, ninja_time))
+        if ninja_time > scons_time:
+            failures.append("single file rebuild")
+
+if failures:
+    test.fail_test(message="Ninja was slower than SCons ({}): SCons: {} Ninja: {}".format(
+        ", ".join(failures),
+        ["{:.3f}".format(t) for t in scons_times],
+        ["{:.3f}".format(t) for t in ninja_times]))
+
+test.pass_test()

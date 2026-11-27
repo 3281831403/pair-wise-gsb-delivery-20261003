@@ -1,0 +1,23 @@
+# Dependencies for packaging and distribution, including the docs build
+#
+# You can alternatively use the "pkg" dependency group from pyproject.toml:
+#   pip install --group pkg   (pip >= 25.1)
+#   uv sync --group pkg
+
+-r requirements-dev.txt
+
+# Check if the README.rst will render o.k. on pypi and not block an upload
+# Can be used with twinecheck
+# See: https://github.com/pypa/readme_renderer
+readme-renderer
+
+# pin sphinx if it breaks on a new release, which has happened many times.
+sphinx
+sphinx-book-theme
+rst2pdf
+# pdf doc build suggests this for better results, excluded for now:
+# "matplotlib",
+
+build
+twine
+packaging

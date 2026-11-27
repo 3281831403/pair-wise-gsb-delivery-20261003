@@ -1,0 +1,73 @@
+#!/usr/bin/env python
+#
+# MIT License
+#
+# Copyright The SCons Foundation
+#
+# Permission is hereby granted, free of charge, to any person obtaining
+# a copy of this software and associated documentation files (the
+# "Software"), to deal in the Software without restriction, including
+# without limitation the rights to use, copy, modify, merge, publish,
+# distribute, sublicense, and/or sell copies of the Software, and to
+# permit persons to whom the Software is furnished to do so, subject to
+# the following conditions:
+#
+# The above copyright notice and this permission notice shall be included
+# in all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+# KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+# WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+# LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+# OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+# WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+"""
+Test a combination of a passing test, failing test, and no-result
+test while requesting test times.
+"""
+
+import os
+import re
+
+import TestCmd
+import TestRuntest
+
+pythonstring = re.escape(TestRuntest.pythonstring)
+pythonflags = TestRuntest.pythonflags
+test_fail_py = re.escape(os.path.join('test', 'fail.py'))
+test_no_result_py = re.escape(os.path.join('test', 'no_result.py'))
+test_pass_py = re.escape(os.path.join('test', 'pass.py'))
+
+test = TestRuntest.TestRuntest(match=TestCmd.match_re)
+test.subdir('test')
+test.write_failing_test(['test', 'fail.py'])
+test.write_no_result_test(['test', 'no_result.py'])
+test.write_passing_test(['test', 'pass.py'])
+
+expect_stdout = \
+fr"""{pythonstring}{pythonflags} {test_fail_py}
+FAILING TEST STDOUT
+FAILING TEST STDERR
+Test execution time: \d+.\d seconds
+{pythonstring}{pythonflags} {test_no_result_py}
+NO RESULT TEST STDOUT
+NO RESULT TEST STDERR
+Test execution time: \d+.\d seconds
+{pythonstring}{pythonflags} {test_pass_py}
+PASSING TEST STDOUT
+PASSING TEST STDERR
+Test execution time: \d+.\d seconds
+Summary: \d+ selected, \d+ failed, \d+ no result, total execution time \d+\.\d seconds
+
+Failed the following test:
+\t{test_fail_py}
+
+NO RESULT from the following test:
+\t{test_no_result_py}
+"""
+
+test.run(arguments='-k -t test', status=1, stdout=expect_stdout, stderr=None)
+
+test.pass_test()

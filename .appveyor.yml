@@ -1,0 +1,67 @@
+#version: '3.0.1.{build}'
+#
+# When planning updates here, check availability at:
+# https://www.appveyor.com/docs/windows-images-software/
+# This is slow, try to keep the number of builds as low as makes sense.
+
+image:
+  # Test images unsupported by GitHub Actions.
+  - Visual Studio 2017
+  - Visual Studio 2019
+
+cache:
+  - downloads -> appveyor.yml
+  - '%LOCALAPPDATA%\pip\Cache'
+  - C:\ProgramData\chocolatey\bin -> appveyor.yml
+  - C:\ProgramData\chocolatey\lib -> appveyor.yml
+
+install:
+  # direct choco install supposed to work, but not? still doing in install.bat
+  #- cinst: dmd ldc swig vswhere ixsltproc winflexbison3
+  - ps: .\.appveyor\install.ps1
+  - ps: .\.appveyor\install-cov.ps1
+
+# Build matrix will be number of images multiplied by #entries in matrix:,
+# less any excludes.
+#
+# "Build" is kind of a misnomer - we are actually running the test suite,
+# and this is slow on Windows, so keep the matrix as small as possible.
+# Leaving the Coverage build on VS2017 for build-time reasons (1hr time limit).
+# maybe move coverage to github in future to restore some flexibility?
+environment:
+  # set COVERAGE to 1 for any builder that should run it
+  COVERAGE: 0
+  SCONS_CACHE_MSVC_CONFIG: "true"
+  matrix:
+    # Test oldest and newest supported Pythons.
+    - WINPYTHON: "Python310"
+    - WINPYTHON: "Python312"
+
+# Remove some binaries we don't want to be found
+# Note this is no longer needed, git-windows bin/ is quite minimal now.
+before_build:
+    - ps: .\.appveyor\ignore_git_bins.ps1
+
+build: off
+
+build_script:
+  # Image version-based excludes:
+  # No excludes at the moment, but the exclude script generates the
+  # (possibly empty) exclude_list.txt which is used in the following step,
+  # so leave the scheme in place in case we need to put back excludes later.
+  - ps: .\.appveyor\exclude_tests.ps1
+
+  # setup coverage by creating the coverage config file, and adding coverage
+  # to the sitecustomize so that all python processes start with coverage
+  - ps: .\.appveyor\coverage_setup.ps1
+
+  # NOTE: running powershell from cmd is intended because
+  # it formats the output correctly
+  - cmd: powershell -File .appveyor\run_tests.ps1
+
+# run coverage even if there was a test failure
+on_finish:
+  - ps: .\.appveyor\coverage_report.ps1
+  # running codecov in powershell causes an error so running in cmd
+  - cmd: .appveyor\codecov_upload.bat
+

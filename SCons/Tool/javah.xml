@@ -1,0 +1,198 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: Copyright The SCons Foundation (https://scons.org)
+SPDX-License-Identifier: MIT
+SPDX-FileType: DOCUMENTATION
+
+This file is processed by the bin/SConsDoc.py module.
+-->
+
+<!DOCTYPE sconsdoc [
+<!ENTITY % scons SYSTEM '../../doc/scons.mod'>
+%scons;
+<!ENTITY % builders-mod SYSTEM '../../doc/generated/builders.mod'>
+%builders-mod;
+<!ENTITY % functions-mod SYSTEM '../../doc/generated/functions.mod'>
+%functions-mod;
+<!ENTITY % tools-mod SYSTEM '../../doc/generated/tools.mod'>
+%tools-mod;
+<!ENTITY % variables-mod SYSTEM '../../doc/generated/variables.mod'>
+%variables-mod;
+]>
+
+<sconsdoc xmlns="http://www.scons.org/dbxsd/v1.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://www.scons.org/dbxsd/v1.0 http://www.scons.org/dbxsd/v1.0/scons.xsd">
+
+<tool name="javah">
+<summary>
+<para>
+Sets construction variables for the &javah; tool.
+If a <command>javah</command> command is available (Java 9 and earlier),
+the &b-link-JavaH; builder uses it;
+otherwise it uses <literal>javac -h</literal>,
+which has been able to generate JNI headers since Java 8.
+</para>
+
+<para>
+<emphasis>Changed in version NEXT_RELEASE</emphasis>:
+added the fallback to <literal>javac -h</literal>.
+</para>
+</summary>
+<sets>
+<item>JAVAH</item>
+<item>JAVAHFLAGS</item>
+<item>JAVAHCOM</item>
+<item>JAVACLASSSUFFIX</item>
+</sets>
+<uses>
+<item>JAVAHCOMSTR</item>
+<item>JAVACLASSPATH</item>
+</uses>
+</tool>
+
+<builder name="JavaH">
+<summary>
+<para>
+Builds C header and source files for
+implementing Java native methods.
+The target can be either a directory
+in which the header files will be written,
+or a header file name which
+will contain all of the definitions.
+The source can be the names of <filename>.class</filename> files,
+the names of <filename>.java</filename> files
+to be compiled into <filename>.class</filename> files
+by calling the &b-link-Java; builder method,
+or the objects returned from the
+&b-Java;
+builder method.
+</para>
+
+<para>
+When <literal>javac -h</literal> is used,
+the source must be <filename>.java</filename> files
+(or class nodes for which the Java sources are known),
+since <command>javac</command> generates the headers while compiling.
+</para>
+
+<para>
+If the construction variable
+&cv-link-JAVACLASSDIR;
+is set, either in the environment
+or in the call to the
+&b-JavaH;
+builder method itself,
+then the value of the variable
+will be stripped from the
+beginning of any <filename>.class</filename> file names.
+</para>
+
+<para>
+Examples:
+</para>
+
+<example_commands>
+# builds java_native.h
+classes = env.Java(target="classdir", source="src")
+env.JavaH(target="java_native.h", source=classes)
+
+# builds include/package_foo.h and include/package_bar.h
+env.JavaH(target="include", source=["package/foo.class", "package/bar.class"])
+
+# builds export/foo.h and export/bar.h
+env.JavaH(
+    target="export",
+    source=["classes/foo.class", "classes/bar.class"],
+    JAVACLASSDIR="classes",
+)
+</example_commands>
+
+<note>
+<para>
+The <command>javah</command> command was removed from the JDK in
+Java 10 (see Java Enhancement Proposal
+<ulink url="https://openjdk.org/jeps/313">JEP 313</ulink>).
+When no <command>javah</command> command can be found,
+the &b-JavaH; builder uses <literal>javac -h</literal> instead,
+which is available in Java 8 and later.  In that case only classes
+which declare <literal>native</literal> methods produce a header file,
+but the header files are still declared as targets so their
+dependencies are tracked normally.
+</para>
+
+<para>
+If <command>javah</command> is found on the system, it is used even if
+the configured &cv-link-JAVAC; is from a newer JDK; this preserves the
+pre-Java-10 behaviour.  To force the <literal>javac -h</literal>
+mechanism, set &cv-link-JAVAH; to the &cv-link-JAVAC; command.
+If you previously worked around the removal of &javah; by setting
+&cv-link-JAVAH; to <command>javac</command> and adding
+<option>-h</option> to &cv-link-JAVAHFLAGS;, you no longer need to do
+so: the option is now added automatically, and leaving it in place
+will produce a duplicate-option error.
+</para>
+
+<para>
+<literal>javac -h</literal> always writes one header file per class
+into a directory, so it cannot combine all of the definitions into a
+single output file.  Using a file as the target of &b-JavaH; is only
+supported by the legacy <command>javah</command> command.
+</para>
+</note>
+</summary>
+</builder>
+
+<cvar name="JAVAH">
+<summary>
+<para>
+The Java generator for C header and stub files.
+Defaults to <command>javah</command> if that command is available,
+otherwise to <command>javac</command>.
+When <command>javac</command> is used,
+its <option>-h</option> option generates the headers.
+</para>
+</summary>
+</cvar>
+
+<cvar name="JAVAHCOM">
+<summary>
+<para>
+The command line used to generate C header and stub files
+from Java classes.
+Any options specified in the &cv-link-JAVAHFLAGS; construction variable
+are included on this command line.
+If &cv-link-JAVAH; is <command>javac</command>,
+the command line compiles the Java sources and writes the headers
+to the target directory.
+</para>
+</summary>
+</cvar>
+
+<cvar name="JAVAHCOMSTR">
+<summary>
+<para>
+The string displayed when C header and stub files
+are generated from Java classes.
+If this is not set, then &cv-link-JAVAHCOM; (the command line) is displayed.
+</para>
+
+<example_commands>
+env = Environment(JAVAHCOMSTR="Generating header/stub file(s) $TARGETS from $SOURCES")
+</example_commands>
+</summary>
+</cvar>
+
+<cvar name="JAVAHFLAGS">
+<summary>
+<para>
+General options passed to the C header and stub file generator
+for Java classes.
+When &cv-link-JAVAH; is <command>javac</command>,
+these are passed to <command>javac</command>;
+the <option>-h</option> option itself is added automatically.
+</para>
+</summary>
+</cvar>
+
+</sconsdoc>

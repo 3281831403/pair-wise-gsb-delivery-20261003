@@ -1,0 +1,238 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: Copyright The SCons Foundation (https://scons.org)
+SPDX-License-Identifier: MIT
+SPDX-FileType: DOCUMENTATION
+
+This file is processed by the bin/SConsDoc.py module.
+-->
+
+<!DOCTYPE sconsdoc [
+<!ENTITY % scons SYSTEM '../doc/scons.mod'>
+%scons;
+<!ENTITY % builders-mod SYSTEM '../doc/generated/builders.mod'>
+%builders-mod;
+<!ENTITY % functions-mod SYSTEM '../doc/generated/functions.mod'>
+%functions-mod;
+<!ENTITY % tools-mod SYSTEM '../doc/generated/tools.mod'>
+%tools-mod;
+<!ENTITY % variables-mod SYSTEM '../doc/generated/variables.mod'>
+%variables-mod;
+]>
+
+<sconsdoc xmlns="http://www.scons.org/dbxsd/v1.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://www.scons.org/dbxsd/v1.0 http://www.scons.org/dbxsd/v1.0/scons.xsd">
+
+<cvar name="IMPLICIT_COMMAND_DEPENDENCIES">
+<summary>
+<para>
+Controls how &SCons; adds implicit dependencies from action strings
+(the commands executed to build targets).
+These implicit dependencies allow &SCons; to trigger target rebuilds
+when the compilers, tools, or scripts that affect build outcomes change
+(for example, when a new version of a compiler is installed).
+By default, &SCons; adds an implicit dependency on the executable
+represented by the first argument of the command line.
+This executable is first checked as a path;
+if not found, it is searched for in the execution environment's search path
+(<literal>env['ENV']['PATH']</literal>).
+</para>
+
+<para>
+If &cv-IMPLICIT_COMMAND_DEPENDENCIES; is set to a falsy value
+(<literal>"none"</literal>, <literal>"false"</literal>,
+<literal>"no"</literal>, <literal>"off"</literal>,
+<literal>"0"</literal> or integer <literal>0</literal>),
+no implicit dependencies from action strings are added.
+If set to an integer value greater than <literal>1</literal>,
+or to <literal>"all"</literal>,
+additional command-line arguments are checked.
+A numeric value <emphasis>N</emphasis>
+checks the first <emphasis>N</emphasis> arguments,
+while <literal>"all"</literal> checks every argument.
+A checked argument beyond the first is added as a dependency
+if it is an absolute path or it refers to
+an existing file in the filesystem;
+unlike the first argument, these additional arguments are not searched
+using the execution environment's search path.
+All other values of &cv-IMPLICIT_COMMAND_DEPENDENCIES;
+are treated the same as the default.
+The value of
+&cv-IMPLICIT_COMMAND_DEPENDENCIES;
+is subject to substitution before it is used,
+so it can contain a &consvar; reference.
+</para>
+
+<para>
+Action strings may be segmented with a logical AND operator
+(<literal>&amp;&amp;</literal>),
+indicating each segment is executed sequentially,
+but only if the previous segment succeeded.
+If &cv-IMPLICIT_COMMAND_DEPENDENCIES; is set to
+<literal>"all"</literal> or an integer greater than <literal>1</literal>,
+each segment is treated as a separate command line
+for computing dependencies;
+otherwise, only the first segment is checked.
+</para>
+</summary>
+</cvar>
+
+<cvar name="PRINT_CMD_LINE_FUNC">
+<summary>
+<para>
+The function to print command lines as they are executed.
+Called unless command printing is disabled by the
+<link linkend="opt-question"><option>-q</option>/<option>--question</option></link>
+or
+<link linkend="opt-silent"><option>-s</option>/<option>--silent</option></link>
+options.
+The function will be called with four arguments:
+<varname>s</varname>,
+<varname>target</varname>,
+<varname>source</varname> and
+<varname>env</varname>.
+<varname>s</varname>
+is the command line string to be executed,
+<varname>target</varname>,
+is the target(s) being built
+<varname>source</varname>,
+is the source(s) used
+and <varname>env</varname>
+is the environment being used.
+</para>
+
+<para>
+Any or all of the arguments can be used in composing the message.
+<varname>source</varname> and
+<varname>target</varname> will be lists of nodes,
+and need to be suitably converted for printing (see example).
+The default,
+used if the variable is not set or set to <constant>None</constant>,
+is to print only the string <parameter>s</parameter>,
+equivalent to:
+</para>
+<example_commands>
+def print_cmd_line(s, target, source, env):
+    sys.stdout.write(s + "\n")
+</example_commands>
+
+<para>
+This example uses the source and target
+parameters to format a custom message:
+</para>
+
+<example_commands>
+def print_cmd_line(s, target, source, env):
+    sys.stdout.write(
+        "Building %s -> %s...\n"
+        % (
+            ' and '.join([str(x) for x in source]),
+            ' and '.join([str(x) for x in target]),
+        )
+    )
+
+env = Environment(PRINT_CMD_LINE_FUNC=print_cmd_line)
+env.Program('foo', ['foo.c', 'bar.c'])
+</example_commands>
+
+<para>
+This prints:
+</para>
+
+<screen>
+...
+scons: Building targets ...
+Building bar.c -> bar.o...
+Building foo.c -> foo.o...
+Building foo.o and bar.o -> foo...
+scons: done building targets.
+</screen>
+
+<para>
+Another possible use for a print function is to show
+a very brief message on the console while logging
+the full command line to a file.
+</para>
+</summary>
+</cvar>
+
+<cvar name="SPAWN">
+<summary>
+<para>
+A command interpreter function that will be called to execute command line
+strings. The function must accept five arguments:
+</para>
+
+<example_commands>
+def spawn(shell, escape, cmd, args, env):
+</example_commands>
+
+<para>
+<varname>shell</varname>
+is a string naming the shell program to use,
+<varname>escape</varname>
+is a function that can be called to escape shell special characters in
+the command line,
+<varname>cmd</varname>
+is the path to the command to be executed,
+<varname>args</varname>
+holds the arguments to the command and
+<varname>env</varname>
+is a dictionary of environment variables
+defining the execution environment in which the command should be executed.
+</para>
+</summary>
+</cvar>
+
+<cvar name="SHELL_ENV_GENERATORS">
+  <summary>
+    <para>
+A hook allowing the execution environment to be modified prior
+to the actual execution of a command line from an action
+via the spawner function defined by &cv-link-SPAWN;.
+Allows substitution based on targets and sources,
+as well as values from the &consenv;,
+adding extra environment variables, etc.
+    </para>
+
+    <para>
+The value must be a list (or other iterable)
+of functions which each generate or
+alter the execution environment dictionary.
+The first function will be passed a copy of the initial execution environment
+(&cv-link-ENV; in the current &consenv;);
+the dictionary returned by that function is passed to the next,
+until the iterable is exhausted and the result returned
+for use by the command spawner.
+The original execution environment is not modified.
+    </para>
+
+    <para>
+Each function provided in &cv-SHELL_ENV_GENERATORS; must accept four
+arguments and return a dictionary:
+<varname>env</varname> is the &consenv; for this action;
+<varname>target</varname> is the list of targets associated with this action;
+<varname>source</varname> is the list of sources associated with this action;
+and <varname>shell_env</varname> is the current dictionary after iterating
+any previous &cv-SHELL_ENV_GENERATORS; functions
+(this can be compared to the original execution environment,
+which is available as <literal>env['ENV']</literal>, to detect any changes).
+    </para>
+
+    <para>Example:</para>
+    <example_commands>
+def custom_shell_env(env, target, source, shell_env):
+    """customize shell_env if desired"""
+    if str(target[0]) == 'special_target':
+        shell_env['SPECIAL_VAR'] = env.subst('SOME_VAR', target=target, source=source)
+    return shell_env
+
+env["SHELL_ENV_GENERATORS"] = [custom_shell_env]
+    </example_commands>
+
+  <para><emphasis>Available since 4.4</emphasis></para>
+  </summary>
+</cvar>
+
+</sconsdoc>

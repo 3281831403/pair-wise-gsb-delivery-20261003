@@ -1,0 +1,87 @@
+<screen xmlns="http://www.scons.org/dbxsd/v1.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.scons.org/dbxsd/v1.0 http://www.scons.org/dbxsd/v1.0/scons.xsd">% <userinput>scons -Q --taskmastertrace=- prog</userinput>
+Job.Serial._work(): [Thread:8367563456] Gained exclusive access
+Job.Serial._work(): [Thread:8367563456] Starting search
+Job.Serial._work(): [Thread:8367563456] Found 0 completed tasks to process
+Job.Serial._work(): [Thread:8367563456] Searching for new tasks
+
+Taskmaster: Looking for a node to evaluate
+Taskmaster:     Considering node &lt;no_state   0   'prog'&gt; and its children:
+Taskmaster:        &lt;no_state   0   'prog.o'&gt;
+Taskmaster:      adjusted ref count: &lt;pending    1   'prog'&gt;, child 'prog.o'
+Taskmaster:     Considering node &lt;no_state   0   'prog.o'&gt; and its children:
+Taskmaster:        &lt;no_state   0   'prog.c'&gt;
+Taskmaster:        &lt;no_state   0   'inc.h'&gt;
+Taskmaster:      adjusted ref count: &lt;pending    1   'prog.o'&gt;, child 'prog.c'
+Taskmaster:      adjusted ref count: &lt;pending    2   'prog.o'&gt;, child 'inc.h'
+Taskmaster:     Considering node &lt;no_state   0   'prog.c'&gt; and its children:
+Taskmaster: Evaluating &lt;pending    0   'prog.c'&gt;
+
+Task.make_ready_current(): node &lt;pending    0   'prog.c'&gt;
+Task.prepare():      node &lt;up_to_date 0   'prog.c'&gt;
+Job.Serial._work(): [Thread:8367563456] Found internal task
+Task.executed_with_callbacks(): node &lt;up_to_date 0   'prog.c'&gt;
+Task.postprocess():  node &lt;up_to_date 0   'prog.c'&gt;
+Task.postprocess():  removing &lt;up_to_date 0   'prog.c'&gt;
+Task.postprocess():  adjusted parent ref count &lt;pending    1   'prog.o'&gt;
+Job.Serial._work(): [Thread:8367563456] Searching for new tasks
+
+Taskmaster: Looking for a node to evaluate
+Taskmaster:     Considering node &lt;no_state   0   'inc.h'&gt; and its children:
+Taskmaster: Evaluating &lt;pending    0   'inc.h'&gt;
+
+Task.make_ready_current(): node &lt;pending    0   'inc.h'&gt;
+Task.prepare():      node &lt;up_to_date 0   'inc.h'&gt;
+Job.Serial._work(): [Thread:8367563456] Found internal task
+Task.executed_with_callbacks(): node &lt;up_to_date 0   'inc.h'&gt;
+Task.postprocess():  node &lt;up_to_date 0   'inc.h'&gt;
+Task.postprocess():  removing &lt;up_to_date 0   'inc.h'&gt;
+Task.postprocess():  adjusted parent ref count &lt;pending    0   'prog.o'&gt;
+Job.Serial._work(): [Thread:8367563456] Searching for new tasks
+
+Taskmaster: Looking for a node to evaluate
+Taskmaster:     Considering node &lt;pending    0   'prog.o'&gt; and its children:
+Taskmaster:        &lt;up_to_date 0   'prog.c'&gt;
+Taskmaster:        &lt;up_to_date 0   'inc.h'&gt;
+Taskmaster: Evaluating &lt;pending    0   'prog.o'&gt;
+
+Task.make_ready_current(): node &lt;pending    0   'prog.o'&gt;
+Task.prepare():      node &lt;executing  0   'prog.o'&gt;
+Job.Serial._work(): [Thread:8367563456] Found task requiring execution
+Job.Serial._work(): [Thread:8367563456] Executing task
+Task.execute():      node &lt;executing  0   'prog.o'&gt;
+cc -o prog.o -c -I. prog.c
+Job.Serial._work(): [Thread:8367563456] Enqueueing executed task results
+Job.Serial._work(): [Thread:8367563456] Gained exclusive access
+Job.Serial._work(): [Thread:8367563456] Starting search
+Job.Serial._work(): [Thread:8367563456] Found 1 completed tasks to process
+Task.executed_with_callbacks(): node &lt;executing  0   'prog.o'&gt;
+Task.postprocess():  node &lt;executed   0   'prog.o'&gt;
+Task.postprocess():  removing &lt;executed   0   'prog.o'&gt;
+Task.postprocess():  adjusted parent ref count &lt;pending    0   'prog'&gt;
+Job.Serial._work(): [Thread:8367563456] Searching for new tasks
+
+Taskmaster: Looking for a node to evaluate
+Taskmaster:     Considering node &lt;pending    0   'prog'&gt; and its children:
+Taskmaster:        &lt;executed   0   'prog.o'&gt;
+Taskmaster: Evaluating &lt;pending    0   'prog'&gt;
+
+Task.make_ready_current(): node &lt;pending    0   'prog'&gt;
+Task.prepare():      node &lt;executing  0   'prog'&gt;
+Job.Serial._work(): [Thread:8367563456] Found task requiring execution
+Job.Serial._work(): [Thread:8367563456] Executing task
+Task.execute():      node &lt;executing  0   'prog'&gt;
+cc -o prog prog.o
+Job.Serial._work(): [Thread:8367563456] Enqueueing executed task results
+Job.Serial._work(): [Thread:8367563456] Gained exclusive access
+Job.Serial._work(): [Thread:8367563456] Starting search
+Job.Serial._work(): [Thread:8367563456] Found 1 completed tasks to process
+Task.executed_with_callbacks(): node &lt;executing  0   'prog'&gt;
+Task.postprocess():  node &lt;executed   0   'prog'&gt;
+Job.Serial._work(): [Thread:8367563456] Searching for new tasks
+
+Taskmaster: Looking for a node to evaluate
+Taskmaster: No candidate anymore.
+Job.Serial._work(): [Thread:8367563456] Found no task requiring execution, and have no jobs: marking complete
+Job.Serial._work(): [Thread:8367563456] Gained exclusive access
+Job.Serial._work(): [Thread:8367563456] Completion detected, breaking from main loop
+</screen>
