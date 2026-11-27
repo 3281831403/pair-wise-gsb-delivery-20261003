@@ -1,0 +1,55 @@
+module SimpleCov
+  class ContextMap
+    VERSION: Integer
+    EMPTY_PARTIAL: Array[String]
+
+    @contexts: Array[String]
+    @indices: Hash[String, Integer]
+    @files: Hash[String, Hash[Integer, Integer]]
+    @partial: Set[String]?
+
+    def record: (String context_id, Hash[String, Integer] lines_by_file) -> self
+
+    def covering: (String path, Integer line) -> Array[String]
+
+    def contexts: () -> Array[String]
+
+    def empty?: () -> bool
+
+    def include?: (String context_id) -> bool
+
+    def mark_partial: (String context_id) -> self
+
+    def partial?: (String context_id) -> bool
+
+    def absorb: (ContextMap other) -> self
+
+    def without: () { (String context_id) -> boolish } -> ContextMap
+
+    def widen: (String path, Integer bitmap) -> self
+
+    def paths: () -> Array[String]
+
+    def to_h: (?only: Set[String]?) -> Hash[String, untyped]
+
+    def serialized_bitmaps_for: (String path) -> Hash[String, String]
+
+    def intern: (String context_id) -> Integer
+
+    def self.from_hash: (untyped data) -> ContextMap?
+
+    def self.build: (Array[String] contexts, Hash[untyped, untyped] files) -> ContextMap?
+
+    def self.absorb_table: (ContextMap map, Array[String] contexts, String path, Hash[untyped, untyped] table) -> boolish
+
+    def self.parse_index: (untyped index, Integer size) -> Integer?
+
+    def self.parse_bitmap: (untyped encoded) -> Integer?
+
+    def serialize_table: (Hash[Integer, Integer] table) -> Hash[String, String]
+
+    def interned_contexts: () -> Array[String]
+
+    def file_tables: () -> Hash[String, Hash[Integer, Integer]]
+  end
+end

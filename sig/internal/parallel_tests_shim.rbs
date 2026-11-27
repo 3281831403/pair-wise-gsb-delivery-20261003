@@ -1,0 +1,5 @@
+module ParallelTests
+  def self.first_process?: () -> bool
+
+  def self.wait_for_other_processes_to_finish: () -> void
+end

@@ -1,0 +1,4 @@
+module Marshal
+  def self.load: (IO source, ?freeze: boolish) -> untyped
+               | ...
+end

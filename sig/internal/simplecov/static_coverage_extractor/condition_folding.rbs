@@ -1,0 +1,37 @@
+module SimpleCov
+  module StaticCoverageExtractor
+    module ConditionFolding : ::Prism::Visitor
+      STATIC_CONDITION_TYPES: Array[untyped]
+
+      FALSY_CONDITION_TYPES: Array[untyped]
+
+      PAREN_OPAQUE_TYPES: Array[untyped]
+
+      STATIC_LITERAL_LEAF_TYPES: Array[untyped]
+
+      ELIMINABLE_READ_TYPES: Array[untyped]
+
+      private
+
+      def visit_folded_arms: (Symbol verdict, untyped truthy_arm, untyped falsy_arm) -> void
+
+      def folded_condition: (untyped node) -> Symbol?
+
+      def foldable?: (untyped node, untyped unwrapped) -> bool
+
+      def unwrap_parentheses: (untyped node) -> untyped
+
+      def eliminable_when_discarded?: (untyped node) -> bool
+
+      def static_container_literal?: (untyped node) -> bool
+
+      def static_container?: (untyped node) -> bool
+
+      def static_array_literal?: (untyped node) -> bool
+
+      def static_hash_literal?: (untyped node) -> bool
+
+      def static_range_literal?: (untyped node) -> bool
+    end
+  end
+end

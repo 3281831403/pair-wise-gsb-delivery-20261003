@@ -1,0 +1,33 @@
+module SimpleCov
+  module Formatter
+    class JSONFormatter
+      class ResultHashFormatter
+        SCHEMA_VERSION: "1.4"
+
+        SCHEMA_URL: ::String
+
+        def self.format: (untyped result, ?include_source: bool) -> Hash[Symbol, untyped]
+
+        def self.add_optional_sections: (Hash[Symbol, untyped] document, untyped result) -> void
+
+        private
+
+        def self.format_files: (untyped result, include_source: bool) -> untyped
+
+        def self.format_groups: (untyped result) -> untyped
+
+        def self.format_meta: (untyped result) -> untyped
+
+        def self.git_commit: () -> untyped
+
+        def self.coverage_flags: () -> { line_coverage: untyped, branch_coverage: untyped, method_coverage: untyped }
+
+        def self.format_coverage_statistics: (untyped statistics) -> Hash[Symbol, untyped]
+
+        def self.format_line_statistic: (untyped stat) -> { covered: untyped, missed: untyped, omitted: untyped, total: untyped, percent: untyped, strength: untyped }
+
+        def self.format_single_statistic: (untyped stat) -> { covered: untyped, missed: untyped, total: untyped, percent: untyped, strength: untyped }
+      end
+    end
+  end
+end

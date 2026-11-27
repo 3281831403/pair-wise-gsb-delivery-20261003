@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Code Coverage</title>
+    <!-- SIMPLECOV_CSS -->
+    <script>
+      // Apply the saved dark/light and colorblind preferences before paint to
+      // avoid a flash of the wrong palette.
+      try {
+        const pref = localStorage.getItem('simplecov-dark-mode');
+        if (pref === 'dark' || pref === 'light') {
+          document.documentElement.classList.add(`${pref}-mode`);
+        }
+        if (localStorage.getItem('simplecov-colorblind-mode') === 'on') {
+          document.documentElement.classList.add('colorblind-mode');
+        }
+      } catch (_error) {
+        // localStorage can be unavailable in locked-down browser contexts.
+      }
+    </script>
+  </head>
+
+  <body>
+    <div id="loading" style="display: none">
+      <div id="loading-inner">
+        <div id="loading-bar-track">
+          <div id="loading-bar-fill"></div>
+        </div>
+        <div id="loading-text">Loading...</div>
+      </div>
+    </div>
+
+    <div id="wrapper" class="hide">
+      <div class="tab-bar">
+        <ul class="group_tabs" role="tablist"></ul>
+        <div class="toolbar">
+          <button class="toolbar-toggle" type="button" data-toggle="colorblind" aria-pressed="false" title="Use a colorblind-friendly palette and coverage symbols">🎨 <span class="toolbar-toggle__label">Colorblind</span></button>
+          <button class="toolbar-toggle" type="button" data-toggle="dark"></button>
+        </div>
+      </div>
+
+      <div id="content"></div>
+
+      <div id="footer"></div>
+
+      <div class="source_files" style="display:none"></div>
+    </div>
+
+    <dialog id="source-dialog" class="source-dialog">
+      <div class="source-dialog__header">
+        <div class="source-dialog__title" id="source-dialog-title"></div>
+        <div class="source-legend" id="source-legend"></div>
+        <div class="source-dialog__toggles">
+          <button class="toolbar-toggle" type="button" data-toggle="colorblind" aria-pressed="false" title="Use a colorblind-friendly palette and coverage symbols">🎨 <span class="toolbar-toggle__label">Colorblind</span></button>
+          <button class="toolbar-toggle" type="button" data-toggle="dark"></button>
+        </div>
+        <button class="source-dialog__close" aria-label="Close" title="Close">&times;</button>
+      </div>
+      <div class="source-dialog__body" id="source-dialog-body" tabindex="0"></div>
+      <div class="source-dialog__footer" id="source-dialog-footer"></div>
+    </dialog>
+
+    <!-- SIMPLECOV_COVERAGE_DATA -->
+    <!-- SIMPLECOV_APP_JS -->
+  </body>
+</html>

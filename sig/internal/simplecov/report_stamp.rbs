@@ -1,0 +1,7 @@
+module SimpleCov
+  module ReportStamp
+    def self.path: () -> String
+
+    def self.touch: () -> (untyped | nil)
+  end
+end

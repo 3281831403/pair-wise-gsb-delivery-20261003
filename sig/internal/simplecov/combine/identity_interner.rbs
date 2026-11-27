@@ -1,0 +1,7 @@
+module SimpleCov
+  module Combine
+    module IdentityInterner
+      def self?.build: () { (untyped) -> ::Array[untyped] } -> Hash[untyped, Integer]
+    end
+  end
+end

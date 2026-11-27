@@ -1,0 +1,74 @@
+# Standard owns the style, so this file carries only what Standard leaves to
+# us: the RSpec department, which Standard does not run from here, and the
+# handful of excludes that are about this repository's layout rather than about
+# style. Configuring a cop Standard disables does nothing, so a rule that has to
+# hold belongs in docs/Contributing.md or beside the code, not here.
+#
+# standard-rspec is deliberately absent here and applied through .standard.yml
+# instead. Its config sets a Language parameter on the RSpecRails department
+# that rubocop-rspec_rails does not accept, which RuboCop warns about on every
+# run, and inheriting it drags in the Capybara, FactoryBot and RSpecRails
+# plugins that this project has no use for. `rake standard` still enforces it.
+inherit_gem:
+  standard: config/base.yml
+  standard-performance: config/base.yml
+
+plugins:
+  - rubocop-performance
+  - rubocop-rake
+  - rubocop-rspec
+
+AllCops:
+  # Duel's configuration is a dotfile, which RuboCop skips unless told.
+  Include:
+    - ".duel.rb"
+  Exclude:
+    # Fixtures are byte-stable test inputs: their line numbers, layout,
+    # and sometimes their encodings are what the specs assert against,
+    # so they are not subject to style. Duel's are copies of lib/ files
+    # that its benchmarks parse, one of them several files run together.
+    - "duel/fixtures/**/*"
+    - "spec/fixtures/**/*"
+    - "test_projects/**/*"
+    - "tmp/**/*"
+    - "vendor/bundle/**/*"
+    - "vendor/bundle/**/.*"
+  TargetRubyVersion: 3.4
+  NewCops: enable
+
+inherit_mode:
+  merge:
+    - Exclude
+    - Include
+
+# spec/support/ holds helper modules, not a spec suite, so the RSpec
+# department shouldn't touch it. (Fixtures are excluded wholesale under
+# AllCops.)
+RSpec:
+  Exclude:
+    - "spec/support/**/*"
+RSpec/DescribeClass:
+  Exclude:
+    # End-to-end sandbox specs describe user-visible behaviors, not classes.
+    - "spec/sandbox/**/*"
+    # These specs describe cross-cutting behaviors and contracts (e.g.
+    # exit codes, output streams, file formats, build artifacts), which
+    # no single class owns.
+    - "spec/assets_spec.rb"
+    - "spec/config_loader_spec.rb"
+    - "spec/coverage_for_eval_spec.rb"
+    - "spec/deleted_source_spec.rb"
+    - "spec/formatter/coverage_schema_spec.rb"
+    - "spec/gemspec_spec.rb"
+    - "spec/production_integration_spec.rb"
+    - "spec/return_codes_spec.rb"
+    - "spec/stderr_output_spec.rb"
+    - "spec/unloadable_prism_spec.rb"
+
+RSpec/SpecFilePathFormat:
+  Exclude:
+    # SimpleCov::CLI is one class, but its spec was far too slow to leave on
+    # one parallel worker, so the heaviest subcommands and the classes the CLI
+    # is built from have files of their own here. They still describe the
+    # class the directory is named for.
+    - "spec/simple_cov/cli/**/*"

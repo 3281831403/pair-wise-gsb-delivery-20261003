@@ -1,0 +1,11 @@
+module SimpleCov
+  module UselessResultsRemover
+    self.@root_regex_cache: [String, Regexp]?
+
+    def self.call: (untyped coverage_result) -> untyped
+
+    def self.root_regex: () -> untyped
+
+    def self.root_regx: () -> untyped
+  end
+end

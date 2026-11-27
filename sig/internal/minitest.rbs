@@ -1,0 +1,9 @@
+module Minitest
+  def self.after_run: () { () -> void } -> void
+
+  class Test
+    def run: () -> untyped
+
+    def name: () -> String
+  end
+end

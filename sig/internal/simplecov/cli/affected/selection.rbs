@@ -1,0 +1,53 @@
+module SimpleCov
+  module CLI
+    module Affected
+      module Selection
+        GLOB: Integer
+
+        def self?.build: (Array[String] changed, untyped document, Array[String] contexts, untyped opts, untyped stderr, root: String) -> Hash[Symbol, untyped]?
+
+        def self?.reasons: (Hash[Symbol, untyped] state) -> Hash[String, Hash[String, Array[String]]]
+
+        def self?.line_order: (String id) -> Integer
+
+        def self?.select: (String file, String changed, String? id, Hash[Symbol, untyped] state) -> void
+
+        def self?.initial_state: (Array[String] changed, Array[String] contexts, Hash[String, untyped] coverage, untyped opts, untyped stderr, root: String) -> Hash[Symbol, untyped]
+
+        def self?.on_disk?: (String path, untyped state) -> bool
+
+        def self?.entry_for: (String path, untyped state) -> untyped
+
+        def self?.classify: (String path, untyped state) -> untyped
+
+
+
+        def self?.note_untracked: (String path, Hash[Symbol, untyped] state) -> Array[String]
+
+        def self?.global_match: (String path, Hash[Symbol, untyped] opts) -> String?
+
+        def self?.select_test_file: (String path, untyped state, ?note_deleted: bool) -> String
+
+        def self?.select_covering: (String path, untyped entry, untyped state) -> untyped
+
+        def self?.ran_outside_tests: (Hash[String, untyped] entry, Array[SimpleCov::CLI::Affected::Narrowing::load_time]? load_time, Integer claimed) -> Integer?
+
+        def self?.select_unclaimed: (String path, Hash[String, untyped] entry, Integer mask, Hash[Integer, Integer] table, Hash[Symbol, untyped] state) -> untyped
+
+        def self?.first_ran: (Array[untyped] counts, Integer mask) -> Integer?
+
+        def self?.narrowed: (String path, Hash[String, untyped] entry, Hash[Symbol, untyped] state) -> [Integer?, Array[SimpleCov::CLI::Affected::Narrowing::load_time]]?
+
+        def self?.read: (String path) -> String?
+
+        def self?.base_source: (String path, String? merge_base, String root) -> String?
+
+        def self?.covering_table: (String path, untyped entry, untyped state) -> untyped
+
+        def self?.select_context: (String id, String path, untyped state) -> untyped
+
+        def self?.test_file_of: (String id) -> String?
+      end
+    end
+  end
+end

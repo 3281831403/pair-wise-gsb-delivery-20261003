@@ -1,0 +1,34 @@
+module SimpleCov
+  module CLI
+    module Diff
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      EPSILON: ::Float
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped, **untyped) -> (1 | untyped)
+
+      def self?.parse: (untyped args, untyped stderr) -> (untyped | nil)
+
+      def self?.parse_flags: (untyped args) -> untyped
+
+      def self?.load_coverage: (untyped path, untyped stderr) -> (untyped | nil)
+
+      def self?.normalize_keys: (untyped coverage) -> untyped
+
+      def self?.compute_rows: (untyped current, untyped baseline, untyped threshold) -> untyped
+
+      def self?.compute_row: (untyped fname, untyped current_payload, untyped baseline_payload, untyped threshold) -> (nil | { file: untyped, status: untyped, line_delta: untyped, branch_delta: untyped, method_delta: untyped })
+
+      def self?.status_for: (untyped current_payload, untyped baseline_payload) -> ("added" | "removed" | "changed")
+
+      def self?.compute_deltas: (untyped current_payload, untyped baseline_payload) -> ::Hash[::Symbol, ::Float]
+
+      def self?.pct_for: (untyped fields, untyped payload) -> (::Float | untyped)
+
+      def self?.coverage_drop?: (untyped rows) -> bool
+
+    end
+  end
+end

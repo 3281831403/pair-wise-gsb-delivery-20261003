@@ -1,0 +1,40 @@
+module SimpleCov
+  module CLI
+    module Uncovered
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      DEFAULT_TOP: 10
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped, **untyped) -> untyped
+
+      def self?.report: (untyped opts, untyped keys, untyped stdout, untyped stderr) -> (1 | untyped | 0)
+
+      def self?.unknown_criterion: (untyped criterion, untyped stderr) -> 1
+
+      def self?.emit: (untyped stdout, untyped files, untyped opts) -> untyped
+
+      def self?.parse: (untyped args) -> untyped
+
+      def self?.validate_top: (::Integer value) -> ::Integer
+
+      def self?.emit_text: (untyped stdout, untyped files, untyped color) -> untyped
+
+      def self?.emit_json: (untyped stdout, untyped files) -> untyped
+
+      def self?.empty_message: (untyped json) -> ("[]" | "simplecov uncovered: nothing to report")
+
+      def self?.rank: (untyped coverage_hash, untyped opts, untyped keys) -> untyped
+
+      def self?.row_for: (untyped fname, untyped payload, untyped opts, untyped keys) -> (nil | ::Array[untyped])
+
+      def self?.build_row: (untyped fname, untyped pct, untyped payload, untyped opts, untyped keys) -> ::Array[untyped]
+
+      def self?.own_options: (untyped parser, untyped options) -> untyped
+
+
+      def self?.format_row: (untyped fname, untyped pct, untyped covered, untyped total, untyped color) -> untyped
+    end
+  end
+end

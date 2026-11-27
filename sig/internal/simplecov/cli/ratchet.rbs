@@ -1,0 +1,19 @@
+module SimpleCov
+  module CLI
+    module Ratchet
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped, **untyped) -> (0 | 1)
+
+      def self?.parse: (untyped args, untyped stderr) -> (untyped | nil)
+
+      def self?.current_floors: (untyped coverage) -> Baseline::current_floors
+
+      def self?.usable?: (untyped percent, untyped missed) -> bool
+
+      def self?.compute: (untyped opts, Baseline::current_floors current) -> [Baseline::Outcome, bool]
+    end
+  end
+end

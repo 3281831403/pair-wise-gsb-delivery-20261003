@@ -1,0 +1,13 @@
+module SimpleCov
+  module CLI
+    module Uncovered
+      module Misses
+        def self?.missed_for: (untyped payload, untyped criterion) -> ::Array[::Integer]
+
+        def self?.collect: (untyped items) -> ::Array[::Integer]
+
+        def self?.annotate: (untyped stdout, untyped files, Symbol criterion, String kind) -> untyped
+      end
+    end
+  end
+end

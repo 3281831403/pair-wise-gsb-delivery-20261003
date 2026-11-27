@@ -1,0 +1,11 @@
+module SimpleCov
+  module ParallelResultMerger
+    module WorkerPayload
+      def self?.build: (Array[String] chunk, ignore_timeout: bool) -> [untyped, Array[String], ContextMap::Union]
+
+      def self?.absorb: (untyped payload, Set[String] tracked_files, ContextMap::Union context_maps) -> void
+
+      def self?.pair: (untyped payload) -> untyped
+    end
+  end
+end

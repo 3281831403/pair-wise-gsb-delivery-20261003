@@ -1,0 +1,7 @@
+module SimpleCov
+  module Combine
+    module ResultsCombiner
+      def self?.combine: (*untyped results) -> untyped
+    end
+  end
+end

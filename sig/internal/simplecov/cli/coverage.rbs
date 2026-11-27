@@ -1,0 +1,25 @@
+module SimpleCov
+  module CLI
+    module Coverage
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped) -> (1 | 0)
+
+      def self?.parse: (untyped args, stderr: untyped) -> untyped
+
+      def self?.locate_match: (untyped opts, untyped stderr) -> (untyped | nil)
+
+      def self?.report_not_found: (untyped stderr, untyped coverage, untyped opts) -> nil
+
+      def self?.lookup: (untyped coverage_hash, untyped path) -> untyped
+
+      def self?.emit: (untyped match, untyped opts, untyped stdout) -> untyped
+
+      def self?.print_human: (untyped filename, untyped payload, untyped stdout, untyped color) -> untyped
+
+      def self?.emit_criterion: (untyped stdout, untyped payload, untyped criterion, untyped color) -> (nil | untyped)
+    end
+  end
+end

@@ -1,0 +1,13 @@
+module SimpleCov
+  module AtomicFile
+    DEFAULT_MODE: Integer
+
+    def self.write: (String path, String content, ?binary: bool) -> void
+
+    def self.replace: (File temp, String path, String content, Integer mode, binary: bool) -> void
+
+    def self.rename_over: (File temp, String path) -> void
+
+    def self.destination_mode: (String path) -> Integer
+  end
+end

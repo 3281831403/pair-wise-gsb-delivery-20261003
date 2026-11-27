@@ -1,0 +1,45 @@
+module SimpleCov
+  module CLI
+    module Patch
+      module Output
+        OPTIONAL_CRITERIA: Array[Symbol]
+
+        CRITERIA: Array[Symbol]
+
+        def self?.annotate: (untyped stdout, untyped rows, String kind) -> untyped
+
+        def self?.emit: (untyped stdout, untyped rows, untyped opts) -> untyped
+
+        def self?.emit_text: (untyped stdout, untyped rows, untyped color) -> untyped
+
+        def self?.format_row: (untyped row, untyped color) -> ::String
+
+        def self?.criterion_cells: (untyped row, untyped color) -> ::Array[::String]
+
+        def self?.criterion_cell: (untyped label, untyped stats, untyped color) -> ::String
+
+        def self?.missing_note: (untyped row) -> ::String
+
+        def self?.format_total: (untyped rows, untyped color) -> ::String
+
+        def self?.json_rows: (untyped rows) -> ::Array[untyped]
+
+        def self?.measured?: (untyped stats) -> bool
+
+        def self?.ranges: (untyped numbers, ?::String separator) -> ::String
+
+        def self?.sum_stats: (untyped rows, untyped criterion) -> { covered: ::Integer, relevant: ::Integer }
+
+        def self?.only: (Array[Integer] run) -> String
+
+      def self?.span: (Array[Integer] run) -> String
+
+      def self?.pct: (untyped stats) -> ::Float
+
+        def self?.gate: (untyped rows, untyped minimum) -> (0 | 1)
+
+        def self?.short?: (untyped stats, untyped minimum) -> bool
+      end
+    end
+  end
+end

@@ -1,0 +1,86 @@
+name: stable
+
+# Push is scoped so a pull request runs this once rather than twice. Tags are
+# here so a release runs the checks against the tree it is about to publish.
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    env:
+      BUNDLE_WITHOUT: "benchmark"
+      PRISM_VERSION: ${{ matrix.prism-version }}
+    strategy:
+      fail-fast: false
+
+      matrix:
+        os: [ubuntu-latest]
+        # JRuby takes several times as long as any CRuby entry here, so it
+        # leads the list: the scheduler dispatches matrix entries in order, and
+        # starting the long pole first keeps it off the critical path.
+        ruby-version:
+          - jruby-10.0
+          - jruby-10.1
+          - '3.4'
+          - '4.0'
+        include:
+          - os: macos-latest
+            ruby-version: ruby
+          - os: windows-latest
+            ruby-version: ruby
+          # JRuby loads Prism through FFI, whose native library differs per
+          # OS: on Windows it cannot open libprism at all, which neither JRuby
+          # on Linux nor CRuby on Windows would catch.
+          - os: macos-latest
+            ruby-version: jruby-10.0
+          - os: windows-latest
+            ruby-version: jruby-10.0
+          - os: macos-latest
+            ruby-version: jruby-10.1
+          - os: windows-latest
+            ruby-version: jruby-10.1
+          # Without a lockfile every other entry resolves prism 2, so this one
+          # pins prism 1 to keep the oldest supported major version covered.
+          # Its ruby-version must not match an Ubuntu entry above, or include
+          # would merge the pin into that job instead of adding a new one.
+          - os: ubuntu-latest
+            ruby-version: ruby
+            prism-version: '~> 1.5'
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Remove Gemfile.lock
+        run: rm Gemfile.lock
+        shell: bash
+
+      - uses: ruby/setup-ruby@v1.343.0
+        with:
+          ruby-version: ${{ matrix.ruby-version }}
+          rubygems: default
+          bundler-cache: true
+
+      # rake spec groups by runtime when tmp/parallel_runtime_rspec.log exists,
+      # and a fresh checkout has no tmp/. The key carries the sha so every run
+      # writes a fresh log and restore-keys picks the last one up. A log from a
+      # different spec layout is rejected by the task itself, not here.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: tmp/parallel_runtime_rspec.log
+          key: parallel-runtime-${{ matrix.os }}-${{ matrix.ruby-version }}-${{ github.sha }}
+          restore-keys: |
+            parallel-runtime-${{ matrix.os }}-${{ matrix.ruby-version }}-
+
+      # The sandbox specs skip themselves on alternative Ruby implementations
+      # and on Windows (see spec/support/sandbox_project.rb), and the frontend
+      # tests skip when bun isn't installed, so every matrix entry runs the
+      # same task.
+      - name: Run tests
+        run: bundle exec rake test

@@ -1,0 +1,18 @@
+module SimpleCov
+  module Combine
+    module MethodsCombiner
+      self.@identities: Hash[untyped, Integer]?
+      @identities: Hash[untyped, Integer]?
+
+      def self?.combine: (untyped coverage_a, untyped coverage_b) -> untyped
+
+      def self?.absorb: (untyped target, untyped coverage) -> untyped
+
+      def self?.materialize: (untyped target) -> untyped
+
+      def self?.identities: () -> Hash[untyped, Integer]
+
+      def self?.source_identity: (untyped key) -> Array[untyped]
+    end
+  end
+end

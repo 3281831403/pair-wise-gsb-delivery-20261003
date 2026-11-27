@@ -1,0 +1,34 @@
+module SimpleCov
+  module StaticCoverageExtractor
+    module LocationConventions
+      class PointLocation
+        attr_reader start_line: Integer
+        attr_reader start_column: Integer
+        attr_reader end_line: Integer
+        attr_reader end_column: Integer
+
+        def initialize: (start_line: Integer, start_column: Integer, end_line: Integer, end_column: Integer) -> void
+      end
+
+      private
+
+      def else_clause_of: (untyped node, untyped type) -> untyped
+
+      def if_like_then_location: (untyped node, untyped type) -> untyped
+
+      def if_like_else_location: (untyped node, untyped type) -> untyped
+
+      def case_arm_location: (untyped when_node) -> untyped
+
+      def else_arm_location: (untyped node) -> untyped
+
+      def loop_body_location: (untyped node) -> untyped
+
+      def safe_navigation_location: (untyped node) -> untyped
+
+      def span: (untyped from, untyped to) -> untyped
+
+      def point_at_end: (untyped location) -> untyped
+    end
+  end
+end

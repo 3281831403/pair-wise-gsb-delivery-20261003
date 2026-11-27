@@ -1,0 +1,27 @@
+module SimpleCov
+  module CLI
+    module Clean
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped, **untyped) -> (untyped | 0 | 1)
+
+      def self?.sweep: (untyped dir, untyped opts, untyped stdout) -> untyped
+
+      def self?.entry_count: (untyped dir) -> Integer
+
+      def self?.announce: (untyped stdout, untyped opts, untyped message) -> (untyped | nil)
+
+      def self?.safe_to_remove?: (String dir) -> bool
+
+      def self?.protected_paths: () -> Array[String]
+
+      def self?.descendant_of?: (String path, String possible_ancestor) -> bool
+
+      def self?.canonical_path: (String path) -> String
+
+      def self?.parse: (untyped args) -> untyped
+    end
+  end
+end

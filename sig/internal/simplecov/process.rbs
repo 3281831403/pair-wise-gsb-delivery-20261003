@@ -1,0 +1,9 @@
+module SimpleCov
+  interface _ForkHost
+    def _fork: () -> Integer
+  end
+
+  module ProcessForkHook : _ForkHost
+    def _fork: () -> Integer
+  end
+end

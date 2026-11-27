@@ -1,0 +1,19 @@
+module SimpleCov
+  module ExitCodes
+    class MinimumCoverageByFileCheck < Check
+      @overrides: untyped
+
+      @baseline: Baseline?
+
+      def initialize: (untyped result, untyped minimum_coverage_by_file, ?::Hash[untyped, untyped] overrides, ?baseline: Baseline?) -> void
+
+      def exit_code: () -> untyped
+
+      private
+
+      def compute_violations: () -> untyped
+
+      def violation_lines: (untyped violation) -> Array[String]
+    end
+  end
+end

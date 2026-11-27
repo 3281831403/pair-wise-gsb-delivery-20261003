@@ -1,0 +1,17 @@
+module SimpleCov
+  module ResultMerger
+    module ResultsetFile
+      def self?.parse: (untyped path) -> untyped
+
+      def self?.read: (untyped path) -> (nil | untyped)
+
+      def self?.decode: (untyped content) -> untyped
+
+      def self?.drop_malformed_entries: (Hash[untyped, untyped] resultset) -> Hash[untyped, untyped]
+
+      def self?.well_formed_entry?: (untyped data) -> bool
+
+      def self?.invalid_resultset: () -> Hash[untyped, untyped]
+    end
+  end
+end

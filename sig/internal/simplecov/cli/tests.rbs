@@ -1,0 +1,35 @@
+module SimpleCov
+  module CLI
+    module Tests
+      include CommandHelpers
+
+      extend CommandHelpers
+
+      def self?.run: (untyped args, stdout: untyped, stderr: untyped) -> Integer
+
+      def self?.parse: (untyped args) -> untyped
+
+      def self?.split_target: (String? target) -> {path: String?, line: Integer?}
+
+      def self?.resolve: (untyped document, untyped opts, untyped stderr) -> Array[String]?
+
+      def self?.selected_ids: (untyped document, Array[String] contexts, untyped opts, untyped stderr) -> Array[String]?
+
+      def self?.locate_entry: (untyped document, untyped opts, untyped stderr) -> untyped
+
+      def self?.context_table: (untyped entry, Array[String] contexts, untyped opts, untyped stderr) -> Hash[Integer, Integer]?
+
+      def self?.loading_contexts: (Array[String] contexts) -> Array[String]
+
+      def self?.decode_table: (Hash[untyped, untyped] raw, Integer context_count) -> Hash[Integer, Integer]?
+
+      def self?.ids_from: (Hash[Integer, Integer] table, Array[String] contexts, Integer? line) -> Array[String]
+
+      def self?.emit: (Array[String] ids, untyped opts, untyped stdout, untyped stderr) -> untyped
+
+      def self?.note_empty: (untyped opts, untyped stderr) -> untyped
+
+      def self?.empty_message: (untyped opts) -> String
+    end
+  end
+end

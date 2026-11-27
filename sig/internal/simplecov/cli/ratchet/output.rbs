@@ -1,0 +1,19 @@
+module SimpleCov
+  module CLI
+    module Ratchet
+      module Output
+        include CommandHelpers
+
+        extend CommandHelpers
+
+        def self?.emit: (untyped stdout, untyped opts, Baseline::Outcome outcome, bool generated) -> void
+
+        def self?.change_summary: (Baseline::Outcome outcome, bool generated) -> String
+
+        def self?.report_regressed: (untyped stdout, Array[String] regressed) -> void
+
+        def self?.json_summary: (untyped opts, Baseline::Outcome outcome, bool generated) -> Hash[Symbol, untyped]
+      end
+    end
+  end
+end

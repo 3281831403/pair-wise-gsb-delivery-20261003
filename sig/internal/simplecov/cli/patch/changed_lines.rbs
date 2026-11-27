@@ -1,0 +1,33 @@
+module SimpleCov
+  module CLI
+    module Patch
+      module ChangedLines
+        HUNK_HEADER: ::Regexp
+
+        UNQUOTE: ::Hash[::String, ::String]
+
+        def self?.call: (untyped base, find_renames: untyped, stderr: untyped) -> (::Hash[::Symbol, untyped] | nil)
+
+        def self?.git_toplevel: () -> (::String | nil)
+
+        def self?.git_diff: (::String root, untyped base, find_renames: untyped) -> [::String?, ::String?]
+
+        def self?.untracked_files: (::String root) -> ::Array[::String]
+
+        def self?.report_git_error: (untyped stderr, untyped base, ::String? detail) -> nil
+
+        def self?.parse_diff: (untyped output) -> ::Hash[::String, ::Array[::Integer]]
+
+        def self?.section_path: (untyped section) -> (::String | nil)
+
+        def self?.record_hunk: (::Hash[::String, ::Array[::Integer]] changes, ::String path, untyped match) -> void
+
+        def self?.diff_path: (untyped line) -> (::String | nil)
+
+        def self?.unquote: (::String raw) -> ::String
+
+        def self?.unescape: (::String escape) -> ::String
+      end
+    end
+  end
+end

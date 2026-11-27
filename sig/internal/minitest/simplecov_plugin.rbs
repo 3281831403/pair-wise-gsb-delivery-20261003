@@ -1,0 +1,3 @@
+module Minitest
+  def self.plugin_simplecov_init: (untyped _options) -> (nil | untyped)
+end
