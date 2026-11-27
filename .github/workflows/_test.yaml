@@ -1,0 +1,132 @@
+name: pika tests (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      python-versions:
+        description: 'JSON array of Python versions to test, e.g. ''["3.10","3.11"]'''
+        required: true
+        type: string
+      ubuntu-runner:
+        description: 'Ubuntu runner image, e.g. ubuntu-latest or ubuntu-22.04'
+        required: true
+        type: string
+      legacy:
+        description: 'Apply legacy-Python tweaks (virtualenv pin)'
+        required: false
+        type: boolean
+        default: false
+      allow-prereleases:
+        description: 'Let setup-python resolve pre-release Python builds (alpha, beta, rc)'
+        required: false
+        type: boolean
+        default: false
+      linux-only:
+        description: 'Run only the Linux jobs, skipping the windows leg'
+        required: false
+        type: boolean
+        default: false
+      upload-coverage:
+        description: 'Upload a coverage artifact for the coverage job to collect'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  # `linux-only` empties the matrix rather than skipping the job with an `if`.
+  # A skipped job is skipped before its matrix expands, so GitHub registers the
+  # check-run under the unexpanded name template and the pull request shows a
+  # literal `py${{ matrix.python-version }} tls=${{ matrix.test-tls }}`, which
+  # reads like a matrix that failed to configure. An empty matrix produces no
+  # jobs and therefore no check-run, which is what "linux only" should mean.
+  #
+  # The ternary picks the JSON *string* and parses afterwards, rather than
+  # choosing between two parsed arrays. GitHub's `a && b || c` yields the last
+  # truthy operand, and whether an empty array counts as truthy is not
+  # something the expression docs settle; if `[]` were falsy the `||` would
+  # fall through and restore the full matrix, silently undoing this. A
+  # non-empty string is unambiguously truthy, so `'[]'` survives the ternary
+  # and `fromJSON` turns it into the empty matrix.
+  build-windows:
+    name: build/test on windows-latest py${{ matrix.python-version }} tls=${{ matrix.test-tls }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(inputs.linux-only && '[]' || inputs.python-versions) }}
+        test-tls: [true, false]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: ${{ inputs.allow-prereleases }}
+      - name: Resolve RabbitMQ and Erlang versions
+        id: versions
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./.ci/windows/versions.ps1
+          $rmq = Get-LatestRabbitMQVersion
+          $otp = Get-LatestErlang27Version
+          "rabbitmq=$rmq" >> $env:GITHUB_OUTPUT
+          "erlang=$otp"   >> $env:GITHUB_OUTPUT
+          Write-Host "rabbitmq=$rmq erlang=$otp"
+      - name: Cache installers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/installers
+          key: ${{ runner.os }}-rmq${{ steps.versions.outputs.rabbitmq }}-otp${{ steps.versions.outputs.erlang }}
+      - name: Install and start RabbitMQ
+        env:
+          RABBITMQ_VERSION: ${{ steps.versions.outputs.rabbitmq }}
+          ERLANG_VERSION: ${{ steps.versions.outputs.erlang }}
+        run: ./.ci/windows/gha-setup.ps1
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install hatch ${{ inputs.legacy && '"virtualenv<21.0.0"' || '' }}
+      - name: Test with pytest
+        run: hatch run test -v --cov=pika --cov-report=xml:coverage.xml ${{ matrix.test-tls && '--use-tls' || '' }}
+      - name: Upload coverage artifact
+        if: ${{ inputs.upload-coverage }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-windows-py${{ matrix.python-version }}-tls-${{ matrix.test-tls }}
+          path: coverage.xml
+          retention-days: 7
+          if-no-files-found: error
+
+  build-linux:
+    name: build/test on ${{ inputs.ubuntu-runner }} py${{ matrix.python-version }} tls=${{ matrix.test-tls }}
+    runs-on: ${{ inputs.ubuntu-runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON(inputs.python-versions) }}
+        test-tls: [true, false]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          allow-prereleases: ${{ inputs.allow-prereleases }}
+      - name: Install and start RabbitMQ
+        run: ./.ci/linux/gha-setup.sh
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install hatch ${{ inputs.legacy && '"virtualenv<21.0.0"' || '' }}
+      - name: Test with pytest
+        run: hatch run test -v --cov=pika --cov-report=xml:coverage.xml ${{ matrix.test-tls && '--use-tls' || '' }}
+      - name: Upload coverage artifact
+        if: ${{ inputs.upload-coverage }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-linux-py${{ matrix.python-version }}-tls-${{ matrix.test-tls }}
+          path: coverage.xml
+          retention-days: 7
+          if-no-files-found: error
