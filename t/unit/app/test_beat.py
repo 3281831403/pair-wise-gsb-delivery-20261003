@@ -13,6 +13,8 @@ from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
 
+from kombu.exceptions import EncodeError, OperationalError
+
 from celery import __version__, beat, uuid
 from celery.beat import BeatLazyFunc, event_t
 from celery.schedules import crontab, schedule, solar
@@ -159,6 +161,22 @@ class mSchedulerRuntimeError(mScheduler):
 
     def is_due(self, *args, **kwargs):
         raise RuntimeError('dict modified while itervalues')
+
+
+class mSchedulerRejectingSend(mScheduler):
+    """send_task raises a given error for the first ``fail_times`` calls."""
+
+    def __init__(self, *args, error=None, fail_times=1, **kwargs):
+        self.send_error = error
+        self.fail_times = fail_times
+        self.publish_attempts = []
+        super().__init__(*args, **kwargs)
+
+    def send_task(self, name=None, args=None, kwargs=None, **options):
+        self.publish_attempts.append((name, args, kwargs))
+        if len(self.publish_attempts) <= self.fail_times:
+            raise self.send_error
+        return super().send_task(name, args, kwargs, **options)
 
 
 class mocked_schedule(schedule):
@@ -881,6 +899,160 @@ class test_Scheduler:
         assert 'headers' in sent_task['options']
         assert sent_task['options']['headers']['existing_header'] == 'value'
         assert sent_task['options']['headers']['celery_beat_task'] is True
+
+
+class test_Scheduler_publish_retry:
+    """Bounded retry of publishes that never reached the broker."""
+
+    def enable_retry(self, **policy):
+        self.app.conf.beat_publish_retry = True
+        self.app.conf.beat_publish_retry_policy = dict(
+            {'max_retries': 3, 'interval_start': 0,
+             'interval_step': 0.001, 'interval_max': 0.001},
+            **policy)
+
+    def add_due_entry(self, scheduler, name='entry', run_count=4):
+        entry = scheduler.add(
+            name=name, task=f'c.{name}',
+            schedule=schedule(timedelta(seconds=10)))
+        # this firing is the entry's (run_count + 1)-th trigger
+        entry.total_run_count = run_count
+        entry.last_run_at = entry.last_run_at - timedelta(seconds=20)
+        return entry
+
+    def test_retried_publish_completes_fifth_trigger_once(self):
+        self.enable_retry()
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=EncodeError('nope'), fail_times=1)
+        self.add_due_entry(scheduler, name='fifth', run_count=4)
+
+        assert scheduler.tick() == 0
+
+        # the first publish was rejected before the broker and the
+        # retry went through: two attempts, but one and the same
+        # (fifth) trigger.
+        assert len(scheduler.publish_attempts) == 2
+        assert scheduler.publish_attempts[0] == scheduler.publish_attempts[1]
+        assert len(scheduler.sent) == 1
+        # the persistent count advanced exactly once, to run five.
+        assert scheduler.schedule['fifth'].total_run_count == 5
+        # a repeated tick does not re-send this trigger.
+        scheduler.tick()
+        assert len(scheduler.publish_attempts) == 2
+        assert len(scheduler.sent) == 1
+        assert scheduler.schedule['fifth'].total_run_count == 5
+
+    def test_not_retried_by_default(self):
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=EncodeError('nope'), fail_times=1)
+        self.add_due_entry(scheduler)
+        with patch('celery.beat.error') as error:
+            assert scheduler.tick() == 0
+            error.assert_called()
+        assert len(scheduler.publish_attempts) == 1
+        assert not scheduler.sent
+        # the trigger is still consumed, as before.
+        assert scheduler.schedule['entry'].total_run_count == 5
+
+    def test_unconfirmed_failure_not_retried(self):
+        self.enable_retry()
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=OperationalError('lost mid-publish'),
+            fail_times=10)
+        self.add_due_entry(scheduler)
+        with patch('celery.beat.error') as error:
+            assert scheduler.tick() == 0
+            error.assert_called()
+        # a failure that may have reached the broker is not retried:
+        # the entry advances as before instead of risking a duplicate.
+        assert len(scheduler.publish_attempts) == 1
+        assert not scheduler.sent
+        assert scheduler.schedule['entry'].total_run_count == 5
+
+    def test_retries_exhausted_entry_still_advances(self):
+        self.enable_retry(max_retries=2)
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=EncodeError('nope'), fail_times=10)
+        self.add_due_entry(scheduler)
+        with patch('celery.beat.error') as error:
+            assert scheduler.tick() == 0
+            # the final failure is reported once, not per attempt.
+            assert error.call_count == 1
+        # 1 initial attempt + 2 bounded retries, then it gives up.
+        assert len(scheduler.publish_attempts) == 3
+        assert not scheduler.sent
+        # the entry advanced anyway, so later cycles are not held up.
+        assert scheduler.schedule['entry'].total_run_count == 5
+
+    def test_unbounded_policy_is_capped(self):
+        self.enable_retry(max_retries=None)
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=EncodeError('nope'), fail_times=100)
+        self.add_due_entry(scheduler)
+        with patch('celery.beat.error'):
+            assert scheduler.tick() == 0
+        assert (len(scheduler.publish_attempts) ==
+                1 + beat.DEFAULT_PUBLISH_MAX_RETRIES)
+
+    def test_policy_may_add_retryable_errors(self):
+        class RejectedBeforeBroker(Exception):
+            pass
+
+        self.enable_retry(retry_errors=(RejectedBeforeBroker,))
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=RejectedBeforeBroker(), fail_times=1)
+        self.add_due_entry(scheduler)
+        assert scheduler.tick() == 0
+        assert len(scheduler.publish_attempts) == 2
+        assert len(scheduler.sent) == 1
+        assert scheduler.schedule['entry'].total_run_count == 5
+
+    def test_apply_async_returns_result_of_retried_publish(self):
+        self.enable_retry()
+        scheduler = mSchedulerRejectingSend(
+            app=self.app, error=EncodeError('nope'), fail_times=1)
+        entry = scheduler.Entry(
+            name='test_task', task='test_task',
+            schedule=schedule(10.0), app=self.app)
+        result = scheduler.apply_async(entry)
+        assert result.id
+        assert len(scheduler.publish_attempts) == 2
+        assert len(scheduler.sent) == 1
+
+    def test_persistent_count_advances_once_for_retried_trigger(self):
+        self.enable_retry()
+        scheduler_class, shelve = create_persistent_scheduler_w_call_logging()
+        shelve['tz'] = 'UTC'
+        shelve['utc_enabled'] = True
+        shelve['__version__'] = __version__
+        self.app.conf.beat_schedule = {
+            'fifth': {'task': 'c.fifth',
+                      'schedule': schedule(timedelta(seconds=10))},
+        }
+        scheduler = scheduler_class(self.app)
+        entry = scheduler.schedule['fifth']
+        entry.total_run_count = 4
+        entry.last_run_at = entry.last_run_at - timedelta(seconds=20)
+
+        attempts = []
+
+        def rejecting_send(task=None, args=None, kwargs=None, **options):
+            attempts.append(task)
+            if len(attempts) == 1:
+                raise EncodeError('nope')
+            return self.app.AsyncResult(uuid())
+
+        scheduler.send_task = rejecting_send
+
+        assert scheduler.tick() == 0
+        # two publish attempts, one persisted run.
+        assert attempts == ['c.fifth', 'c.fifth']
+        scheduler.sync()
+        assert shelve['entries']['fifth'].total_run_count == 5
+        # a repeated tick does not re-send this trigger.
+        scheduler.tick()
+        assert attempts == ['c.fifth', 'c.fifth']
+        assert shelve['entries']['fifth'].total_run_count == 5
 
 
 def create_persistent_scheduler(shelv=None):

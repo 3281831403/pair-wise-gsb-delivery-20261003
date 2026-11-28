@@ -4711,6 +4711,67 @@ Also when running Celery beat embedded (:option:`-B <celery worker -B>`)
 on Jython as a thread the max interval is overridden and set to 1 so
 that it's possible to shut down in a timely manner.
 
+.. setting:: beat_publish_retry
+
+``beat_publish_retry``
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 5.7
+
+Default: Disabled.
+
+If enabled, :mod:`~celery.bin.beat` retries publishing a due task when
+the attempt failed *before the message could reach the broker* -- when
+serializing the message or acquiring a connection fails, say -- so the
+failure itself proves nothing was enqueued and re-sending cannot create
+a duplicate.
+
+Every retry still belongs to the same trigger: the schedule entry is
+advanced exactly once for it, so a retried trigger is never counted
+twice, and once a publish succeeds the entry simply resumes its regular
+schedule.
+
+Failures whose outcome cannot be confirmed -- a connection dying
+mid-publish, say -- are **not** retried, because the message may
+already be on its way to a worker.  Those keep the existing behavior:
+the error is logged and the schedule advances, so one failing entry
+cannot hold up the entries behind it.
+
+See :setting:`beat_publish_retry_policy` for how often and how fast
+retries happen.
+
+.. setting:: beat_publish_retry_policy
+
+``beat_publish_retry_policy``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 5.7
+
+Default:
+
+.. code-block:: python
+
+    {'max_retries': 3,
+     'interval_start': 0,
+     'interval_max': 1,
+     'interval_step': 0.2}
+
+Controls the retries enabled by :setting:`beat_publish_retry`.
+Supported keys:
+
+* ``max_retries``: how many times a publish is retried before giving
+  up.  The retry is always bounded -- a failing entry must not stall
+  the cycles after it -- so :const:`None` falls back to 3 rather than
+  retrying forever.
+* ``interval_start``, ``interval_step``, ``interval_max``: seconds to
+  wait between attempts, starting at ``interval_start`` and growing by
+  ``interval_step`` up to ``interval_max``.
+* ``retry_errors``: extra exception types to treat as "never reached
+  the broker", on top of the built-in ones
+  (:exc:`kombu.exceptions.EncodeError`,
+  :exc:`kombu.exceptions.SerializerNotInstalled` and
+  :exc:`kombu.exceptions.LimitExceeded`).
+
 .. setting:: beat_cron_starting_deadline
 
 ``beat_cron_starting_deadline``

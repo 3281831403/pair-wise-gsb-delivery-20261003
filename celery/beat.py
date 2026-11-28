@@ -21,8 +21,11 @@ from billiard.common import reset_signals
 from billiard.context import Process
 from kombu import pidbox
 from kombu.common import ignore_errors
+from kombu.exceptions import (
+    EncodeError, LimitExceeded, SerializerNotInstalled,
+)
 from kombu.utils.encoding import safe_str
-from kombu.utils.functional import maybe_evaluate, reprcall
+from kombu.utils.functional import maybe_evaluate, reprcall, retry_over_time
 from kombu.utils.objects import cached_property
 
 from . import __version__, platforms, signals
@@ -47,6 +50,11 @@ debug, info, error, warning = (logger.debug, logger.info,
                                logger.error, logger.warning)
 
 DEFAULT_MAX_INTERVAL = 300  # 5 minutes
+
+#: Bound for publish retries when the policy leaves ``max_retries``
+#: unset: beat's publish retry must stay bounded, so that an entry
+#: whose publish keeps failing cannot stall every later cycle.
+DEFAULT_PUBLISH_MAX_RETRIES = 3
 
 
 class SchedulingError(Exception):
@@ -250,6 +258,28 @@ class Scheduler:
     #: How many tasks can be called before a sync is forced.
     sync_every_tasks = None
 
+    #: Whether a publish that failed before the message could reach
+    #: the broker is retried; see :setting:`beat_publish_retry`.
+    publish_retry = False
+
+    #: Policy bounding those retries; see
+    #: :setting:`beat_publish_retry_policy`.
+    publish_retry_policy = {
+        'max_retries': DEFAULT_PUBLISH_MAX_RETRIES,
+        'interval_start': 0,
+        'interval_step': 0.2,
+        'interval_max': 1,
+    }
+
+    #: Publish failures raised before the message could reach the
+    #: broker.  Retrying after one of these cannot create a duplicate
+    #: message, because nothing was sent.  Any other failure leaves
+    #: the outcome unknown -- a connection can die mid-publish -- and
+    #: is not retried.
+    not_enqueued_errors = (
+        EncodeError, SerializerNotInstalled, LimitExceeded,
+    )
+
     _last_sync = None
     _tasks_since_sync = 0
 
@@ -268,6 +298,11 @@ class Scheduler:
         self.sync_every_tasks = (
             app.conf.beat_sync_every if sync_every_tasks is None
             else sync_every_tasks)
+        self.publish_retry = (
+            app.conf.beat_publish_retry or self.publish_retry)
+        self.publish_retry_policy = (
+            app.conf.beat_publish_retry_policy or
+            self.publish_retry_policy)
         if not lazy:
             self.setup_schedule()
 
@@ -425,6 +460,51 @@ class Scheduler:
         new_entry = self.schedule[entry.name] = next(entry)
         return new_entry
 
+    def _not_enqueued_errors(self):
+        """Exception types a failed publish may be retried after.
+
+        The policy may add types of its own via ``retry_errors``,
+        the same convention as :setting:`task_publish_retry_policy`.
+        """
+        extra = self.publish_retry_policy.get('retry_errors') or ()
+        return tuple(self.not_enqueued_errors) + tuple(extra)
+
+    def _publish_with_retry(self, entry, publish):
+        """Run *publish*, retrying failures that provably enqueued nothing.
+
+        Every attempt publishes the same trigger: *entry* is passed
+        along unchanged, so the schedule was advanced for it exactly
+        once.  Only failures in :attr:`not_enqueued_errors` are
+        retried -- re-sending after those cannot create a duplicate.
+        Anything else leaves the outcome unknown and propagates, so
+        the entry keeps the usual advance-and-move-on handling.
+        """
+        if not self.publish_retry:
+            return publish()
+        policy = self.publish_retry_policy
+        max_retries = policy.get('max_retries', DEFAULT_PUBLISH_MAX_RETRIES)
+        if max_retries is None:
+            max_retries = DEFAULT_PUBLISH_MAX_RETRIES
+        if max_retries <= 0:
+            return publish()
+
+        def on_retry(exc, intervals, retries):
+            wait = next(intervals)
+            warning('beat: Sending due task %s failed before the '
+                    'message reached the broker; retrying %s/%s '
+                    'in %s seconds: %r',
+                    entry.name, retries + 1, max_retries, wait, exc)
+            return wait
+
+        return retry_over_time(
+            publish, self._not_enqueued_errors(),
+            errback=on_retry,
+            max_retries=max_retries,
+            interval_start=policy.get('interval_start', 0),
+            interval_step=policy.get('interval_step', 0.2),
+            interval_max=policy.get('interval_max', 1),
+        )
+
     def apply_async(self, entry, producer=None, advance=True, **kwargs):
         # Update time-stamps and run counts before we actually execute,
         # so we have that done if an exception is raised (doesn't schedule
@@ -441,13 +521,17 @@ class Scheduler:
             options.setdefault('headers', {})['celery_beat_task'] = True
 
             if task:
-                return task.apply_async(entry_args, entry_kwargs,
-                                        producer=producer,
-                                        **options)
+                def publish():
+                    return task.apply_async(entry_args, entry_kwargs,
+                                            producer=producer,
+                                            **options)
             else:
-                return self.send_task(entry.task, entry_args, entry_kwargs,
-                                      producer=producer,
-                                      **options)
+                def publish():
+                    return self.send_task(entry.task, entry_args,
+                                          entry_kwargs,
+                                          producer=producer,
+                                          **options)
+            return self._publish_with_retry(entry, publish)
         except Exception as exc:  # pylint: disable=broad-except
             reraise(SchedulingError, SchedulingError(
                 "Couldn't apply scheduled task {0.name}: {exc}".format(

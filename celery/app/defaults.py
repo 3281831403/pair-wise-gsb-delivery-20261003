@@ -76,6 +76,13 @@ NAMESPACES = Namespace(
         enable_remote_control=Option(False, type='bool'),
         remote_control_max_tick_age=Option(None, type='float'),
         max_loop_interval=Option(0, type='float'),
+        publish_retry=Option(False, type='bool'),
+        publish_retry_policy=Option(
+            {'max_retries': 3,
+             'interval_start': 0,
+             'interval_max': 1,
+             'interval_step': 0.2},
+            type='dict'),
         schedule=Option({}, type='dict'),
         scheduler=Option('celery.beat:PersistentScheduler'),
         schedule_filename=Option('celerybeat-schedule'),
