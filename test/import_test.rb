@@ -1307,6 +1307,138 @@ describe "#import" do
     end
   end
 
+  describe "an attribute alias and its physical column" do
+    let(:rows) { -> { ZoneModel.connection.select_rows("SELECT region, label FROM zone_models ORDER BY id") } }
+
+    describe "with values that are equal once the column's type converts them" do
+      let(:values) { [["  East ", "east", "first"], ["west", "  West ", "second"]] }
+      let(:reversed_values) { [["east", "  East ", "first"], ["  West ", "west", "second"]] }
+      let(:stored_rows) { [%w[east first], %w[west second]] }
+
+      it "inserts the physical column once, no matter which name comes first" do
+        sql = capture_insert_sql do
+          ZoneModel.import [:region, :zone, :label], values, validate: false
+        end
+
+        assert_equal 1, sql.size
+        assert_equal 1, sql.first.scan(/"region"/).size
+        assert_no_match(/\bzone\b/, sql.first)
+        assert_equal stored_rows, rows.call
+      end
+
+      it "inserts the physical column once with the column order reversed" do
+        sql = capture_insert_sql do
+          ZoneModel.import [:zone, :region, :label], reversed_values, validate: false
+        end
+
+        assert_equal 1, sql.size
+        assert_equal 1, sql.first.scan(/"region"/).size
+        assert_no_match(/\bzone\b/, sql.first)
+        assert_equal stored_rows, rows.call
+      end
+
+      it "imports an array of hashes under the same mapping" do
+        ZoneModel.import(
+          [{ region: "  East ", zone: "east", label: "first" }, { zone: "west", region: "  West ", label: "second" }],
+          validate: false
+        )
+
+        assert_equal stored_rows, rows.call
+      end
+
+      it "imports models that assign through the alias and the column" do
+        models = [ZoneModel.new(region: "  East ", zone: "east", label: "first"),
+                  ZoneModel.new(zone: "west", region: "  West ", label: "second")]
+        ZoneModel.import models, validate: false
+
+        assert_equal stored_rows, rows.call
+      end
+    end
+
+    describe "with values that conflict once the column's type converts them" do
+      let(:conflicting_values) { [%w[east west first]] }
+
+      it "raises before any SQL is run and names both source columns" do
+        sql = []
+        subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+          sql << payload[:sql] if payload[:sql].start_with?("INSERT", "UPDATE", "DELETE")
+        end
+
+        error = assert_raise ActiveRecord::Import::AmbiguousColumnError do
+          ZoneModel.import [:region, :zone, :label], conflicting_values, validate: false
+        end
+
+        assert_match(/:region/, error.message)
+        assert_match(/:zone/, error.message)
+        assert_match(/'region'/, error.message)
+        assert_equal 0, ZoneModel.count
+        assert_empty sql
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+
+      it "raises with the column order reversed" do
+        assert_raise ActiveRecord::Import::AmbiguousColumnError do
+          ZoneModel.import [:zone, :region, :label], [%w[west east first]], validate: false
+        end
+        assert_equal 0, ZoneModel.count
+      end
+
+      it "raises on the conflicting row of a multi-row import" do
+        error = assert_raise ActiveRecord::Import::AmbiguousColumnError do
+          ZoneModel.import [:region, :zone, :label],
+                           [%w[east east first], %w[west east second]],
+                           validate: false
+        end
+
+        assert_match(/row 1/, error.message)
+        assert_equal 0, ZoneModel.count
+      end
+    end
+
+    describe "on duplicate key update" do
+      setup do
+        skip unless ZoneModel.connection.supports_on_duplicate_key_update?
+        @zone_model = ZoneModel.create!(id: 7, region: "north", label: "original")
+      end
+
+      it "updates only the physical column when the update column uses the alias" do
+        ZoneModel.import [:id, :zone, :label],
+                         [[@zone_model.id, "south", "updated"]],
+                         on_duplicate_key_update: [:zone],
+                         validate: false
+
+        reloaded = ZoneModel.find(@zone_model.id)
+        assert_equal "south", reloaded.region
+        assert_equal "original", reloaded.label
+      end
+
+      it "updates only the physical column with the alias in a hash of update columns" do
+        ZoneModel.import [:id, :zone, :label],
+                         [[@zone_model.id, "south", "updated"]],
+                         on_duplicate_key_update: { conflict_target: :id, columns: { zone: :zone } },
+                         validate: false
+
+        reloaded = ZoneModel.find(@zone_model.id)
+        assert_equal "south", reloaded.region
+        assert_equal "original", reloaded.label
+      end
+
+      it "updates the physical column once when both names are given as update columns" do
+        sql = capture_insert_sql do
+          ZoneModel.import [:id, :region, :zone],
+                           [[@zone_model.id, "south", "south"]],
+                           on_duplicate_key_update: [:region, :zone],
+                           validate: false
+        end
+
+        assert_equal 1, sql.first.scan(/"region"=/).size
+        assert_no_match(/\bzone\b/, sql.first)
+        assert_equal "south", ZoneModel.find(@zone_model.id).region
+      end
+    end
+  end
+
   describe "a column the database populates, assigned by only some models" do
     let(:taken_at) { Time.utc(2020, 1, 1) }
     let(:readings) { [Reading.new(value: 1, taken_at: taken_at), Reading.new(value: 2)] }

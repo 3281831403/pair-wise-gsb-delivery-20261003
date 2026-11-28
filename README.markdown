@@ -45,6 +45,7 @@ The gem provides the following high-level features:
 * [Counter Cache](#counter-cache)
 * [ActiveRecord Timestamps](#activerecord-timestamps)
 * [Callbacks](#callbacks)
+* [Attribute Aliases](#attribute-aliases)
 * [Logging](#logging)
 * [Supported Adapters](#supported-adapters)
 * [Additional Adapters](#additional-adapters)
@@ -523,6 +524,28 @@ end
 
 Book.import valid_books, validate: false
 ```
+
+### Attribute Aliases
+
+Import accepts both attribute aliases (set with `alias_attribute`) and the physical column names they point to, and resolves them to the same physical column before the SQL is generated. Giving a column and an alias of it therefore imports the column only once, rather than twice. The same mapping applies to the columns of `on_duplicate_key_update`, so an alias in the update list updates its physical column.
+
+```ruby
+class RegionModel < ActiveRecord::Base
+  alias_attribute :zone, :region
+end
+
+# "region" and "zone" write the one physical `region` column once
+RegionModel.import [:region, :zone, :label], [["east", "east", "first"]]
+```
+
+When both names are given for the same column, the values only need to agree **after** the column's type converts them. For example, if the `region` column normalizes values on serialization, `" East "` and `"east"` are treated as the same value and either one is used. If they convert to different values, import raises `ActiveRecord::Import::AmbiguousColumnError` — naming both source columns and the row — before any SQL is run, so no rows are inserted:
+
+```ruby
+RegionModel.import [:region, :zone], [["east", "west"]]
+# => ActiveRecord::Import::AmbiguousColumnError: Ambiguous values for column 'region' ...
+```
+
+A value of `nil` for one of the names never conflicts; the other value is used. Imports that don't use aliases behave exactly as before.
 
 ### Logging
 

@@ -1,3 +1,15 @@
+## Unreleased
+
+### New Features
+
+* An import that gives a column and an attribute alias of it (defined with `alias_attribute`) now
+  resolves both names to the one physical column before generating SQL, so the column is inserted
+  once instead of twice. When the two values are equal after the column's type converts them,
+  either value is used; when they convert to different values, import raises
+  `ActiveRecord::Import::AmbiguousColumnError`, naming both source columns and the row, before any
+  SQL runs. `on_duplicate_key_update` columns follow the same mapping, so an alias updates the
+  column it points to. Imports without aliases are unchanged.
+
 ## Changes in 3.0.1
 
 ### Fixes

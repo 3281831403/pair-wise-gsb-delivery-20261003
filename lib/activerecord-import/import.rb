@@ -23,6 +23,19 @@ module ActiveRecord::Import # :nodoc:
     end
   end
 
+  # Raised when an import gives the same physical column more than once, such as a
+  # column and an attribute alias of it, and the values it gives don't agree once
+  # the column's type converts them.
+  class AmbiguousColumnError < ArgumentError
+    def initialize(column, source_names, row_index, values)
+      sources = source_names.map { |name| ":#{name}" }.join(" and ")
+      super(
+        "Ambiguous values for column '#{column}' in row #{row_index}: #{sources} " \
+        "map to the same column but convert to different values (#{values.map(&:inspect).join(' vs. ')})"
+      )
+    end
+  end
+
   # Skips uniqueness validations while a model is being validated for an import
   # that doesn't validate uniqueness, including the validations Rails runs on
   # the model's associated records.
@@ -583,6 +596,10 @@ class ActiveRecord::Base
           column_names, array_of_attributes = column_names_and_attributes_for_import(args)
         end
 
+        # Resolve attribute aliases to their physical columns before any SQL is built, writing a
+        # column once and raising when the same column is given values that convert differently.
+        column_names, array_of_attributes = canonicalize_import_columns(column_names, array_of_attributes)
+
         # Rows without a value for these columns get the database's default rather than NULL
         options[:database_default_columns] = Array(default_column_names) | database_populated_primary_keys(conn)
 
@@ -872,10 +889,66 @@ class ActiveRecord::Base
       [column_names, array_of_attributes]
     end
 
+    # Resolves every name in +column_names+ to its physical column, following attribute aliases,
+    # so a column and an alias of it are imported as one column rather than two. The first name
+    # for a physical column keeps its position, and each row's values for the repeated names are
+    # merged into it. When those values don't agree once the column's type converts them, an
+    # ActiveRecord::Import::AmbiguousColumnError is raised before any SQL is generated.
+    def canonicalize_import_columns(column_names, array_of_attributes)
+      physical_names = column_names.map { |name| column_name_for_import(name) }
+      indexes_by_column = {}
+      keep_indexes = []
+
+      physical_names.each_with_index do |physical_name, index|
+        if (existing_index = indexes_by_column[physical_name])
+          reconcile_imported_values(column_names, physical_name, existing_index, index, array_of_attributes)
+        else
+          indexes_by_column[physical_name] = index
+          keep_indexes << index
+        end
+      end
+
+      return [column_names, array_of_attributes] if keep_indexes.size == column_names.size
+
+      canonical_names = keep_indexes.map { |index| physical_names[index].to_sym }
+      canonical_attributes = array_of_attributes.map { |row| row.values_at(*keep_indexes) }
+      [canonical_names, canonical_attributes]
+    end
+
+    # Merges the values at +duplicate_index+ into the values at +existing_index+ for a shared
+    # physical column, raising when a row gives values that serialize differently for it.
+    def reconcile_imported_values(column_names, physical_name, existing_index, duplicate_index, array_of_attributes)
+      source_names = [column_names[existing_index], column_names[duplicate_index]]
+      type = type_for_attribute(physical_name)
+
+      array_of_attributes.each_with_index do |row, row_index|
+        existing_value = row[existing_index]
+        duplicate_value = row[duplicate_index]
+        next if duplicate_value.nil?
+
+        if existing_value.nil?
+          row[existing_index] = duplicate_value
+        elsif serialized_import_value(type, existing_value) != serialized_import_value(type, duplicate_value)
+          raise ActiveRecord::Import::AmbiguousColumnError.new(
+            physical_name, source_names, row_index, [existing_value, duplicate_value]
+          )
+        end
+      end
+    end
+
+    # Converts +value+ the same way the column's type does before it's bound to SQL, so values that
+    # are equivalent after the model's conversion are treated as the same value.
+    def serialized_import_value(type, value)
+      return value if value.respond_to?(:to_sql)
+
+      type.type == :boolean && !type.respond_to?(:subtype) ? type.cast(value) : type.serialize(value)
+    end
+
     # Returns a copy of the +on_duplicate_key_update+ option to import with, so it can be
     # changed, such as when adding timestamp columns, without modifying the option that was
     # passed in. :all is replaced by the columns other than the primary key and the
-    # timestamps recorded on create.
+    # timestamps recorded on create. Update columns follow the same attribute alias mapping
+    # as the inserted columns, so an alias updates the column it points to.
     def on_duplicate_key_update_for_import(on_duplicate_key_update, column_names, options)
       symbolized_column_names = Array(column_names).map(&:to_sym)
       symbolized_primary_key = Array(primary_key).map(&:to_sym)
@@ -890,6 +963,8 @@ class ActiveRecord::Base
         on_duplicate_key_update.each_with_object({}) do |(k, v), duped_options|
           duped_options[k] = if k == :columns && v == :all
             updatable_columns
+          elsif k == :columns
+            map_on_duplicate_key_update_columns(v)
           elsif v.duplicable?
             v.dup
           else
@@ -899,9 +974,26 @@ class ActiveRecord::Base
       elsif on_duplicate_key_update == :all
         updatable_columns
       elsif on_duplicate_key_update.duplicable?
-        on_duplicate_key_update.dup
+        map_on_duplicate_key_update_columns(on_duplicate_key_update.dup)
       else
         on_duplicate_key_update
+      end
+    end
+
+    # Resolves the attribute aliases among +columns+ to their physical columns and removes the
+    # duplicates, which would otherwise update the same column more than once. Arrays preserve
+    # their first-seen order, and hashes keep the first mapping for each physical column.
+    def map_on_duplicate_key_update_columns(columns)
+      case columns
+      when Array
+        columns.map { |name| column_name_for_import(name).to_sym }.uniq
+      when Hash
+        columns.each_with_object({}) do |(target, source), mapped|
+          physical_target = column_name_for_import(target).to_sym
+          mapped[physical_target] = column_name_for_import(source).to_sym unless mapped.key?(physical_target)
+        end
+      else
+        columns
       end
     end
 

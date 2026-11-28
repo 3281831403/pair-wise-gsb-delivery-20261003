@@ -243,6 +243,11 @@ ActiveRecord::Schema.define do
     t.string :display_name
   end
 
+  create_table :zone_models, force: :cascade do |t|
+    t.string :region
+    t.string :label
+  end
+
   create_table :readings, force: :cascade do |t|
     t.integer :value
     t.datetime :taken_at, precision: nil, default: -> { "CURRENT_TIMESTAMP" }
