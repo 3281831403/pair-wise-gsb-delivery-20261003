@@ -102,7 +102,7 @@ class AccessFormatter(ColourizedFormatter):
             full_path,
             http_version,
             status_code,
-        ) = recordcopy.args  # type: ignore[misc]
+        ) = recordcopy.args[:5]  # type: ignore[misc]
         status_code = self.get_status_code(int(status_code))  # type: ignore[arg-type]
         request_line = f"{method} {full_path} HTTP/{http_version}"
         if self.use_colors:
@@ -114,4 +114,18 @@ class AccessFormatter(ColourizedFormatter):
                 "status_code": status_code,
             }
         )
+        if len(recordcopy.args) > 5:  # type: ignore[arg-type]
+            # Optional end-of-request access record:
+            # (client, method, path, version, status, elapsed_seconds, reason)
+            _, _, _, _, raw_status_code, elapsed_seconds, reason = recordcopy.args  # type: ignore[misc]
+            recordcopy.__dict__.update(
+                {
+                    "elapsed_seconds": elapsed_seconds,
+                    "reason": reason,
+                }
+            )
+            recordcopy.__dict__["message"] = (
+                f'{client_addr} - "{request_line}" {raw_status_code} '
+                f"elapsed={float(elapsed_seconds):.6f}s reason={reason}"
+            )
         return super().formatMessage(recordcopy)

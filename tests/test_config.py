@@ -486,6 +486,11 @@ def test_config_access_log(access_log: bool, handlers: int) -> None:
     assert config.access_log == access_log
 
 
+def test_config_access_log_end_defaults_to_disabled() -> None:
+    assert Config(app=asgi_app).access_log_end is False
+    assert Config(app=asgi_app, access_log_end=True).access_log_end is True
+
+
 @pytest.mark.parametrize("log_level", [5, 10, 20, 30, 40, 50])
 def test_config_log_level(log_level: int) -> None:
     config = Config(app=asgi_app, log_level=log_level)

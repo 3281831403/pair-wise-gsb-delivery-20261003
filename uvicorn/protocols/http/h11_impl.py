@@ -4,6 +4,7 @@ import asyncio
 import contextvars
 import http
 import logging
+import time
 from collections.abc import Callable
 from typing import Any, Literal
 from urllib.parse import unquote
@@ -22,7 +23,16 @@ from uvicorn._types import (
 )
 from uvicorn.config import Config
 from uvicorn.logging import TRACE_LOG_LEVEL
-from uvicorn.protocols.http.flow_control import CLOSE_HEADER, HIGH_WATER_LIMIT, FlowControl, service_unavailable
+from uvicorn.protocols.http.flow_control import (
+    CLOSE_HEADER,
+    HIGH_WATER_LIMIT,
+    REQUEST_END_APPLICATION_ERROR,
+    REQUEST_END_COMPLETE,
+    REQUEST_END_DISCONNECTED,
+    ClientDisconnect,
+    FlowControl,
+    service_unavailable,
+)
 from uvicorn.protocols.utils import get_client_addr, get_local_addr, get_path_with_query_string, get_remote_addr, is_ssl
 from uvicorn.server import ServerState
 
@@ -112,6 +122,7 @@ class H11Protocol(asyncio.Protocol):
 
         if self.cycle and not self.cycle.response_complete:
             self.cycle.disconnected = True
+            self.cycle.end_request(REQUEST_END_DISCONNECTED)
         if self.conn.our_state != h11.ERROR:
             event = h11.ConnectionClosed()
             try:
@@ -241,6 +252,7 @@ class H11Protocol(asyncio.Protocol):
                     logger=self.logger,
                     access_logger=self.access_logger,
                     access_log=self.access_log,
+                    access_log_end=self.config.access_log_end,
                     default_headers=self.server_state.default_headers,
                     message_event=asyncio.Event(),
                     on_response=self.on_response_complete,
@@ -373,6 +385,7 @@ class RequestResponseCycle:
         logger: logging.Logger,
         access_logger: logging.Logger,
         access_log: bool,
+        access_log_end: bool,
         default_headers: list[tuple[bytes, bytes]],
         message_event: asyncio.Event,
         on_response: Callable[..., None],
@@ -384,6 +397,7 @@ class RequestResponseCycle:
         self.logger = logger
         self.access_logger = access_logger
         self.access_log = access_log
+        self.access_log_end = access_log_end
         self.default_headers = default_headers
         self.message_event = message_event
         self.on_response = on_response
@@ -400,6 +414,46 @@ class RequestResponseCycle:
         # Response state
         self.response_started = False
         self.response_complete = False
+        # Status code actually handed to the transport (0 if nothing was sent yet).
+        self.status_code = 0
+        # Monotonic clock taken when the request was accepted.
+        self.request_started_at = time.monotonic()
+        # Optional end-of-request access bookkeeping.
+        self.end_reason: str | None = None
+        # True while a 500 is being synthesized because the application misbehaved.
+        self.app_failed = False
+
+    # Access logging
+    def log_request_start(self, status: int) -> None:
+        if self.access_log:
+            self.access_logger.info(
+                '%s - "%s %s HTTP/%s" %d',
+                get_client_addr(self.scope),
+                self.scope["method"],
+                get_path_with_query_string(self.scope),
+                self.scope["http_version"],
+                status,
+            )
+
+    def end_request(self, reason: str) -> None:
+        """Record the single end-of-request access entry, if enabled.
+
+        Idempotent: the first terminal reason wins, so a keep-alive connection
+        closing after a completed response never appends a second entry.
+        """
+        if not self.access_log or not self.access_log_end or self.end_reason is not None:
+            return
+        self.end_reason = reason
+        self.access_logger.info(
+            '%s - "%s %s HTTP/%s" %d %.6f %s',
+            get_client_addr(self.scope),
+            self.scope["method"],
+            get_path_with_query_string(self.scope),
+            self.scope["http_version"],
+            self.status_code,
+            time.monotonic() - self.request_started_at,
+            reason,
+        )
 
     # ASGI exception wrapper
     async def run_asgi(self, app: ASGI3Application) -> None:
@@ -411,21 +465,36 @@ class RequestResponseCycle:
             msg = "Exception in ASGI application\n"
             self.logger.error(msg, exc_info=exc)
             if not self.response_started:
-                await self.send_500_response()
+                self.app_failed = True
+                try:
+                    await self.send_500_response()
+                except ClientDisconnect:
+                    self.end_request(REQUEST_END_DISCONNECTED)
+                else:
+                    self.end_request(REQUEST_END_APPLICATION_ERROR)
             else:
+                self.end_request(REQUEST_END_APPLICATION_ERROR)
                 self.transport.close()
         else:
             if result is not None:
                 msg = "ASGI callable should return None, but returned '%s'."
                 self.logger.error(msg, result)
+                self.end_request(REQUEST_END_APPLICATION_ERROR)
                 self.transport.close()
             elif not self.response_started and not self.disconnected:
                 msg = "ASGI callable returned without starting response."
                 self.logger.error(msg)
-                await self.send_500_response()
+                self.app_failed = True
+                try:
+                    await self.send_500_response()
+                except ClientDisconnect:
+                    self.end_request(REQUEST_END_DISCONNECTED)
+                else:
+                    self.end_request(REQUEST_END_APPLICATION_ERROR)
             elif not self.response_complete and not self.disconnected:
                 msg = "ASGI callable returned without completing response."
                 self.logger.error(msg)
+                self.end_request(REQUEST_END_APPLICATION_ERROR)
                 self.transport.close()
         finally:
             self.on_response = lambda: None
@@ -453,7 +522,7 @@ class RequestResponseCycle:
             await self.flow.drain()  # pragma: full coverage
 
         if self.disconnected:
-            return  # pragma: full coverage
+            raise ClientDisconnect("Cannot send response, the client has disconnected.")
 
         if not self.response_started:
             # Sending response status line and headers
@@ -469,15 +538,8 @@ class RequestResponseCycle:
             if CLOSE_HEADER in self.scope["headers"] and CLOSE_HEADER not in headers:
                 headers = headers + [CLOSE_HEADER]
 
-            if self.access_log:
-                self.access_logger.info(
-                    '%s - "%s %s HTTP/%s" %d',
-                    get_client_addr(self.scope),
-                    self.scope["method"],
-                    get_path_with_query_string(self.scope),
-                    self.scope["http_version"],
-                    status,
-                )
+            self.log_request_start(status)
+            self.status_code = status
 
             # Write response status line and headers
             reason = STATUS_PHRASES[status]
@@ -504,6 +566,8 @@ class RequestResponseCycle:
                 self.message_event.set()
                 output = self.conn.send(event=h11.EndOfMessage())
                 self.transport.write(output)
+                if not self.app_failed:
+                    self.end_request(REQUEST_END_COMPLETE)
 
         else:
             # Response already sent

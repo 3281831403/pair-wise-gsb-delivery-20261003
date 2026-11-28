@@ -274,6 +274,45 @@ Use the `--no-access-log` CLI flag, or set `access_log=False` programmatically.
 This removes all handlers from `uvicorn.access` without affecting the
 `uvicorn.error` logger.
 
+### End-of-request access records
+
+The regular access line is emitted when the response **headers** are sent, so a
+streaming response that later fails or whose connection is dropped still shows
+the header status code (for example `200`).
+
+Enable an additional end-of-request record with the `--access-log-end` CLI
+flag, or `access_log_end=True` programmatically. It is off by default. Each
+request produces at most one such record, with seven positional arguments:
+
+| # | Argument        | Meaning                                                                  |
+|---|-----------------|--------------------------------------------------------------------------|
+| 1 | client address  | Same value as the regular access line                                    |
+| 2 | method          | Request method                                                           |
+| 3 | path + query    | Request target                                                           |
+| 4 | HTTP version    | Request HTTP version                                                     |
+| 5 | status code     | The status code actually handed to the transport (`0` if none was sent)  |
+| 6 | elapsed seconds | Monotonic time since the request was accepted                           |
+| 7 | reason          | `complete`, `application-error`, or `disconnected`                      |
+
+The `reason` values describe how the request ended:
+
+* `complete` — the full response was handed to the transport.
+* `application-error` — the application raised (or misbehaved). When this
+  happens before any response started, Uvicorn still synthesizes a `500`
+  response, so the recorded status code is `500`.
+* `disconnected` — the peer disconnected before the response finished. The
+  recorded status code is whatever had actually been written (for example the
+  earlier `200`), or `0` if nothing was sent yet.
+
+Closing a keep-alive connection after a response has already completed never
+appends an extra record. When access logging is disabled
+(`access_log=False`), end-of-request records are also suppressed.
+
+Because the record carries extra arguments, the bundled `AccessFormatter`
+renders it as a single line containing the elapsed time and reason. Custom
+formatters receive the seven arguments through the log record's `args`.
+
+
 ### Disabling Colors
 
 Pass `--no-use-colors` on the command line, or set `use_colors=False`

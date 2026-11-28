@@ -233,6 +233,14 @@ def _parse_headers(ctx: click.Context, param: click.Parameter, value: tuple[str,
     help="Enable/Disable access log.",
 )
 @click.option(
+    "--access-log-end/--no-access-log-end",
+    is_flag=True,
+    default=False,
+    help="Enable/Disable an additional access log entry when a request ends, "
+    "reporting the status code actually written, the monotonic elapsed time "
+    "and whether the response completed, the application failed or the peer disconnected.",
+)
+@click.option(
     "--use-colors/--no-use-colors",
     is_flag=True,
     default=None,
@@ -430,6 +438,7 @@ def main(
     log_config: str,
     log_level: str,
     access_log: bool,
+    access_log_end: bool,
     proxy_headers: bool,
     server_header: bool,
     date_header: bool,
@@ -476,6 +485,7 @@ def main(
         log_config=LOGGING_CONFIG if log_config is None else log_config,
         log_level=log_level,
         access_log=access_log,
+        access_log_end=access_log_end,
         interface=interface,
         reload=reload,
         reload_dirs=reload_dirs or None,
@@ -539,6 +549,7 @@ def run(
     log_config: dict[str, Any] | str | os.PathLike[str] | RawConfigParser | IO[Any] | None = LOGGING_CONFIG,
     log_level: str | int | None = None,
     access_log: bool = True,
+    access_log_end: bool = False,
     proxy_headers: bool = True,
     server_header: bool = True,
     date_header: bool = True,
@@ -596,6 +607,7 @@ def run(
         log_config=log_config,
         log_level=log_level,
         access_log=access_log,
+        access_log_end=access_log_end,
         proxy_headers=proxy_headers,
         server_header=server_header,
         date_header=date_header,

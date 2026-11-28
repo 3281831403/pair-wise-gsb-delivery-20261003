@@ -182,6 +182,18 @@ def test_cli_http2() -> None:
     assert mock_run.call_args[1]["http2"] is True
 
 
+def test_cli_access_log_end() -> None:
+    runner = CliRunner()
+
+    with mock.patch.object(main, "run") as mock_run:
+        result = runner.invoke(cli, ["tests.test_cli:App", "--access-log-end"])
+
+    assert result.output == ""
+    assert result.exit_code == 0
+    mock_run.assert_called_once()
+    assert mock_run.call_args[1]["access_log_end"] is True
+
+
 @pytest.mark.parametrize("http_protocol", ["h11", "httptools"])
 def test_env_variables(http_protocol: str):
     with load_env_var("UVICORN_HTTP", http_protocol):

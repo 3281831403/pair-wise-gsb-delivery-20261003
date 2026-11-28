@@ -6,6 +6,20 @@ CLOSE_HEADER = (b"connection", b"close")
 
 HIGH_WATER_LIMIT = 65536
 
+# Reasons recorded with the optional end-of-request access log entry.
+REQUEST_END_COMPLETE = "complete"
+REQUEST_END_APPLICATION_ERROR = "application-error"
+REQUEST_END_DISCONNECTED = "disconnected"
+
+
+class ClientDisconnect(ConnectionError):
+    """Raised by ``send()`` when the peer is gone before the response finished.
+
+    Subclassing :class:`ConnectionError` keeps the failure semantic close to the
+    underlying transport: the application attempted to write to a closed
+    connection instead of having the message silently dropped.
+    """
+
 
 class FlowControl:
     def __init__(self, transport: asyncio.Transport) -> None:

@@ -87,6 +87,7 @@ Using Uvicorn with watchfiles will enable the following options (which are other
     * If you wish to use a YAML file for your logging config, you will need to include PyYAML as a dependency for your project or install uvicorn with the `[standard]` optional extras.
 * `--log-level <str>` - Set the log level. **Options:** *'critical', 'error', 'warning', 'info', 'debug', 'trace'.* **Default:** *'info'*.
 * `--no-access-log` - Disable access log only, without changing log level.
+* `--access-log-end / --no-access-log-end` - Enable / disable an additional access log entry when a request ends, reporting the status code actually written, the monotonic elapsed time and the end reason (`complete`, `application-error`, or `disconnected`). **Default:** *disabled*.
 * `--use-colors / --no-use-colors` - Enable / disable colorized formatting of the log records. If not set, colors will be auto-detected. This option is ignored if the `--log-config` CLI option is used.
 
 ## Implementation
