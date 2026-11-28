@@ -5,6 +5,7 @@ require 'rom/sql/schema'
 require 'rom/sql/attribute'
 require 'rom/sql/wrap'
 require 'rom/sql/transaction'
+require 'rom/sql/transaction_view'
 
 require 'rom/sql/relation/reading'
 require 'rom/sql/relation/writing'
@@ -110,6 +111,92 @@ module ROM
       end
 
       option :primary_key, default: -> { schema.primary_key_name }
+
+      # @!attribute [r] transaction_view
+      #   @return [TransactionView, nil] optional transaction view the
+      #          relation is bound to
+      #
+      # @api public
+      option :transaction_view, default: -> { nil }
+
+      # Return relation bound to a transaction view
+      #
+      # The bound relation keeps reading through the view's connection for
+      # as long as the view's transaction (or savepoint) scope is open, so
+      # it sees the current transactional state even when it is executed
+      # later. Once the scope ends, using the bound relation raises
+      # TransactionViewExpiredError and the relation must be explicitly
+      # rebound to an active view (or unbound) - it never silently falls
+      # back to another transaction or a plain connection.
+      #
+      # The binding is carried over to relations derived from the bound one,
+      # so filtered/ordered/etc. views keep the same guarantees.
+      #
+      # @example
+      #   users.transaction do |tx|
+      #     bound = users.bind(tx.view)
+      #     # ...
+      #     bound.to_a # reads through the transaction's connection
+      #   end
+      #
+      # @param [TransactionView] view The transaction view to bind to
+      #
+      # @return [Relation]
+      #
+      # @raise [ArgumentError] when the view belongs to another connection
+      # @raise [TransactionViewExpiredError] when the view has already expired
+      #
+      # @api public
+      def bind(view)
+        unless view.is_a?(TransactionView)
+          raise ArgumentError, "expected a #{TransactionView}, got #{view.inspect}"
+        end
+
+        unless view.connection.equal?(@dataset.db)
+          raise ArgumentError,
+                'cannot bind a relation to a transaction view of another connection'
+        end
+
+        view.assert_active!
+
+        self.class.new(@dataset, **options, transaction_view: view)
+      end
+
+      # Return relation without its transaction view binding
+      #
+      # The unbound relation uses the plain connection again, exactly like
+      # relations that were never bound
+      #
+      # @return [Relation]
+      #
+      # @api public
+      def unbind
+        return self if transaction_view.nil?
+
+        self.class.new(@dataset, **options, transaction_view: nil)
+      end
+
+      # Whether the relation is bound to a transaction view
+      #
+      # @return [Boolean]
+      #
+      # @api public
+      def bound?
+        !transaction_view.nil?
+      end
+
+      # Return the dataset, verifying the transaction view is still active
+      #
+      # @return [Sequel::Dataset]
+      #
+      # @raise [TransactionViewExpiredError] when the bound view has expired
+      #
+      # @api public
+      def dataset
+        transaction_view&.assert_active!
+
+        super
+      end
 
       # Return relation that will load associated tuples of this relation
       #

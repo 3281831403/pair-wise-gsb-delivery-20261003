@@ -17,6 +17,7 @@ module ROM
     CheckConstraintError      = Class.new(ConstraintError)
     UnknownDBTypeError        = Class.new(StandardError)
     MissingPrimaryKeyError    = Class.new(StandardError)
+    TransactionViewExpiredError = Class.new(StandardError)
     MigrationError            = Class.new(StandardError)
     UnsupportedConversion     = Class.new(MigrationError)
     SQLParseError             = Class.new(MigrationError)
