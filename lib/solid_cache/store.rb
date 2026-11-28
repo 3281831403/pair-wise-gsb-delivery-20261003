@@ -2,7 +2,7 @@
 
 module SolidCache
   class Store < ActiveSupport::Cache::Store
-    include Api, Connections, Entries, Execution, Expiry, Failsafe, Stats
+    include Api, Connections, Entries, Execution, Expiry, Failsafe, LegacyReads, Stats
     prepend ActiveSupport::Cache::Strategy::LocalCache
 
     def initialize(options = {})

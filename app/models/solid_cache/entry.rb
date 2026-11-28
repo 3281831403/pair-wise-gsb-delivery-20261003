@@ -78,6 +78,33 @@ module SolidCache
         end
       end
 
+      # Rewrite a value only while the row still holds the exact payload that
+      # was read earlier. This compare-and-swap is used to lazily migrate legacy
+      # entries: if another connection has written a new value for +key+ in the
+      # meantime, the +expected_value+ no longer matches and the migration is a
+      # no-op, so a stale reader can never clobber a newer write.
+      #
+      # The comparison is done on decoded values so it works for encrypted
+      # columns too, where the stored ciphertext cannot be matched directly.
+      # The guarded read and the rewrite run in one transaction.
+      #
+      # Returns +true+ when the row was rewritten and +false+ when it had
+      # already changed (or the key is gone).
+      def replace_value(key, expected_value, new_value)
+        transaction do
+          without_query_cache do
+            record = where(key_hash: key_hash_for(key), key: key).lock.take
+            return false unless record
+            return false unless record.value == expected_value
+
+            record.value = new_value
+            record.byte_size = byte_size_for(key: key, value: new_value)
+            record.save!
+            true
+          end
+        end
+      end
+
       def id_range
         without_query_cache do
           pick(Arel.sql("max(id) - min(id) + 1")) || 0

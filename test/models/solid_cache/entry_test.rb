@@ -82,6 +82,41 @@ module SolidCache
       end
     end
 
+    test "replace_value rewrites the row when the expected value is unchanged" do
+      Entry.write("race".b, "old")
+
+      assert_equal true, Entry.replace_value("race".b, "old", "new")
+      assert_equal "new", Entry.read("race".b)
+    end
+
+    test "replace_value does not overwrite a value written by another connection" do
+      Entry.write("race".b, "old")
+
+      # Another connection writes a new value before the guarded rewrite runs.
+      Entry.write("race".b, "newer")
+
+      assert_equal false, Entry.replace_value("race".b, "old", "stale-rewrite")
+      assert_equal "newer", Entry.read("race".b)
+    end
+
+    test "replace_value returns false when the key no longer exists" do
+      Entry.write("race".b, "old")
+      Entry.delete_by_key("race".b)
+
+      assert_equal false, Entry.replace_value("race".b, "old", "new")
+      assert_nil Entry.read("race".b)
+    end
+
+    test "replace_value updates the byte size of the rewritten row" do
+      Entry.write("race".b, "old")
+      old_byte_size = Entry.uncached { Entry.last.byte_size }
+
+      Entry.replace_value("race".b, "old", "a much longer replacement value")
+      new_byte_size = Entry.uncached { Entry.last.byte_size }
+
+      assert_operator new_byte_size, :>, old_byte_size
+    end
+
     private
       def write_entries(count = 20)
         Entry.write_multi(count.times.map { |i| { key: "key#{i}", value: "value#{i}" } })

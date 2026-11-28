@@ -152,8 +152,82 @@ Solid Cache supports these options in addition to the standard `ActiveSupport::C
 - `active_record_instrumentation` - whether to instrument the cache's queries (default: `true`)
 - `clear_with` - clear the cache with `:truncate` or `:delete` (default `truncate`, except for when `Rails.env.test?` then `delete`)
 - `max_key_bytesize` - the maximum size of a normalized key in bytes (default `1024`)
+- `legacy_read` - set to `true` to opt in to reading entries written by an older cache encoding (default `false`). Requires `legacy_formats` (or `legacy_format`)
+- `legacy_formats` - an array of legacy format descriptions used when `legacy_read` is enabled. Each entry is a `SolidCache::Legacy::Format` (or a Hash of its options)
+- `legacy_format` - shorthand for `legacy_formats` when there is only one legacy encoding to support
 
 For more information on cache clusters, see [Sharding the cache](#sharding-the-cache)
+
+## Reading and migrating legacy cache formats
+
+When you change how cache values are encoded (for example by switching the
+cache coder or serializer), old and new entries can coexist in the same SQLite
+database while the rollout is in progress. Solid Cache can read the old
+encoding explicitly and move verified entries to the new encoding gradually,
+without ever overwriting a value that another connection has written more
+recently.
+
+### Configuring compatibility reads
+
+Legacy reading is opt-in. Describe each older encoding as a
+`SolidCache::Legacy::Format` identified by a leading-byte signature and a coder
+that can decode it. The coder only needs to respond to `load(payload)` and
+return an `ActiveSupport::Cache::Entry`, mirroring `ActiveSupport::Cache::Coder`.
+
+```ruby
+class LegacyCoder
+  def load(payload)
+    # decode a value written by the old encoding
+    ActiveSupport::Cache::Entry.new(MyOldSerializer.load(payload))
+  end
+end
+
+legacy_format = SolidCache::Legacy::Format.new(
+  name: :v1,
+  signature: "\x00\x04".b, # bytes every value in the old encoding starts with
+  coder: LegacyCoder.new
+)
+
+Rails.application.configure do
+  config.cache_store = :solid_cache_store,
+    legacy_read: true,
+    legacy_format: legacy_format
+end
+```
+
+Multiple old encodings can be supplied with `legacy_formats: [...]`. Enabling
+`legacy_read` without a configured format raises an `ArgumentError`, so a store
+never silently guesses how to interpret unknown bytes.
+
+### What happens on a read
+
+1. If the stored value matches a legacy signature it is decoded with that
+   format. The instrumentation event for the read carries
+   `:solid_cache_encoding` set to the format name (or `:current` for entries
+   already in the new encoding), so the origin of every read is observable.
+2. A legacy value that cannot be decoded raises
+   `SolidCache::Legacy::CorruptEntryError` rather than being confused with a
+   cache miss (which still returns `nil`). Corrupt entries are never migrated.
+3. Once a legacy entry is verified to decode, it is rewritten in the current
+   encoding. Subsequent reads then use the new encoding directly. This makes
+   migration lazy and gradual: entries are converted only as they are accessed.
+
+### Why a concurrent newer write is never clobbered
+
+The rewrite uses a compare-and-swap. It only replaces the row while it still
+holds exactly the bytes that were just read. If another connection writes a new
+value for the same key in the window between the read and the rewrite, the
+guarded update affects no rows and the newer value wins. The first reader still
+serves the legacy content it observed; every later read returns only the
+later-written version. This works the same way for plain and encrypted
+databases.
+
+You can also ask whether an entry is still stored in a legacy encoding without
+decoding or migrating it:
+
+```ruby
+Rails.cache.legacy_entry?("some-key") # => true or false
+```
 
 ## Cache expiry
 
