@@ -8,7 +8,9 @@ import pytest
 from kombu.utils.encoding import bytes_to_str, ensure_bytes, str_to_bytes
 
 from celery import signature, states, uuid
-from celery.backends.cache import CacheBackend, DummyClient, backends
+from celery.backends.cache import (
+    CacheBackend, DummyClient, ReleaseReceipt, backends,
+)
 from celery.exceptions import CDeprecationWarning, ImproperlyConfigured
 from t.unit import conftest
 
@@ -212,6 +214,214 @@ class test_CacheBackend:
         backend = 'memcache://127.0.0.1:11211;127.0.0.2:11211;127.0.0.3/'
         b = CacheBackend(backend=backend, app=self.app)
         assert b.as_uri() == backend
+
+
+class test_CacheBackendGroupedRelease:
+    """Explicit grouped release on the in-memory cache backend."""
+
+    def setup_method(self):
+        self.app.conf.result_serializer = 'pickle'
+        self.tb = CacheBackend(backend='memory://', app=self.app)
+        self.gid = uuid()
+        self.pid, self.aid, self.bid = uuid(), uuid(), uuid()
+        # Parent p with two children a and b, all with values.
+        self.tb.mark_as_done(self.pid, 'parent-value')
+        self.tb.mark_as_done(self.aid, 'a-value')
+        self.tb.mark_as_done(self.bid, 'b-value')
+        self.tb.register_release_group(
+            self.gid, [self.aid, self.bid], parent_id=self.pid)
+
+    def _handle(self, task_id):
+        # Every read goes through an independent result handle with its own
+        # cache, mirroring separate callers sharing the parent result.
+        return self.app.AsyncResult(task_id, backend=self.tb)
+
+    def test_alternating_release_keeps_parent_until_last_reader(self):
+        # First release of a: a is reclaimed, parent retained because b reads.
+        receipt = self.tb.release_group_result(
+            self.gid, self._handle(self.aid).id)
+        assert receipt == ReleaseReceipt(
+            self.gid, released=(self.aid,), retained=(self.pid,))
+
+        # Releasing a again through another independent handle must not count
+        # twice: parent is still retained only by b.
+        receipt = self.tb.release_group_result(
+            self.gid, self._handle(self.aid).id)
+        assert receipt == ReleaseReceipt(
+            self.gid, retained=(self.pid,),
+            already_released=(self.aid,))
+
+        # b and the shared parent stay accessible through fresh handles.
+        assert self._handle(self.bid).successful()
+        assert self._handle(self.bid).result == 'b-value'
+        assert self._handle(self.pid).successful()
+        assert self._handle(self.pid).result == 'parent-value'
+        # a itself is gone.
+        assert not self._handle(self.aid).successful()
+        assert not self.tb.task_result_exists(self.aid)
+
+        # Releasing the last reader b finally reclaims the parent.
+        receipt = self.tb.release_group_result(
+            self.gid, self._handle(self.bid).id)
+        assert receipt == ReleaseReceipt(
+            self.gid, released=(self.bid, self.pid))
+
+        assert not self.tb.task_result_exists(self.bid)
+        assert not self.tb.task_result_exists(self.pid)
+        assert self._handle(self.pid).state == states.PENDING
+
+    def test_receipt_distinguishes_released_retained_and_duplicate(self):
+        first = self.tb.release_group_result(self.gid, self.aid)
+        assert first.released == (self.aid,)
+        assert first.retained == (self.pid,)
+        assert first.already_released == ()
+
+        duplicate = self.tb.release_group_result(self.gid, self.aid)
+        assert duplicate.released == ()
+        assert duplicate.retained == (self.pid,)
+        assert duplicate.already_released == (self.aid,)
+
+        last = self.tb.release_group_result(self.gid, self.bid)
+        assert last.released == (self.bid, self.pid)
+        assert last.retained == ()
+        assert last.already_released == ()
+
+    def test_late_completion_message_cannot_resurrect_released_branch(self):
+        # b is still running when it is released.
+        self.tb.mark_as_started(self.bid)
+        self.tb.release_group_result(self.gid, self.aid)
+        receipt = self.tb.release_group_result(self.gid, self.bid)
+        assert self.bid in receipt.released
+        assert not self.tb.task_result_exists(self.bid)
+
+        # The completion message arrives late: it must be discarded instead
+        # of turning the cleaned branch back into a successful result.
+        self.tb.mark_as_done(self.bid, 'late-b-value')
+        assert not self.tb.task_result_exists(self.bid)
+        assert self._handle(self.bid).state == states.PENDING
+        assert self._handle(self.bid).result is None
+
+        # A late progress (STARTED) message is discarded just the same.
+        self.tb.mark_as_started(self.bid)
+        assert self._handle(self.bid).state == states.PENDING
+
+        # The reclaimed parent is tombstoned as well.
+        self.tb.mark_as_done(self.pid, 'late-parent-value')
+        assert not self.tb.task_result_exists(self.pid)
+
+    def test_store_result_returns_encoded_payload_when_tombstoned(self):
+        self.tb.release_group_result(self.gid, self.aid)
+        # The override must keep the store_result return contract.
+        encoded = self.tb.store_result(self.aid, 'x', states.SUCCESS)
+        assert encoded == self.tb.encode_result('x', states.SUCCESS)
+        assert not self.tb.task_result_exists(self.aid)
+
+    def test_ordinary_forget_keeps_recursive_contract(self):
+        unrelated = uuid()
+        self.tb.mark_as_done(unrelated, 'keep-me-out')
+        # Plain forget is unaffected by the grouped-release machinery: it
+        # deletes its own task key and touches no group bookkeeping.
+        self.tb.forget(unrelated)
+        assert not self.tb.task_result_exists(unrelated)
+        assert self.tb._release_groups[self.gid]['readers'] == {
+            self.aid, self.bid}
+
+        # Forgetting a group member directly does not release its reader slot;
+        # only release_group_result() drives the reference count.
+        self.tb.forget(self.aid)
+        assert self.aid in self.tb._release_groups[self.gid]['readers']
+        receipt = self.tb.release_group_result(self.gid, self.aid)
+        assert receipt.released == (self.aid,)
+
+    def test_release_unknown_group_raises(self):
+        with pytest.raises(KeyError):
+            self.tb.release_group_result(uuid(), self.aid)
+
+    def test_release_task_not_in_group_raises(self):
+        with pytest.raises(KeyError):
+            self.tb.release_group_result(self.gid, uuid())
+
+    def test_reregistration_is_idempotent_and_keeps_releases(self):
+        self.tb.release_group_result(self.gid, self.aid)
+        # Re-registering with the same members plus a new child c.
+        cid = uuid()
+        self.tb.mark_as_done(cid, 'c-value')
+        self.tb.register_release_group(
+            self.gid, [self.aid, self.bid, cid], parent_id=self.pid)
+        entry = self.tb._release_groups[self.gid]
+        # a stays released; b and c are the live readers.
+        assert entry['readers'] == {self.bid, cid}
+
+        # Re-registering a alone again must not resurrect its reader slot.
+        self.tb.register_release_group(
+            self.gid, [self.aid], parent_id=self.pid)
+        assert self.aid not in self.tb._release_groups[self.gid]['readers']
+
+    def test_reregistration_rejects_conflicting_parent(self):
+        with pytest.raises(ValueError):
+            self.tb.register_release_group(
+                self.gid, [self.aid], parent_id=uuid())
+
+    def test_group_without_parent_only_releases_children(self):
+        gid = uuid()
+        cid, did = uuid(), uuid()
+        self.tb.mark_as_done(cid, 1)
+        self.tb.mark_as_done(did, 2)
+        self.tb.register_release_group(gid, [cid, did])
+        receipt = self.tb.release_group_result(gid, cid)
+        assert receipt == ReleaseReceipt(gid, released=(cid,))
+        receipt = self.tb.release_group_result(gid, did)
+        assert receipt == ReleaseReceipt(gid, released=(did,))
+
+    def test_discard_release_group_drops_bookkeeping_only(self):
+        self.tb.release_group_result(self.gid, self.aid)
+        self.tb.discard_release_group(self.gid)
+        assert self.gid not in self.tb._release_groups
+        # Deleted results stay deleted; the tombstone is cleared with the group.
+        assert not self.tb.task_result_exists(self.aid)
+        assert self.aid not in self.tb._release_tombstones
+        # After discarding, a late write is accepted again.
+        self.tb.mark_as_done(self.aid, 'revived')
+        assert self.tb.get_result(self.aid) == 'revived'
+
+    def test_discard_keeps_tombstones_shared_with_another_group(self):
+        other_gid = uuid()
+        # a is a member of a second group sharing the same parent.
+        self.tb.register_release_group(
+            other_gid, [self.aid], parent_id=self.pid)
+        # Fully release the first group so a and the parent are tombstoned.
+        self.tb.release_group_result(self.gid, self.aid)
+        self.tb.release_group_result(self.gid, self.bid)
+        assert self.aid in self.tb._release_tombstones
+        assert self.pid in self.tb._release_tombstones
+
+        self.tb.discard_release_group(self.gid)
+        # a and p are still tracked by the other group, so their tombstones
+        # must survive discarding the first group.
+        assert self.aid in self.tb._release_tombstones
+        assert self.pid in self.tb._release_tombstones
+        # b belonged only to the discarded group, so its tombstone is gone.
+        assert self.bid not in self.tb._release_tombstones
+        self.tb.mark_as_done(self.aid, 'late')
+        assert not self.tb.task_result_exists(self.aid)
+
+    def test_grouped_release_unsupported_on_non_memory_backend(self):
+        b = CacheBackend(backend='memory://', app=self.app)
+        # Simulate a non-memory (e.g. memcached) client without needing the
+        # pymemcache dependency: grouped release is keyed off the backend.
+        b.backend = 'memcache'
+        with pytest.raises(NotImplementedError):
+            b.register_release_group(uuid(), [uuid()])
+        with pytest.raises(NotImplementedError):
+            b.release_group_result(uuid(), uuid())
+
+    def test_release_receipt_equality_and_repr(self):
+        r1 = ReleaseReceipt('g', released=['a'], retained=['p'])
+        r2 = ReleaseReceipt('g', released=('a',), retained=('p',))
+        assert r1 == r2
+        assert r1 != ReleaseReceipt('g', released=('a',))
+        assert r1 != object()
+        assert 'ReleaseReceipt' in repr(r1)
 
 
 def _check_expire(expire):

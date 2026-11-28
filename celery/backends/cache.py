@@ -9,7 +9,7 @@ from celery.utils.log import get_logger
 
 from .base import KeyValueStoreBackend
 
-__all__ = ('CacheBackend',)
+__all__ = ('CacheBackend', 'ReleaseReceipt')
 
 logger = get_logger(__name__)
 
@@ -182,6 +182,58 @@ class DummyClient:
         pass
 
 
+class ReleaseReceipt:
+    """Outcome of one grouped release made through
+    :meth:`CacheBackend.release_group_result`.
+
+    A receipt separates the objects that this call actually reclaimed from
+    the shared parents that must stay alive because other registered
+    readers still hold them, and from objects that had already been
+    released by an earlier call. Releasing the same task twice therefore
+    never counts twice: the second call reports it in
+    :attr:`already_released` instead of :attr:`released`.
+
+    Attributes:
+        group_id: The group the release was made in.
+        released: Tuple of task ids whose stored result this call deleted.
+        retained: Tuple of parent task ids that still have registered
+            readers and were therefore left in the backend.
+        already_released: Tuple of task ids that were already released
+            before this call, so the call was a no-op for them.
+    """
+
+    def __init__(self, group_id, released=(), retained=(),
+                 already_released=()):
+        self.group_id = group_id
+        self.released = tuple(released)
+        self.retained = tuple(retained)
+        self.already_released = tuple(already_released)
+
+    def __repr__(self):
+        return (
+            f'{type(self).__name__}('
+            f'group_id={self.group_id!r}, released={self.released!r}, '
+            f'retained={self.retained!r}, '
+            f'already_released={self.already_released!r})'
+        )
+
+    def __eq__(self, other):
+        if not isinstance(other, ReleaseReceipt):
+            return NotImplemented
+        return (
+            self.group_id == other.group_id
+            and self.released == other.released
+            and self.retained == other.retained
+            and self.already_released == other.already_released
+        )
+
+    def __hash__(self):
+        return hash((
+            self.group_id, self.released, self.retained,
+            self.already_released,
+        ))
+
+
 backends = {
     'memcache': get_memcache_client,
     'memcached': get_memcache_client,
@@ -223,6 +275,19 @@ class CacheBackend(KeyValueStoreBackend):
                 and self.chord_expires > MAX_RELATIVE_EXPIRES):
             logger.warning(W_CHORD_EXPIRES_TOO_LONG)
 
+        # Explicit grouped release bookkeeping. Only the in-memory client
+        # keeps state in this process, so the reference-counting strategy is
+        # only available there; memcached has no atomic way to hold it.
+        #
+        # _release_groups maps a group id to a dict of:
+        #   parent:  id of the shared parent result (or None)
+        #   readers: set of child ids still holding the parent
+        #   all:     every child id ever registered, for lookup
+        # _release_tombstones holds ids released through a group so that a
+        # late completion message cannot resurrect an already cleaned branch.
+        self._release_groups = {}
+        self._release_tombstones = set()
+
     def get(self, key):
         return self.client.get(key)
 
@@ -246,6 +311,157 @@ class CacheBackend(KeyValueStoreBackend):
 
     def expire(self, key, value):
         return self.client.touch(key, value or 0)
+
+    def _supports_grouped_release(self):
+        # The reference counts and tombstones live in process memory and the
+        # DummyClient shares one in-process LRU cache, so only memory:// can
+        # offer the grouped release contract.
+        return self.backend == 'memory'
+
+    def register_release_group(self, group_id, child_ids, parent_id=None):
+        """Register a result group whose child results share a parent.
+
+        Once registered, :meth:`release_group_result` releases one child at a
+        time and only reclaims ``parent_id`` after every registered child has
+        been released. Re-registering the same group is idempotent: new child
+        ids join the existing set instead of resetting the readers.
+
+        Arguments:
+            group_id (str): Identifier of the release group.
+            child_ids (Iterable[str]): Ids of the results that read the
+                shared parent and must each release it before it is reclaimed.
+            parent_id (str): Id of the shared parent result, or :const:`None`
+                when the group has no parent to protect.
+        """
+        if not self._supports_grouped_release():
+            raise NotImplementedError(
+                'Grouped release is only supported by the in-memory '
+                '(memory://) cache backend.'
+            )
+        children = {child_id for child_id in child_ids if child_id}
+        entry = self._release_groups.get(group_id)
+        if entry is None:
+            self._release_groups[group_id] = {
+                'parent': parent_id,
+                'readers': set(children),
+                'all': set(children),
+            }
+            return
+        if parent_id is not None and entry['parent'] is not None \
+                and parent_id != entry['parent']:
+            raise ValueError(
+                f"Release group {group_id!r} is already registered with "
+                f"parent {entry['parent']!r}, cannot rebind it to "
+                f"{parent_id!r}."
+            )
+        if entry['parent'] is None and parent_id is not None:
+            entry['parent'] = parent_id
+        released_children = entry['all'] - entry['readers']
+        # A child registered again after it had been released does not become
+        # a live reader: re-registering never resurrects a release.
+        new_children = (children - entry['all']) - released_children
+        entry['all'].update(children)
+        entry['readers'].update(new_children)
+
+    def release_group_result(self, group_id, task_id):
+        """Release one result inside a registered release group.
+
+        The task's own result is deleted on its first release. Releasing the
+        same task again is a no-op that is reported separately, so a duplicate
+        release never counts twice. The shared parent is reclaimed only once
+        no registered reader remains; otherwise it is reported as retained.
+
+        Returns:
+            ReleaseReceipt: Receipt describing what was released, what was
+                retained because readers remain, and what was already
+                released before this call.
+        """
+        if not self._supports_grouped_release():
+            raise NotImplementedError(
+                'Grouped release is only supported by the in-memory '
+                '(memory://) cache backend.'
+            )
+        try:
+            entry = self._release_groups[group_id]
+        except KeyError:
+            raise KeyError(
+                f'No release group registered with id {group_id!r}.'
+            )
+
+        released = []
+        already_released = []
+        retained = []
+
+        if task_id not in entry['all']:
+            raise KeyError(
+                f"Task {task_id!r} is not part of release group "
+                f"{group_id!r}."
+            )
+
+        if task_id not in entry['readers']:
+            # Idempotent release: do not delete or count it a second time.
+            already_released.append(task_id)
+        else:
+            entry['readers'].discard(task_id)
+            self._delete_task_result(task_id)
+            self._release_tombstones.add(task_id)
+            released.append(task_id)
+
+        parent_id = entry['parent']
+        if parent_id is not None:
+            if entry['readers']:
+                retained.append(parent_id)
+            else:
+                # Every registered reader has now released the parent, so the
+                # shared result can finally be reclaimed.
+                self._delete_task_result(parent_id)
+                self._release_tombstones.add(parent_id)
+                released.append(parent_id)
+
+        return ReleaseReceipt(
+            group_id,
+            released=released,
+            retained=retained,
+            already_released=already_released,
+        )
+
+    def discard_release_group(self, group_id):
+        """Drop the bookkeeping for a release group.
+
+        This only removes the reader tracking (and any tombstones that no
+        longer belong to any group); results already deleted by
+        :meth:`release_group_result` stay deleted.
+        """
+        entry = self._release_groups.pop(group_id, None)
+        if entry is None:
+            return
+        live_groups = self._release_groups.values()
+        for task_id in entry['all']:
+            if not any(task_id in group['all'] for group in live_groups):
+                self._release_tombstones.discard(task_id)
+        parent_id = entry['parent']
+        if parent_id is not None and not any(
+                parent_id == group['parent'] for group in live_groups):
+            self._release_tombstones.discard(parent_id)
+
+    def _delete_task_result(self, task_id):
+        self._cache.pop(task_id, None)
+        self.delete(self.get_key_for_task(task_id))
+
+    def store_result(self, task_id, result, state,
+                     traceback=None, request=None, **kwargs):
+        # A task released through a grouped release is tombstoned: a late
+        # completion (or progress) message must not turn the cleaned branch
+        # back into a retrievable successful result.
+        if task_id in self._release_tombstones:
+            logger.debug(
+                'Discarding late result for released task %r (state=%r)',
+                task_id, state,
+            )
+            return self.encode_result(result, state)
+        return super().store_result(
+            task_id, result, state, traceback=traceback,
+            request=request, **kwargs)
 
     @cached_property
     def client(self):
