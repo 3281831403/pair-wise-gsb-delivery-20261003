@@ -15,21 +15,101 @@ module GraphQL
       TIMESTAMP_CLASS_NAMES = ["Date", "DateTime", "Time"].freeze
       OPEN_STRUCT_KEY = "__ostruct__"
       HASH_KEY = "__graphql_hash__"
-      RESERVED_KEYS = [GLOBALID_KEY, SYMBOL_KEY, SYMBOL_KEYS_KEY, TIMESTAMP_KEY, OPEN_STRUCT_KEY, HASH_KEY].freeze
+      # A type-tagged representation of a custom scalar input value.
+      # The pair keeps the scalar's GraphQL type name next to its textual value
+      # so that two different scalars sharing the same text don't become
+      # indistinguishable once a subscription is persisted.
+      SCALAR_TYPE_KEY = "__scalar_type__"
+      SCALAR_VALUE_KEY = "__scalar_value__"
+      RESERVED_KEYS = [
+        GLOBALID_KEY, SYMBOL_KEY, SYMBOL_KEYS_KEY, TIMESTAMP_KEY,
+        OPEN_STRUCT_KEY, HASH_KEY, SCALAR_TYPE_KEY, SCALAR_VALUE_KEY,
+      ].freeze
+
+      # Raised when a serialized subscription record carries a scalar type tag
+      # that doesn't correspond to any scalar visible in the current schema.
+      class UnknownScalarTypeError < GraphQL::Error
+      end
+
+      # Wrap a custom scalar input value together with the GraphQL type it
+      # belongs to. The resulting marker is an atomic, JSON-safe value that may
+      # be embedded in topic strings and serialized subscription records.
+      #
+      # **Parameters**
+      #
+      # - `type_name` (`String`) — the GraphQL name of the scalar type
+      # - `value` (`Object`) — the (already stringified) scalar input value
+      #
+      # **Returns**
+      #
+      # - `Hash{String => String}`
+      #
+      # :call-seq:
+      #   encode_scalar(String type_name, Object value) -> Hash
+      def self.encode_scalar(type_name, value)
+        { SCALAR_TYPE_KEY => type_name.to_s, SCALAR_VALUE_KEY => value.to_s }
+      end
+
+      # Whether `value` is a marker produced by [.encode_scalar](rdoc-ref:.encode_scalar).
+      #
+      # :call-seq:
+      #   scalar_marker?(Object value) -> bool
+      def self.scalar_marker?(value)
+        value.is_a?(Hash) &&
+          value.size == 2 &&
+          value.key?(SCALAR_TYPE_KEY) &&
+          value.key?(SCALAR_VALUE_KEY)
+      end
+
+      # Resolve a type-tagged scalar marker against `context`'s schema and
+      # coerce its stored text back into the scalar's application value.
+      #
+      # Records written without a type tag keep their plain value and never go
+      # through this method, preserving the legacy reading path. When a marker
+      # names a type that the current schema doesn't expose, an
+      # {UnknownScalarTypeError} is raised rather than silently dropping the
+      # type, so a mismatched record can never be mistaken for another
+      # subscription.
+      #
+      # **Parameters**
+      #
+      # - `marker` (`Hash`) — a marker built by [.encode_scalar](rdoc-ref:.encode_scalar)
+      # - `context` (`GraphQL::Query::Context, GraphQL::Query::NullContext, nil`)
+      #
+      # **Returns**
+      #
+      # - `Object` — the coerced scalar value
+      #
+      # :call-seq:
+      #   decode_scalar(Hash marker, Context context) -> Object
+      def self.decode_scalar(marker, context)
+        type_name = marker[SCALAR_TYPE_KEY]
+        scalar_type = context&.schema&.get_type(type_name, context)
+        if scalar_type.nil? || !scalar_type.kind.scalar?
+          raise(
+            UnknownScalarTypeError,
+            "No scalar type named #{type_name.inspect} is available in this schema; " \
+              "unable to read serialized subscription value #{marker[SCALAR_VALUE_KEY].inspect}",
+          )
+        end
+        scalar_type.coerce_input(marker[SCALAR_VALUE_KEY], context)
+      end
 
       # **Parameters**
       #
       # - `str` (`String`) — A serialized object from [.dump](rdoc-ref:.dump)
+      # - `context` (`GraphQL::Query::Context`, `GraphQL::Query::NullContext`, `nil`)
+      #   — Optional context used to resolve type-tagged scalar values
       #
       # **Returns**
       #
       # - `Object` — An object equivalent to the one passed to [.dump](rdoc-ref:.dump)
       #
       # :call-seq:
-      #   load(String str) -> Object
-      def self.load(str)
+      #   load(String str, Context? context) -> Object
+      def self.load(str, context = nil)
         parsed_obj = JSON.parse(str)
-        load_value(parsed_obj)
+        load_value(parsed_obj, context)
       end
 
       # **Parameters**
@@ -61,6 +141,10 @@ module GraphQL
       #   dump_recursive(Object obj) -> String
       def self.dump_recursive(obj)
         case
+        when scalar_marker?(obj)
+          # Keep the (type, text) pair together so topic strings built on
+          # another process still carry the scalar's type identity.
+          "#{obj[SCALAR_TYPE_KEY]}:#{obj[SCALAR_VALUE_KEY]}"
         when obj.is_a?(Array)
           obj.map { |i| dump_recursive(i) }.join(':')
         when obj.is_a?(Hash)
@@ -82,14 +166,15 @@ module GraphQL
         # **Parameters**
         #
         # - `value` (`Object`) — A parsed JSON object
+        # - `context` (`GraphQL::Query::Context, GraphQL::Query::NullContext, nil`)
         #
         # **Returns**
         #
         # - `Object` — An object that load Global::Identification recursive
         #
         # :call-seq:
-        #   load_value(Object value) -> Object
-        def load_value(value)
+        #   load_value(Object value, Context? context) -> Object
+        def load_value(value, context = nil)
           if value.is_a?(Array)
             is_gids = !value.empty? && value.all? { |v| v.is_a?(Hash) && v.size == 1 && v[GLOBALID_KEY] }
             if is_gids
@@ -97,10 +182,12 @@ module GraphQL
               ids = value.map { |v| v[GLOBALID_KEY] }
               GlobalID::Locator.locate_many(ids)
             else
-              value.map { |item| load_value(item) }
+              value.map { |item| load_value(item, context) }
             end
           elsif value.is_a?(Hash)
-            if value.size == 1
+            if scalar_marker?(value)
+              decode_scalar(value, context)
+            elsif value.size == 1
               case value.keys.first # there's only 1 key
               when GLOBALID_KEY
                 GlobalID::Locator.locate(value[GLOBALID_KEY])
@@ -123,15 +210,15 @@ module GraphQL
                   raise ArgumentError, "Unsupported timestamp class: #{timestamp_class_name.inspect}"
                 end
               when OPEN_STRUCT_KEY
-                ostruct_values = load_value(value[OPEN_STRUCT_KEY])
+                ostruct_values = load_value(value[OPEN_STRUCT_KEY], context)
                 OpenStruct.new(ostruct_values)
               when HASH_KEY
                 value[HASH_KEY].each_with_object({}) do |(k, v), loaded_h|
-                  loaded_h[load_value(k)] = load_value(v)
+                  loaded_h[load_value(k, context)] = load_value(v, context)
                 end
               else
                 key = value.keys.first
-                { key => load_value(value[key]) }
+                { key => load_value(value[key], context) }
               end
             else
               loaded_h = {}
@@ -144,11 +231,11 @@ module GraphQL
                 if !symbol_key_values && sym_keys.include?(k)
                   k = k.to_sym
                 end
-                loaded_h[k] = load_value(v)
+                loaded_h[k] = load_value(v, context)
               end
               if symbol_key_values
                 symbol_key_values.each do |k, v|
-                  loaded_h[k.to_sym] = load_value(v)
+                  loaded_h[k.to_sym] = load_value(v, context)
                 end
               end
               loaded_h
@@ -171,6 +258,10 @@ module GraphQL
         def dump_value(obj)
           if obj.is_a?(Array)
             obj.map{|item| dump_value(item)}
+          elsif scalar_marker?(obj)
+            # A type-tagged scalar is an atomic value; preserve its exact shape
+            # so `load` can resolve the type again.
+            obj
           elsif obj.is_a?(Hash)
             has_colliding_symbol_key = obj.any? { |k, _v| k.is_a?(Symbol) && obj.key?(k.to_s) }
             if obj.any? { |k, _v| RESERVED_KEYS.include?(k.to_s) }

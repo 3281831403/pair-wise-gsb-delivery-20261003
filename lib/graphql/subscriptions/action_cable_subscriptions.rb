@@ -114,7 +114,9 @@ module GraphQL
         @serialize_with_context = case @serializer.method(:load).arity
         when 1
           false
-        when 2
+        when 2, -2, -1
+          # `2` is a required two-argument `load`; `-2`/`-1` are forms with an
+          # optional context argument that defaults to the legacy one-argument path.
           true
         else
           raise ArgumentError, "#{@serializer} must respond to `.load` accepting one or two arguments"

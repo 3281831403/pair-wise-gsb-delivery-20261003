@@ -10,6 +10,8 @@
 
 ### Bug fixes
 
+- Subscriptions: type-tag custom scalar arguments so subscriptions persisted to a shared store can be matched by their GraphQL input type, not only by the argument's text. Two different custom scalars sharing the same value no longer collide on one topic; untagged (legacy) records still read through the plain compatibility path, and records naming a scalar unknown to the current schema raise `GraphQL::Subscriptions::Serialize::UnknownScalarTypeError` instead of being delivered to the wrong subscriber.
+
 # 2.6.16 (17 Nov 2026)
 
 ## Security

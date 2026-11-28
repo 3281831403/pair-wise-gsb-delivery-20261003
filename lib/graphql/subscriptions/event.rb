@@ -161,10 +161,29 @@ module GraphQL
               # `prepare:` may have made the value something other than
               # a defined value of this enum -- use _that_ in this case.
               arg_owner.coerce_isolated_input(args) || args
+            elsif custom_scalar?(arg_owner) && !args.nil?
+              # Normalize the value to its GraphQL wire text first: a value
+              # captured from a subscription has already run through
+              # `coerce_input` (e.g. an Integer), while a `.trigger` value is
+              # still the raw input (e.g. a String). Tagging the canonical text
+              # with the scalar's GraphQL type name makes both paths build the
+              # same topic, while two distinct custom scalars sharing that text
+              # still produce distinct topics.
+              scalar_text = arg_owner.coerce_result(args, context)
+              Subscriptions::Serialize.encode_scalar(arg_owner.graphql_name, scalar_text)
             else
               args
             end
           end
+        end
+
+        # Only application-defined scalars are type-tagged. Built-in scalars keep
+        # their plain representation so that topics and serialized records written
+        # by earlier versions remain readable through the legacy path.
+        def custom_scalar?(type)
+          type.is_a?(Class) &&
+            type.kind.scalar? &&
+            !type.default_scalar?
         end
 
         def get_arg_definition(arg_owner, arg_name, context)
