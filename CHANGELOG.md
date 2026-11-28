@@ -10,6 +10,8 @@
 
 ### Bug fixes
 
+- Dataloader: finish nested-Source dependency chains that are blocked by a configured `fiber_limit` (with bounded oversubscription), and raise `GraphQL::Dataloader::CircularDependencyError` with the dependency path for real circular dependencies instead of hanging
+
 # 2.6.16 (17 Nov 2026)
 
 ## Security

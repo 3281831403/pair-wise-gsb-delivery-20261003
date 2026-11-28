@@ -604,6 +604,45 @@ describe GraphQL::Dataloader do
     use GraphQL::Dataloader
   end
 
+  # A Source whose `#fetch` waits on another Source. The `level` builds an explicit dependency
+  # chain: level N loads from level N-1, until level 0 resolves directly. Used to exercise
+  # nested-Source loading under a constrained `fiber_limit`.
+  class NestedChainSource < GraphQL::Dataloader::Source
+    def initialize(level, log = nil)
+      @level = level
+      @log = log
+    end
+
+    def fetch(keys)
+      @log&.call(@level, keys)
+      if @level > 0
+        keys.map { |key| dataloader.with(NestedChainSource, @level - 1, @log).load(key) }
+      else
+        keys.map { |key| "base:#{key}" }
+      end
+    end
+  end
+
+  # Two Sources that wait on each other, forming a genuine A -> B -> A dependency cycle.
+  class CycleSourceA < GraphQL::Dataloader::Source
+    def fetch(keys)
+      keys.map { |key| "A(#{dataloader.with(CycleSourceB).load(key)})" }
+    end
+  end
+
+  class CycleSourceB < GraphQL::Dataloader::Source
+    def fetch(keys)
+      keys.map { |key| "B(#{dataloader.with(CycleSourceA).load(key)})" }
+    end
+  end
+
+  # A Source whose `#fetch` waits on itself (with a different key), the smallest possible cycle.
+  class SelfCycleSource < GraphQL::Dataloader::Source
+    def fetch(keys)
+      keys.map { |key| "self(#{dataloader.with(SelfCycleSource).load("inner-#{key}")})" }
+    end
+  end
+
   module DataloaderAssertions
     module FiberCounting
       class << self
@@ -1321,6 +1360,85 @@ describe GraphQL::Dataloader do
               dl.run
             end
             assert_equal "Dataloader fiber limit is too low (2), it must be at least 4", err.message
+          end
+
+          it "finishes a two-layer dependency at the minimum fiber limit" do
+            fetched_levels = []
+            dataloader = schema.dataloader_class.new(fiber_limit: 4)
+            result = nil
+            dataloader.append_job do
+              result = dataloader.with(NestedChainSource, 1, ->(level, keys) { fetched_levels << [level, keys] }).load("x")
+            end
+            dataloader.run
+
+            assert_equal "base:x", result
+            # The outer Source fetches first, then waits while the inner (base) Source fetches.
+            assert_equal [[1, ["x"]], [0, ["x"]]], fetched_levels
+          end
+
+          it "keeps deeper dependency chains moving by oversubscribing only when blocked" do
+            dataloader = schema.dataloader_class.new(fiber_limit: 4)
+            result = nil
+            dataloader.append_job do
+              result = dataloader.with(NestedChainSource, 5).load("deep")
+            end
+            dataloader.run
+
+            assert_equal "base:deep", result
+          end
+
+          it "still bounds the number of fibers used while resolving nested sources" do
+            fiber_counting_dataloader_class = Class.new(schema.dataloader_class)
+            is_async = fiber_counting_dataloader_class < GraphQL::Dataloader::AsyncDataloader
+            fiber_counting_dataloader_class.include(FiberCounting)
+
+            dataloader = fiber_counting_dataloader_class.new(fiber_limit: 4)
+            dataloader.append_job do
+              dataloader.with(NestedChainSource, 3).load("a")
+              dataloader.with(NestedChainSource, 3).load("b")
+            end
+            dataloader.run
+
+            # The manager fiber plus at most the configured limit may be alive at once;
+            # emergency oversubscription must not let concurrency grow without bound.
+            assert FiberCounting.last_max_count <= 8, "expected at most 8 concurrent fibers, got #{FiberCounting.last_max_count} (async: #{is_async})"
+          end
+        end
+
+        describe "circular dependencies" do
+          it "raises the dependency path when two sources wait on each other" do
+            dataloader = schema.dataloader_class.new
+            dataloader.append_job { dataloader.with(CycleSourceA).load("x") }
+            err = assert_raises GraphQL::Dataloader::CircularDependencyError do
+              Timeout.timeout(5) { dataloader.run }
+            end
+            assert_includes err.message, "CycleSourceA -> CycleSourceB -> CycleSourceA"
+          end
+
+          it "raises the dependency path under a fiber_limit too" do
+            dataloader = schema.dataloader_class.new(fiber_limit: 4)
+            dataloader.append_job { dataloader.with(CycleSourceA).load("x") }
+            err = assert_raises GraphQL::Dataloader::CircularDependencyError do
+              Timeout.timeout(5) { dataloader.run }
+            end
+            assert_includes err.message, "CycleSourceA -> CycleSourceB -> CycleSourceA"
+          end
+
+          it "raises quickly when a source waits on itself instead of hanging" do
+            dataloader = schema.dataloader_class.new
+            dataloader.append_job { dataloader.with(SelfCycleSource).load("x") }
+            err = assert_raises GraphQL::Dataloader::CircularDependencyError do
+              Timeout.timeout(5) { dataloader.run }
+            end
+            assert_includes err.message, "SelfCycleSource -> SelfCycleSource"
+          end
+
+          it "does not mistake a nested acyclic chain for a cycle" do
+            dataloader = schema.dataloader_class.new(fiber_limit: 4)
+            result = nil
+            dataloader.append_job { result = dataloader.with(NestedChainSource, 2).load("ok") }
+            Timeout.timeout(5) { dataloader.run }
+            assert_equal "base:ok", result
           end
         end
       end

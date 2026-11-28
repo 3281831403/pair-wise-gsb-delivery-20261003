@@ -14,6 +14,31 @@ module GraphQL
         # { key => result }
         @results = {}
         @dataloader = dataloader
+        # Sources requested from inside `#fetch` while this Source is being resolved.
+        # Used by the Dataloader to build wait edges for circular-dependency detection.
+        @fetch_dependencies = []
+      end
+
+      # Records that the currently-running `#fetch` requested data from `dependency_source`.
+      # Called by the Dataloader; not part of the public API.
+      def note_dependency(dependency_source) # :nodoc:
+        @fetch_dependencies << dependency_source unless @fetch_dependencies.last&.equal?(dependency_source)
+        nil
+      end
+
+      # The most recently requested dependency Source that still has work pending, or `nil`.
+      # Called by the Dataloader right before this Source's Fiber yields.
+      def last_pending_dependency # :nodoc:
+        while (dependency_source = @fetch_dependencies.last)
+          return dependency_source if dependency_source.pending? || !dependency_source.results_complete?
+          @fetch_dependencies.pop
+        end
+        nil
+      end
+
+      # True when every key ever handed to `#fetch` has a result stored.
+      def results_complete? # :nodoc:
+        @fetching.empty?
       end
 
       attr_reader :dataloader
@@ -160,14 +185,21 @@ module GraphQL
       #   sync(pending_result_keys) -> void
       def sync(pending_result_keys)
         @dataloader.queue_pending_source(self) if pending?
-        @dataloader.yield(self)
         iterations = 0
         while pending_result_keys.any? { |key| !@results.key?(key) }
           iterations += 1
           if iterations > MAX_ITERATIONS
             raise "#{self.class}#sync tried #{MAX_ITERATIONS} times to load pending keys (#{pending_result_keys}), but they still weren't loaded. There is likely a circular dependency#{@dataloader.fiber_limit ? " or `fiber_limit: #{@dataloader.fiber_limit}` is set too low" : ""}."
           end
-          @dataloader.yield(self)
+          # While this source Fiber is paused, record what it's waiting on so the Dataloader
+          # can detect a real circular dependency instead of confusing it with a temporary
+          # shortage of source Fibers (possible when a `fiber_limit` is configured).
+          @dataloader.begin_source_wait(self)
+          begin
+            @dataloader.yield(self)
+          ensure
+            @dataloader.clear_source_wait(self)
+          end
         end
         nil
       end
@@ -211,6 +243,9 @@ module GraphQL
       def run_pending_keys # :nodoc:
         @fetching.each_key { |k| @pending.delete(k) }
         return if @pending.empty?
+        # Dependencies requested during the previous `#fetch` run have either resolved or are
+        # tracked via wait edges; start fresh so only this run's requests are recorded.
+        @fetch_dependencies.clear
         fetch_h = @pending
         @fetching.merge!(fetch_h)
         @pending = {}
@@ -223,6 +258,10 @@ module GraphQL
           idx += 1
         end
         nil
+      rescue Dataloader::CircularDependencyError
+        # A deadlock detected while fetching (e.g. this Source's `#fetch` looped back through
+        # other Sources) must propagate, not be cached as a fetch result.
+        raise
       rescue StandardError => error
         fetch_h.each_key { |key|
           @results[key] = error

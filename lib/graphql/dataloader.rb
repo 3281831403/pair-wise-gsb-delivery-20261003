@@ -32,6 +32,15 @@ module GraphQL
   # end
   # ```
   class Dataloader
+    # Raised when Sources end up waiting on each other in a loop (e.g. Source A's `#fetch`
+    # loads from Source B, whose `#fetch` loads back from Source A). Such a chain can never
+    # resolve, unlike a temporary shortage of source Fibers caused by a configured `fiber_limit`.
+    #
+    # It isn't swallowed as an ordinary fetch failure by {Source#run_pending_keys}, so it
+    # always propagates out of the Dataloader run with the dependency path in its message.
+    class CircularDependencyError < GraphQL::Error
+    end
+
     class << self
       attr_accessor :default_nonblocking, :default_fiber_limit
     end
@@ -74,6 +83,9 @@ module GraphQL
       end
       @fiber_limit = fiber_limit
       @lazies_at_depth = Hash.new { |h, k| h[k] = [] }
+      # Sources whose source Fiber is currently paused while it waits for another Source.
+      # Maps the waiting Source to the Source it's waiting on (a "wait edge").
+      @waiting_sources = {}.compare_by_identity
     end
 
     # **Returns**
@@ -184,6 +196,42 @@ module GraphQL
     def queue_pending_source(source) # :nodoc:
       if @pending_source_set.add?(source)
         @pending_sources << source
+        # If a source Fiber is currently running a `#fetch`, remember that it requested this
+        # Source, so that when the Fiber yields, its wait edge can point at the Source it's
+        # actually blocked on rather than guessing.
+        if (current_source = Fiber[:__graphql_current_dataloader_source])
+          current_source.note_dependency(source)
+        end
+      end
+      nil
+    end
+
+    # A source Fiber resumed, so `source` is no longer waiting on anything.
+    def clear_source_wait(source) # :nodoc:
+      @waiting_sources.delete(source)
+      nil
+    end
+
+    # Called right before a source Fiber yields because `source` is waiting for data that was
+    # requested during its `#fetch`. The Sources requested while the Fiber was running were
+    # recorded on `source` itself (see `Source#note_dependency`); the last one still pending is
+    # the one it's blocked on. When several Sources were requested, they're drained together
+    # and the edges are rebuilt on every yield until all of them resolve.
+    def begin_source_wait(source) # :nodoc:
+      waited_on_source = source.last_pending_dependency
+      if waited_on_source
+        # A Source waiting on itself is the smallest possible cycle. Detect it before storing
+        # the edge, since assigning it would just overwrite the same key.
+        if source.equal?(waited_on_source)
+          raise_circular_dependency_error([source])
+        end
+        @waiting_sources[source] = waited_on_source
+        # A chain that already loops back on itself can never be satisfied, even if new keys
+        # keep being added (which otherwise prevents the scheduler-level stall detection from
+        # ever triggering). Fail immediately with the dependency path.
+        if (cycle_path = detect_source_cycle)
+          raise_circular_dependency_error(cycle_path)
+        end
       end
       nil
     end
@@ -251,6 +299,7 @@ module GraphQL
     def run(trace_query_lazy: nil)
       trace = Fiber[:__graphql_current_multiplex]&.current_trace
       jobs_fiber_limit, total_fiber_limit = calculate_fiber_limit
+      reset_oversubscription_budget
       job_fibers = []
       next_job_fibers = []
       source_fibers = []
@@ -356,27 +405,149 @@ module GraphQL
     end
 
     def run_pending_steps(trace, job_fibers, next_job_fibers, jobs_fiber_limit, source_fibers, next_source_fibers, total_fiber_limit)
+      # When the fiber limit blocks a legitimate dependency chain, allow a bounded number of
+      # extra source Fibers (a multiple of the configured limit) instead of growing without
+      # bound. Initialized per run in `#reset_oversubscription_budget`.
+      @oversubscription_budget ||= oversubscription_budget(total_fiber_limit)
       while (f = (job_fibers.shift || (((next_job_fibers.size + job_fibers.size) < jobs_fiber_limit) && spawn_job_fiber(trace))))
         if f.alive?
-          finished = run_fiber(f)
-          if !finished
-            next_job_fibers << f
-          end
+          run_fiber(f)
+          # `Fiber#resume` returns the yielded/returned value, not a boolean, so check `alive?`
+          # to tell a paused Fiber (re-queue it) from one that just finished (drop it).
+          next_job_fibers << f if f.alive?
         end
       end
       join_queues(job_fibers, next_job_fibers)
 
+      # Source Fibers paused inside `#fetch` while waiting on another Source are tracked here,
+      # so that when the fiber limit is reached and no more source Fibers can be spawned,
+      # the scheduler can still tell a circular dependency apart from a temporary shortage.
       while (!source_fibers.empty? || !@pending_sources.empty?)
+        # A round only counts as progress if some pending Source actually started running.
+        # Resuming a Fiber that immediately yields again (because the Source it waits on
+        # still can't run) makes no progress and would otherwise hide the stall forever.
+        @source_ran_this_round = false
         while (source_f = source_fibers.shift || (((job_fibers.size + source_fibers.size + next_source_fibers.size + next_job_fibers.size) < total_fiber_limit) && spawn_source_fiber(trace)))
           if source_f.alive?
-            source_finished = run_fiber(source_f)
-            if !source_finished
-              next_source_fibers << source_f
-            end
+            run_fiber(source_f)
+            next_source_fibers << source_f if source_f.alive?
           end
         end
         join_queues(source_fibers, next_source_fibers)
+
+        # A round where some pending Source ran always makes real progress.
+        next if @source_ran_this_round
+
+        # No pending Source ran this round.
+        if @pending_sources.empty?
+          if source_fibers.empty? && @waiting_sources.empty?
+            # Nothing left to do and nothing paused: the Sources are finished.
+            break
+          elsif (cycle_path = detect_source_cycle)
+            # Paused source Fibers are waiting on each other with no runnable Source that
+            # could ever satisfy them. This is a real circular dependency.
+            raise_circular_dependency_error(cycle_path)
+          else
+            # Wait edges don't form a cycle yet (e.g. they point at a Source still being
+            # resolved); resume the paused Fibers for another round.
+            next
+          end
+        end
+
+        # Sources are queued but the fiber limit left no bandwidth to run them. If the waiting
+        # Sources form a cycle, spawning another Fiber could never unblock them, so fail with
+        # the dependency path.
+        if (cycle_path = detect_source_cycle)
+          raise_circular_dependency_error(cycle_path)
+        end
+
+        # Otherwise the stall is only due to the configured `fiber_limit`. Temporarily run
+        # one extra source Fiber so the Sources that unblock the waiting ancestors can finish.
+        if @oversubscription_budget <= 0
+          # The bounded allowance for emergency Fibers is exhausted while work is still
+          # blocked. No cycle was found, so this is an excessively deep dependency chain for
+          # the configured limit, not a circular dependency.
+          raise_fiber_limit_exceeded_error
+        end
+        if (extra_source_fiber = spawn_source_fiber(trace))
+          @oversubscription_budget -= 1
+          if extra_source_fiber.alive?
+            run_fiber(extra_source_fiber)
+            next_source_fibers << extra_source_fiber if extra_source_fiber.alive?
+          end
+          join_queues(source_fibers, next_source_fibers)
+        else
+          # Should be unreachable: `@pending_sources` wasn't empty but nothing spawned.
+          raise_circular_dependency_error
+        end
       end
+    ensure
+      @source_ran_this_round = nil
+    end
+
+    # Number of emergency source Fibers the scheduler may create beyond `total_fiber_limit`
+    # when a real (acyclic) dependency chain is blocked by the limit. Allowing a bounded
+    # multiple of the limit keeps parallelism constrained while still finishing ordinary
+    # nested-Source chains; an excessively deep chain that exceeds it gets a clear error
+    # instead of spinning or growing Fibers without bound.
+    OVERSUBSCRIPTION_MULTIPLIER = 4
+
+    def oversubscription_budget(total_fiber_limit)
+      if total_fiber_limit.infinite?
+        0
+      else
+        total_fiber_limit * OVERSUBSCRIPTION_MULTIPLIER
+      end
+    end
+
+    def reset_oversubscription_budget
+      _jobs_fiber_limit, total_fiber_limit = calculate_fiber_limit
+      @oversubscription_budget = oversubscription_budget(total_fiber_limit)
+    end
+
+    # Follows the wait edges (`waiting Source` => `Source it's waiting on`) starting from
+    # every waiting Source. Returns the Sources of the first cycle found, in dependency order
+    # (each entry is waiting on the next one and the last one waits on the first), or `nil`.
+    def detect_source_cycle
+      @waiting_sources.each_key do |starting_source|
+        path = []
+        path_sources = {}.compare_by_identity
+        current = starting_source
+        while current
+          if path_sources.key?(current)
+            # Drop the prefix leading into the cycle.
+            return path[path_sources[current]..]
+          end
+          path_sources[current] = path.size
+          path << current
+          current = @waiting_sources[current]
+        end
+      end
+      nil
+    end
+
+    def raise_circular_dependency_error(cycle_path = nil)
+      message = +"A circular dependency was detected between Dataloader sources"
+      if cycle_path
+        described_path = cycle_path.map { |source| source.class.name || source.class.inspect }
+        described_path << described_path.first
+        message << ": #{described_path.join(" -> ")}"
+      end
+      message << ". Each source is waiting on another source that can never finish, so the request can't complete."
+      if @fiber_limit
+        message << " (This wasn't caused by `fiber_limit: #{@fiber_limit}` being too low — no source fiber was available and the dependency chain loops back on itself.)"
+      end
+      raise CircularDependencyError, message
+    end
+
+    def raise_fiber_limit_exceeded_error
+      _jobs_fiber_limit, total_fiber_limit = calculate_fiber_limit
+      max_fibers = total_fiber_limit + oversubscription_budget(total_fiber_limit)
+      raise CircularDependencyError, <<-ERR
+The Dataloader couldn't finish resolving nested Sources while respecting `fiber_limit: #{@fiber_limit}`.
+A dependency chain needed more than #{max_fibers} concurrent source Fibers, but no circular dependency was detected.
+Either reduce how deeply one Source's `#fetch` waits on other Sources, or raise the configured `fiber_limit`.
+ERR
     end
 
     def with_trace_query_lazy(multiplex_or_nil, &block)
@@ -441,6 +612,7 @@ module GraphQL
           # This will find sources which were enqueued during `#fetch`:
           while (source = dequeue_pending_source)
             next if !source.pending?
+            @source_ran_this_round = true
             Fiber[:__graphql_current_dataloader_source] = source
             trace&.begin_dataloader_source(source)
             source.run_pending_keys
