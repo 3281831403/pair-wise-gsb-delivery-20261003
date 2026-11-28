@@ -41,7 +41,18 @@ module ROM
           /datetime\((\d+)\)/ => :datetime
         }.freeze
 
-        def call(primary_key:, db_type:, type:, allow_null:, **rest)
+        # Build a schema attribute type for a single database column
+        #
+        # @param name [Symbol] column name
+        # @param primary_key [Boolean]
+        # @param db_type [String] native database type
+        # @param type [Symbol] Ruby type guessed by Sequel
+        # @param allow_null [Boolean]
+        #
+        # @return [Dry::Types::Type, nil]
+        #
+        # @api private
+        def call(name:, primary_key:, db_type:, type:, allow_null:, **rest)
           if primary_key
             map_pk_type(type, db_type, **rest)
           else

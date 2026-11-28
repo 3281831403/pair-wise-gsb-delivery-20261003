@@ -34,6 +34,11 @@ module ROM
       #   @return [Hash] Options used for connection
       attr_reader :options
 
+      # @!attribute [r] type_builder
+      #   @return [#call,nil] Optional gateway-level type builder used when
+      #     inferring relation schemas
+      attr_reader :type_builder
+
       # Initialize an SQL gateway
       #
       # Gateways are typically initialized via ROM::Configuration object, gateway constructor
@@ -60,6 +65,13 @@ module ROM
       #   @option options [Array<Symbol>] :extensions
       #     A list of connection extensions supported by Sequel
       #
+      #   @option options [#call] :type_builder
+      #     An optional gateway-level type builder. It's called with the default
+      #     type builder for the gateway's database type and must return a
+      #     callable that builds schema attribute types from column definitions.
+      #     This only affects attributes that are inferred, attributes declared
+      #     explicitly in a relation schema always take precedence.
+      #
       #   @option options [String] :user Database username
       #
       #   @option options [String] :password Database password
@@ -80,6 +92,9 @@ module ROM
       #
       # @api public
       def initialize(uri, options = EMPTY_HASH)
+        options = options.dup
+        @type_builder = options.delete(:type_builder)
+
         @connection = connect(uri, options)
         load_extensions(Array(options[:extensions]))
         Notifications.trigger('configuration.gateway.connected', connection: @connection)
@@ -180,6 +195,44 @@ module ROM
       # @api public
       def database_type
         @database_type ||= connection.database_type.to_sym
+      end
+
+      # Refresh the gateway-level type builder used when inferring schemas
+      #
+      # The given callable is invoked with the default type builder for the
+      # gateway's database type and must return a callable type builder.
+      # Passing +nil+ restores the default behavior.
+      #
+      # Already inferred relation schemas are not rebuilt, the new builder is
+      # picked up the next time a relation schema is inferred.
+      #
+      # @param [#call,nil] type_builder
+      #
+      # @return [#call,nil]
+      #
+      # @api public
+      def set_type_builder(type_builder)
+        @type_builder = type_builder
+        @schema_type_builder = nil
+        type_builder
+      end
+
+      # Resolve the type builder used for schema inference
+      #
+      # When a gateway-level builder is configured it gets the default builder
+      # for the database type so that it can fall back to the standard behavior
+      # for columns it doesn't handle. Otherwise the default builder is used.
+      #
+      # @return [#call]
+      #
+      # @api public
+      def schema_type_builder
+        @schema_type_builder ||=
+          if type_builder
+            type_builder.call(Schema::TypeBuilder[database_type])
+          else
+            Schema::TypeBuilder[database_type]
+          end
       end
 
       # Call a SQL function

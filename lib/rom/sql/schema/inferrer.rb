@@ -12,7 +12,7 @@ module ROM
         defines :type_builders
 
         attributes_inferrer -> (schema, gateway, options) do
-          builder = TypeBuilder[gateway.database_type]
+          builder = gateway.schema_type_builder
           inferrer = AttributesInferrer.new(type_builder: builder, **options)
           inferrer.(schema, gateway)
         end
