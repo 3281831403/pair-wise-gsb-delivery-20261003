@@ -22,6 +22,13 @@ module Datadog
           service_check_serializer.format(name, status, options)
         end
 
+        # The source identity of a service check, used by the optional
+        # service check window to decide whether two submissions describe the
+        # same check.
+        def service_check_identity(name, options = EMPTY_OPTIONS)
+          service_check_serializer.identity(name, options)
+        end
+
         # using *args would make new allocations
         def to_event(title, text, options = EMPTY_OPTIONS)
           event_serializer.format(title, text, options)

@@ -12,6 +12,7 @@ require_relative 'statsd/serialization'
 require_relative 'statsd/sender'
 require_relative 'statsd/single_thread_sender'
 require_relative 'statsd/forwarder'
+require_relative 'statsd/service_check_window'
 require_relative 'statsd/timer'
 
 # = Datadog::Statsd: A DogStatsd client (https://www.datadoghq.com)
@@ -86,6 +87,8 @@ module Datadog
     # @option [Boolean] origin_detection is origin detection enabled
     # @option [String] container_id the container ID field, used for origin detection
     # @option [String] cardinality the default tag cardinality to use
+    # @option [Numeric] service_check_window optional short window, in seconds,
+    #   during which repeated service checks for the same source are aggregated
     def initialize(
       host = nil,
       port = nil,
@@ -112,7 +115,9 @@ module Datadog
 
       origin_detection: true,
       container_id: nil,
-      cardinality: nil
+      cardinality: nil,
+
+      service_check_window: nil
     )
       unless tags.nil? || tags.is_a?(Array) || tags.is_a?(Hash)
         raise ArgumentError, 'tags must be an array of string tags or a Hash'
@@ -163,6 +168,13 @@ module Datadog
 
         serializer: serializer
       )
+
+      @service_check_window =
+        if service_check_window.nil? || service_check_window == false
+          nil
+        else
+          ServiceCheckWindow.new(service_check_window, sink: method(:emit_service_check))
+        end
     end
 
     # yield a new instance to a block and close it when done
@@ -351,6 +363,14 @@ module Datadog
 
     # This method allows you to send custom service check statuses.
     #
+    # When the client is created with a `service_check_window`, submissions are
+    # aggregated for that many seconds before reaching the sender queue. Checks
+    # are grouped by source: the check name, the hostname and the actual set of
+    # tags written on the wire (tag order does not matter). A repeated status
+    # for a source keeps only the latest submission, message and timestamp
+    # included, while a status change is always kept, in the order it happened.
+    # Pending checks are released when their window elapses or on {#flush}.
+    #
     # @param [String] name Service check name
     # @param [String] status Service check status.
     # @param [Hash] opts the additional data about the service check
@@ -360,10 +380,19 @@ module Datadog
       # @option opts [String, nil] :message (nil) A message to associate with this service check status
     # @example Report a critical service check status
     #   $statsd.service_check('my.service.check', Statsd::CRITICAL, :tags=>['urgent'])
+    # @example Report a service check with a short aggregation window
+    #   $statsd = Datadog::Statsd.new('localhost', 8125, service_check_window: 2)
+    #   $statsd.service_check('my.service.check', Statsd::OK)
     def service_check(name, status, opts = EMPTY_OPTIONS)
       telemetry.sent(service_checks: 1) if telemetry
 
-      forwarder.send_message(serializer.to_service_check(name, status, opts))
+      message = serializer.to_service_check(name, status, opts)
+
+      if @service_check_window
+        @service_check_window.add(serializer.service_check_identity(name, opts), status, message)
+      else
+        forwarder.send_message(message)
+      end
     end
 
     # This end point allows you to post events to the stream. You can tag them, set priority and even aggregate them with other events.
@@ -417,6 +446,7 @@ module Datadog
     # @param [Boolean, true] flush Should we flush the metrics before closing
     def close(flush: true)
       flush(sync: true) if flush
+      @service_check_window.stop if @service_check_window
       forwarder.close
     end
 
@@ -425,7 +455,12 @@ module Datadog
     end
 
     # Flush the buffer into the connection
+    #
+    # Pending service checks held by the optional service check window are
+    # handed over first, so an explicit flush releases everything that is
+    # buffered locally.
     def flush(flush_telemetry: false, sync: false)
+      @service_check_window.flush if @service_check_window
       forwarder.flush(flush_telemetry: flush_telemetry, sync: sync)
     end
 
@@ -457,6 +492,12 @@ module Datadog
 
     def now
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
+
+    # Sink of the optional service check window: a service check whose window
+    # elapsed (or that was explicitly flushed) goes through the regular path.
+    def emit_service_check(message)
+      forwarder.send_message(message)
     end
 
     def send_stats(stat, delta, type, opts = EMPTY_OPTIONS)

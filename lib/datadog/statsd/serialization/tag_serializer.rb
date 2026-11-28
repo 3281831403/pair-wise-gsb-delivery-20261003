@@ -36,6 +36,25 @@ module Datadog
 
         attr_reader :global_tags
 
+        # The tags that would actually be written on the wire, as an
+        # order-insensitive set. Two calls carrying the same tags in a
+        # different order return the same value, which lets callers compare
+        # tag sets without depending on insertion order.
+        #
+        # @param [Array<String>, Hash, nil] message_tags
+        # @return [Array<String>, nil] sorted unique tags, or nil when there is none
+        def canonical(message_tags)
+          tags = @global_tags
+
+          if message_tags && !message_tags.empty?
+            tags = tags + to_tags_list(message_tags)
+          end
+
+          return nil if tags.empty?
+
+          tags.uniq.sort
+        end
+
         private
 
         def to_tags_hash(tags)

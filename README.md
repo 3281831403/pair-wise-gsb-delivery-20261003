@@ -166,6 +166,38 @@ After the client is created, you can start sending events to your Datadog Event 
 
 After the client is created, you can start sending Service Checks to Datadog. See the dedicated [Service Check Submission: DogStatsD documentation](https://docs.datadoghq.com/developers/service_checks/dogstatsd_service_checks_submission/?tab=ruby) to see how to submit a Service Check to Datadog.
 
+#### Aggregating repeated service checks
+
+A service check is added to the sender queue on every submission. Applications
+that poll a dependency (a health probe running every second, for instance) can
+report the same status over and over. Pass `service_check_window` to aggregate
+those submissions for a short amount of time before they reach the sender:
+
+```ruby
+statsd = Datadog::Statsd.new('localhost', 8125, service_check_window: 2)
+# repeated OKs for the same check are collapsed into a single report
+statsd.service_check('my.service.check', Datadog::Statsd::OK)
+# ...
+statsd.close()
+```
+
+Service checks are grouped by source: the check name, the hostname and the
+actual set of tags written on the wire. Tag order does not matter, so the same
+tag set submitted in a different order identifies the same source, while a
+different tag set or a different hostname identifies a different one.
+
+Within a window:
+
+* a repeated status for a source keeps only its latest submission, so the
+  message and the timestamp that are sent always come from the same report;
+* a status change (for instance `WARNING` then `OK`) is always kept, in the
+  order it happened, so genuine transitions are never collapsed away;
+* different sources never affect each other.
+
+Pending checks are released when their window elapses, or when `#flush` is
+called. Without `service_check_window`, every service check is sent directly as
+before.
+
 ### Maximum packet size in high-throughput scenarios
 
 In order to have the most efficient use of this library in high-throughput scenarios,

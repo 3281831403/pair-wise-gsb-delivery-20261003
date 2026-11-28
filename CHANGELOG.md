@@ -3,6 +3,15 @@
 [//]: # (comment: Don't forget to update lib/datadog/statsd/version.rb:DogStatsd::Statsd::VERSION when releasing a new version)
 
 
+## Unreleased
+
+  * [FEATURE] Add an optional `service_check_window` to aggregate service
+    checks for a short amount of time before they reach the sender queue.
+    Submissions are grouped by check name, hostname and actual tag set (order
+    insensitive); a repeated status keeps only its latest message and
+    timestamp, while status transitions are kept in order. Pending checks are
+    released when their window elapses or on `#flush`.
+
 ## 5.7.1 / 2025.08.20
 
   * [IMPROVEMENT] Suppress external env if origin detection is configured off. [#316][] by [@StephenWakely][]

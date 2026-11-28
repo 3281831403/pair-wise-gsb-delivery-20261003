@@ -133,4 +133,38 @@ describe Datadog::Statsd::Serialization::ServiceCheckSerializer do
       end
     end
   end
+
+  describe '#identity' do
+    subject do
+      described_class.new(container_id, external_data)
+    end
+
+    it 'includes the check name' do
+      expect(subject.identity('windmill')).to eq ['windmill', nil, nil]
+    end
+
+    it 'includes the hostname' do
+      expect(subject.identity('windmill', hostname: 'amsterdam')).to eq ['windmill', 'amsterdam', nil]
+    end
+
+    it 'keeps different hostnames apart' do
+      expect(subject.identity('windmill', hostname: 'amsterdam'))
+        .not_to eq subject.identity('windmill', hostname: 'berlin')
+    end
+
+    it 'treats the tag set as order insensitive' do
+      expect(subject.identity('windmill', tags: %w[zone:a host:x]))
+        .to eq subject.identity('windmill', tags: %w[host:x zone:a])
+    end
+
+    it 'keeps different tag sets apart' do
+      expect(subject.identity('windmill', tags: %w[zone:a]))
+        .not_to eq subject.identity('windmill', tags: %w[zone:b])
+    end
+
+    it 'treats a Hash and an equivalent tag array as the same set' do
+      expect(subject.identity('windmill', tags: { zone: 'a', host: 'x' }))
+        .to eq subject.identity('windmill', tags: %w[zone:a host:x])
+    end
+  end
 end

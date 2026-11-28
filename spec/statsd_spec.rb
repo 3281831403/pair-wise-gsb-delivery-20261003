@@ -1186,6 +1186,146 @@ describe Datadog::Statsd do
         expect(socket.recv[0]).to eq_with_telemetry("_sc|windmill|grinding|d:#{timestamp}|m:the wind is rising", metrics: 0, service_checks: 1)
       end
     end
+
+    context 'when the service check window is enabled' do
+      subject do
+        described_class.new('localhost', 1234,
+          telemetry_enable: false,
+          origin_detection: false,
+          single_thread: true,
+          service_check_window: window,
+        )
+      end
+
+      let(:window) { 30 }
+
+      def sent_packets
+        packets = []
+        while (packet = socket.recv)
+          packets.concat(packet[0].split("\n"))
+        end
+        packets
+      end
+
+      it 'aggregates repeated statuses of the same source keeping the latest message and timestamp' do
+        subject.service_check(name, status, message: 'first', timestamp: 1)
+        subject.service_check(name, status, message: 'second', timestamp: 2)
+
+        subject.flush(sync: true)
+
+        expect(sent_packets).to eq ['_sc|windmill|grinding|d:2|m:second']
+      end
+
+      it 'keeps a merged message and timestamp from the same submission' do
+        subject.service_check(name, status, message: 'old message', timestamp: 100)
+        subject.service_check(name, status, message: 'new message', timestamp: 200)
+        subject.service_check(name, status, timestamp: 300)
+
+        subject.flush(sync: true)
+
+        packets = sent_packets
+        expect(packets).to eq ['_sc|windmill|grinding|d:300']
+        expect(packets.first).not_to include('old message')
+        expect(packets.first).not_to include('new message')
+      end
+
+      it 'groups tags as a set, so a reordered tag list is the same source' do
+        subject.service_check(name, status, tags: %w[zone:a host:x], message: 'first', timestamp: 1)
+        subject.service_check(name, status, tags: %w[host:x zone:a], message: 'second', timestamp: 2)
+
+        subject.flush(sync: true)
+
+        packets = sent_packets
+        expect(packets.size).to eq 1
+        expect(packets.first).to include('m:second').and include('d:2')
+      end
+
+      it 'keeps different hostnames apart' do
+        subject.service_check(name, status, hostname: 'amsterdam', timestamp: 1)
+        subject.service_check(name, status, hostname: 'berlin', timestamp: 2)
+
+        subject.flush(sync: true)
+
+        expect(sent_packets).to eq [
+          '_sc|windmill|grinding|d:1|h:amsterdam',
+          '_sc|windmill|grinding|d:2|h:berlin',
+        ]
+      end
+
+      it 'keeps genuine transitions in order for interleaved sources' do
+        subject.service_check('a', 0, message: 'a-ok', timestamp: 10)
+        subject.service_check('b', 1, tags: %w[zone:a host:x], message: 'b-warning-old', timestamp: 11)
+        subject.service_check('a', 0, message: 'a-ok-latest', timestamp: 12)
+        subject.service_check('b', 1, tags: %w[host:x zone:a], message: 'b-warning-new', timestamp: 13)
+        subject.service_check('b', 0, tags: %w[zone:a host:x], message: 'b-recovered', timestamp: 14)
+
+        subject.flush(sync: true)
+
+        expect(sent_packets).to eq [
+          '_sc|a|0|d:12|m:a-ok-latest',
+          '_sc|b|1|d:13|m:b-warning-new|#host:x,zone:a',
+          '_sc|b|0|d:14|m:b-recovered|#zone:a,host:x',
+        ]
+      end
+
+      it 'emits pending checks when their window elapses, without an explicit flush' do
+        subject.service_check(name, status, message: 'first', timestamp: 1)
+        subject.service_check(name, status, message: 'second', timestamp: 2)
+
+        expect(socket.recv).to be_nil
+      end
+    end
+
+    context 'when the service check window elapsed' do
+      subject do
+        described_class.new('localhost', 1234,
+          telemetry_enable: false,
+          origin_detection: false,
+          single_thread: true,
+          service_check_window: 0.1,
+          buffer_flush_interval: 0.1,
+        )
+      end
+
+      it 'hands the aggregated check over without an explicit flush' do
+        subject.service_check(name, status, message: 'first', timestamp: 1)
+        subject.service_check(name, status, message: 'second', timestamp: 2)
+
+        expect(socket.recv).to be_nil
+
+        packet = Timeout.timeout(5) do
+          loop do
+            received = socket.recv
+            break received if received
+            sleep 0.01
+          end
+        end
+
+        expect(packet[0].split("\n")).to eq ['_sc|windmill|grinding|d:2|m:second']
+      end
+    end
+
+    context 'when the service check window is disabled' do
+      subject do
+        described_class.new('localhost', 1234,
+          telemetry_enable: false,
+          origin_detection: false,
+          single_thread: true,
+        )
+      end
+
+      it 'sends every service check directly' do
+        subject.service_check(name, status, message: 'first', timestamp: 1)
+        subject.service_check(name, status, message: 'second', timestamp: 2)
+
+        subject.flush(sync: true)
+
+        expect(socket.recv[0].split("\n")).to eq [
+          '_sc|windmill|grinding|d:1|m:first',
+          '_sc|windmill|grinding|d:2|m:second',
+        ]
+      end
+    end
   end
 
   describe '#close' do

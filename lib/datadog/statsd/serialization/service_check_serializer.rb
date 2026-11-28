@@ -14,6 +14,22 @@ module Datadog
           @field_serializer = FieldSerializer.new(container_id, external_data)
         end
 
+        # The source identity of a service check: its name, its hostname and
+        # the actual set of tags that ends up on the wire.
+        #
+        # The tag set is compared as a set, so submitting the same tags in a
+        # different order identifies the same source. Global tags are part of
+        # the set because they are part of every emitted check.
+        def identity(name, options = EMPTY_OPTIONS)
+          hostname = options[:hostname]
+
+          [
+            name.to_s,
+            hostname.nil? ? nil : hostname.to_s,
+            tag_serializer.canonical(options[:tags]),
+          ]
+        end
+
         def format(name, status, options = EMPTY_OPTIONS)
           String.new.tap do |service_check|
             # line basics
