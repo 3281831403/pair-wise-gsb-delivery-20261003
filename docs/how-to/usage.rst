@@ -79,6 +79,30 @@ than a rule. The interpreter at this path is checked first, but only used if it 
 
 In this example, /usr/bin/python3.9 is checked first but rejected because it does not satisfy the >=3.10 constraint.
 
+Diagnosing interpreter discovery
+=================================
+
+When virtualenv picks an unexpected interpreter, or fails to find one, pass ``--discovery-diagnostic`` instead of an
+environment destination. It runs the same discovery a creation would -- identical spec parsing, candidate ordering and
+matching -- but never creates an environment or launches more interpreters than discovery itself needs:
+
+.. code-block:: console
+
+    $ virtualenv --discovery-diagnostic -p 3.12 --try-first-with C:\Python\python.exe
+
+Each candidate is reported with the source that listed it (explicit path, try-first, the running interpreter, a Windows
+registry entry, or ``PATH``) and one of four outcomes:
+
+- ``probe-failed`` -- the candidate was launched but could not be interrogated;
+- ``mismatch`` -- the candidate ran, but its architecture or version did not satisfy the spec;
+- ``selected`` -- the candidate matched and is the interpreter discovery would choose;
+- ``not-probed`` -- discovery stopped before reaching it, so only static source evidence was collected.
+
+The same interpreter reached through several sources (for example a registry entry and a ``PATH`` junction or a
+case-different alias) is reported once, with every source preserved. Re-running with the interpreter as an explicit
+absolute path changes the selection reason to the explicit source, while path de-duplication and the interpreter cache
+leave the discovery priority unchanged.
+
 Using version managers (pyenv, mise, asdf)
 ==========================================
 

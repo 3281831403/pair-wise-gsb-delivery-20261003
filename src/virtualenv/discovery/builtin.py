@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from python_discovery import PyInfoCache, PythonInfo
 
     from virtualenv.config.cli.parser import VirtualEnvOptions
+    from virtualenv.discovery.diagnostic import DiscoveryReport
 
 
 class Builtin(Discover):
@@ -81,6 +82,13 @@ class Builtin(Discover):
             default=[],
             help="try first these interpreters before starting the discovery",
         )
+        parser.add_argument(
+            "--discovery-diagnostic",
+            dest="discovery_diagnostic",
+            action="store_true",
+            default=False,
+            help="report how each interpreter candidate is discovered and matched, then exit without creating",
+        )
 
     def run(self) -> PythonInfo | None:
         """Return the first interpreter that one of the specs matches.
@@ -97,6 +105,30 @@ class Builtin(Discover):
             ):
                 return result
         return None
+
+    def diagnose(self) -> list[DiscoveryReport]:
+        """Run the read-only discovery diagnostic for every spec without creating an environment.
+
+        The diagnostic uses the same spec parsing, candidate ordering and matching as :meth:`run`, so the interpreter it
+        selects for a spec is the one :meth:`run` would pick, while every other candidate is reported with the outcome
+        discovery gave it -- including candidates never probed.
+
+        :returns: one report per spec, in the same order as :attr:`python_spec`
+
+        """
+        from .diagnostic import DiscoveryReport, diagnose
+
+        reports: list[DiscoveryReport] = []
+        for python_spec in self.python_spec:
+            reports.append(
+                diagnose(
+                    python_spec,
+                    self.try_first_with,
+                    cache=self.app_data,
+                    env=self._env,
+                )
+            )
+        return reports
 
 
 def get_interpreter(

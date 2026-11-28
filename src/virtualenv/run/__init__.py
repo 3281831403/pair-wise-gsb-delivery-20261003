@@ -18,6 +18,7 @@ __lazy_modules__ = [
 
 import logging
 import os
+import sys
 from argparse import ArgumentParser
 from functools import partial
 from typing import TYPE_CHECKING, Final
@@ -148,6 +149,7 @@ def build_parser(
     handle_extra_commands(options)
 
     discover = get_discover(parser, args)
+    _handle_discovery_diagnostic(discover, parser, args)
     # the parser carries the discovered interpreter to the session
     parser._interpreter = interpreter = discover.interpreter  # ruff:ignore[private-member-access]
     if interpreter is None:
@@ -268,6 +270,31 @@ def load_app_data(
     if options.reset_app_data:
         options.app_data.reset()
     return options
+
+
+def _handle_discovery_diagnostic(discover, parser, args) -> None:
+    """Print the read-only discovery diagnostic and exit before any environment is created.
+
+    :param discover: the configured discovery plugin, only the built-in plugin exposes diagnostics
+    :param parser: the CLI parser carrying the parsed options
+    :param args: the raw command line arguments
+
+    :raises SystemExit: always, after rendering the report, so creation never runs
+
+    """
+    options, _ = parser.parse_known_args(args)
+    if not getattr(options, "discovery_diagnostic", False):
+        return
+    diagnose = getattr(discover, "diagnose", None)
+    if diagnose is None:
+        msg = f"discovery {type(discover).__name__!r} does not provide diagnostics"
+        raise RuntimeError(msg)
+    from virtualenv.discovery.diagnostic import format_report
+
+    reports = diagnose()
+    sys.stdout.write("\n\n".join(format_report(report) for report in reports))
+    sys.stdout.write("\n")
+    raise SystemExit(0)
 
 
 def handle_extra_commands(options: VirtualEnvOptions) -> None:
