@@ -5,6 +5,28 @@ module ActiveRecord::Import::ConnectionAdapters; end
 module ActiveRecord::Import # :nodoc:
   Result = Struct.new(:failed_instances, :num_inserts, :ids, :results, :affected_rows)
 
+  # Reports progress once the transaction it is enrolled in, and every
+  # transaction around it, has committed, and not at all when one of them rolls
+  # back. It is enrolled as a transaction record rather than an +after_commit+
+  # callback so that it works on every ActiveRecord version import supports.
+  class ProgressAfterCommit # :nodoc:
+    def initialize(&block)
+      @block = block
+    end
+
+    def trigger_transactional_callbacks?
+      true
+    end
+
+    def before_committed!; end
+
+    def committed!(should_run_callbacks: true, **_kwargs)
+      @block.call if should_run_callbacks
+    end
+
+    def rolledback!(*_args, **_kwargs); end
+  end
+
   module ImportSupport # :nodoc:
     def supports_import? # :nodoc:
       true
@@ -352,6 +374,37 @@ class ActiveRecord::Base
     #   newly imported objects. PostgreSQL and MariaDB 10.5+ only.
     # * +batch_size+ - an integer value to specify the max number of records to
     #   include per insert. Defaults to the total number of records to import.
+    # * +atomic+ - true|false, tells import to commit all of the batches together,
+    #   so a failing batch rolls back the batches before it. Inside a transaction
+    #   the batches are written in a savepoint, so they still roll back together
+    #   without discarding the caller's earlier work. See Atomic below.
+    #
+    # == Atomic
+    #
+    # By default each batch is committed on its own, so a failing batch leaves the
+    # batches before it committed. With +atomic+, the batches of one import are
+    # committed together: when one fails, the batches before it are rolled back and
+    # the database error is raised unchanged, such as ActiveRecord::RecordNotUnique.
+    #
+    #  BlogPost.import columns, values, batch_size: 100, atomic: true
+    #
+    # Inside a transaction, the batches are written in a savepoint, so an import
+    # that fails rolls back only its own rows. The caller can rescue the error,
+    # do other work and commit its transaction as usual:
+    #
+    #  BlogPost.transaction do
+    #    log_import
+    #    begin
+    #      BlogPost.import columns, values, batch_size: 100, atomic: true
+    #    rescue ActiveRecord::RecordNotUnique
+    #      # The import's rows were rolled back; the transaction is still open.
+    #    end
+    #    finish_log
+    #  end
+    #
+    # The +batch_progress+ callable is only called for batches whose rows are
+    # committed, and never for rows that were rolled back. Inside a transaction it
+    # is called once the caller's transaction commits.
     #
     # == Examples
     #  class BlogPost < ActiveRecord::Base ; end
@@ -717,22 +770,51 @@ class ActiveRecord::Base
         current_batch = 0
         batches = (import_size / batch_size.to_f).ceil
 
-        values_sql.each_slice(batch_size) do |batch_values|
-          batch_started_at = Time.now.to_i
+        insert_batches = lambda do |deferred_progress|
+          values_sql.each_slice(batch_size) do |batch_values|
+            batch_started_at = Time.now.to_i
 
-          # perform the inserts
-          result = conn.insert_many( [insert_sql, post_sql_statements].flatten,
-            batch_values,
-            options,
-            "#{model_name} Create Many" )
+            # perform the inserts
+            result = conn.insert_many( [insert_sql, post_sql_statements].flatten,
+              batch_values,
+              options,
+              "#{model_name} Create Many" )
 
-          number_inserted += result.num_inserts
-          ids.concat(result.ids)
-          results.concat(result.results)
-          affected_rows = result.affected_rows.nil? ? nil : (affected_rows || 0) + result.affected_rows
-          current_batch += 1
+            number_inserted += result.num_inserts
+            ids.concat(result.ids)
+            results.concat(result.results)
+            affected_rows = result.affected_rows.nil? ? nil : (affected_rows || 0) + result.affected_rows
+            current_batch += 1
 
-          progress_proc.call(import_size, batches, current_batch, Time.now.to_i - batch_started_at) if run_proc
+            next unless run_proc
+
+            progress = [import_size, batches, current_batch, Time.now.to_i - batch_started_at]
+            if deferred_progress
+              deferred_progress << progress
+            else
+              progress_proc.call(*progress)
+            end
+          end
+        end
+
+        if options[:atomic]
+          # A savepoint when the caller already has a transaction open, so a batch that
+          # fails rolls back the batches before it without discarding the caller's own
+          # work, which the caller can then commit. The SQL exception is raised as is.
+          pending_progress = []
+
+          transaction(requires_new: true) do
+            insert_batches.call(pending_progress)
+            if run_proc
+              # Enrolled in this transaction, so the progress is reported once the
+              # caller's own transactions commit, and never when any of them rolls
+              # back. Rows that were rolled back are therefore never reported.
+              report = -> { pending_progress.each { |args| progress_proc.call(*args) } }
+              conn.add_transaction_record(ActiveRecord::Import::ProgressAfterCommit.new(&report))
+            end
+          end
+        else
+          insert_batches.call(nil)
         end
       else
         logger&.warn "activerecord-import: the #{conn.adapter_name} adapter doesn't support bulk import, so #{model_name} " \

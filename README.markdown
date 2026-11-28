@@ -255,6 +255,30 @@ my_proc = ->(rows_size, num_batches, current_batch_number, batch_duration_in_sec
 Book.import columns, books, batch_size: 2, batch_progress: my_proc
 ```
 
+##### Atomic batches
+
+Each batch is committed on its own by default, so a batch that fails leaves the batches before it committed. Pass `atomic: true` to commit the batches of one import together: when a batch fails, the batches before it are rolled back and the database error is raised unchanged, such as `ActiveRecord::RecordNotUnique`.
+
+```ruby
+Book.import columns, books, batch_size: 2, atomic: true
+```
+
+Inside a transaction, the batches are written in a savepoint, so the import rolls back only its own rows and the caller can rescue the error and keep using its transaction:
+
+```ruby
+Book.transaction do
+  log_import
+  begin
+    Book.import columns, books, batch_size: 2, atomic: true
+  rescue ActiveRecord::RecordNotUnique
+    # The import's rows were rolled back; the transaction is still open.
+  end
+  finish_log
+end
+```
+
+With `atomic`, the `batch_progress` callable is only called for batches whose rows are committed, and is never called for rows that were rolled back. Inside a transaction it is called once that transaction commits. Without `atomic`, `batch_progress` keeps being called after each batch's INSERT, as before.
+
 #### Recursive
 
 > **Note**
@@ -301,6 +325,7 @@ Key                       | Options               | Default            | Descrip
 :recursive                | `true`/`false`        | `false`            | Imports has_many/has_one associations (PostgreSQL and MariaDB 10.5+ only).
 :recursive_on_duplicate_key_update | `Hash`       | N/A                | Allows upsert logic to be used for recursive associations. The hash key is the association name and the value has the same options as `:on_duplicate_key_update`. See [here](#duplicate-key-update) for more details.
 :batch_size               | `Integer`             | total # of records | Max number of records to insert per INSERT statement. See [Batching](#batching).
+:atomic                   | `true`/`false`        | `false`            | Commits all of the batches together, so a failing batch rolls back the batches before it. Inside a transaction the batches are written in a savepoint, so the caller can rescue the error and keep its transaction. See [Atomic batches](#atomic-batches).
 :raise_error              | `true`/`false`        | `false`            | Raises an exception at the first invalid record. This means there will not be a result object returned. The `import!` method is a shortcut for this.
 :all_or_none              | `true`/`false`        | `false`            | Will not import any records if there is a record with validation errors.
 

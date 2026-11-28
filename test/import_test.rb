@@ -679,6 +679,90 @@ describe "#import" do
     end
   end
 
+  context "with :atomic option" do
+    let(:columns) { [:name] }
+    let(:progress) { ->(*args) { @reported << args[2] } }
+
+    setup do
+      @reported = []
+    end
+
+    it "should roll back the batches before a failing batch" do
+      assert_no_difference "Animal.count" do
+        assert_raise ActiveRecord::RecordNotUnique do
+          Animal.import columns, [%w(a), %w(b), %w(a)], batch_size: 1, atomic: true
+        end
+      end
+    end
+
+    it "should not report rolled back batches as imported" do
+      assert_raise ActiveRecord::RecordNotUnique do
+        Animal.import columns, [%w(a), %w(b), %w(a)], batch_size: 1, atomic: true, batch_progress: progress
+      end
+
+      assert_equal [], @reported
+    end
+
+    it "should import every batch when they all succeed" do
+      result = Animal.import columns, [%w(a), %w(b), %w(c)], batch_size: 1, atomic: true, batch_progress: progress
+
+      assert_equal %w(a b c), Animal.order(:id).pluck(:name)
+      assert_equal [1, 2, 3], @reported
+      assert_equal 3, result.num_inserts if Animal.supports_import?
+    end
+
+    it "should roll back only the import inside a transaction, so the caller can continue" do
+      Animal.transaction do
+        Animal.create!(name: "before")
+        assert_raise ActiveRecord::RecordNotUnique do
+          Animal.import columns, [%w(a), %w(b), %w(a)], batch_size: 1, atomic: true
+        end
+        Animal.create!(name: "after")
+      end
+
+      assert_equal %w(before after), Animal.order(:id).pluck(:name)
+    end
+
+    it "should report progress only once the caller's transaction commits" do
+      reported = []
+      Animal.transaction do
+        Animal.import columns, [%w(a), %w(b)], batch_size: 1, atomic: true, batch_progress: ->(*args) { reported << args[2] }
+        assert_equal [], reported
+      end
+
+      assert_equal [1, 2], reported
+    end
+
+    it "should not report progress when the caller's transaction rolls back" do
+      reported = []
+      Animal.transaction do
+        Animal.import columns, [%w(a), %w(b)], batch_size: 1, atomic: true, batch_progress: ->(*args) { reported << args[2] }
+        raise ActiveRecord::Rollback
+      end
+
+      assert_equal [], reported
+      assert_equal 0, Animal.count
+    end
+
+    it "should import corrected data when retried" do
+      assert_raise ActiveRecord::RecordNotUnique do
+        Animal.import columns, [%w(a), %w(b), %w(a)], batch_size: 1, atomic: true
+      end
+
+      Animal.import columns, [%w(a), %w(b), %w(c)], batch_size: 1, atomic: true
+      assert_equal %w(a b c), Animal.order(:id).pluck(:name)
+    end
+
+    it "should keep committing each batch on its own without the option" do
+      assert_raise ActiveRecord::RecordNotUnique do
+        Animal.import columns, [%w(a), %w(b), %w(a)], batch_size: 1, batch_progress: progress
+      end
+
+      assert_equal %w(a b), Animal.order(:id).pluck(:name)
+      assert_equal [1, 2], @reported
+    end
+  end
+
   context "with :synchronize option" do
     context "synchronizing on new records" do
       let(:new_topics) { Build(3, :topics) }

@@ -1,3 +1,14 @@
+## Unreleased
+
+### New Features
+
+* Add an `atomic` option, which commits all of the batches of one import together, so a batch
+  that fails rolls back the batches before it and the database error is raised unchanged. Inside
+  a transaction the batches are written in a savepoint, so the import rolls back only its own
+  rows and the caller can rescue the error and keep using its transaction. With `atomic`,
+  `batch_progress` is only called once the caller's transactions have committed, and never for
+  rows that were rolled back.
+
 ## Changes in 3.0.1
 
 ### Fixes
