@@ -132,6 +132,15 @@ module Dry
           # exported.
           next if item.options[:imported] && !other.exports
 
+          # The component was successfully resolved from the other container. If it is
+          # backed by a provider there, register this container as a holder so the provider
+          # keeps running (and any shared connections stay open) until this container shuts
+          # down. Keys that cannot be resolved never reach this point and therefore do not
+          # acquire the provider.
+          if other.respond_to?(:provider_for_key) && (provider = other.provider_for_key(key))
+            container.providers.acquire_provider(provider)
+          end
+
           if item.callable?
             ic.register(key, **item.options, imported: true, &item.item)
           else

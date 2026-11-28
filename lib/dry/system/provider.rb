@@ -136,6 +136,7 @@ module Dry
         @provider_container = build_provider_container
         @statuses = []
         @step_running = nil
+        @reference_holders = []
 
         @source = source_class.new(
           **source_options,
@@ -145,6 +146,56 @@ module Dry
         )
       end
       # rubocop:enable Style/KeywordParametersOrder
+
+      # Registers the given holder as currently using this provider's components.
+      #
+      # This is used when another container imports components backed by this provider.
+      # Each holder is tracked once, no matter how many of the provider's components it
+      # imports, so the provider's running connections are kept alive until every holder
+      # has released them.
+      #
+      # @param holder [Object] the container (or other object) using the components
+      #
+      # @return [self]
+      #
+      # @api private
+      def acquire(holder)
+        @reference_holders << holder unless @reference_holders.include?(holder)
+        self
+      end
+
+      # Releases the given holder's use of this provider's components.
+      #
+      # When the final holder releases the provider, its `stop` lifecycle step is run,
+      # closing any shared connections. A provider that has already been stopped this way
+      # can be started again when acquired by a later holder.
+      #
+      # Releasing a holder that never successfully acquired the provider is harmless and
+      # does not affect the remaining holders.
+      #
+      # @param holder [Object] the container (or other object) releasing the components
+      #
+      # @return [self]
+      #
+      # @api private
+      def release(holder)
+        return self unless @reference_holders.delete(holder)
+
+        stop if @reference_holders.empty?
+        self
+      end
+
+      # Returns the number of holders currently using this provider's components.
+      #
+      # Only holders that have successfully acquired the provider (e.g. by importing one
+      # of its components) are counted; unsuccessful import attempts are not.
+      #
+      # @return [Integer]
+      #
+      # @api private
+      def reference_count
+        @reference_holders.size
+      end
 
       # Runs the `prepare` lifecycle step.
       #
@@ -173,7 +224,12 @@ module Dry
 
       # Runs the `stop` lifecycle step.
       #
-      # Also runs any callbacks for the step.
+      # Also runs any callbacks for the step, then removes the provider's components from
+      # the target container so that a later start can register fresh components in their
+      # place.
+      #
+      # Once stopped, the provider may be started again: the `prepare` and `start` steps
+      # will run once more, registering fresh, usable components.
       #
       # @return [self]
       #
@@ -182,6 +238,9 @@ module Dry
         return self unless started?
 
         run_step(:stop)
+        unapply
+
+        self
       end
 
       # Returns true if the provider's `prepare` lifecycle step has run
@@ -191,11 +250,12 @@ module Dry
         statuses.include?(:prepare)
       end
 
-      # Returns true if the provider's `start` lifecycle step has run
+      # Returns true if the provider's `start` lifecycle step has run and it has not been
+      # stopped since.
       #
       # @api public
       def started?
-        statuses.include?(:start)
+        statuses.include?(:start) && !stopped?
       end
 
       # Returns true if the provider's `stop` lifecycle step has run
@@ -226,6 +286,13 @@ module Dry
 
       # @api private
       def run_step(step_name)
+        # A stopped provider can be started again. Reset its lifecycle and clear the
+        # components from its previous run so the steps below register fresh ones.
+        if step_name == :prepare && stopped?
+          @statuses = []
+          provider_container._container.clear
+        end
+
         return self if step_running? || statuses.include?(step_name)
 
         @step_running = step_name
@@ -282,6 +349,27 @@ module Dry
           else
             target_container.register(key, item.item, **item.options)
           end
+        end
+
+        self
+      end
+
+      # Removes the provider's components from the target container.
+      #
+      # Called when the provider is stopped, so that a later start can register fresh
+      # components in place of the stopped ones.
+      #
+      # A frozen target container (such as a finalized container) cannot be changed, in
+      # which case its components are simply left in place.
+      #
+      # @return [self]
+      #
+      # @api private
+      def unapply
+        return self if target_container.frozen?
+
+        provider_container.each_key do |key|
+          target_container._container.delete(key)
         end
 
         self

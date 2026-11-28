@@ -10,10 +10,12 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 ### Added
 
 - The Zeitwerk plugin accepts an `enable_reloading:` option, which enables reloading on the loader ahead of `setup`, so Zeitwerk tracks the constants it defines and they can be unloaded later. Applied from the plugin's `after(:configure)` hook, so it is in time whether the loader is set up by the plugin or by the integrating library. (@afomera in #297)
+- Components imported from a provider-backed container now keep that provider running until every importing container has shut down. Each container that successfully imports one of the provider's components acquires one reference (regardless of how many components it imports); failed import attempts acquire nothing. The provider's `stop` step runs only when its final reference is released, and a stopped provider can be started again to provide fresh components.
 
 ### Changed
 
 - Provider files are now evaluated with `load` rather than `require`, matching the `ManifestRegistrar`. A provider file is evaluated once per provider registrar rather than once per process, so a second container sharing a provider dir gets its own providers instead of having the file skipped, and a container built afresh picks up changes to it. (@afomera in #297)
+- A stopped provider can now be started again. Its components are removed from the target container on stop and re-registered with fresh objects on the next start, and `Provider#started?` now returns false once the provider has been stopped.
 
 ### Deprecated
 

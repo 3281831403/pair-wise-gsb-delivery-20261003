@@ -384,6 +384,29 @@ module Dry
           self
         end
 
+        # Returns the provider that registered the given key, if any.
+        #
+        # This allows containers importing components to coordinate the provider's
+        # lifecycle: they can keep a shared provider running for as long as they are using
+        # its components, and release it when they shut down.
+        #
+        # The provider is started if needed, since some components (such as those provided
+        # under a namespace) are only registered once a provider's `start` step has run.
+        #
+        # @param key [String,Symbol] the key for a component
+        #
+        # @return [Dry::System::Provider, nil]
+        #
+        # @api private
+        def provider_for_key(key)
+          providers.providers.each_value do |provider|
+            provider.start unless provider.started?
+            return provider if provider.provider_container.key?(key)
+          end
+
+          nil
+        end
+
         # Adds the directories (relative to the container's root) to the Ruby load path
         #
         # @example

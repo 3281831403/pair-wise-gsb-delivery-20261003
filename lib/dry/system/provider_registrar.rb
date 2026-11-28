@@ -35,6 +35,7 @@ module Dry
         @providers = {}
         @container = container
         @loaded = Set.new
+        @acquired_references = []
       end
 
       # @api private
@@ -175,7 +176,29 @@ module Dry
 
       # @api private
       def shutdown
+        # Release every provider-backed component this container imported from another
+        # container first, so the other container's provider is only stopped once no
+        # importing container is still using it.
+        @acquired_references.each { |provider| provider.release(container) }
+        @acquired_references.clear
+
         providers.each_value(&:stop)
+        self
+      end
+
+      # Tracks this container's use of a provider belonging to another (source) container.
+      #
+      # Called when one of the source container's provider-backed components is imported.
+      # Each provider is acquired once for this container, regardless of how many of its
+      # components are imported.
+      #
+      # @api private
+      def acquire_provider(provider)
+        unless @acquired_references.include?(provider)
+          provider.acquire(container)
+          @acquired_references << provider
+        end
+
         self
       end
 
