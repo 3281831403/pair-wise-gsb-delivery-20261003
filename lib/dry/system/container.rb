@@ -378,6 +378,60 @@ module Dry
           self
         end
 
+        # Restarts a provider, together with any started providers that depend on it,
+        # leaving every other provider running.
+        #
+        # This is the maintenance entry point for changing one provider's configuration
+        # (e.g. a service connection) without shutting the whole system down. The
+        # providers that are restarted, and the order in which they stop and start, are
+        # derived from what each provider actually used at runtime.
+        #
+        # A provider's components stay registered while it is stopped, so work already
+        # holding a reference to them can finish. They are withdrawn only when the
+        # provider starts again.
+        #
+        # If a provider fails to start, the providers depending on it are not started and
+        # are reported as blocked, while unrelated providers keep running.
+        #
+        # @example
+        #   result = MyApp.restart(:db)
+        #
+        #   result.stop_order    # => [:reporting, :db]
+        #   result.start_order   # => [:db, :reporting]
+        #   result.untouched     # => [:logger]
+        #
+        #   if result.failure?
+        #     result.failure_phase    # => :start
+        #     result.failed_provider  # => :db
+        #     result.blocked          # => [:reporting]
+        #     result.available        # => [:logger]
+        #   end
+        #
+        # @param names [Array<Symbol>] the providers to restart
+        # @param on_event [#call, nil] called with each {ProviderRestart::Event} as it
+        #   happens, so a log can follow the maintenance while it runs
+        #
+        # @return [Dry::System::ProviderRestart::Result]
+        #
+        # @api public
+        def restart(*names, on_event: nil, &block)
+          providers.restart(*names, on_event: on_event, &block)
+        end
+
+        # Returns which providers would take part in a restart and in which order, without
+        # running any lifecycle steps.
+        #
+        # @param names [Array<Symbol>] the providers to restart
+        #
+        # @return [Dry::System::ProviderRestart::Plan]
+        #
+        # @see #restart
+        #
+        # @api public
+        def restart_plan(*names)
+          providers.restart_plan(*names)
+        end
+
         # @api public
         def shutdown!
           providers.shutdown
@@ -481,7 +535,12 @@ module Dry
         end
 
         # @api public
-        def register(key, *)
+        def register(key, ...)
+          if frozen? && !restarting?
+            raise FrozenError,
+              "can't modify frozen #{self.class} (when attempting to register '#{key}')"
+          end
+
           super
 
           hooks[:after_register].each { |hook| instance_exec(key, &hook) }
@@ -493,7 +552,13 @@ module Dry
         def resolve(key)
           load_component(key) unless finalized?
 
-          super
+          if providers.active_provider
+            result = super
+            providers.note_resolution(key)
+            result
+          else
+            super
+          end
         end
 
         alias_method :registered?, :key?
@@ -519,6 +584,28 @@ module Dry
             registered?(key) || resolve(key) { return false }
             true
           end
+        end
+
+        # Freezes the container.
+        #
+        # The component registry itself stays mutable so that a provider restart (see
+        # {#restart}) can withdraw and replace a provider's components while the rest of
+        # the container remains finalized. Registering new components is still rejected
+        # once the container is frozen, except while a restart is in progress.
+        #
+        # @return [self]
+        #
+        # @api public
+        def freeze
+          # Skip `Dry::Core::Container::Mixin#freeze`, which would freeze the registry.
+          Object.instance_method(:freeze).bind_call(self)
+
+          self
+        end
+
+        # @api private
+        def restarting?
+          providers.restarting?
         end
 
         # @api private

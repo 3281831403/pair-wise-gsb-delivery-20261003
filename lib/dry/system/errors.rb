@@ -56,6 +56,16 @@ module Dry
       end
     end
 
+    # Error raised when a provider restart cannot be ordered because the observed
+    # provider dependencies form a cycle
+    #
+    # @api public
+    ProviderRestartOrderError = Class.new(StandardError) do
+      def initialize(providers)
+        super("Cannot order provider restart, dependency cycle among: #{providers.inspect}")
+      end
+    end
+
     # Error raised when a named provider source could not be found
     #
     # @api public

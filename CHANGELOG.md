@@ -10,10 +10,16 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 ### Added
 
 - The Zeitwerk plugin accepts an `enable_reloading:` option, which enables reloading on the loader ahead of `setup`, so Zeitwerk tracks the constants it defines and they can be unloaded later. Applied from the plugin's `after(:configure)` hook, so it is in time whether the loader is set up by the plugin or by the integrating library. (@afomera in #297)
+- `Container.restart` restarts a provider together with the started providers that depend on it, leaving every other provider running. The set of providers and the stop/start order are derived from the components each provider actually resolves at runtime (a provider started via `target.start` counts as a dependency too). Providers are stopped dependents-first and started dependencies-first, so a dependent never reads a dependency that is not yet available. `Container.restart_plan` returns the same plan without running any lifecycle steps.
+- `Dry::System::ProviderRestart::Result` reports every stop and start action in order (each also renderable as a single parseable log line), the phase and provider of the first failure, the providers left blocked because a dependency failed to start, and the providers still available afterwards. `Container.restart`'s `on_event:` (or a block) streams events as they happen, so a maintenance log keeps being written while the restart is in progress.
+- A stopped provider keeps its components registered so work already holding a reference can finish; they are withdrawn only when the provider starts again. Components are swapped without unfreezing the container, so restarting works on a finalized container.
+- `Dry::System::Provider#running?`, `#observed_dependencies` and `#reset` expose the state used to plan a restart.
 
 ### Changed
 
 - Provider files are now evaluated with `load` rather than `require`, matching the `ManifestRegistrar`. A provider file is evaluated once per provider registrar rather than once per process, so a second container sharing a provider dir gets its own providers instead of having the file skipped, and a container built afresh picks up changes to it. (@afomera in #297)
+- The provider registrar is no longer frozen on finalization, so providers can be restarted afterwards. Registering a new provider on a finalized container is still rejected, and registering a component outside a restart is still rejected once the container is frozen.
+- A provider now records the providers it depends on as it resolves their components (or starts them explicitly), and commits them only when its start succeeds, so a failed restart leaves the previously observed dependencies intact.
 
 ### Deprecated
 
