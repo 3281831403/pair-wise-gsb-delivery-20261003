@@ -44,6 +44,12 @@ module ActiveRecord::Import::PostgreSQLAdapter
     %{nextval('#{sequence_name}')}
   end
 
+  # PostgreSQL represents bind parameters as int16 in its wire protocol, so a
+  # single statement can reference at most 2^15 - 1 of them.
+  def synchronize_bind_limit
+    32_767
+  end
+
   def post_sql_statements( table_name, options ) # :nodoc:
     sql = []
 

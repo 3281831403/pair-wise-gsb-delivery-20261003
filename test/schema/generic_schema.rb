@@ -257,4 +257,11 @@ ActiveRecord::Schema.define do
     t.integer :warehouse_id, null: false
     t.string :description
   end
+
+  create_table :synchronization_targets, force: :cascade do |t|
+    t.integer :first_key, null: false
+    t.string :second_key
+    t.string :label
+    t.boolean :in_scope, null: false, default: true
+  end
 end

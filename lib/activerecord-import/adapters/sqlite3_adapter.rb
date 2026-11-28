@@ -7,6 +7,9 @@ module ActiveRecord::Import::SQLite3Adapter
   MIN_VERSION_FOR_IMPORT = "3.7.11"
   MIN_VERSION_FOR_UPSERT = "3.24.0"
   SQLITE_LIMIT_COMPOUND_SELECT = 500
+  # SQLITE_MAX_VARIABLE_NUMBER's historical default; newer SQLite builds allow
+  # more, but 999 is the portable ceiling across supported versions.
+  SQLITE_MAX_VARIABLE_NUMBER = 999
 
   # Override our conformance to ActiveRecord::Import::ImportSupport interface
   # to ensure that we only support import in supported version of SQLite.
@@ -21,6 +24,10 @@ module ActiveRecord::Import::SQLite3Adapter
 
   def supports_default_keyword_in_values?
     false
+  end
+
+  def synchronize_bind_limit
+    SQLITE_MAX_VARIABLE_NUMBER
   end
 
   # +sql+ can be a single string or an array. If it is an array all

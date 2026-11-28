@@ -2,6 +2,16 @@
 
 ### Fixes
 
+* `synchronize` with composite keys now matches the requested full key
+  combinations instead of combining each key column's values independently,
+  which returned rows whose columns only cross-product into a requested
+  combination. Explicit `nil` key values are matched with `IS NULL`, and an
+  instance is always looked up by its persisted key values even when those
+  attributes were changed in memory. A caller-provided scope (e.g.
+  `Model.where(...).synchronize(...)`) is preserved, while calling
+  `synchronize` on the class still bypasses the model's default scope as it
+  did before. Lookups are batched to stay within the connection's bind
+  parameter limit rather than issuing one query per instance.
 * Fix `synchronize` raising `NoMethodError` (undefined method `clear_aggregation_cache`) for models
   that don't use `composed_of`. This regressed in 3.0.0. Fixes #951 via #952.
 * Quote the primary key that SQLite uses as the default `ON CONFLICT` target, so

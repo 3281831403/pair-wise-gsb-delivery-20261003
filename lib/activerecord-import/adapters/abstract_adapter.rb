@@ -129,5 +129,15 @@ module ActiveRecord::Import::AbstractAdapter
     def supports_default_keyword_in_values?
       true
     end
+
+    # The maximum number of bind parameters a single query may use.
+    # ActiveRecord::Base.synchronize batches its lookups to stay within this
+    # limit so that synchronizing many instances never exceeds the database's
+    # bound on the number of bound variables in a statement. Adapters with a
+    # known limit override this; the conservative default is high enough that
+    # ordinary synchronization stays in a single query.
+    def synchronize_bind_limit
+      65_535
+    end
   end
 end

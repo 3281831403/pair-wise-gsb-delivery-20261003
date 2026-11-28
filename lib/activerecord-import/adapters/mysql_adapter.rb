@@ -100,6 +100,12 @@ module ActiveRecord::Import::MysqlAdapter
     end
   end
 
+  # The MySQL client/server protocol limits a prepared statement to 2^16 - 1
+  # placeholders, regardless of the max_allowed_packet byte limit.
+  def synchronize_bind_limit
+    65_535
+  end
+
   def pre_sql_statements( options)
     sql = []
     # Recursive imports need the id of every model, which INSERT IGNORE doesn't return
