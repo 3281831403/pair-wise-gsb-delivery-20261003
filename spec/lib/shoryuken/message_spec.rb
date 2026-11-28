@@ -70,6 +70,20 @@ RSpec.describe Shoryuken::Message do
     end
   end
 
+  describe '#parsing_rules' do
+    it 'defaults to nil' do
+      expect(subject.parsing_rules).to be_nil
+    end
+
+    it 'holds the per-queue rules snapped onto the message at receive time' do
+      rules = Shoryuken::QueueParsingRegistry::Options.new(body_parser: :json)
+
+      subject.parsing_rules = rules
+
+      expect(subject.parsing_rules).to be(rules)
+    end
+  end
+
   describe '#change_visibility' do
     it 'calls change_message_visibility on the client with merged parameters' do
       options = { visibility_timeout: 300 }

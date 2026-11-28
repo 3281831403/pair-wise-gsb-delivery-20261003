@@ -339,4 +339,37 @@ RSpec.describe Shoryuken::Options do
       end
     end
   end
+
+  describe '.queue_parsing_options' do
+    after { Shoryuken.queue_parsing_registry.clear }
+
+    it 'stores per-queue rules and reads them back through queue_parsing_rules_for' do
+      handler = proc { |error, sqs_msg| }
+
+      Shoryuken.queue_parsing_options('events', body_parser: :json, parse_error_handler: handler)
+
+      rules = Shoryuken.queue_parsing_rules_for('events')
+
+      expect(rules.body_parser).to eq(:json)
+      expect(rules.parse_error_handler).to be(handler)
+    end
+
+    it 'stringifies symbol queue names' do
+      Shoryuken.queue_parsing_options(:events, body_parser: :text)
+
+      expect(Shoryuken.queue_parsing_rules_for('events').body_parser).to eq(:text)
+    end
+
+    it 'returns nil for a queue without rules so the worker class options apply' do
+      expect(Shoryuken.queue_parsing_rules_for('unconfigured')).to be_nil
+    end
+
+    it 'exposes an independent registry per Options instance' do
+      Shoryuken.queue_parsing_options('events', body_parser: :json)
+
+      fresh = described_class.new
+
+      expect(fresh.queue_parsing_rules_for('events')).to be_nil
+    end
+  end
 end

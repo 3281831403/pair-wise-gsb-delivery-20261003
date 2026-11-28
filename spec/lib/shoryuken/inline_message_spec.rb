@@ -162,14 +162,13 @@ RSpec.describe Shoryuken::InlineMessage do
 
     it 'supports array-like access' do
       expect(subject[0]).to eq(body)  # body is first attribute
-      expect(subject[-1]).to eq(queue_name)  # queue_name is last attribute
+      expect(subject[-1]).to be_nil  # parsing_rules is last attribute and unset
     end
 
     it 'supports enumeration' do
       values = subject.to_a
       expect(values.first).to eq(body)
-      expect(values.last).to eq(queue_name)
-      expect(values.length).to eq(9)  # 9 attributes total
+      expect(values.length).to eq(10)  # 10 attributes total
     end
 
     it 'supports hash conversion' do
@@ -178,7 +177,8 @@ RSpec.describe Shoryuken::InlineMessage do
       expect(hash[:queue_name]).to eq(queue_name)
       expect(hash.keys).to contain_exactly(
         :body, :attributes, :md5_of_body, :md5_of_message_attributes,
-        :message_attributes, :message_id, :receipt_handle, :delete, :queue_name
+        :message_attributes, :message_id, :receipt_handle, :delete, :queue_name,
+        :parsing_rules
       )
     end
   end

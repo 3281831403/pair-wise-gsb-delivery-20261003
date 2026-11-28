@@ -119,6 +119,8 @@ RSpec.configure do |config|
     Shoryuken.worker_registry.clear
     Shoryuken.register_worker('default', TestWorker)
 
+    Shoryuken.queue_parsing_registry.clear
+
     Aws.config[:stub_responses] = true
 
     Shoryuken.sqs_client_receive_message_opts.clear

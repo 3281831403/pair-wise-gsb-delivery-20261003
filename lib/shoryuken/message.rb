@@ -87,6 +87,12 @@ module Shoryuken
     # @return [Aws::SQS::Types::Message] The raw SQS message data
     attr_accessor :data
 
+    # @return [Shoryuken::QueueParsingRegistry::Options, nil] The per-queue parsing rules resolved for this message
+    #   at receive time. Frozen and detached from the registry, so reconfiguring the queue after the message was
+    #   received never changes how this message is parsed or how a parse failure is handled. nil means the worker
+    #   class options apply.
+    attr_accessor :parsing_rules
+
     # Creates a new Message instance wrapping SQS message data.
     #
     # @param client [Aws::SQS::Client] The SQS client for message operations

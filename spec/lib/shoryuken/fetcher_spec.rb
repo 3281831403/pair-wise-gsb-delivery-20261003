@@ -16,7 +16,6 @@ RSpec.describe Shoryuken::Fetcher do
   end
 
   subject { described_class.new(group) }
-
   describe '#fetch' do
     let(:limit) { 1 }
 
@@ -40,17 +39,47 @@ RSpec.describe Shoryuken::Fetcher do
     it 'logs debug only' do
       # See https://github.com/ruby-shoryuken/shoryuken/issues/435
       logger = double 'logger'
+      msg = double('SQS Msg')
+      allow(msg).to receive(:parsing_rules=)
 
       allow(subject).to receive(:logger).and_return(logger)
 
       expect(Shoryuken::Client).to receive(:queues).with(queue_name).and_return(queue)
 
-      expect(queue).to receive(:receive_messages).and_return([double('SQS Msg')])
+      expect(queue).to receive(:receive_messages).and_return([msg])
 
       expect(logger).to receive(:debug).exactly(3).times
       expect(logger).to_not receive(:info)
 
       subject.fetch(queue_config, limit)
+    end
+
+    context 'per-queue parsing rules' do
+      let(:limit) { 1 }
+      let(:rules) { Shoryuken::QueueParsingRegistry::Options.new(body_parser: :json) }
+
+      it 'snaps the queue parsing rules onto every received message at receive time' do
+        msg = double('SQS Msg')
+
+        allow(Shoryuken::Client).to receive(:queues).with(queue_name).and_return(queue)
+        allow(queue).to receive(:receive_messages).and_return([msg])
+        allow(Shoryuken).to receive(:queue_parsing_rules_for).with(queue_name).and_return(rules)
+
+        expect(msg).to receive(:parsing_rules=).with(rules)
+
+        subject.fetch(queue_config, limit)
+      end
+
+      it 'stores nil when the queue declared no per-queue rules, so the worker class options apply' do
+        msg = double('SQS Msg')
+
+        allow(Shoryuken::Client).to receive(:queues).with(queue_name).and_return(queue)
+        allow(queue).to receive(:receive_messages).and_return([msg])
+
+        expect(msg).to receive(:parsing_rules=).with(nil)
+
+        subject.fetch(queue_config, limit)
+      end
     end
 
     context 'when receive options per queue' do

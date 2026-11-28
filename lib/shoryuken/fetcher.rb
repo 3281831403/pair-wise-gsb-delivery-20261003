@@ -96,7 +96,14 @@ module Shoryuken
 
       options[:max_number_of_messages] = max_number_of_messages(shoryuken_queue, limit, options)
 
-      shoryuken_queue.receive_messages(options)
+      sqs_msgs = shoryuken_queue.receive_messages(options)
+
+      # Snap the per-queue parsing rules onto each message now, at receive time. A message already fetched but not yet
+      # parsed must keep being parsed with the rules in effect when SQS handed it over, even if the queue is
+      # reconfigured (or its per-queue rules removed) in the meantime.
+      sqs_msgs.each { |sqs_msg| sqs_msg.parsing_rules = Shoryuken.queue_parsing_rules_for(queue.name) }
+
+      sqs_msgs
     end
 
     # Determines the maximum number of messages to fetch

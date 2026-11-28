@@ -38,7 +38,7 @@ module Shoryuken
       :cache_visibility_timeout,
       :groups, :reloader, :enable_reloading,
       :start_callback, :stop_callback, :worker_executor, :worker_registry,
-      :exception_handlers
+      :exception_handlers, :queue_parsing_registry
     )
 
     # Executor the launcher runs the dispatch loops and the workers on. When nil, the launcher uses its own
@@ -68,6 +68,7 @@ module Shoryuken
     def initialize
       self.groups = {}
       self.worker_registry = DefaultWorkerRegistry.new
+      self.queue_parsing_registry = QueueParsingRegistry.new
       self.exception_handlers = [DefaultExceptionHandler]
       self.active_job_queue_name_prefixing = false
       self.active_job_fifo_message_deduplication = true
@@ -224,6 +225,36 @@ module Shoryuken
     # @return [void]
     def register_worker(*args)
       worker_registry.register_worker(*args)
+    end
+
+    # Declares the body parsing rules of one queue, independently of the worker class options. A worker class can serve
+    # several queues, and each queue can this way get its own `body_parser` and `parse_error_handler`. The rules are
+    # resolved when a message is received and stored on that message, so reconfiguring the queue afterwards does not
+    # affect messages already in the pipeline. Omitted keys keep their previous value; an explicit nil removes an
+    # override, making the worker class option apply again.
+    #
+    # @param queue [String, Symbol] the queue name
+    # @param options [Hash] the per-queue rules
+    # @option options [Symbol, Proc, #parse, #load, nil] :body_parser how message bodies of this queue are parsed;
+    #   nil restores the worker class default
+    # @option options [#call, nil] :parse_error_handler callable invoked with `(error, sqs_msg)` when parsing a
+    #   message of this queue raises; nil restores the default error handling
+    # @return [QueueParsingRegistry::Options, nil] the rules now stored for the queue, or nil when no override remains
+    #
+    # @example
+    #   Shoryuken.queue_parsing_options('events', body_parser: :json)
+    def queue_parsing_options(queue, **options)
+      queue_parsing_registry.configure(queue, **options)
+    end
+
+    # Returns the frozen per-queue parsing rules snapped for a queue at receive time, or nil when the queue declared no
+    # rules of its own (the worker class options then apply)
+    #
+    # @api private
+    # @param queue [String, Symbol] the queue name
+    # @return [QueueParsingRegistry::Options, nil]
+    def queue_parsing_rules_for(queue)
+      queue_parsing_registry[queue]
     end
 
     # Yields self if running as a server for server-specific configuration

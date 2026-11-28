@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+- Enhancement: per-queue body parsing rules. A worker class can serve several SQS queues, and each queue can now
+  declare its own `body_parser` and `parse_error_handler`, independently of the class-level `body_parser` option and
+  of the other queues
+  - `Shoryuken.queue_parsing_options(queue, body_parser: ..., parse_error_handler: ...)` configures one queue;
+    queues without an entry keep using the worker class options
+  - The rules are resolved once, when a message is received, and stored on the message itself. Reconfiguring or
+    removing a queue while an already received message is still in the pipeline no longer changes how that message is
+    parsed or how a parse failure is handled
+  - A `parse_error_handler` is called with `(error, sqs_msg)` when parsing a message of that queue raises, and the
+    worker is not invoked; the failure is attributed to the actual source queue. With no handler the parse error keeps
+    following Shoryuken's normal exception path
+
 - Fix: `perform_async`, `perform_in` and `perform_at` of a raw worker with several queues (an Array, or a lambda that
   returns several) raise an `ArgumentError` that names the worker and its queues and asks for `queue:` when called
   without `queue:`

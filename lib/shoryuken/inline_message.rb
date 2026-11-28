@@ -16,6 +16,7 @@ module Shoryuken
     :receipt_handle,
     :delete,
     :queue_name,
+    :parsing_rules,
     keyword_init: true
   ) do
     # Inline execution runs a message once and has no dead-letter queue.
