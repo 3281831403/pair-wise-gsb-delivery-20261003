@@ -673,6 +673,32 @@ class test_ResultSet:
         x.iter_native()
         assert x._on_full.finalized
 
+    def test_update_after_ready_behaves_like_add(self):
+        a = self.app.AsyncResult(uuid())
+        b = self.app.AsyncResult(uuid())
+        x = self.app.ResultSet([a])
+        first, second = Mock(name='first'), Mock(name='second')
+        with patch.object(type(x.backend), 'is_async', True):
+            x.then(first)
+            self.app.backend.mark_as_done(a.id, 1)
+            assert x.ready()
+            first.assert_called_once()
+            # Batch update with duplicates only appends B once, and the
+            # already-fired callback is not re-triggered.
+            x.update([b, b])
+            assert x.results == [a, b]
+            assert not x.ready()
+            first.assert_called_once()
+            # Callbacks registered now wait for the newly added member.
+            x.then(second)
+            second.assert_not_called()
+            self.app.backend.mark_as_done(b.id, 1)
+            assert x.ready()
+            second.assert_called_once()
+        first.assert_called_once()
+        second.assert_called_once()
+        assert x.results == [a, b]
+
     @contextmanager
     def dummy_copy(self):
         with patch('celery.result.copy') as copy:

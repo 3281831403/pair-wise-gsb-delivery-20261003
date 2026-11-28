@@ -651,8 +651,16 @@ class ResultSet(ResultBase):
             pass
 
     def update(self, results):
-        """Extend from iterable of results."""
-        self.results.extend(r for r in results if r not in self.results)
+        """Extend from iterable of results.
+
+        Goes through :meth:`add` for every result so that ready listeners
+        behave exactly as if the results were added one by one: if the
+        current barrier already fired, a new barrier is set up to wait for
+        the appended results, while callbacks that subscribed to the old
+        promise are not re-triggered.
+        """
+        for result in results:
+            self.add(result)
 
     def clear(self):
         """Remove all results from this set."""
