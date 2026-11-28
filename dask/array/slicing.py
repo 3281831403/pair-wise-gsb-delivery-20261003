@@ -1058,6 +1058,283 @@ def slice_with_int_dask_array_on_axis(x, idx, axis):
     return y
 
 
+def _concatenate_arrays(arrays, axis):
+    """Concatenate a list of arrays along an axis, dispatching on type."""
+    from dask.array.dispatch import concatenate_lookup
+
+    arrays = list(arrays)
+    return concatenate_lookup.dispatch(type(arrays[0]))(arrays, axis=axis)
+
+
+def _empty_block_like(meta, shape):
+    """Create an empty chunk with the same type and dtype as meta."""
+    return np.empty(shape, dtype=meta.dtype, like=meta)
+
+
+class IntArraySelection:
+    """Precomputed selection of a 1D integer index along a single axis.
+
+    This is the result of :func:`prepare_int_array_index`. It contains the
+    fully computed (concrete) index, resolved against a known axis length
+    and chunking, but holds no reference to any indexed data. The same
+    selection can be applied, lazily, to any dask array whose chunks along
+    the indexed axis match, via :meth:`apply`.
+
+    See Also
+    --------
+    prepare_int_array_index
+    """
+
+    def __init__(self, chunks, idx_chunks):
+        self.chunks = tuple(int(c) for c in chunks)
+        self.size = sum(self.chunks)
+        self.idx_chunks = [np.asarray(c, dtype=np.int64) for c in idx_chunks]
+        self.out_chunks = tuple(len(c) for c in self.idx_chunks)
+        # Start offset of each chunk along the axis; len == len(chunks) + 1
+        offsets = np.zeros(len(self.chunks) + 1, dtype=np.int64)
+        np.cumsum(self.chunks, out=offsets[1:])
+        self._offsets = offsets
+        # For each chunk of the index, the sorted ids of the input chunks
+        # that contain at least one selected element
+        self._hits = []
+        for c in self.idx_chunks:
+            if c.size:
+                block_ids = np.searchsorted(offsets[1:], c, side="right")
+                self._hits.append(tuple(sorted(set(block_ids.tolist()))))
+            else:
+                self._hits.append(())
+
+    def __repr__(self):
+        return (
+            f"IntArraySelection<axis_chunks={self.chunks}, "
+            f"out_chunks={self.out_chunks}>"
+        )
+
+    def apply(self, x, axis=0):
+        """Apply this selection to a dask array, lazily.
+
+        Only the chunks of ``x`` that contain at least one selected element
+        are read, each exactly once, when the result is computed. The index
+        itself is not recomputed, as it was already resolved by
+        :func:`prepare_int_array_index`.
+
+        Parameters
+        ----------
+        x : Array
+            Array to slice. Its length and chunks along ``axis`` must match
+            the ones this selection was prepared with.
+        axis : int, optional
+            Axis to slice along (default 0).
+
+        Returns
+        -------
+        Array
+            Lazy result of ``x`` indexed by the prepared index along ``axis``.
+            Its chunks along ``axis`` are the chunks of the original index.
+
+        Raises
+        ------
+        ValueError
+            If the length or the chunking of ``x`` along ``axis`` does not
+            match the layout this selection was prepared with. This is
+            raised eagerly, before any data is read.
+        """
+        from dask.array import chunk
+        from dask.array.core import Array
+
+        if not isinstance(x, Array):
+            raise TypeError(
+                "IntArraySelection can only be applied to a dask.array.Array; "
+                f"got {type(x).__name__}"
+            )
+        if not -x.ndim <= axis < x.ndim:
+            raise ValueError(
+                f"axis {axis} is out of bounds for array of dimension {x.ndim}"
+            )
+        axis = axis % x.ndim
+
+        if x.shape[axis] != self.size or tuple(x.chunks[axis]) != self.chunks:
+            raise ValueError(
+                "Cannot apply selection: the array layout along axis "
+                f"{axis} does not match the layout the selection was "
+                f"prepared with. Expected size {self.size} with chunks "
+                f"{self.chunks}; got size {x.shape[axis]} with chunks "
+                f"{tuple(x.chunks[axis])}."
+            )
+
+        token = tokenize(
+            self.chunks,
+            [c.tolist() for c in self.idx_chunks],
+            x.name,
+            axis,
+        )
+        name = "int-array-selection-" + token
+        part_name = "int-array-selection-part-" + token
+
+        nblocks = x.numblocks
+        other_axes = [a for a in range(x.ndim) if a != axis]
+        out_chunks = list(x.chunks)
+        out_chunks[axis] = self.out_chunks
+        out_chunks = tuple(out_chunks)
+
+        dsk = {}
+        for j, (idx_j, hits) in enumerate(zip(self.idx_chunks, self._hits)):
+            for other in product(*(range(nblocks[a]) for a in other_axes)):
+                out_block = list(other)
+                out_block.insert(axis, j)
+                out_key = (name,) + tuple(out_block)
+                if not hits:
+                    # Empty index chunk: produce an empty output chunk
+                    # without reading any data
+                    shape = tuple(out_chunks[a][b] for a, b in enumerate(out_block))
+                    dsk[out_key] = (_empty_block_like, x._meta, shape)
+                    continue
+                part_keys = []
+                for i in hits:
+                    x_block = list(other)
+                    x_block.insert(axis, i)
+                    part_key = (part_name,) + tuple(out_block) + (i,)
+                    dsk[part_key] = (
+                        chunk.slice_with_int_dask_array,
+                        (x.name,) + tuple(x_block),
+                        idx_j,
+                        np.array([self._offsets[i]]),
+                        self.size,
+                        axis,
+                    )
+                    part_keys.append(part_key)
+                if len(part_keys) == 1:
+                    combined = part_keys[0]
+                else:
+                    combined = (_concatenate_arrays, part_keys, axis)
+                dsk[out_key] = (
+                    chunk.slice_with_int_dask_array_aggregate,
+                    idx_j,
+                    combined,
+                    self.chunks,
+                    axis,
+                )
+
+        dependencies = [x] if any(self._hits) else []
+        graph = HighLevelGraph.from_collections(name, dsk, dependencies=dependencies)
+        return Array(graph, name, out_chunks, dtype=x.dtype, meta=x._meta)
+
+
+def prepare_int_array_index(index, chunks):
+    """Prepare a reusable integer-array selection along a single axis.
+
+    This is the first stage of a two-stage alternative to slicing a dask
+    array with a 1D dask array of ints (``x[idx]``). The index is resolved
+    against a known axis length and chunking; this step actually computes
+    the index, but does not - and can not - read any indexed data. The
+    returned :class:`IntArraySelection` can then be applied lazily, possibly
+    multiple times, to any array with the same length and chunking along
+    the indexed axis, reading only the chunks that contain selected
+    elements.
+
+    Unlike the default ``x[idx]`` behaviour, which connects every chunk of
+    ``x`` to every chunk of the index in the task graph, applying a
+    prepared selection only reads the chunks of ``x`` that may be hit.
+
+    Parameters
+    ----------
+    index : 1D dask array of ints, or array-like
+        The integer index. Negative indices follow the usual NumPy
+        semantics. If it is a dask collection, it is computed eagerly as
+        part of this call.
+    chunks : tuple of int
+        The chunk sizes along the axis that will be indexed,
+        e.g. ``x.chunks[axis]``. The axis length is implied by their sum.
+
+    Returns
+    -------
+    IntArraySelection
+        A reusable, data-independent selection. Call its
+        :meth:`~IntArraySelection.apply` method to slice a matching array.
+
+    Raises
+    ------
+    IndexError
+        If any index element is out of bounds for the axis, following the
+        same rules as NumPy. This is raised eagerly, before any indexed
+        data is read.
+
+    Examples
+    --------
+    >>> import dask.array as da
+    >>> x = da.arange(12, chunks=3)
+    >>> idx = da.from_array([10, -12, 10, 1], chunks=2)
+    >>> sel = prepare_int_array_index(idx, x.chunks[0])
+    >>> sel.apply(x).compute()
+    array([10,  0, 10,  1])
+    """
+    from dask.array.core import asarray
+
+    chunks = tuple(chunks)
+    if not chunks or any(not isinstance(c, Integral) or c < 0 for c in chunks):
+        raise ValueError(
+            f"chunks must be a non-empty tuple of non-negative ints; got {chunks}"
+        )
+    chunks = tuple(int(c) for c in chunks)
+    size = sum(chunks)
+
+    if not is_dask_collection(index):
+        index = np.asarray(index)
+        if index.ndim != 1:
+            raise ValueError(
+                "The index must be one-dimensional; "
+                f"got {index.ndim} dimensions"
+            )
+        idx_chunks = (len(index),)
+        concrete = index
+    else:
+        index = asarray(index)
+        if index.ndim != 1:
+            raise ValueError(
+                "The index must be one-dimensional; "
+                f"got {index.ndim} dimensions"
+            )
+        if index.dtype.kind not in "iu":
+            raise TypeError(
+                "The index must have an integer dtype; "
+                f"got dtype {index.dtype}"
+            )
+        if np.isnan(index.chunks[0]).any():
+            raise NotImplementedError(
+                "Cannot prepare an index with unknown chunk sizes"
+            )
+        idx_chunks = index.chunks[0]
+        # Actually compute the index. Note that this does not touch any
+        # array that the selection will later be applied to.
+        concrete = index.compute()
+
+    concrete = np.asarray(concrete)
+    if concrete.dtype.kind not in "iu":
+        raise TypeError(
+            f"The index must have an integer dtype; got dtype {concrete.dtype}"
+        )
+    # Needed when idx is unsigned
+    concrete = concrete.astype(np.int64)
+
+    # Bounds check, following the same rules as NumPy
+    if concrete.size:
+        too_large = concrete >= size
+        too_small = concrete < -size
+        if too_large.any() or too_small.any():
+            bad = concrete[too_large | too_small][0]
+            raise IndexError(
+                f"Index {bad} is out of bounds for axis 0 with size {size}"
+            )
+        # Normalize negative indices
+        concrete = np.where(concrete < 0, concrete + size, concrete)
+
+    # Split the concrete index into its original chunks
+    idx_chunks = np.split(
+        concrete, np.cumsum(np.asarray(idx_chunks, dtype=np.int64))[:-1]
+    )
+    return IntArraySelection(chunks, idx_chunks)
+
+
 def slice_with_bool_dask_array(x, index):
     """Slice x with one or more dask arrays of bools
 

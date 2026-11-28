@@ -14,12 +14,14 @@ import dask
 import dask.array as da
 from dask.array.chunk import getitem
 from dask.array.slicing import (
+    IntArraySelection,
     SlicingNoop,
     _sanitize_index_element,
     _slice_1d,
     make_block_sorted_slices,
     new_blockdim,
     normalize_index,
+    prepare_int_array_index,
     sanitize_index,
     shuffle_slice,
     slice_array,
@@ -720,6 +722,149 @@ def test_index_with_int_dask_array_nocompute():
     result = x[idx]
     with pytest.raises(NotImplementedError):
         result.compute()
+
+
+class _CountingGetitem:
+    """ndarray-like wrapper that records every __getitem__ call."""
+
+    def __init__(self, data):
+        self.data = np.asarray(data)
+        self.reads = []
+
+    @property
+    def shape(self):
+        return self.data.shape
+
+    @property
+    def dtype(self):
+        return self.data.dtype
+
+    @property
+    def ndim(self):
+        return self.data.ndim
+
+    def __getitem__(self, item):
+        self.reads.append(item)
+        return self.data[item]
+
+    def __array__(self, dtype=None, copy=None):
+        return np.asarray(self.data, dtype=dtype)
+
+
+def _counting_array(data, chunks):
+    """Build a dask array whose underlying data reads are recorded."""
+    counting = _CountingGetitem(data)
+    x = da.from_array(counting, chunks=chunks)
+    # Ignore empty meta slices extracted during graph construction
+    counting.reads.clear()
+    return counting, x
+
+
+def test_prepare_int_array_index_two_stage():
+    # 12 elements in 4 chunks; index in two chunks [10, -12] and [10, 1]
+    counting, x = _counting_array(np.arange(12), chunks=3)
+    idx = da.from_array(np.array([10, -12, 10, 1]), chunks=2)
+
+    # Stage 1: resolve the index. This computes the index but must not
+    # read any chunk of the indexed array.
+    sel = prepare_int_array_index(idx, x.chunks[0])
+    assert isinstance(sel, IntArraySelection)
+    assert counting.reads == []
+    # Negative indices are normalized during preparation
+    assert [c.tolist() for c in sel.idx_chunks] == [[10, 0], [10, 1]]
+
+    # Stage 2: apply lazily; still no reads
+    y = sel.apply(x)
+    assert counting.reads == []
+    # The index axis of the output keeps the chunks of the index
+    assert y.chunks[0] == (2, 2)
+
+    # Only the chunks that may be hit (0 and 3) are read, each exactly once
+    assert_eq(y, np.array([10, 0, 10, 1]))
+    assert sorted(counting.reads, key=str) == sorted(
+        [(slice(0, 3, None),), (slice(9, 12, None),)], key=str
+    )
+
+
+def test_prepare_int_array_index_out_of_bounds():
+    counting, x = _counting_array(np.arange(12), chunks=3)
+    # 12 is out of bounds for an axis of size 12 (NumPy rules)
+    idx = da.from_array(np.array([10, -12, 10, 12]), chunks=2)
+    with pytest.raises(IndexError, match="out of bounds"):
+        prepare_int_array_index(idx, x.chunks[0])
+    # The failure happens during preparation, before any data is read
+    assert counting.reads == []
+
+    idx = da.from_array(np.array([-13]), chunks=1)
+    with pytest.raises(IndexError, match="out of bounds"):
+        prepare_int_array_index(idx, x.chunks[0])
+    assert counting.reads == []
+
+
+def test_prepare_int_array_index_apply_mismatch():
+    sel = prepare_int_array_index(da.from_array([0, 3], chunks=1), (3, 3, 3, 3))
+
+    # Wrong chunking along the indexed axis
+    counting, x = _counting_array(np.arange(12), chunks=4)
+    with pytest.raises(ValueError, match="does not match"):
+        sel.apply(x)
+    # The error is raised eagerly, before any data is read
+    assert counting.reads == []
+
+    # Wrong length along the indexed axis
+    counting, x = _counting_array(np.arange(6), chunks=3)
+    with pytest.raises(ValueError, match="does not match"):
+        sel.apply(x)
+    assert counting.reads == []
+
+
+def test_prepare_int_array_index_reuse():
+    idx = da.from_array(np.array([10, -12, 10, 1]), chunks=2)
+    sel = prepare_int_array_index(idx, (3, 3, 3, 3))
+
+    counting1, x1 = _counting_array(np.arange(12), chunks=3)
+    counting2, x2 = _counting_array(np.arange(100, 112), chunks=3)
+
+    y1 = sel.apply(x1)
+    y2 = sel.apply(x2)
+    # The second application depends neither on the first array nor on
+    # the (already computed) index
+    assert not any(k[0] == x1.name for k in y2.dask.keys())
+    assert not any(k[0] == idx.name for k in y2.dask.keys())
+
+    assert_eq(y1, np.array([10, 0, 10, 1]))
+    assert_eq(y2, np.array([110, 100, 110, 101]))
+    assert len(counting1.reads) == 2
+    assert len(counting2.reads) == 2
+
+
+def test_prepare_int_array_index_other_axes():
+    a = np.arange(24).reshape(2, 12)
+    x = da.from_array(a, chunks=(1, 3))
+    idx = da.from_array(np.array([10, -12, 10, 1]), chunks=2)
+    sel = prepare_int_array_index(idx, x.chunks[1])
+    y = sel.apply(x, axis=1)
+    assert y.chunks == ((1, 1), (2, 2))
+    assert_eq(y, a[:, [10, 0, 10, 1]])
+
+
+def test_prepare_int_array_index_numpy_index():
+    # Plain array-like indices are accepted too
+    counting, x = _counting_array(np.arange(12), chunks=3)
+    sel = prepare_int_array_index([10, -12, 10, 1], x.chunks[0])
+    assert_eq(sel.apply(x), np.array([10, 0, 10, 1]))
+    assert len(counting.reads) == 2
+
+
+def test_prepare_int_array_index_empty():
+    counting, x = _counting_array(np.arange(12), chunks=3)
+    idx = da.from_array(np.array([], dtype=np.int64), chunks=1)
+    sel = prepare_int_array_index(idx, x.chunks[0])
+    y = sel.apply(x)
+    assert y.chunks[0] == (0,)
+    assert_eq(y, np.array([], dtype=np.int64))
+    # No chunk of x may be hit, so nothing is read
+    assert counting.reads == []
 
 
 def test_index_with_bool_dask_array():

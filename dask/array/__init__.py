@@ -120,6 +120,7 @@ __all__ = [
     "push",
     "nanpercentile",
     "percentile",
+    "prepare_int_array_index",
     "rechunk",
     "all",
     "any",
@@ -445,6 +446,7 @@ try:
         var,
     )
     from dask.array.reshape import reshape, reshape_blockwise
+    from dask.array.slicing import prepare_int_array_index
     from dask.array.routines import (
         allclose,
         append,
