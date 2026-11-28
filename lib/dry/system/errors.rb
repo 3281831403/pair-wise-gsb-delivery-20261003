@@ -37,6 +37,54 @@ module Dry
       end
     end
 
+    # Error raised when two distinct source files would auto-register a component under
+    # the same key. Every conflicting key is named, along with both of its source files,
+    # so the duplication can be diagnosed and resolved.
+    #
+    # Note that two paths that only differ in case on a case-insensitive filesystem (such
+    # as the default Windows filesystem) point to the same file and are therefore not
+    # treated as a conflict.
+    #
+    # @api public
+    DuplicateComponentError = Class.new(StandardError) do
+      # A single conflict: the duplicated key and its two distinct source file paths
+      Conflict = Struct.new(:key, :existing_path, :duplicate_path) do
+        # @api private
+        def to_s
+          "Component #{key.inspect} was found in multiple source files:\n" \
+            "  #{existing_path}\n" \
+            "  #{duplicate_path}"
+        end
+      end
+
+      # @return [Array<Conflict>] all detected conflicts, in the order they were found
+      attr_reader :conflicts
+
+      # @api private
+      def initialize(conflicts)
+        @conflicts = Array(conflicts).map { |key, existing_path, duplicate_path|
+          Conflict.new(key, existing_path.to_s, duplicate_path.to_s)
+        }
+
+        super(@conflicts.map(&:to_s).join("\n\n"))
+      end
+
+      # @return [String] the component key of the first conflict
+      def key
+        conflicts.first.key
+      end
+
+      # @return [String] the first source file of the first conflict
+      def existing_path
+        conflicts.first.existing_path
+      end
+
+      # @return [String] the second source file of the first conflict
+      def duplicate_path
+        conflicts.first.duplicate_path
+      end
+    end
+
     # Error raised when attempting to register provider using a name that has already been
     # registered
     #

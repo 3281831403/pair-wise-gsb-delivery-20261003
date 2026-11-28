@@ -5,6 +5,53 @@ require "dry/system/errors"
 module Dry
   module System
     RSpec.describe "Errors" do
+      describe DuplicateComponentError do
+        let(:conflicts) {
+          [
+            ["thing", "/app/admin/thing.rb", "/app/admin/sub/thing.rb"],
+            ["other", "/app/admin/a/other.rb", "/app/admin/b/other.rb"]
+          ]
+        }
+
+        subject { described_class.new(conflicts) }
+
+        it "exposes every conflict with its key and both source paths" do
+          expect(subject.conflicts.map(&:key)).to eq %w[thing other]
+
+          expect(subject.conflicts.first.existing_path).to eq "/app/admin/thing.rb"
+          expect(subject.conflicts.first.duplicate_path).to eq "/app/admin/sub/thing.rb"
+        end
+
+        it "delegates the key and paths of the first conflict" do
+          expect(subject.key).to eq "thing"
+          expect(subject.existing_path).to eq "/app/admin/thing.rb"
+          expect(subject.duplicate_path).to eq "/app/admin/sub/thing.rb"
+        end
+
+        it "names both sources of each conflicting key in its message" do
+          expect(subject.message).to eq(
+            <<~MESSAGE.chomp
+              Component "thing" was found in multiple source files:
+                /app/admin/thing.rb
+                /app/admin/sub/thing.rb
+
+              Component "other" was found in multiple source files:
+                /app/admin/a/other.rb
+                /app/admin/b/other.rb
+            MESSAGE
+          )
+        end
+
+        it "stringifies Pathname sources" do
+          error = described_class.new(
+            [["thing", Pathname("/a/thing.rb"), Pathname("/b/thing.rb")]]
+          )
+
+          expect(error.existing_path).to eq "/a/thing.rb"
+          expect(error.duplicate_path).to eq "/b/thing.rb"
+        end
+      end
+
       describe ComponentNotLoadableError do
         let(:component) { instance_double(Dry::System::Component, key: key) }
         let(:error) { instance_double(NameError, name: "Foo", receiver: "Test") }
