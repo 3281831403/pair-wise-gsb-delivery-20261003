@@ -805,6 +805,191 @@ describe Datadog::Statsd do
         expect(socket.recv[0]).to eq_with_telemetry 'foobar:1000|ms|@0.5'
       end
     end
+
+    context 'with explicit outcome rules' do
+      def receive_stats
+        subject.flush(sync: true)
+        packet = socket.recv
+        return [] if packet.nil?
+
+        packet[0].split("\n").reject { |line| line.start_with?('datadog.dogstatsd.client.') }
+      end
+
+      it 'keeps the historical duration and no outcome tag when no rule is given' do
+        expect do
+          subject.time('foobar') { raise ArgumentError, 'business validation' }
+        end.to raise_error(ArgumentError, 'business validation')
+
+        expect(receive_stats).to eq ['foobar:0|ms']
+      end
+
+      it 'still reports the measured duration for a failed block' do
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome') do
+            Timecop.travel(after_date)
+            allow(Process).to receive(:clock_gettime).and_return(1)
+            raise ArgumentError, 'business validation'
+          end
+        end.to raise_error(ArgumentError, 'business validation')
+
+        expect(receive_stats).to eq ['foobar:1000|ms|#outcome:error']
+      end
+
+      it 'reports the declared bounded failure category' do
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome', error_outcomes: { ArgumentError => 'validation' }) do
+            raise ArgumentError, 'business validation'
+          end
+        end.to raise_error(ArgumentError, 'business validation')
+
+        expect(receive_stats).to eq ['foobar:0|ms|#outcome:validation']
+      end
+
+      it 'matches error_outcomes rules given as class names against subclasses' do
+        custom_error = Class.new(StandardError)
+
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome', error_outcomes: { 'StandardError' => 'unexpected' }) do
+            raise custom_error, 'oops'
+          end
+        end.to raise_error(custom_error, 'oops')
+
+        expect(receive_stats).to eq ['foobar:0|ms|#outcome:unexpected']
+      end
+
+      it 'falls back to default_error_outcome for unmatched exceptions' do
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome', default_error_outcome: 'other') do
+            raise 'yolo'
+          end
+        end.to raise_error(RuntimeError, 'yolo')
+
+        expect(receive_stats).to eq ['foobar:0|ms|#outcome:other']
+      end
+
+      it 'tags successful runs with the bounded success category' do
+        subject.time('foobar', outcome_tag: 'outcome', success_outcome: 'ok') { :done }
+
+        expect(receive_stats).to eq ['foobar:0|ms|#outcome:ok']
+      end
+
+      it 'preserves caller tags when adding the outcome tag' do
+        subject.time('foobar', outcome_tag: 'outcome', tags: { 'zone' => 'a' }) { :done }
+
+        expect(receive_stats).to eq ['foobar:0|ms|#zone:a,outcome:success']
+      end
+
+      it 'cannot have its bounded category widened by caller supplied tags' do
+        subject.time('foobar', outcome_tag: 'outcome', tags: ['outcome:user 42']) { :done }
+
+        expect(receive_stats).to eq ['foobar:0|ms|#outcome:success']
+      end
+
+      it 'does not leak the rule options into the emitted stat' do
+        expect(subject).to receive(:timing).with('foobar', 0, { tags: ['outcome:success'] }) { :sent }
+
+        subject.time('foobar', outcome_tag: 'outcome') { :done }
+      end
+
+      it 'only records successful runs with measure_on_error: :skip' do
+        expect do
+          subject.time('foobar', measure_on_error: :skip) { raise ArgumentError, 'business validation' }
+        end.to raise_error(ArgumentError, 'business validation')
+
+        expect(receive_stats).to eq []
+
+        subject.time('foobar', measure_on_error: :skip) { :done }
+        expect(receive_stats).to eq ['foobar:0|ms']
+      end
+
+      it 'rejects unknown measure_on_error policies before running the block' do
+        expect do
+          subject.time('foobar', measure_on_error: :maybe) { raise 'should not run' }
+        end.to raise_error(ArgumentError, /measure_on_error/)
+      end
+
+      it 'rejects unbounded categories before running the block' do
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome', error_outcomes: { ArgumentError => 'user 42 says hi' }) do
+            raise 'should not run'
+          end
+        end.to raise_error(ArgumentError, /bounded categories/)
+      end
+
+      it 'requires outcome_tag when error_outcomes is given' do
+        expect do
+          subject.time('foobar', error_outcomes: { ArgumentError => 'validation' }) {}
+        end.to raise_error(ArgumentError, /requires outcome_tag/)
+      end
+
+      it 'requires outcome_tag for category options that could not be reported' do
+        expect do
+          subject.time('foobar', success_outcome: 'ok') {}
+        end.to raise_error(ArgumentError, /success_outcome requires outcome_tag/)
+      end
+
+      it 'rejects a non string outcome_tag' do
+        expect do
+          subject.time('foobar', outcome_tag: ['outcome']) {}
+        end.to raise_error(ArgumentError, /bounded tag key/)
+      end
+
+      it 'rejects error_outcomes keys that are not exception classes or names' do
+        expect do
+          subject.time('foobar', outcome_tag: 'outcome', error_outcomes: { 42 => 'validation' }) {}
+        end.to raise_error(ArgumentError, /exception classes/)
+      end
+
+      it 'returns the result of the block' do
+        expect(subject.time('foobar', outcome_tag: 'outcome') { 'test' }).to eq 'test'
+      end
+
+      context 'when reporting the measurement fails while the business block raised' do
+        before do
+          allow(subject).to receive(:timing).and_raise(IOError, 'measurement queue unavailable')
+        end
+
+        it 'keeps the original business error' do
+          expect do
+            subject.time('foobar', outcome_tag: 'outcome') do
+              raise ArgumentError, 'business validation'
+            end
+          end.to raise_error(ArgumentError, 'business validation')
+        end
+
+        it 'does not attach the reporting failure as the cause' do
+          error = begin
+            subject.time('foobar', outcome_tag: 'outcome') { raise ArgumentError, 'business validation' }
+          rescue ArgumentError => e
+            e
+          end
+
+          expect(error.cause).to be_nil
+        end
+
+        it 'still surfaces the reporting failure when the block succeeded' do
+          expect do
+            subject.time('foobar', outcome_tag: 'outcome') { :done }
+          end.to raise_error(IOError, 'measurement queue unavailable')
+        end
+      end
+
+      context 'when the transport fails while the business block raised' do
+        before do
+          socket.error_on_send(IOError.new('socket is down'))
+        end
+
+        it 'keeps the original business error' do
+          expect do
+            subject.time('foobar', outcome_tag: 'outcome') do
+              raise ArgumentError, 'business validation'
+            end
+
+            subject.flush(sync: true)
+          end.to raise_error(ArgumentError, 'business validation')
+        end
+      end
+    end
   end
 
   describe '#distribution_time' do
@@ -932,6 +1117,162 @@ describe Datadog::Statsd do
 
         expect(socket.recv[0]).to eq_with_telemetry 'foobar:1000|d|@0.5'
       end
+    end
+
+    context 'with explicit outcome rules' do
+      it 'keeps the historical duration and no outcome tag when no rule is given' do
+        expect do
+          subject.distribution_time('foobar') { raise ArgumentError, 'business validation' }
+        end.to raise_error(ArgumentError, 'business validation')
+
+        subject.flush(sync: true)
+
+        expect(socket.recv[0]).to eq_with_telemetry 'foobar:0|d'
+      end
+
+      it 'reports the declared bounded failure category' do
+        expect do
+          subject.distribution_time('foobar', outcome_tag: 'outcome', error_outcomes: { ArgumentError => 'validation' }) do
+            raise ArgumentError, 'business validation'
+          end
+        end.to raise_error(ArgumentError, 'business validation')
+
+        subject.flush(sync: true)
+
+        expect(socket.recv[0]).to eq_with_telemetry 'foobar:0|d|#outcome:validation'
+      end
+
+      it 'keeps the original business error when the measurement cannot be sent' do
+        allow(subject).to receive(:distribution).and_raise(IOError, 'measurement queue unavailable')
+
+        expect do
+          subject.distribution_time('foobar', outcome_tag: 'outcome') do
+            raise ArgumentError, 'business validation'
+          end
+        end.to raise_error(ArgumentError, 'business validation')
+      end
+    end
+  end
+
+  describe 'nested timed blocks' do
+    let(:namespace) { nil }
+    let(:sample_rate) { nil }
+    let(:tags) { nil }
+
+    let(:rules) { { outcome_tag: 'outcome', error_outcomes: { ArgumentError => 'validation' } } }
+
+    # Monotonic timestamps (in seconds) handed out in call order. Nested
+    # segments therefore see the outer start, the inner segment, then the outer
+    # exit: outer 0..2 (2000ms) and inner 0..1 (1000ms).
+    let(:timeline) { [0, 0, 1, 2] }
+    let(:clock) { timeline.dup }
+
+    before do
+      allow(subject).to receive(:now) { clock.length > 1 ? clock.shift : clock.first }
+      allow(subject).to receive(:rand).and_return(0)
+      allow(subject).to receive(:timing).and_call_original
+    end
+
+    def emitted_stats
+      subject.flush(sync: true)
+      packet = socket.recv
+      return [] if packet.nil?
+
+      packet[0].split("\n").reject { |line| line.start_with?('datadog.dogstatsd.client.') }
+    end
+
+    let(:business_error) { ArgumentError.new('business validation') }
+
+    it 'keeps the caller error when the inner block raises and its own measurement fails' do
+      allow(subject).to receive(:timing).with('inner', anything, anything) do
+        raise IOError, 'measurement queue unavailable'
+      end
+
+      caught = nil
+      begin
+        subject.time('outer', rules) do
+          subject.time('inner', rules) { raise business_error }
+        end
+      rescue StandardError => e
+        caught = e
+      end
+
+      expect(caught).to be(business_error)
+      expect(caught.message).to eq 'business validation'
+      expect(caught.cause).to be_nil
+    end
+
+    it 'times each segment at its own exit, not at the class exit' do
+      begin
+        subject.time('outer', rules) do
+          subject.time('inner', rules) { raise business_error }
+        end
+      rescue ArgumentError
+        nil
+      end
+
+      expect(subject).to have_received(:timing).with('inner', 1000, hash_including(:tags)).ordered
+      expect(subject).to have_received(:timing).with('outer', 2000, hash_including(:tags)).ordered
+    end
+
+    it 'reports the outer segment as a failure even though the inner emission failed' do
+      allow(subject).to receive(:timing).with('inner', anything, anything) do
+        raise IOError, 'measurement queue unavailable'
+      end
+
+      expect do
+        subject.time('outer', rules) do
+          subject.time('inner', rules) { raise business_error }
+        end
+      end.to raise_error(ArgumentError, 'business validation')
+
+      expect(emitted_stats).to eq ['outer:2000|ms|#outcome:validation']
+    end
+
+    it 'reports each segment with its own bounded category' do
+      expect do
+        subject.time('outer', rules) do
+          begin
+            subject.time('inner', rules) { raise business_error }
+          rescue ArgumentError
+            # the outer segment completes successfully
+          end
+        end
+      end.not_to raise_error
+
+      expect(emitted_stats).to eq [
+        'inner:1000|ms|#outcome:validation',
+        'outer:2000|ms|#outcome:success',
+      ]
+    end
+
+    it 'does not mistake an ambient exception handled by the caller for our own failure' do
+      begin
+        raise 'ambient'
+      rescue RuntimeError
+        # A block that returns normally while $! is still set must still be
+        # reported as a success; the outcome is derived from the block itself.
+        subject.time('ok', rules) { :done }
+      end
+
+      expect(emitted_stats).to eq ['ok:0|ms|#outcome:success']
+    end
+
+    it 'is not confused by a category that looks like a self-monitoring metric' do
+      out_of_rules = { outcome_tag: 'outcome', success_outcome: 'metric' }
+
+      subject.time('ok', out_of_rules) { :done }
+
+      expect(emitted_stats).to eq ['ok:0|ms|#outcome:metric']
+    end
+
+    it 'claims no outcome category when the block leaves through a non local exit' do
+      catch(:done) { subject.time('thrown', rules) { throw :done } }
+      subject.time('broken', rules) { break :broken }
+
+      stats = emitted_stats
+      expect(stats).to all(match(/\A(?:thrown|broken):\d+\|ms\z/))
+      expect(stats.map { |stat| stat.split(':').first }).to eq %w[thrown broken]
     end
   end
 

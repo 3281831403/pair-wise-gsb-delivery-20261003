@@ -13,6 +13,7 @@ require_relative 'statsd/sender'
 require_relative 'statsd/single_thread_sender'
 require_relative 'statsd/forwarder'
 require_relative 'statsd/timer'
+require_relative 'statsd/timing_outcome'
 
 # = Datadog::Statsd: A DogStatsd client (https://www.datadoghq.com)
 #
@@ -58,6 +59,13 @@ module Datadog
     DISTRIBUTION_TYPE = 'd'
     TIMING_TYPE = 'ms'
     SET_TYPE = 's'
+
+    # Bounded outcome vocabulary used by #time and #distribution_time when the
+    # caller explicitly opts into failure reporting. Only labels declared through
+    # +:error_outcomes+ (or these two defaults) are ever emitted, which keeps the
+    # outcome tag cardinality bounded no matter what the business code raises.
+    DEFAULT_SUCCESS_OUTCOME = 'success'
+    DEFAULT_FAILURE_OUTCOME = 'error'
 
     # A namespace to prepend to all statsd calls. Defaults to no namespace.
     attr_reader :namespace
@@ -283,14 +291,27 @@ module Datadog
     # @option opts [Numeric] :sample_rate sample rate, 1 for always
     # @option opts [Array<String>] :tags An array of tags
     # @option opts [String] :cardinality The tag cardinality to use
+    # @option opts [String] :outcome_tag Tag key used to report the outcome of the block. Enables the
+    #   explicit outcome rules documented on {#time}.
+    # @option opts [Hash] :error_outcomes Explicit, bounded mapping from exception class (or class
+    #   name) to the category reported for it. Requires :outcome_tag.
+    # @option opts [String, Symbol] :default_error_outcome Category used for exceptions matching no
+    #   :error_outcomes rule. Defaults to 'error'.
+    # @option opts [String, Symbol] :success_outcome Category reported when the block succeeds.
+    #   Defaults to 'success' and is only used when :outcome_tag is set.
+    # @option opts [Symbol] :measure_on_error :record (default) keeps reporting the measured duration
+    #   when the block raises; :skip drops the measurement for failed runs.
     # @example Report the time (in ms) taken to activate an account
     #   $statsd.distribution_time('account.activate') { @account.activate! }
+    # @example Record the outcome with a bounded failure category
+    #   $statsd.distribution_time('account.activate',
+    #                             outcome_tag: 'outcome',
+    #                             error_outcomes: { ArgumentError => 'validation' }) do
+    #     @account.activate!
+    #   end
     def distribution_time(stat, opts = EMPTY_OPTIONS)
       opts = { sample_rate: opts } if opts.is_a?(Numeric)
-      start = now
-      yield
-    ensure
-      distribution(stat, ((now - start) * 1000).round, opts)
+      measure_duration(stat, DISTRIBUTION_TYPE, opts) { yield }
     end
 
     # Sends a timing (in ms) for the given stat to the statsd server. The
@@ -312,8 +333,24 @@ module Datadog
 
     # Reports execution time of the provided block using {#timing}.
     #
-    # If the block fails, the stat is still reported, then the error
-    # is reraised
+    # By default, if the block fails, the stat is still reported, then the
+    # error is reraised untouched (same object, same backtrace, same cause).
+    #
+    # Failure reporting is opt-in and driven only by explicit rules:
+    #
+    # * +:outcome_tag+ turns on a bounded outcome tag. The category is derived
+    #   from the business error through +:error_outcomes+ (exception class or
+    #   class name => category) and falls back to +:default_error_outcome+.
+    #   Categories that are not declared cannot be produced, so tag cardinality
+    #   stays bounded regardless of what the block raises.
+    # * +:measure_on_error+ can be set to +:skip+ to keep reporting only
+    #   successful runs, in which case no measurement is emitted for a block
+    #   that raised.
+    #
+    # When the block raises, a failure of the reporting path (serialization or
+    # transport) is swallowed so it can never replace the business error the
+    # caller is about to receive. Without a business error it propagates as
+    # usual. In every case the caller sees the original exception object.
     #
     # @param [String] stat stat name
     # @param [Hash] opts the options to create the metric with
@@ -321,16 +358,26 @@ module Datadog
     # @option opts [Boolean] :pre_sampled If true, the client assumes the caller has already sampled metrics at :sample_rate, and doesn't perform sampling.
     # @option opts [Array<String>] :tags An array of tags
     # @option opts [String] :cardinality The tag cardinality to use
+    # @option opts [String] :outcome_tag Tag key used to report the outcome of the block
+    # @option opts [Hash] :error_outcomes Bounded exception class (or class name) => category rules
+    # @option opts [String, Symbol] :default_error_outcome Category for unmatched exceptions (default 'error')
+    # @option opts [String, Symbol] :success_outcome Category for successful runs (default 'success')
+    # @option opts [Symbol] :measure_on_error :record (default) or :skip
     # @yield The operation to be timed
     # @see #timing
     # @example Report the time (in ms) taken to activate an account
     #   $statsd.time('account.activate') { @account.activate! }
+    # @example Report the duration and a bounded failure category, keeping the original error
+    #   $statsd.time('account.activate',
+    #                outcome_tag: 'outcome',
+    #                error_outcomes: { ArgumentError => 'validation' }) do
+    #     @account.activate!
+    #   end
+    # @example Only report successful runs
+    #   $statsd.time('account.activate', measure_on_error: :skip) { @account.activate! }
     def time(stat, opts = EMPTY_OPTIONS)
       opts = { sample_rate: opts } if opts.is_a?(Numeric)
-      start = now
-      yield
-    ensure
-      timing(stat, ((now - start) * 1000).round, opts)
+      measure_duration(stat, TIMING_TYPE, opts) { yield }
     end
 
     # Sends a value to be tracked as a set to the statsd server.
@@ -474,6 +521,71 @@ module Datadog
           end
 
         forwarder.send_message(full_stat)
+      end
+    end
+
+    # Shared implementation of #time and #distribution_time.
+    #
+    # The duration is always measured from just before the block starts up to
+    # the moment the block leaves, so it never includes the cost of reporting
+    # the measurement itself. Whatever the block does, the caller keeps the
+    # original exception object (same backtrace and cause).
+    def measure_duration(stat, type, opts)
+      outcome = TimingOutcome.build(opts)
+
+      started_at = now
+      error = nil
+      completed = false
+
+      begin
+        result = yield
+        completed = true
+        result
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        # Capture the business error explicitly instead of relying on $! in the
+        # ensure below: when the timed block returns normally while an outer
+        # rescue is still handling another exception, $! is not ours to report.
+        error = e
+        raise
+      ensure
+        # Everything from here on is measurement and reporting only. It must
+        # never replace the business error currently unwinding, so reporting
+        # failures are swallowed in that case and surface as before otherwise.
+        begin
+          elapsed_ms = ((now - started_at) * 1000).round
+          emit_duration(stat, type, opts, outcome, elapsed_ms, error, completed)
+        rescue StandardError
+          raise if error.nil?
+        end
+      end
+    end
+
+    def emit_duration(stat, type, opts, outcome, elapsed_ms, error, completed)
+      # No explicit rules: historical behaviour, always report the duration.
+      if outcome.nil?
+        report_duration(stat, type, elapsed_ms, opts)
+        return
+      end
+
+      return if error && !outcome.measure_on_error?
+
+      # A block that left through throw/break raised nothing, so no outcome is
+      # claimed for it; only exits this method owns are labelled.
+      category =
+        if error
+          outcome.category_for(error)
+        elsif completed
+          outcome.category_for(nil)
+        end
+
+      report_duration(stat, type, elapsed_ms, outcome.emission_options(opts, category))
+    end
+
+    def report_duration(stat, type, ms, opts)
+      if type == DISTRIBUTION_TYPE
+        distribution(stat, ms, opts)
+      else
+        timing(stat, ms, opts)
       end
     end
 

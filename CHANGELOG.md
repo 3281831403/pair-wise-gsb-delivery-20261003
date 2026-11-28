@@ -3,6 +3,14 @@
 [//]: # (comment: Don't forget to update lib/datadog/statsd/version.rb:DogStatsd::Statsd::VERSION when releasing a new version)
 
 
+## Unreleased
+
+  * [FEATURE] `#time` and `#distribution_time` accept explicit, opt-in outcome rules
+    (`outcome_tag:`, `error_outcomes:`, `default_error_outcome:`, `success_outcome:` and
+    `measure_on_error:`). Failed blocks can now report their original duration with a bounded
+    failure category, while reporting failures never replace the business exception and the
+    historical duration-only behaviour stays the default.
+
 ## 5.7.1 / 2025.08.20
 
   * [IMPROVEMENT] Suppress external env if origin detection is configured off. [#316][] by [@StephenWakely][]

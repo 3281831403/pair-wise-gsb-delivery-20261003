@@ -158,6 +158,44 @@ After the client is created, you can start sending custom metrics to Datadog. Se
 
 Some options are supported when submitting metrics, like [applying a Sample Rate to your metrics](https://docs.datadoghq.com/metrics/dogstatsd_metrics_submission/?tab=ruby#metric-submission-options) or [tagging your metrics with your custom tags](https://docs.datadoghq.com/metrics/dogstatsd_metrics_submission/?tab=ruby#metric-tagging). Find all the available functions to report metrics in the [DogStatsD-ruby rubydoc](https://www.rubydoc.info/github/DataDog/dogstatsd-ruby/master/Datadog/Statsd).
 
+### Timing blocks and failure outcomes
+
+`#time` (and `#distribution_time`) time a block and report the duration. By default the
+duration is reported whether the block succeeds or raises, no outcome tag is added, and the
+exception raised by the block is re-raised untouched: same object, same backtrace, same cause.
+
+Failure classification is opt-in and driven only by explicit rules, so existing callers and
+callers that only care about successful runs keep working unchanged:
+
+```ruby
+statsd.time('account.activate',
+            outcome_tag: 'outcome',
+            error_outcomes: { ArgumentError => 'validation' },
+            default_error_outcome: 'other') do
+  @account.activate!
+end
+```
+
+* `outcome_tag` turns on a single, bounded outcome tag. Its value is `success_outcome`
+  (default `success`) when the block succeeds and otherwise the first matching
+  `error_outcomes` category, falling back to `default_error_outcome` (default `error`).
+  Categories must be short, tag-safe labels; exceptions that match no rule can never widen the
+  tag cardinality, since only the declared labels are ever emitted.
+* `error_outcomes` maps an exception class (or its name, which also matches subclasses) to a
+  category. It requires `outcome_tag`.
+* `measure_on_error: :skip` keeps the historical "only successful runs" behaviour: the
+  duration is not reported at all when the block raises. It can be used without an
+  `outcome_tag`.
+
+Rules are validated before the block runs, so a typo raises `ArgumentError` to the caller
+instead of during exception unwinding. When the block raises, a failure of the reporting path
+itself (serialization, buffering or transport) is never allowed to replace the business
+exception: the caller still receives the original error. When the block succeeds, reporting
+failures propagate as they always did.
+
+Each timed block measures only its own segment: in nested calls every block reports the
+duration from its own start to its own exit, with the category for its own exit path.
+
 ### Events
 
 After the client is created, you can start sending events to your Datadog Event Stream. See the dedicated [Event Submission: DogStatsD documentation](https://docs.datadoghq.com/events/guides/dogstatsd/?code-lang=ruby) to see how to submit an event to Datadog your Event Stream.
