@@ -4,11 +4,34 @@
 module GraphQL
   module Analysis
     # Calculate the complexity of a query, using [Field#complexity](rdoc-ref:GraphQL::Schema::Field#complexity) values.
+    #
+    # By default, {#result} is the query's total complexity as a number.
+    # Pass `report: true` to also collect a per-type breakdown of the
+    # calculation; in that case {#result} is a {QueryComplexity::Report}
+    # which compares like its {Report#total_complexity}:
+    #
+    #   class ComplexityReport < GraphQL::Analysis::QueryComplexity
+    #     def initialize(query)
+    #       super(query, report: true)
+    #     end
+    #   end
+    #
+    #   report = GraphQL::Analysis.analyze_query(query, [ComplexityReport]).first
+    #   report.total_complexity # => 12
+    #   report.queries[query].types # => { QueryType => TypeReport, ... }
+    #
     class QueryComplexity < Analyzer
       # State for the query complexity calculation:
       # - `complexities_on_type` holds complexity scores for each type
-      def initialize(query)
-        super
+      #
+      # **Parameters**
+      #
+      # - `query` (`GraphQL::Query`)
+      # - `report` (`Boolean`) — When true, {#result} returns a {QueryComplexity::Report} breaking the total down by possible type and response key
+      def initialize(query, report: false)
+        super(query)
+        @report_enabled = report
+        @report = nil
         @skip_introspection_fields = !query.schema.max_complexity_count_introspection_fields
         @complexities_on_type_by_query = {}
         @intersect_cache = Hash.new { |h, k| h[k] = {}.compare_by_identity }.compare_by_identity
@@ -16,8 +39,12 @@ module GraphQL
       end
 
       # Override this method to use the complexity result
+      #
+      # **Returns**
+      #
+      # - `Integer, QueryComplexity::Report` — The query's complexity, or a breakdown of it when initialized with `report: true`
       def result
-        case subject.schema.complexity_cost_calculation_mode_for(subject.context)
+        complexity = case subject.schema.complexity_cost_calculation_mode_for(subject.context)
         when :future
           max_possible_complexity
         when :legacy
@@ -43,6 +70,8 @@ module GraphQL
         else
           raise ArgumentError, "Expected `:future`, `:legacy`, `:compare`, or `nil` from `#{query.schema}.complexity_cost_calculation_mode_for` but got: #{query.schema.complexity_cost_calculation_mode.inspect}"
         end
+
+        @report_enabled ? @report : complexity
       end
 
       # ScopedTypeComplexity models a tree of GraphQL types mapped to inner selections, ie:
@@ -89,6 +118,159 @@ module GraphQL
         end
       end
 
+      # A detailed breakdown of a complexity calculation, returned by
+      # {QueryComplexity#result} when the analyzer is initialized with `report: true`.
+      #
+      # The report mirrors the calculation itself: selections are merged by
+      # response key on each possible concrete type (repeated selections of the
+      # same response key are counted once, while different aliases are listed
+      # separately), and mutually-exclusive types contribute their maximum,
+      # never their sum.
+      class Report
+        include Comparable
+
+        # **Returns**
+        #
+        # - `Integer` — The query's total complexity; the same number that would be returned without a report
+        attr_reader :total_complexity
+
+        # **Returns**
+        #
+        # - `Hash<GraphQL::Query, QueryComplexity::ScopeReport>` — The root scope of each analyzed query
+        attr_reader :queries
+
+        def initialize(total_complexity, queries)
+          @total_complexity = total_complexity
+          @queries = queries
+        end
+
+        # Compares by {total_complexity}, so limits keep working with a report:
+        #
+        #   report > query.max_complexity # => true or false
+        def <=>(other)
+          other = other.total_complexity if other.is_a?(Report)
+          total_complexity <=> other
+        end
+
+        def to_i
+          @total_complexity
+        end
+
+        def inspect
+          "#<GraphQL::Analysis::QueryComplexity::Report total_complexity=#{total_complexity}>"
+        end
+      end
+
+      # The breakdown of one merged scope: the concrete types which may
+      # apply at this point in the query, and the cost of each one.
+      class ScopeReport
+        # **Returns**
+        #
+        # - `Hash<GraphQL::BaseType, QueryComplexity::TypeReport>` — The cost of each possible concrete type at this scope
+        attr_reader :types
+
+        # **Returns**
+        #
+        # - `Integer` — The maximum complexity among {#types} (mutually-exclusive types are never added together)
+        attr_reader :max_complexity
+
+        def initialize
+          @types = {}.compare_by_identity
+          @max_complexity = 0
+        end
+
+        # @api private
+        def add_type(type, type_report, complexity)
+          type_report.total_complexity = complexity
+          @types[type] = type_report
+          if complexity > @max_complexity
+            @max_complexity = complexity
+          end
+        end
+      end
+
+      # The breakdown of one concrete type within a {ScopeReport}: the
+      # response keys which may execute on this type, billed as merged.
+      class TypeReport
+        # **Returns**
+        #
+        # - `GraphQL::BaseType` — The concrete type these selections apply to
+        attr_reader :type
+
+        # **Returns**
+        #
+        # - `Hash<String, QueryComplexity::FieldReport>` — Merged selections by response key
+        attr_reader :fields
+
+        # **Returns**
+        #
+        # - `Integer` — The total billed cost of {#fields} on this type
+        attr_reader :total_complexity
+
+        def initialize(type)
+          @type = type
+          @fields = {}
+          @total_complexity = 0
+        end
+
+        # @api private
+        attr_writer :total_complexity
+
+        # @api private
+        def add_field(response_key, field_report)
+          @fields[response_key] = field_report
+        end
+
+        # @api private
+        # Identical selections may be shared among several possible types;
+        # give each one its own report of the same contents.
+        def for_type(type)
+          if type == @type
+            self
+          else
+            copy = self.class.new(type)
+            copy.instance_variable_set(:@fields, @fields.dup)
+            copy
+          end
+        end
+      end
+
+      # The billed cost of one merged response key within a {TypeReport}.
+      class FieldReport
+        # **Returns**
+        #
+        # - `String` — The response key (the alias, if one is used)
+        attr_reader :response_key
+
+        # **Returns**
+        #
+        # - `GraphQL::Schema::Field` — The definition whose complexity was billed
+        attr_reader :field_definition
+
+        # **Returns**
+        #
+        # - `Integer` — The billed cost of this field, including its children
+        attr_reader :complexity
+
+        # **Returns**
+        #
+        # - `Integer, nil` — The cost of this field's merged child selections
+        attr_reader :child_complexity
+
+        # **Returns**
+        #
+        # - `QueryComplexity::ScopeReport, nil` — The per-type breakdown of child selections, for composite fields
+        attr_reader :children
+
+        def initialize(response_key, field_definition, complexity, child_complexity, children)
+          @response_key = response_key
+          @field_definition = field_definition
+          @complexity = complexity
+          @child_complexity = child_complexity
+          @children = children
+        end
+      end
+
       def on_enter_field(node, parent, visitor)
         # We don't want to visit fragment definitions,
         # we'll visit them when we hit the spreads instead
@@ -126,9 +308,13 @@ module GraphQL
       # :call-seq:
       #   max_possible_complexity(mode:) -> Integer
       def max_possible_complexity(mode: :future)
-        @complexities_on_type_by_query.reduce(0) do |total, (query, scopes_stack)|
-          total + merged_max_complexity_for_scopes(query, [scopes_stack.first], mode)
+        report_queries = @report_enabled ? {}.compare_by_identity : nil
+        total = @complexities_on_type_by_query.reduce(0) do |t, (query, scopes_stack)|
+          scope_report = report_queries && (report_queries[query] = ScopeReport.new)
+          t + merged_max_complexity_for_scopes(query, [scopes_stack.first], mode, scope_report)
         end
+        @report = Report.new(total, report_queries) if report_queries
+        total
       end
 
       # **Parameters**
@@ -136,6 +322,7 @@ module GraphQL
       # - `query` (`GraphQL::Query`) — Used for `query.possible_types`
       # - `scopes` (`Array<ScopedTypeComplexity>`) — Array of scoped type complexities
       # - `mode` (`:future, :legacy`)
+      # - `scope_report` (`QueryComplexity::ScopeReport, nil`) — When given, it's populated with a per-type breakdown of this scope
       #
       # **Returns**
       #
@@ -143,7 +330,7 @@ module GraphQL
       #
       # :call-seq:
       #   merged_max_complexity_for_scopes(GraphQL::Query query, Array[ScopedTypeComplexity] scopes, :future | :legacy mode) -> Integer
-      def merged_max_complexity_for_scopes(query, scopes, mode)
+      def merged_max_complexity_for_scopes(query, scopes, mode, scope_report = nil)
         # Aggregate a set of all possible scope types encountered (scope keys).
         # Use a hash, but ignore the values; it's just a fast way to work with the keys.
         possible_scope_types = scopes.each_with_object({}) do |scope, memo|
@@ -175,16 +362,23 @@ module GraphQL
 
           # Find the maximum complexity for the scope type among possible lexical branches.
           selections_key = all_inner_selections.map(&:object_id)
-          complexity = complexities_by_selections[selections_key] ||= begin
-            case mode
+          cached = complexities_by_selections[selections_key]
+          if cached
+            complexity, type_report = cached
+            type_report &&= type_report.for_type(possible_scope_type)
+          else
+            type_report = scope_report && TypeReport.new(possible_scope_type)
+            complexity = case mode
             when :legacy
-              legacy_merged_max_complexity(query, all_inner_selections)
+              legacy_merged_max_complexity(query, all_inner_selections, type_report)
             when :future
-              merged_max_complexity(query, all_inner_selections)
+              merged_max_complexity(query, all_inner_selections, type_report)
             else
               raise ArgumentError, "Expected :legacy or :future, not: #{mode.inspect}"
             end
+            complexities_by_selections[selections_key] = [complexity, type_report]
           end
+          scope_report.add_type(possible_scope_type, type_report, complexity) if scope_report
           complexity > max ? complexity : max
         end
       end
@@ -226,6 +420,7 @@ module GraphQL
       # **Parameters**
       #
       # - `inner_selections` (`Array<Hash<String, ScopedTypeComplexity>>`) — Field selections for a scope
+      # - `type_report` (`QueryComplexity::TypeReport, nil`) — When given, it's populated with the billed cost of each merged response key
       #
       # **Returns**
       #
@@ -233,7 +428,7 @@ module GraphQL
       #
       # :call-seq:
       #   merged_max_complexity(query, Array[Hash[String, ScopedTypeComplexity]] inner_selections) -> Integer
-      def merged_max_complexity(query, inner_selections)
+      def merged_max_complexity(query, inner_selections, type_report = nil)
         child_scopes_by_key = {}
         inner_selections.each do |inner_selection|
           inner_selection.each do |k, v|
@@ -247,8 +442,10 @@ module GraphQL
           # Compute maximum possible cost of child selections;
           # composites merge their maximums, while leaf scopes are always zero.
           # FieldsWillMerge validation assures all scopes are uniformly composite or leaf.
+          child_scope_report = nil
           maximum_children_cost = if child_scopes.any?(&:composite?)
-            merged_max_complexity_for_scopes(query, child_scopes, :future)
+            child_scope_report = type_report && ScopeReport.new
+            merged_max_complexity_for_scopes(query, child_scopes, :future, child_scope_report)
           else
             0
           end
@@ -271,13 +468,17 @@ module GraphQL
             child_complexity: maximum_children_cost,
           )
 
+          if type_report
+            type_report.add_field(field_key, FieldReport.new(field_key, maximum_scope.field_definition, maximum_cost, maximum_children_cost, child_scope_report))
+          end
+
           total += maximum_cost
         end
 
         total
       end
 
-      def legacy_merged_max_complexity(query, inner_selections)
+      def legacy_merged_max_complexity(query, inner_selections, type_report = nil)
         # Aggregate a set of all unique field selection keys across all scopes.
         # Use a hash, but ignore the values; it's just a fast way to work with the keys.
         unique_field_keys = inner_selections.each_with_object({}) do |inner_selection, memo|
@@ -288,6 +489,9 @@ module GraphQL
         unique_field_keys.each_key.reduce(0) do |total, field_key|
           composite_scopes = nil #: Array[untyped]?
           field_cost = 0 #: Integer
+          field_scope = nil
+          child_complexity = nil
+          child_scope_report = nil
 
           # Collect composite selection scopes for further aggregation,
           # leaf selections report their costs directly.
@@ -298,6 +502,7 @@ module GraphQL
             # Empty child scopes are leaf nodes with zero child complexity.
             if child_scope.empty?
               field_cost = child_scope.own_complexity(0)
+              field_scope = child_scope
               field_complexity(child_scope, max_complexity: field_cost, child_complexity: nil)
             else
               composite_scopes ||= []
@@ -306,12 +511,18 @@ module GraphQL
           end
 
           if composite_scopes
-            child_complexity = merged_max_complexity_for_scopes(query, composite_scopes, :legacy)
+            child_scope_report = type_report && ScopeReport.new
+            child_complexity = merged_max_complexity_for_scopes(query, composite_scopes, :legacy, child_scope_report)
 
             # This is the last composite scope visited; assume it's representative (for backwards compatibility).
             # Note: it would be more correct to score each composite scope and use the maximum possibility.
             field_cost = composite_scopes.last.own_complexity(child_complexity)
+            field_scope = composite_scopes.last
             field_complexity(composite_scopes.last, max_complexity: field_cost, child_complexity: child_complexity)
+          end
+
+          if type_report && field_cost > 0
+            type_report.add_field(field_key, FieldReport.new(field_key, field_scope.field_definition, field_cost, child_complexity, child_scope_report))
           end
 
           # Like `merged_max_complexity`, a field never reduces the cost of its siblings.

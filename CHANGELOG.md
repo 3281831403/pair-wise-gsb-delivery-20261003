@@ -8,6 +8,8 @@
 
 ### New features
 
+- Analysis: add optional `report: true` breakdown to `GraphQL::Analysis::QueryComplexity`, detailing the merged selections billed on each possible concrete type
+
 ### Bug fixes
 
 # 2.6.16 (17 Nov 2026)

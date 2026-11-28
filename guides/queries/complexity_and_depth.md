@@ -109,6 +109,28 @@ class MySchema < GraphQL::Schema
 end
 ```
 
+To see _how_ a query's complexity adds up, opt into a breakdown report by initializing the analyzer with `report: true`. The result then compares like the numeric total, and also details the merged selections billed on each possible concrete type:
+
+```ruby
+class ComplexityReportAnalyzer < GraphQL::Analysis::QueryComplexity
+  def initialize(query)
+    super(query, report: true)
+  end
+end
+
+report = GraphQL::Analysis.analyze_query(query, [ComplexityReportAnalyzer]).first
+report.total_complexity # => 12, the same number as without a report
+report > 100            # => false, reports compare like their totals
+
+report.queries[query].types.each do |type, type_report|
+  type_report.fields.each do |response_key, field_report|
+    puts "#{type.graphql_name}.#{response_key}: #{field_report.complexity}"
+  end
+end
+```
+
+Selections are reported as they're billed: repeated selections of the same response key are merged and counted once, different aliases are listed separately, and mutually-exclusive types contribute their maximum rather than their sum. Without `report: true`, the analyzer returns the plain numeric complexity as before.
+
 By default, **introspection fields are counted**. You can also configure your schema not to count introspection fields with `max_complexity ..., count_introspection_fields: false`.
 
 #### Connection fields

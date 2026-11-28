@@ -1095,4 +1095,200 @@ To opt into the future behavior, configure your schema (MaxOfPossibleScopes) wit
       end
     end
   end
+
+  describe "contribution breakdown report" do
+    class BreakdownReportSchema < GraphQL::Schema
+      module Sized
+        include GraphQL::Schema::Interface
+        field :size, Integer
+      end
+
+      class Widget < GraphQL::Schema::Object
+        implements Sized
+        field :weight, Integer
+      end
+
+      class Gadget < GraphQL::Schema::Object
+        implements Sized
+        field :price, Integer
+      end
+
+      class Item < GraphQL::Schema::Union
+        possible_types Widget, Gadget
+
+        def self.resolve_type(_obj, _ctx)
+          Widget
+        end
+      end
+
+      class Query < GraphQL::Schema::Object
+        field :item, Item
+        field :items, Item.connection_type
+      end
+
+      query(Query)
+      complexity_cost_calculation_mode(:future)
+    end
+
+    class BreakdownReportAnalyzer < GraphQL::Analysis::QueryComplexity
+      def initialize(query)
+        super(query, report: true)
+      end
+    end
+
+    let(:schema) { BreakdownReportSchema }
+    let(:query_string) {%|
+      query GetItem($flag: Boolean!) {
+        item {
+          ... on Widget {
+            ...WidgetBits
+            ...WidgetBits
+          }
+          ... on Gadget {
+            size
+            cost: price @include(if: $flag)
+          }
+        }
+        items(first: 2) {
+          edges {
+            node {
+              ... on Widget { size }
+            }
+          }
+        }
+      }
+
+      fragment WidgetBits on Widget {
+        size
+        weight
+      }
+    |}
+    # The same parsed query is reused with different variable values:
+    let(:document) { GraphQL.parse(query_string) }
+    let(:variables) { { "flag" => true } }
+    let(:query) { GraphQL::Query.new(schema, nil, document: document, variables: variables) }
+    let(:report) { GraphQL::Analysis.analyze_query(query, [BreakdownReportAnalyzer]).first }
+
+    it "returns a report whose total matches the plain numeric result and compares like it" do
+      numeric = GraphQL::Analysis.analyze_query(query, [GraphQL::Analysis::QueryComplexity]).first
+      assert_instance_of Integer, numeric
+      assert_equal 9, numeric
+      assert_equal numeric, report.total_complexity
+      assert_equal numeric, report.to_i
+      assert report == numeric
+      assert report > (numeric - 1)
+      refute report > numeric
+    end
+
+    it "reports the merged keys and costs for each concrete type, without summing mutually exclusive paths" do
+      root_scope = report.queries[query]
+      query_report = root_scope.types[BreakdownReportSchema::Query]
+      assert_equal ["item", "items"], query_report.fields.keys
+
+      item_field = query_report.fields["item"]
+      assert_equal "item", item_field.response_key
+      assert_equal 3, item_field.complexity
+      assert_equal 2, item_field.child_complexity
+
+      item_scope = item_field.children
+      widget_report = item_scope.types[BreakdownReportSchema::Widget]
+      gadget_report = item_scope.types[BreakdownReportSchema::Gadget]
+
+      # `...WidgetBits` is spread twice, but each response key is billed once:
+      assert_equal ["size", "weight"], widget_report.fields.keys
+      assert_equal 2, widget_report.total_complexity
+      assert_equal 1, widget_report.fields["size"].complexity
+      assert_equal 0, widget_report.fields["size"].child_complexity
+      assert_nil widget_report.fields["size"].children
+
+      # The same response key (`size`) merges on this type too,
+      # and the aliased field is listed under its own response key:
+      assert_equal ["size", "cost"], gadget_report.fields.keys
+      assert_equal 2, gadget_report.total_complexity
+      assert_equal BreakdownReportSchema::Gadget.fields["price"], gadget_report.fields["cost"].field_definition
+
+      # Mutually-exclusive types contribute their maximum, not their sum:
+      assert_equal 2, item_scope.max_complexity
+      assert_equal 4, widget_report.total_complexity + gadget_report.total_complexity
+    end
+
+    it "keeps the existing list cost conventions" do
+      items_field = report.queries[query].types[BreakdownReportSchema::Query].fields["items"]
+      # 1 (items) + (2 * (node + size)) + 1 (edges metadata):
+      assert_equal 6, items_field.complexity
+      assert_equal 3, items_field.child_complexity
+    end
+
+    describe "when the variable excludes the aliased branch" do
+      let(:variables) { { "flag" => false } }
+
+      it "reports only the keys which may execute on each type" do
+        item_scope = report.queries[query].types[BreakdownReportSchema::Query].fields["item"].children
+
+        widget_report = item_scope.types[BreakdownReportSchema::Widget]
+        assert_equal ["size", "weight"], widget_report.fields.keys
+        assert_equal 2, widget_report.total_complexity
+
+        gadget_report = item_scope.types[BreakdownReportSchema::Gadget]
+        assert_equal ["size"], gadget_report.fields.keys
+        assert_equal 1, gadget_report.total_complexity
+
+        # The total still takes the maximum of the mutually-exclusive types:
+        assert_equal 2, item_scope.max_complexity
+        assert_equal 9, report.total_complexity
+      end
+    end
+
+    describe "selections shared by all possible types" do
+      let(:query_string) {%|
+        {
+          item {
+            ... on Sized { size }
+          }
+        }
+      |}
+      let(:variables) { {} }
+
+      it "reports the shared selections for each possible type" do
+        item_scope = report.queries[query].types[BreakdownReportSchema::Query].fields["item"].children
+        widget_report = item_scope.types[BreakdownReportSchema::Widget]
+        gadget_report = item_scope.types[BreakdownReportSchema::Gadget]
+        refute_same widget_report, gadget_report
+        assert_equal BreakdownReportSchema::Widget, widget_report.type
+        assert_equal BreakdownReportSchema::Gadget, gadget_report.type
+        assert_equal ["size"], widget_report.fields.keys
+        assert_equal ["size"], gadget_report.fields.keys
+        assert_equal 1, widget_report.total_complexity
+        assert_equal 1, gadget_report.total_complexity
+        assert_equal 1, item_scope.max_complexity
+        assert_equal 2, report.total_complexity
+      end
+    end
+
+    describe "in :legacy mode" do
+      let(:schema) { Class.new(BreakdownReportSchema) { complexity_cost_calculation_mode(:legacy) } }
+
+      it "reports the same total as the numeric result" do
+        numeric = GraphQL::Analysis.analyze_query(query, [GraphQL::Analysis::QueryComplexity]).first
+        assert_equal numeric, report.total_complexity
+        item_scope = report.queries[query].types[schema::Query].fields["item"].children
+        assert_equal ["size", "weight"], item_scope.types[schema::Widget].fields.keys
+      end
+    end
+
+    describe "without the report option" do
+      it "returns the plain numeric complexity" do
+        result = GraphQL::Analysis.analyze_query(query, [GraphQL::Analysis::QueryComplexity]).first
+        assert_instance_of Integer, result
+        assert_equal 9, result
+      end
+
+      it "enforces max_complexity as before" do
+        limited_query = GraphQL::Query.new(schema, nil, document: document, variables: variables, max_complexity: 8)
+        results = GraphQL::Analysis.analyze_query(limited_query, [GraphQL::Analysis::QueryComplexity, GraphQL::Analysis::MaxQueryComplexity])
+        assert_equal 9, results.first
+        assert_equal ["Query has complexity of 9, which exceeds max complexity of 8"], results.drop(1).compact.map(&:message)
+      end
+    end
+  end
 end
