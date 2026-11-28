@@ -126,63 +126,108 @@ describe 'Telemetry integration testing' do
     expect(socket.recv[0]).to eq_with_telemetry('_e{2,4}:ev|text', metrics: 0, events: 1, packets_sent: 1, bytes_sent: 1105)
   end
 
-  context 'when some data is dropped' do
+  context 'when telemetry itself cannot be sent' do
+    let(:socket) do
+      FakeUDPSocket.new(copy_message: true).tap do |s|
+        s.error_on_telemetry('telemetry rejected by the stand-in')
+      end
+    end
+
+    it 'restores the real business volume in the next successful report, without recursive growth' do
+      # The stand-in rejects the first two telemetry reports while still
+      # accepting business metrics.
+      subject.gauge('test', 21)
+      subject.flush(flush_telemetry: true, sync: true)
+
+      expect(subject.telemetry.last_send_status).to eq :dropped
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 1
+      # Telemetry's own failure is observed apart: it is not a business drop
+      # and does not feed the next report.
+      expect(subject.telemetry.packets_dropped).to eq 0
+      expect(subject.telemetry.bytes_dropped).to eq 0
+      # The business metric was still accepted by the stand-in.
+      expect(socket.recv[0]).to eq 'test:21|g'
+
+      subject.gauge('test', 21)
+      subject.flush(flush_telemetry: true, sync: true)
+
+      expect(subject.telemetry.last_send_status).to eq :dropped
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 2
+      expect(subject.telemetry.packets_dropped).to eq 0
+      expect(subject.telemetry.bytes_dropped).to eq 0
+      expect(socket.recv[0]).to eq 'test:21|g'
+
+      # Stand-in recovers.
+      socket.error_on_telemetry(nil)
+
+      subject.gauge('test', 21)
+      subject.flush(sync: true)
+
+      # The next successful report restores the business volume observed during
+      # the outage (3 metrics). Its bytes/packets counters show no recursive
+      # growth: the failures never leaked into the business counters.
+      expect(socket.recv[0]).to eq_with_telemetry('test:21|g',
+                                                  metrics: 3,
+                                                  service_checks: 0,
+                                                  events: 0,
+                                                  bytes_sent: 0,
+                                                  packets_sent: 0,
+                                                  packets_dropped: 0,
+                                                  packets_dropped_writer: 0,
+                                                  bytes_dropped: 0,
+                                                  bytes_dropped_writer: 0)
+
+      expect(subject.telemetry.metrics).to eq 0
+      expect(subject.telemetry.packets_dropped).to eq 0
+      expect(subject.telemetry.bytes_dropped).to eq 0
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 2
+      expect(subject.telemetry.last_send_status).to eq :sent
+    end
+
+    it 'does not generate another identical telemetry report with nothing new' do
+      subject.gauge('test', 21)
+      subject.flush(flush_telemetry: true, sync: true)
+
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 1
+
+      # Nothing new happened: a flush must not fabricate a new report out of
+      # the failure itself.
+      subject.flush(flush_telemetry: true, sync: true)
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 1
+
+      subject.flush(flush_telemetry: true, sync: true)
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 1
+    end
+  end
+
+  context 'when everything is dropped' do
     let(:socket) do
       FakeUDPSocket.new(copy_message: true).tap do |s|
         s.error_on_send('some error')
       end
     end
 
-    it 'handles dropped data (resets everytime)' do
+    it 'counts only business data as dropped, never the telemetry failure itself' do
       subject.gauge('test', 21)
       subject.flush(flush_telemetry: true, sync: true)
 
-      expect(subject.telemetry.metrics).to eq 0
-      expect(subject.telemetry.service_checks).to eq 0
-      expect(subject.telemetry.events).to eq 0
-      expect(subject.telemetry.packets_sent).to eq 0
-      expect(subject.telemetry.bytes_sent).to eq 0
-      expect(subject.telemetry.packets_dropped).to eq 2
-      expect(subject.telemetry.packets_dropped_writer).to eq 2
-      expect(subject.telemetry.bytes_dropped).to eq 2196
-      expect(subject.telemetry.bytes_dropped_writer).to eq 2196
+      # Business metrics are still tracked (they were submitted) and their
+      # write failure is a business drop.
+      expect(subject.telemetry.metrics).to eq 1
+      expect(subject.telemetry.bytes_dropped).to eq 9
+      expect(subject.telemetry.packets_dropped).to eq 1
+      # The telemetry report's own rejection is observed apart and is not
+      # folded into the business drop counters.
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 1
+      expect(subject.telemetry.last_send_status).to eq :dropped
 
       subject.gauge('test', 21)
       subject.flush(flush_telemetry: true, sync: true)
 
-      expect(subject.telemetry.metrics).to eq 0
-      expect(subject.telemetry.service_checks).to eq 0
-      expect(subject.telemetry.events).to eq 0
-      expect(subject.telemetry.packets_sent).to eq 0
-      expect(subject.telemetry.bytes_sent).to eq 0
+      expect(subject.telemetry.metrics).to eq 2
+      expect(subject.telemetry.bytes_dropped).to eq 18
       expect(subject.telemetry.packets_dropped).to eq 2
-      expect(subject.telemetry.packets_dropped_writer).to eq 2
-      expect(subject.telemetry.bytes_dropped).to eq 2202
-      expect(subject.telemetry.bytes_dropped_writer).to eq 2202
-
-      #disable network failure
-      socket.error_on_send(nil)
-
-      subject.gauge('test', 21)
-      subject.flush(sync: true)
-      expect(socket.recv[0]).to eq_with_telemetry('test:21|g',
-                                                  metrics: 1,
-                                                  service_checks: 0,
-                                                  events: 0,
-                                                  packets_dropped: 2,
-                                                  packets_dropped_writer: 2,
-                                                  bytes_dropped: 2202,
-                                                  bytes_dropped_writer: 2202)
-
-      expect(subject.telemetry.metrics).to eq 0
-      expect(subject.telemetry.service_checks).to eq 0
-      expect(subject.telemetry.events).to eq 0
-      expect(subject.telemetry.packets_sent).to eq 1
-      expect(subject.telemetry.bytes_sent).to eq 1109
-      expect(subject.telemetry.packets_dropped).to eq 0
-      expect(subject.telemetry.packets_dropped_writer).to eq 0
-      expect(subject.telemetry.bytes_dropped).to eq 0
-      expect(subject.telemetry.bytes_dropped_writer).to eq 0
+      expect(subject.telemetry.telemetry_packets_dropped).to eq 2
     end
   end
 end

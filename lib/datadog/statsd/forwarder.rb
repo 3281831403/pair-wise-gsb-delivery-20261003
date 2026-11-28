@@ -126,11 +126,20 @@ module Datadog
       attr_reader :connection
 
       def do_flush_telemetry
-        telemetry_snapshot = telemetry.flush
-        telemetry.reset
+        telemetry_snapshot = telemetry.prepare_report
+
+        # Re-arm the flush timer right away: if the report cannot be delivered
+        # it must not be regenerated for every following business message. It
+        # is retried at the next flush time, with the newer data merged in.
+        telemetry.reschedule_flush
+
+        # nil means nothing should be reported right now (a report is already
+        # in flight, or the previous one failed with nothing new since): no
+        # duplicate report is generated in the meantime.
+        return unless telemetry_snapshot
 
         telemetry_snapshot.each do |message|
-          sender.add(message)
+          sender.add(TelemetryMessage.new(message))
         end
       end
 

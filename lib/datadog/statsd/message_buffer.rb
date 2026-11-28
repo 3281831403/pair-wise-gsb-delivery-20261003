@@ -39,6 +39,8 @@ module Datadog
 
         flush if should_flush?(message_size)
 
+        track_telemetry_report(message)
+
         buffer << "\n" unless buffer.empty?
         buffer << message
 
@@ -59,7 +61,12 @@ module Datadog
       def flush
         return if buffer.empty?
 
-        connection.write(buffer)
+        if @telemetry_present
+          connection.write_telemetry(buffer, business_payload: @business_payload)
+        else
+          connection.write(buffer)
+        end
+
         clear_buffer
       end
 
@@ -73,6 +80,24 @@ module Datadog
       attr :connection
       attr :buffer
 
+      # A payload that contains a telemetry report is written through a
+      # dedicated connection path, so the report's own delivery outcome is
+      # accounted separately from the business counters. The business metrics
+      # sharing that payload are tracked aside: if the telemetry report is
+      # rejected, they can still be sent on their own.
+      def track_telemetry_report(message)
+        if message.respond_to?(:telemetry_report?) && message.telemetry_report?
+          unless @telemetry_present
+            @telemetry_present = true
+            @business_payload = buffer.dup
+          end
+        elsif @telemetry_present
+          @business_payload ||= String.new
+          @business_payload << "\n" unless @business_payload.empty?
+          @business_payload << message
+        end
+      end
+
       def should_flush?(message_size)
         return true if buffer.bytesize + 1 + message_size >= max_payload_size
 
@@ -82,6 +107,8 @@ module Datadog
       def clear_buffer
         buffer.clear
         @message_count = 0
+        @telemetry_present = false
+        @business_payload = nil
       end
 
       def preemptive_flush?

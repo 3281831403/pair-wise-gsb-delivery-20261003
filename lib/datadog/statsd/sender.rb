@@ -90,7 +90,15 @@ module Datadog
         else
           if @telemetry
             bytesize = message.respond_to?(:bytesize) ? message.bytesize : 0
-            @telemetry.dropped_queue(packets: 1, bytes: bytesize)
+            if message.is_a?(TelemetryMessage)
+              # A telemetry report dropped because the queue is full must not
+              # bump the business drop counters (the next report would echo
+              # them and grow recursively). Its snapshot stays pending and is
+              # retried at the next flush.
+              @telemetry.report_dropped(packets: 1, bytes: bytesize)
+            else
+              @telemetry.dropped_queue(packets: 1, bytes: bytesize)
+            end
           end
         end
       end

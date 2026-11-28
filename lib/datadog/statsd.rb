@@ -3,6 +3,7 @@ require 'socket'
 
 require_relative 'statsd/version'
 require_relative 'statsd/telemetry'
+require_relative 'statsd/telemetry_message'
 require_relative 'statsd/udp_connection'
 require_relative 'statsd/uds_connection'
 require_relative 'statsd/connection_cfg'

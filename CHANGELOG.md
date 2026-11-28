@@ -3,6 +3,22 @@
 [//]: # (comment: Don't forget to update lib/datadog/statsd/version.rb:DogStatsd::Statsd::VERSION when releasing a new version)
 
 
+## Unreleased
+
+  * [BUGFIX] Keep client telemetry from feeding on its own failures. A telemetry
+    report that cannot be sent no longer bumps the business `packets_dropped`/
+    `bytes_dropped` counters, which the next report would echo and grow with.
+    Telemetry delivery is now observable separately through
+    `Telemetry#last_send_status` and the telemetry-only
+    `telemetry_packets_sent`/`telemetry_bytes_sent`/
+    `telemetry_packets_dropped`/`telemetry_bytes_dropped` counters.
+
+    Undelivered business counters are preserved and merged into the next
+    successful report, so an outage no longer loses the real business volume
+    observed during it. When a report failed and no new data was recorded since,
+    no new telemetry report is generated. Business metrics sharing a payload with
+    a rejected telemetry report are re-sent on their own.
+
 ## 5.7.1 / 2025.08.20
 
   * [IMPROVEMENT] Suppress external env if origin detection is configured off. [#316][] by [@StephenWakely][]

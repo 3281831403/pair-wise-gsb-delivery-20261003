@@ -486,8 +486,10 @@ describe Datadog::Statsd::Forwarder do
         instance_double(Datadog::Statsd::Telemetry,
           would_fit_in?: true,
           should_flush?: true,
+          prepare_report: ['telemetry1', 'telemetry2'],
           flush: ['telemetry1', 'telemetry2'],
-          reset: true
+          reset: true,
+          reschedule_flush: true
         )
       end
 
