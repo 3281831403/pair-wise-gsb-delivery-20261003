@@ -23,6 +23,17 @@ module ActiveRecord::Import # :nodoc:
     end
   end
 
+  # Marks a value in an import row as one the database should populate with the
+  # column's default, such as when a hash imported with :allow_missing_hash_keys
+  # omits the column's key. Unlike nil, which inserts NULL.
+  DATABASE_DEFAULT = Object.new
+  class << DATABASE_DEFAULT
+    def inspect
+      "DEFAULT"
+    end
+    alias to_s inspect
+  end
+
   # Skips uniqueness validations while a model is being validated for an import
   # that doesn't validate uniqueness, including the validations Rails runs on
   # the model's associated records.
@@ -153,13 +164,15 @@ class ActiveRecord::Associations::CollectionAssociation
 
     # supports array of hash objects
     elsif args.last.is_a?( Array ) && args.last.first.is_a?(Hash)
+      allow_missing_hash_keys = options[:allow_missing_hash_keys]
+
       if args.length == 2
         array_of_hashes = args.last
         column_names = args.first.dup
         allow_extra_hash_keys = true
       else
         array_of_hashes = args.first
-        column_names = array_of_hashes.first.keys
+        column_names = allow_missing_hash_keys ? model_klass.send(:all_hash_keys, array_of_hashes) : array_of_hashes.first.keys
         allow_extra_hash_keys = false
       end
 
@@ -174,9 +187,11 @@ class ActiveRecord::Associations::CollectionAssociation
       end
 
       array_of_attributes = array_of_hashes.map do |h|
-        error_message = model_klass.send(:validate_hash_import, h, required_column_names, allow_extra_hash_keys)
+        unless allow_missing_hash_keys
+          error_message = model_klass.send(:validate_hash_import, h, required_column_names, allow_extra_hash_keys)
 
-        raise ArgumentError, error_message if error_message
+          raise ArgumentError, error_message if error_message
+        end
 
         column_names.map do |key|
           symbolized_key = key.to_sym
@@ -184,6 +199,8 @@ class ActiveRecord::Associations::CollectionAssociation
             owner_primary_key_value
           elsif reflection.type && symbolized_key == reflection.type.to_sym
             owner_polymorphic_name
+          elsif allow_missing_hash_keys && !h.key?(key)
+            ActiveRecord::Import::DATABASE_DEFAULT
           else
             h[key]
           end
@@ -352,6 +369,10 @@ class ActiveRecord::Base
     #   newly imported objects. PostgreSQL and MariaDB 10.5+ only.
     # * +batch_size+ - an integer value to specify the max number of records to
     #   include per insert. Defaults to the total number of records to import.
+    # * +allow_missing_hash_keys+ - true|false, tells import to allow the hashes
+    #   in an array of hashes to omit keys. Each omitted key leaves the column to
+    #   the database's default for that row (unlike an explicit nil, which inserts
+    #   NULL), instead of raising an argument error.
     #
     # == Examples
     #  class BlogPost < ActiveRecord::Base ; end
@@ -365,7 +386,8 @@ class ActiveRecord::Base
     #  # Example using array_of_hash_objects
     #  # NOTE: column_names will be determined by using the keys of the first hash in the array. If later hashes in the
     #  # array have different keys an exception will be raised. If you have hashes to import with different sets of keys
-    #  # we recommend grouping these into batches before importing.
+    #  # we recommend grouping these into batches before importing. Alternatively, pass allow_missing_hash_keys: true
+    #  # to let hashes omit keys; each omitted column is filled in with the database's default for that row.
     #  values = [ {author_name: 'zdennis', title: 'test post'} ], [ {author_name: 'jdoe', title: 'another test post'} ] ]
     #  BlogPost.import values
     #
@@ -580,7 +602,7 @@ class ActiveRecord::Base
           models, column_names, default_column_names = models_and_column_names_for_import(conn, args)
           array_of_attributes = attributes_from_models(conn, models, column_names, validator, options)
         else
-          column_names, array_of_attributes = column_names_and_attributes_for_import(args)
+          column_names, array_of_attributes = column_names_and_attributes_for_import(args, options)
         end
 
         # Rows without a value for these columns get the database's default rather than NULL
@@ -668,6 +690,14 @@ class ActiveRecord::Base
     def import_without_validations_or_callbacks( conn, column_names, array_of_attributes, options = {} )
       return ActiveRecord::Import::Result.new([], 0, [], []) if array_of_attributes.empty?
 
+      # Rows that leave columns to the database's default can't use DEFAULT in VALUES on
+      # this adapter, so insert each set of rows that leaves out the same columns separately
+      supports_default_keyword = !conn.respond_to?(:supports_default_keyword_in_values?) || conn.supports_default_keyword_in_values?
+      if !supports_default_keyword &&
+         array_of_attributes.any? { |attrs| attrs.any? { |value| value.equal?(ActiveRecord::Import::DATABASE_DEFAULT) } }
+        return import_with_row_level_database_defaults(conn, column_names, array_of_attributes, options)
+      end
+
       column_names = column_names.map do |name|
         column_name_for_import(name).to_sym
       end
@@ -746,6 +776,48 @@ class ActiveRecord::Base
           end
         end
       end
+      ActiveRecord::Import::Result.new([], number_inserted, ids, results, affected_rows)
+    end
+
+    # Imports rows that leave different columns to the database's default on an adapter
+    # that can't use DEFAULT in VALUES, such as SQLite. Each set of rows that leaves out
+    # the same columns is inserted with its own INSERT that doesn't name those columns,
+    # so the database fills them in with the table's defaults.
+    def import_with_row_level_database_defaults( conn, column_names, array_of_attributes, options ) # :nodoc:
+      rows_by_default_indexes = array_of_attributes.group_by do |attrs|
+        attrs.each_index.select { |i| attrs[i].equal?(ActiveRecord::Import::DATABASE_DEFAULT) }
+      end
+
+      number_inserted = 0
+      ids = []
+      results = []
+      affected_rows = nil
+
+      rows_by_default_indexes.each do |default_indexes, rows|
+        kept_indexes = (0...column_names.size).to_a - default_indexes
+
+        # every column is left to the database's default
+        if kept_indexes.empty?
+          rows.each do
+            conn.insert("INSERT INTO #{quoted_table_name} DEFAULT VALUES", "#{model_name} Create Many")
+            number_inserted += 1
+          end
+          next
+        end
+
+        result = import_without_validations_or_callbacks(
+          conn,
+          column_names.values_at(*kept_indexes),
+          rows.map { |attrs| attrs.values_at(*kept_indexes) },
+          options
+        )
+
+        number_inserted += result.num_inserts
+        ids.concat(result.ids)
+        results.concat(result.results)
+        affected_rows = result.affected_rows.nil? ? affected_rows : (affected_rows || 0) + result.affected_rows
+      end
+
       ActiveRecord::Import::Result.new([], number_inserted, ids, results, affected_rows)
     end
 
@@ -831,26 +903,37 @@ class ActiveRecord::Base
 
     # Returns the column names and the rows to import from +args+, which are either an
     # array of hashes, optionally after column names, or column names and an array of values.
-    def column_names_and_attributes_for_import(args)
+    # With the :allow_missing_hash_keys option, hashes may omit keys; the columns to import
+    # are the union of all keys (or the given column names), and each omitted key leaves the
+    # column to the database's default for that row, rather than raising an error.
+    def column_names_and_attributes_for_import(args, options = {})
       # supports array of hash objects
       if args.last.is_a?( Array ) && args.last.first.is_a?(Hash)
+        allow_missing_hash_keys = options[:allow_missing_hash_keys]
+
         if args.length == 2
           array_of_hashes = args.last
           column_names = args.first.dup
           allow_extra_hash_keys = true
         else
           array_of_hashes = args.first
-          column_names = array_of_hashes.first.keys
+          column_names = allow_missing_hash_keys ? all_hash_keys(array_of_hashes) : array_of_hashes.first.keys
           allow_extra_hash_keys = false
         end
 
         array_of_attributes = array_of_hashes.map do |h|
-          error_message = validate_hash_import(h, column_names, allow_extra_hash_keys)
+          unless allow_missing_hash_keys
+            error_message = validate_hash_import(h, column_names, allow_extra_hash_keys)
 
-          raise ArgumentError, error_message if error_message
+            raise ArgumentError, error_message if error_message
+          end
 
           column_names.map do |key|
-            h[key]
+            if allow_missing_hash_keys && !h.key?(key)
+              ActiveRecord::Import::DATABASE_DEFAULT
+            else
+              h[key]
+            end
           end
         end
         # supports 2-element array and array
@@ -942,6 +1025,9 @@ class ActiveRecord::Base
         # utilize block initializer syntax to prevent failure when 'mass_assignment_sanitizer = :strict'
         model = new do |m|
           hsh.each_pair do |k, v|
+            # a column left to the database's default isn't assigned, so the model keeps its own
+            next if v.equal?(ActiveRecord::Import::DATABASE_DEFAULT)
+
             if write_id_column_directly?(k)
               m._write_attribute("id", v)
             else
@@ -1284,6 +1370,8 @@ class ActiveRecord::Base
           # be sure to query sequence_name *last*, only if cheaper tests fail, because it's costly
           if val.nil? && Array(primary_key).first == column.name && !sequence_name.blank?
             conn.next_value_for_sequence(sequence_name)
+          elsif val.equal?(ActiveRecord::Import::DATABASE_DEFAULT)
+            "DEFAULT"
           elsif val.nil? && default_column_names.include?(column.name)
             unless conn.supports_default_keyword_in_values?
               raise ArgumentError, "#{conn.adapter_name} doesn't support DEFAULT in VALUES, so the database can't populate " \
@@ -1356,6 +1444,11 @@ class ActiveRecord::Base
     # Returns an Array of Hashes for the passed in +column_names+ and +array_of_attributes+.
     def validations_array_for_column_names_and_attributes( column_names, array_of_attributes ) # :nodoc:
       array_of_attributes.map { |values| Hash[column_names.zip(values)] }
+    end
+
+    # Returns the keys of all +hashes+, in the order they first appear.
+    def all_hash_keys(hashes) # :nodoc:
+      hashes.flat_map(&:keys).uniq
     end
 
     # Checks that the imported hash has the required_keys, optionally also checks that the hash has

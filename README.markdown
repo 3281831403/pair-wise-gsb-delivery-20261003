@@ -148,6 +148,17 @@ Book.import columns, values
 
 Using hashes will only work if the columns are consistent in every hash of the array. If this does not hold, an exception will be raised. There are two workarounds: use the array to instantiate an array of ActiveRecord objects and then pass that into `import` or divide the array into multiple ones with consistent columns and import each one separately.
 
+Alternatively, the `:allow_missing_hash_keys` option lets each hash omit keys. An omitted key leaves the column to the database's default for that row (unlike an explicit `nil`, which inserts `NULL`):
+
+```ruby
+arr = [
+  { bar: 'abc' },            # baz gets the column's database default
+  { bar: '123', baz: '456' }
+]
+
+Foo.import arr, allow_missing_hash_keys: true
+```
+
 See https://github.com/zdennis/activerecord-import/issues/507 for discussion.
 
 ```ruby

@@ -248,6 +248,11 @@ ActiveRecord::Schema.define do
     t.datetime :taken_at, precision: nil, default: -> { "CURRENT_TIMESTAMP" }
   end
 
+  create_table :external_records, force: :cascade do |t|
+    t.string :name, null: false
+    t.string :region, default: 'default'
+  end
+
   create_table :warehouses, force: :cascade do |t|
     t.integer :identifier, null: false
     t.index :identifier, unique: true

@@ -1,3 +1,14 @@
+## Unreleased
+
+### New Features
+
+* Add the `:allow_missing_hash_keys` import option, which lets the hashes in an array of hashes
+  omit keys. Each omitted key leaves the column to the database's default for that row (unlike
+  an explicit `nil`, which inserts `NULL`) instead of raising an argument error. On adapters
+  that can't use `DEFAULT` in `VALUES`, such as SQLite, rows that omit the same columns are
+  inserted together with an `INSERT` that leaves those columns out, so the table's defaults
+  still apply.
+
 ## Changes in 3.0.1
 
 ### Fixes

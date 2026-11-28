@@ -191,6 +191,51 @@ describe "#import" do
         assert err.message.include? 'Missing keys: [:author_name]'
       end
     end
+
+    context "with allow_missing_hash_keys" do
+      let(:values) do
+        [
+          { name: "a" }, # region is omitted
+          { name: "b", region: nil },
+          { name: "c", region: "west" }
+        ]
+      end
+
+      it "should let the database fill in omitted keys with the table default" do
+        ExternalRecord.import values, allow_missing_hash_keys: true, validate: false
+
+        assert_equal "default", ExternalRecord.find_by(name: "a").region
+        assert_nil ExternalRecord.find_by(name: "b").region
+        assert_equal "west", ExternalRecord.find_by(name: "c").region
+      end
+
+      it "should let the database fill in keys omitted from specified column names" do
+        ExternalRecord.import %i(name region), values, allow_missing_hash_keys: true, validate: false
+
+        assert_equal "default", ExternalRecord.find_by(name: "a").region
+        assert_nil ExternalRecord.find_by(name: "b").region
+        assert_equal "west", ExternalRecord.find_by(name: "c").region
+      end
+
+      it "should report validation failures at their position in the original batch" do
+        values[1][:name] = nil
+
+        result = ExternalRecord.import values, allow_missing_hash_keys: true, track_validation_failures: true
+
+        assert_equal 1, result.failed_instances.size
+        index, failed_instance = result.failed_instances.first
+        assert_equal 1, index
+        assert failed_instance.errors[:name].any?
+        assert_equal "default", ExternalRecord.find_by(name: "a").region
+        assert_equal "west", ExternalRecord.find_by(name: "c").region
+      end
+
+      it "should still raise without the option" do
+        assert_raises ArgumentError do
+          ExternalRecord.import values, validate: false
+        end
+      end
+    end
   end
 
   unless ENV["SKIP_COMPOSITE_PK"]
