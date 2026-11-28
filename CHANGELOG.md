@@ -1,3 +1,14 @@
+## Unreleased
+
+### New Features
+
+* Imports that an adapter splits by byte size to stay within its limit (such as MySQL's
+  `max_allowed_packet`) can opt into `on_oversized: :skip`. A row whose SQL is too large to be
+  inserted on its own is left out rather than raising `ValueSetTooLargeError`, the rows that fit
+  are still imported in their original order, and the result's `oversized_indices` reports the
+  positions of the rows that were left out. `ValueSetsBytesParser` gains the same option, and its
+  `parse` reports the oversized indexes without changing how the byte budget is measured.
+
 ## Changes in 3.0.1
 
 ### Fixes

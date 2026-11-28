@@ -213,5 +213,42 @@ def should_support_mariadb_returning_functionality
         assert_equal Topic.order(:id).last(10).map(&:id), topics.map(&:id)
       end
     end
+
+    context "when a row is too large for max_allowed_packet" do
+      # "aa" is 2 bytes, "abcdefghij" is 10, "中" is 3 UTF-8 bytes and "é" is 2.
+      let(:values) { [["aa"], ["abcdefghij"], ["中"], ["é"]] }
+
+      # A max_allowed_packet that fits a single multibyte row ("中") but not the
+      # 10 byte one.
+      def limit_fitting_multibyte_row
+        sql = capture_insert_sql do
+          Topic.import %w(title), [["中"]], validate: false, timestamps: false
+        end.first
+        Topic.delete_all
+        sql.bytesize + ActiveRecord::Import::MysqlAdapter::QUERY_OVERHEAD
+      end
+
+      def stub_packet_limit(limit)
+        ActiveRecord::Base.connection_pool.with_connection { |conn| conn.stubs(:max_allowed_packet).returns(limit) }
+      end
+
+      it "raises and imports nothing without the :on_oversized mode" do
+        stub_packet_limit(limit_fitting_multibyte_row)
+
+        assert_raises ActiveRecord::Import::ValueSetTooLargeError do
+          Topic.import %w(title), values, validate: false, timestamps: false
+        end
+        assert_equal 0, Topic.count
+      end
+
+      it "reports the position of the oversized row and imports the rest in order" do
+        stub_packet_limit(limit_fitting_multibyte_row)
+
+        result = Topic.import %w(title), values, validate: false, timestamps: false, on_oversized: :skip
+
+        assert_equal [1], result.oversized_indices
+        assert_equal ["aa", "中", "é"], Topic.order(:id).pluck(:title)
+      end
+    end
   end
 end

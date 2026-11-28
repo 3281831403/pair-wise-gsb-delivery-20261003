@@ -255,6 +255,13 @@ my_proc = ->(rows_size, num_batches, current_batch_number, batch_duration_in_sec
 Book.import columns, books, batch_size: 2, batch_progress: my_proc
 ```
 
+Some adapters also split an INSERT by its byte size to stay within the database's limit (such as MySQL's `max_allowed_packet`). The byte budget counts the whole SQL statement, including its fixed overhead and the commas between rows, and is measured in bytes rather than characters, so multibyte values take more of it. If a single row is too large to fit in an INSERT on its own, the import raises `ActiveRecord::Import::ValueSetTooLargeError`. Pass `on_oversized: :skip` to leave those rows out instead, import the ones that fit in their original order, and read their positions from the result:
+
+```ruby
+result = Book.import columns, books, on_oversized: :skip
+result.oversized_indices # => [3], the positions in books that were too large to import
+```
+
 #### Recursive
 
 > **Note**
@@ -301,6 +308,7 @@ Key                       | Options               | Default            | Descrip
 :recursive                | `true`/`false`        | `false`            | Imports has_many/has_one associations (PostgreSQL and MariaDB 10.5+ only).
 :recursive_on_duplicate_key_update | `Hash`       | N/A                | Allows upsert logic to be used for recursive associations. The hash key is the association name and the value has the same options as `:on_duplicate_key_update`. See [here](#duplicate-key-update) for more details.
 :batch_size               | `Integer`             | total # of records | Max number of records to insert per INSERT statement. See [Batching](#batching).
+:on_oversized             | `:raise`/`:skip`      | `:raise`           | Whether a row too large to fit in an INSERT on its own makes the import raise `ActiveRecord::Import::ValueSetTooLargeError` (`:raise`) or is left out and reported in the result's `oversized_indices` (`:skip`). See [Batching](#batching).
 :raise_error              | `true`/`false`        | `false`            | Raises an exception at the first invalid record. This means there will not be a result object returned. The `import!` method is a shortcut for this.
 :all_or_none              | `true`/`false`        | `false`            | Will not import any records if there is a record with validation errors.
 

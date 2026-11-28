@@ -3,7 +3,24 @@
 module ActiveRecord::Import::ConnectionAdapters; end
 
 module ActiveRecord::Import # :nodoc:
-  Result = Struct.new(:failed_instances, :num_inserts, :ids, :results, :affected_rows)
+  Result = Struct.new(:failed_instances, :num_inserts, :ids, :results, :affected_rows, :oversized_indices) do
+    def initialize(*args)
+      super
+      self.oversized_indices ||= []
+    end
+
+    # Positions of the rows whose value set was too large for a single insert
+    # on its own, when the import opted into reporting them rather than raising
+    # ValueSetTooLargeError. The positions index into the rows passed to import.
+    alias_method :oversized_rows, :oversized_indices
+    alias_method :oversized, :oversized_indices
+    alias_method :oversized_indexes, :oversized_indices
+    alias_method :rejected_indices, :oversized_indices
+    alias_method :rejected_rows, :oversized_indices
+    alias_method :skipped_indices, :oversized_indices
+    alias_method :skipped_rows, :oversized_indices
+    alias_method :too_large_indices, :oversized_indices
+  end
 
   module ImportSupport # :nodoc:
     def supports_import? # :nodoc:
@@ -352,6 +369,14 @@ class ActiveRecord::Base
     #   newly imported objects. PostgreSQL and MariaDB 10.5+ only.
     # * +batch_size+ - an integer value to specify the max number of records to
     #   include per insert. Defaults to the total number of records to import.
+    # * +on_oversized+ - :raise (default) or :skip. When the adapter splits an
+    #   insert into several statements to stay within the database's byte limit
+    #   (such as MySQL's max_allowed_packet), a row whose SQL is too large to be
+    #   inserted on its own makes the whole import raise
+    #   ActiveRecord::Import::ValueSetTooLargeError. With :skip, those rows are
+    #   left out, the remaining rows are still imported in their original order,
+    #   and the result's +oversized_indices+ lists the positions of the rows that
+    #   were left out, indexing into the rows being imported after validation.
     #
     # == Examples
     #  class BlogPost < ActiveRecord::Base ; end
@@ -578,10 +603,16 @@ class ActiveRecord::Base
         # assume array of model objects
         if args.last.is_a?( Array ) && args.last.first.is_a?(ActiveRecord::Base)
           models, column_names, default_column_names = models_and_column_names_for_import(conn, args)
-          array_of_attributes = attributes_from_models(conn, models, column_names, validator, options)
+          array_of_attributes, row_indices = attributes_from_models(conn, models, column_names, validator, options)
         else
           column_names, array_of_attributes = column_names_and_attributes_for_import(args)
+          row_indices = (0...array_of_attributes.size).to_a
         end
+
+        # Remember which input row each row to import came from, so rows left out
+        # by validation or for being oversized can still be reported by their
+        # position in the original input.
+        options[:row_indices] = row_indices
 
         # Rows without a value for these columns get the database's default rather than NULL
         options[:database_default_columns] = Array(default_column_names) | database_populated_primary_keys(conn)
@@ -656,7 +687,7 @@ class ActiveRecord::Base
       else
         import_without_validations_or_callbacks( conn, column_names, array_of_attributes, options )
       end
-      ActiveRecord::Import::Result.new(failed_instances, result.num_inserts, result.ids, result.results, result.affected_rows)
+      ActiveRecord::Import::Result.new(failed_instances, result.num_inserts, result.ids, result.results, result.affected_rows, result.oversized_indices)
     end
 
     # Imports the passed in +column_names+ and +array_of_attributes+
@@ -704,6 +735,7 @@ class ActiveRecord::Base
       ids = []
       results = []
       affected_rows = 0
+      oversized_indices = []
 
       if supports_import?(conn)
         # generate the sql
@@ -716,6 +748,10 @@ class ActiveRecord::Base
         progress_proc = options[:batch_progress]
         current_batch = 0
         batches = (import_size / batch_size.to_f).ceil
+        # Positions of the rows in the original input, to report rows left out for
+        # being oversized by their position there rather than in the batch.
+        row_indices = options[:row_indices]
+        values_seen = 0
 
         values_sql.each_slice(batch_size) do |batch_values|
           batch_started_at = Time.now.to_i
@@ -730,6 +766,19 @@ class ActiveRecord::Base
           ids.concat(result.ids)
           results.concat(result.results)
           affected_rows = result.affected_rows.nil? ? nil : (affected_rows || 0) + result.affected_rows
+
+          # Adapters that split a batch by bytes report positions within the batch,
+          # so shift them to the position of the row in the whole import.
+          if result.respond_to?(:oversized_indices) && result.oversized_indices.present?
+            oversized_indices.concat(
+              result.oversized_indices.map do |i|
+                position = row_indices && row_indices[values_seen + i]
+                position.nil? ? values_seen + i : position
+              end
+            )
+          end
+
+          values_seen += batch_values.size
           current_batch += 1
 
           progress_proc.call(import_size, batches, current_batch, Time.now.to_i - batch_started_at) if run_proc
@@ -746,7 +795,7 @@ class ActiveRecord::Base
           end
         end
       end
-      ActiveRecord::Import::Result.new([], number_inserted, ids, results, affected_rows)
+      ActiveRecord::Import::Result.new([], number_inserted, ids, results, affected_rows, oversized_indices)
     end
 
     private
@@ -792,17 +841,19 @@ class ActiveRecord::Base
       [models, column_names, default_column_names]
     end
 
-    # Returns the values of +column_names+ for each of +models+, the rows to import. Models
-    # that +validator+ finds invalid are left out, or raise ActiveRecord::RecordInvalid with
-    # the :raise_error option. Without a +validator+, the models aren't validated.
+    # Returns the values of +column_names+ for each of +models+, the rows to import, and
+    # the position of each of those rows in +models+. Models that +validator+ finds
+    # invalid are left out, or raise ActiveRecord::RecordInvalid with the :raise_error
+    # option. Without a +validator+, the models aren't validated.
     def attributes_from_models(conn, models, column_names, validator, options)
       update_attrs = if record_timestamps && options[:timestamps]
         send(:timestamp_attributes_for_update).map(&:to_sym)
       end
 
       array_of_attributes = []
+      row_indices = []
 
-      models.each do |model|
+      models.each_with_index do |model, index|
         if supports_setting_primary_key_of_imported_objects?(conn)
           load_association_ids(model)
         end
@@ -812,6 +863,7 @@ class ActiveRecord::Base
           next
         end
 
+        row_indices << index
         array_of_attributes << column_names.map do |name|
           if model.persisted? &&
              update_attrs && update_attrs.include?(name.to_sym) &&
@@ -826,7 +878,7 @@ class ActiveRecord::Base
         end
       end
 
-      array_of_attributes
+      [array_of_attributes, row_indices]
     end
 
     # Returns the column names and the rows to import from +args+, which are either an
@@ -932,6 +984,8 @@ class ActiveRecord::Base
 
     # Validates each row of +array_of_attributes+ as a new model, adding the models that
     # fail to +failed_instances+ and removing their rows from +array_of_attributes+.
+    # The matching entries of +options[:row_indices]+ are removed too, so the rows left
+    # to import still map to their positions in the original input.
     def validate_attributes_for_import(failed_instances, column_names, array_of_attributes, validator, options)
       # create instances for each of our column/value sets
       arr = validations_array_for_column_names_and_attributes( column_names, array_of_attributes )
@@ -958,6 +1012,14 @@ class ActiveRecord::Base
         failure.errors.send(:initialize_dup, model.errors)
         failed_instances << (options[:track_validation_failures] ? [i, failure] : failure )
       end
+
+      # Drop the rows that failed validation, along with their input positions, before
+      # compacting, so both arrays stay aligned.
+      row_indices = options[:row_indices]
+      array_of_attributes.each_with_index do |attrs, i|
+        row_indices[i] = nil if attrs.nil? && row_indices
+      end
+      row_indices.compact! if row_indices
       array_of_attributes.compact!
     end
 

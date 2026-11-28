@@ -37,6 +37,7 @@ module ActiveRecord::Import::MysqlAdapter
     total_bytes = sql_size + values_in_bytes + comma_separated_bytes
 
     max = max_allowed_packet
+    oversized_indices = []
 
     insert_value_set = lambda do |value_set|
       number_of_inserts += 1
@@ -64,7 +65,12 @@ module ActiveRecord::Import::MysqlAdapter
     else
       value_sets = ::ActiveRecord::Import::ValueSetsBytesParser.parse(values,
         reserved_bytes: sql_size,
-        max_bytes: max)
+        max_bytes: max,
+        on_oversized: ::ActiveRecord::Import::ValueSetsBytesParser.oversized_mode(options))
+
+      # With :on_oversized selected, value sets too large for an insert are left
+      # out of the batches and reported by their position in +values+.
+      oversized_indices = value_sets.oversized_indices if value_sets.respond_to?(:oversized_indices)
 
       transaction(requires_new: true) do
         value_sets.each { |value_set| insert_value_set.call(value_set) }
@@ -86,7 +92,7 @@ module ActiveRecord::Import::MysqlAdapter
       ids, results = ids_and_results_from_returned_values(returned_values, options)
     end
 
-    ActiveRecord::Import::Result.new([], number_of_inserts, ids, results, affected_rows)
+    ActiveRecord::Import::Result.new([], number_of_inserts, ids, results, affected_rows, oversized_indices)
   end
 
   # Returns the maximum number of bytes that the server will allow
