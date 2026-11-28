@@ -13,8 +13,15 @@ module Datadog
         @mx = Mutex.new
         @message_queue_size = queue_size
         @message_queue = []
+        # Shared ledger of local outcomes; the message buffer records socket
+        # write results on it while #flush hands back snapshots of it. A real
+        # buffer exposes its own ledger; a double used in tests does not, so we
+        # fall back to a private one (which simply stays empty).
+        @receipt = adopt_buffer_receipt
         @flush_timer = if flush_interval
-          Datadog::Statsd::Timer.new(flush_interval) { flush }
+          # The periodic flush is a pure flush: it must not consume a receipt a
+          # caller is about to ask for.
+          Datadog::Statsd::Timer.new(flush_interval) { flush(sync: false) }
         else
           nil
         end
@@ -40,10 +47,18 @@ module Datadog
         }
       end
 
-      def flush(*)
+      # Flush the local message queue and buffer.
+      #
+      # @param [Boolean] sync kept for API symmetry with {Sender#flush}; this
+      #   sender is always synchronous, so it does not change behaviour
+      # @return [FlushReceipt, nil] the local outcomes of this flush when +sync+
+      #   is true, otherwise +nil+
+      def flush(sync: false)
         @mx.synchronize {
           drain_message_queue
-          @message_buffer.flush()
+          @message_buffer.flush
+
+          sync ? @receipt.snapshot_and_reset : nil
         }
       end
 
@@ -64,6 +79,22 @@ module Datadog
       def drain_message_queue
         while msg = @message_queue.shift
           @message_buffer.add(msg)
+        end
+      end
+
+      # Share the ledger the message buffer writes into. Only when the buffer is
+      # really a MessageBuffer; RSpec doubles must not be written to.
+      def adopt_buffer_receipt
+        if @message_buffer.is_a?(MessageBuffer)
+          receipt = @message_buffer.receipt
+          unless receipt
+            receipt = FlushReceipt.new
+            @message_buffer.receipt = receipt
+          end
+
+          receipt
+        else
+          FlushReceipt.new
         end
       end
 

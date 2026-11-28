@@ -7,6 +7,7 @@ require_relative 'statsd/udp_connection'
 require_relative 'statsd/uds_connection'
 require_relative 'statsd/connection_cfg'
 require_relative 'statsd/origin_detection'
+require_relative 'statsd/flush_receipt'
 require_relative 'statsd/message_buffer'
 require_relative 'statsd/serialization'
 require_relative 'statsd/sender'
@@ -424,7 +425,17 @@ module Datadog
       forwarder.sync_with_outbound_io
     end
 
-    # Flush the buffer into the connection
+    # Flush the buffer into the connection.
+    #
+    # @param [Boolean] flush_telemetry also flush the telemetry payload
+    # @param [Boolean] sync wait until everything submitted before this call has
+    #   been handed to this machine's socket (or rejected by the local queue)
+    # @return [Datadog::Statsd::FlushReceipt, nil] when +sync: true+, a receipt
+    #   describing what happened locally during this flush: packets accepted by
+    #   the operating system, packets whose socket write failed, and messages
+    #   rejected because the local sender queue was full. The receipt stops at
+    #   the local system-call/queueing boundary and never claims remote
+    #   delivery. Async flushes return +nil+.
     def flush(flush_telemetry: false, sync: false)
       forwarder.flush(flush_telemetry: flush_telemetry, sync: sync)
     end

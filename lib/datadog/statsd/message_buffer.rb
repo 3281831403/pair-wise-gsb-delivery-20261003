@@ -19,10 +19,17 @@ module Datadog
         @max_pool_size = max_pool_size
         @overflowing_stategy = overflowing_stategy
         @serializer = serializer
+        # Local-outcome ledger for synchronous flushes. The sender shares this
+        # exact object (it records queue-full rejections here) so a single flush
+        # reports OS acceptances, write failures and queue drops together.
+        @receipt = FlushReceipt.new
 
         @buffer = String.new
         clear_buffer
       end
+
+      # Local-outcome ledger shared with the sender.
+      attr_accessor :receipt
 
       def add(message)
         # Serializes the message if it hasn't been already. Part of the
@@ -59,7 +66,15 @@ module Datadog
       def flush
         return if buffer.empty?
 
-        connection.write(buffer)
+        # Capture the size before writing: the connection may clear or reuse
+        # the payload, and the receipt must describe what was handed over.
+        payload_size = buffer.bytesize
+        # Connection#write returns a truthy value when the operating system
+        # accepted the packet, and nil/false when the write failed. Either way
+        # we stop here: the receipt never claims anything about the receiver.
+        accepted = connection.write(buffer)
+        @receipt&.record_write(!!accepted, payload_size)
+
         clear_buffer
       end
 

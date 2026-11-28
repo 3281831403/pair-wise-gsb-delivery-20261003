@@ -92,6 +92,10 @@ module Datadog
         sender.rendez_vous
       end
 
+      # Flush the buffer into the connection.
+      #
+      # Returns the {FlushReceipt} produced by a synchronous flush, or +nil+ for
+      # an asynchronous flush.
       def flush(flush_telemetry: false, sync: false)
         do_flush_telemetry if telemetry && flush_telemetry
 
