@@ -41,6 +41,7 @@ The gem provides the following high-level features:
 * [Options](#options)
   * [Duplicate Key Ignore](#duplicate-key-ignore)
   * [Duplicate Key Update](#duplicate-key-update)
+  * [Synchronizing Imported Instances](#synchronizing-imported-instances)
 * [Return Info](#return-info)
 * [Counter Cache](#counter-cache)
 * [ActiveRecord Timestamps](#activerecord-timestamps)
@@ -297,6 +298,8 @@ Key                       | Options               | Default            | Descrip
 :ignore                   | `true`/`false`        | `false`            | Alias for :on_duplicate_key_ignore.
 :on_duplicate_key_update  | :all, `Array`, `Hash` | N/A                | Allows upsert logic to be used. See [here](#duplicate-key-update) for more details.
 :synchronize              | `Array`               | N/A                | An array of ActiveRecord instances. This synchronizes existing instances in memory with updates from the import.
+:synchronize_keys         | `Array`               | primary key        | The columns to match the `:synchronize` instances on, rather than the primary key.
+:synchronize_columns      | `Array`               | N/A                | The columns to refresh on the `:synchronize` instances. Only those columns are synchronized, so in-memory changes to other columns are kept and stay dirty. Without it, every column is synchronized as with a reload.
 :timestamps               | `true`/`false`        | `true`             | Enables/disables timestamps on imported records.
 :recursive                | `true`/`false`        | `false`            | Imports has_many/has_one associations (PostgreSQL and MariaDB 10.5+ only).
 :recursive_on_duplicate_key_update | `Hash`       | N/A                | Allows upsert logic to be used for recursive associations. The hash key is the association name and the value has the same options as `:on_duplicate_key_update`. See [here](#duplicate-key-update) for more details.
@@ -437,6 +440,34 @@ book.reload.published_at # => 2017-10-09 (changed)
 
 ```ruby
 Book.import books, validate_uniqueness: true
+```
+
+#### Synchronizing Imported Instances
+
+The `:synchronize` option takes the ActiveRecord instances you already have in memory, so they see the values the import wrote. By default every column is reloaded from the database and the instances are marked clean, as with `reload`.
+
+Pass `:synchronize_columns` to refresh only the given columns. Those columns are reloaded and baselined, but in-memory changes to other columns are kept and stay in the instances' dirty changes, so they can still be saved afterwards.
+
+```ruby
+book = Book.create!(title: "Book1", revision: 1, region: "east")
+book.region = "west" # a local edit that hasn't been saved
+
+Book.import [:id, :revision], [[book.id, 2]],
+  on_duplicate_key_update: [:revision],
+  synchronize: [book], synchronize_columns: [:revision]
+
+book.revision # => 2      (refreshed from the database)
+book.region   # => "west" (the local edit is kept)
+book.changed  # => ["region"] (still dirty)
+
+Book.find(book.id).region # => "east" (the database is unchanged until the book is saved)
+```
+
+`:synchronize_keys` picks the columns used to match the instances to their records, instead of the primary key. `ActiveRecord::Base.synchronize` and the instance method accept the same `columns:` option:
+
+```ruby
+Book.synchronize books, [Book.primary_key], columns: [:revision]
+book.synchronize [book], columns: [:revision]
 ```
 
 ### Return Info

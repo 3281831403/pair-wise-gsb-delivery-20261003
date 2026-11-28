@@ -345,6 +345,13 @@ class ActiveRecord::Base
     # * +synchronize+ - an array of ActiveRecord instances for the model
     #   that you are currently importing data into. This synchronizes
     #   existing model instances in memory with updates from the import.
+    # * +synchronize_keys+ - an array of key columns to match the
+    #   +synchronize+ instances on, rather than on the model's primary key.
+    # * +synchronize_columns+ - an array of columns to refresh on the
+    #   +synchronize+ instances from the imported database values. Only those
+    #   columns are updated and baselined, so other in-memory changes are kept
+    #   and remain dirty. Without it, every column is synchronized as with a
+    #   reload.
     # * +timestamps+ - true|false, tells import to not add timestamps
     #   (if false) even if record timestamps is disabled in ActiveRecord::Base
     # * +recursive+ - true|false, tells import to import all has_many/has_one
@@ -617,7 +624,11 @@ class ActiveRecord::Base
 
         if options[:synchronize]
           sync_keys = options[:synchronize_keys] || Array(primary_key)
-          synchronized_instances = synchronize_imported_instances(options[:synchronize], sync_keys)
+          synchronized_instances = if options[:synchronize_columns]
+            synchronize_instances_by_columns(options[:synchronize], sync_keys, options[:synchronize_columns])
+          else
+            synchronize_imported_instances(options[:synchronize], sync_keys)
+          end
         end
         return_obj.num_inserts = 0 if return_obj.num_inserts.nil?
 
@@ -632,8 +643,12 @@ class ActiveRecord::Base
         end
 
         # apply the changes of synchronized instances that weren't marked clean above,
-        # such as when importing columns and values rather than models
-        synchronized_instances&.each { |instance| instance.changes_applied if instance.changed? }
+        # such as when importing columns and values rather than models. Selective
+        # synchronization leaves the changes to the other columns dirty on purpose,
+        # for the instances to save themselves.
+        if synchronized_instances && !options[:synchronize_columns]
+          synchronized_instances.each { |instance| instance.changes_applied if instance.changed? }
+        end
 
         return_obj
       end

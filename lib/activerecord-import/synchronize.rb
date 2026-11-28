@@ -22,12 +22,24 @@ module ActiveRecord # :nodoc:
     # Post.synchronize posts, [:name] # queries on the :name column and not the :id column
     # posts.first.address # => "1245 Foo Ln" instead of whatever it was
     #
-    def self.synchronize(instances, keys = [primary_key])
+    # # Synchronizing only the given columns, keeping other in-memory changes
+    # posts = Post.where(author: "Zach").to_a
+    # posts.first.title = "Draft"
+    # <.. out of system changes occur to bump revision ..>
+    # Post.synchronize posts, [Post.primary_key], columns: [:revision]
+    # posts.first.revision # => the new revision from the database
+    # posts.first.title    # => "Draft"
+    # posts.first.changed  # => ["title"]
+    def self.synchronize(instances, keys = [primary_key], columns: nil)
       return if instances.empty?
 
-      synchronize_instances(instances, keys) do |instance, fresh_attributes|
-        instance.instance_variable_set :@attributes, fresh_attributes
-        instance.clear_changes_information
+      if columns
+        synchronize_instances_by_columns(instances, keys, columns)
+      else
+        synchronize_instances(instances, keys) do |instance, fresh_attributes|
+          instance.instance_variable_set :@attributes, fresh_attributes
+          instance.clear_changes_information
+        end
       end
       instances
     end
@@ -73,9 +85,40 @@ module ActiveRecord # :nodoc:
     end
     private_class_method :synchronize_instances
 
+    # Like synchronize_instances, but only replaces +columns+ on each instance
+    # with the values its record has in the database. The values are written
+    # from the database, so those attributes are baselined and no longer dirty,
+    # while changes to the instances' other attributes stay in memory and in
+    # their dirty changes. Returns the instances that were synchronized.
+    def self.synchronize_instances_by_columns(instances, keys, columns) # :nodoc:
+      columns = Array(columns)
+
+      synchronize_instances(instances, keys) do |instance, fresh_attributes|
+        attributes = instance.instance_variable_get(:@attributes)
+        # the attributes of destroyed records are frozen
+        attributes = attributes.deep_dup if attributes.frozen?
+
+        columns.each do |column|
+          name = instance.class.column_name_for_import(column)
+          # skip a column this instance doesn't have, such as one left out of
+          # a select, rather than adding it to the instance
+          next unless attributes.key?(name) && fresh_attributes.key?(name)
+
+          attributes.write_from_database(name, fresh_attributes[name].value_before_type_cast)
+        end
+
+        instance.instance_variable_set :@attributes, attributes
+        # Drop a memoized mutation tracker, which references the previous
+        # attribute set, so the changes are computed from the attributes as
+        # they are now.
+        instance.instance_variable_set :@mutations_from_database, nil
+      end
+    end
+    private_class_method :synchronize_instances_by_columns
+
     # See ActiveRecord::ConnectionAdapters::AbstractAdapter.synchronize
-    def synchronize(instances, key = [ActiveRecord::Base.primary_key])
-      self.class.synchronize(instances, key)
+    def synchronize(instances, key = [ActiveRecord::Base.primary_key], columns: nil)
+      self.class.synchronize(instances, key, columns: columns)
     end
   end
 end

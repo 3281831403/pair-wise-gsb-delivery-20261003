@@ -257,4 +257,10 @@ ActiveRecord::Schema.define do
     t.integer :warehouse_id, null: false
     t.string :description
   end
+
+  create_table :revisions, force: :cascade do |t|
+    t.integer :revision, null: false, default: 1
+    t.string :region
+    t.string :identifier
+  end
 end

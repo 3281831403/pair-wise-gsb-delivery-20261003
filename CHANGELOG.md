@@ -1,3 +1,12 @@
+## Unreleased
+
+### New Features
+
+* `synchronize` and `import`'s `:synchronize` option accept a `columns:` / `:synchronize_columns`
+  list that refreshes only the given columns from the database. Columns that aren't refreshed keep
+  their in-memory changes, which remain visible in the instances' dirty changes until they're saved.
+  Synchronizing without the list still reloads every column as before.
+
 ## Changes in 3.0.1
 
 ### Fixes

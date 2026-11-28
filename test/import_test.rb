@@ -784,6 +784,62 @@ describe "#import" do
         assert new_topics.all?(&:persisted?), "Records should have been reloaded"
       end
     end
+
+    context "synchronizing only the given columns with :synchronize_columns" do
+      let(:record) { RevisionRecord.create!(revision: 1, region: "east") }
+
+      setup do
+        skip unless RevisionRecord.connection.supports_on_duplicate_key_update?
+      end
+
+      it "refreshes the synced columns and leaves other in-memory changes dirty" do
+        record.region = "west"
+
+        RevisionRecord.import [:id, :revision], [[record.id, 2]],
+          validate: false, on_duplicate_key_update: [:revision],
+          synchronize: [record], synchronize_columns: [:revision]
+
+        assert_equal 2, record.revision
+        assert_equal "west", record.region
+        assert_equal ["region"], record.changed
+        assert_equal ["east", "west"], record.region_change_to_be_saved
+        assert_equal false, record.revision_changed?
+      end
+
+      it "keeps the unsynchronized columns unchanged in the database until saved" do
+        record.region = "west"
+
+        RevisionRecord.import [:id, :revision], [[record.id, 2]],
+          validate: false, on_duplicate_key_update: [:revision],
+          synchronize: [record], synchronize_columns: [:revision]
+
+        assert_equal "east", RevisionRecord.find(record.id).region
+        record.save!
+        assert_equal "west", RevisionRecord.find(record.id).region
+      end
+
+      it "doesn't add the synced columns to previous_changes" do
+        record.region = "west"
+
+        RevisionRecord.import [:id, :revision], [[record.id, 2]],
+          validate: false, on_duplicate_key_update: [:revision],
+          synchronize: [record], synchronize_columns: [:revision]
+
+        assert_nil record.previous_changes["revision"]
+        assert_equal ["region"], record.changed
+      end
+
+      it "still synchronizes every column and clears changes without :synchronize_columns" do
+        record.region = "west"
+
+        RevisionRecord.import [:id, :revision], [[record.id, 2]],
+          validate: false, on_duplicate_key_update: [:revision], synchronize: [record]
+
+        assert_equal 2, record.revision
+        assert_equal "east", record.region
+        assert_equal false, record.changed?
+      end
+    end
   end
 
   context "with an array of unsaved model instances" do
