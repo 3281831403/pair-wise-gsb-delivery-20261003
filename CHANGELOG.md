@@ -10,6 +10,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 ### Added
 
 - The Zeitwerk plugin accepts an `enable_reloading:` option, which enables reloading on the loader ahead of `setup`, so Zeitwerk tracks the constants it defines and they can be unloaded later. Applied from the plugin's `after(:configure)` hook, so it is in time whether the loader is set up by the plugin or by the integrating library. (@afomera in #297)
+- `Dry::System::Loader` now reports a component's load origin and status: `Loader.load!` returns the component's constant or raises `ComponentNotLoadableError`, while `Loader.source_location`, `Loader.source_file` and `Loader.loaded_in?` tell where the constant actually came from and whether it belongs to the component's own file. A same-named constant from a neighbouring component file is never mistaken for a successful load.
 
 ### Changed
 
@@ -23,6 +24,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
 - Avoid errors from attempted duplicate registrations when finalizing a container with manifest-registered dependencies that have already been loaded as part of finalizing providers. (@alassek, @timriley in #295)
 - Require `"dry/configurable"` in the files that need it, fixing issues when loading specific source files _before_ the main `Dry::System::Container` source file is required. (@timriley in #298)
+- Loading a component whose file only establishes an outer namespace no longer accepts a same-named constant from a neighbouring component file. The failure is reported against the original component, and once its file is corrected the next load retries it, so each component resolves to the class from its own file.
 
 ### Security
 

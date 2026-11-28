@@ -150,6 +150,18 @@ module Dry
         options.fetch(:loader)
       end
 
+      # Returns the root directory of the container managing this component
+      #
+      # Used to tell the component's own constant apart from a same-named
+      # constant provided by another component of the same container.
+      #
+      # @return [Pathname, nil]
+      #
+      # @api private
+      def root
+        options[:root]
+      end
+
       # @api private
       def inflector
         options.fetch(:inflector)

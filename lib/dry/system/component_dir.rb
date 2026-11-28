@@ -134,6 +134,7 @@ module Dry
       def build_component(identifier, namespace, file_path)
         options = {
           inflector: container.config.inflector,
+          root: container.root,
           **component_options,
           **MagicCommentsParser.(file_path)
         }
