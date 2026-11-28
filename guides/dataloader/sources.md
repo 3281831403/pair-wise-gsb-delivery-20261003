@@ -140,6 +140,30 @@ dataloader.with(Sources::ActiveRecordObject, Comment).merge(comments_by_id)
 
 After that, any calls to `.load(id)` will use those already-loaded records if they're available.
 
+## Returning Errors for Specific Keys
+
+If `#fetch` raises an error, then _all_ keys in the batch fail with that error -- it's re-raised whenever any of those keys is read. But when the backend can reject a specific key (for example, a permission error on one record while the rest load successfully), return a [Dataloader::Source::Failure](rdoc-ref:GraphQL::Dataloader::Source::Failure) at that key's position in the returned array instead:
+
+```ruby
+class Sources::Record < GraphQL::Dataloader::Source
+  def fetch(ids)
+    ids.map do |id|
+      record = record_client.find(id)
+      if record.nil?
+        # Only this key fails; the rest of the batch still succeeds
+        failure(GraphQL::ExecutionError.new("No record found for ID #{id}"))
+      else
+        record
+      end
+    end
+  end
+end
+```
+
+The wrapped error is raised only when that key's result is read (via `.load`, `.load_all`, or `Request#load`), so it propagates through the GraphQL field that requested that key and -- for a `GraphQL::ExecutionError` -- ends up in the response's `errors` with that field's path. Fields that requested other keys in the same batch are unaffected, and the failure is cached like any other result: reading the same key again re-raises the same error without another `#fetch`, and a good key referenced more than once is only fetched a single time.
+
+`Source#failure(error)` (or `GraphQL::Dataloader::Source::Failure.new(error)` directly) accepts any `Exception`. Raising from `#fetch` keeps its previous whole-batch semantics.
+
 ## De-duplicating equivalent objects
 
 Sometimes, _different_ objects in the application should load the same object from `fetch`. You can customize this behavior by implementing `def result_key_for(key)` in your application. For example, to map records from your ORM to their database ID:
@@ -167,3 +191,4 @@ def result_key_for(record)
   record.object_id # even if the records are equivalent, handle each distinct Ruby object separately
 end
 ```
+

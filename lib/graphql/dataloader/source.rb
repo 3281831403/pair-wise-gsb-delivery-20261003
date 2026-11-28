@@ -2,6 +2,8 @@
 #--
 # typed: true
 
+require "graphql/dataloader/source/failure"
+
 module GraphQL
   class Dataloader
     class Source
@@ -141,6 +143,13 @@ module GraphQL
       #
       # - `Array<Object>` — A loaded value for each of `keys`. The array must match one-for-one to the list of `keys`.
       #
+      # Normally, if this method raises an error, _every_ key in the batch fails with that error
+      # (the error is re-raised whenever any of the keys is read).
+      # To fail only a specific key while the rest of the batch still succeeds, return a
+      # {Failure} for that key's position in the array (or build one with {#failure}).
+      # The error will only be raised when that key's result is read, and will propagate
+      # up through the GraphQL field which requested it.
+      #
       # :call-seq:
       #   fetch(Array[Object] keys) -> Array[Object]
       def fetch(keys)
@@ -230,6 +239,26 @@ module GraphQL
         }
       end
 
+      # Build a per-key failure result to return from {#fetch}.
+      #
+      # Unlike raising an error from `#fetch` -- which marks every key in the batch
+      # as failed -- a {Failure} returned for one key only affects the fields that
+      # load that key; all other keys in the batch still resolve normally.
+      #
+      # **Parameters**
+      #
+      # - `error` (`Exception`) — the error to raise when this key's result is read
+      #
+      # **Returns**
+      #
+      # - `Failure` — an explicit per-key failure to put in `#fetch`'s returned array
+      #
+      # :call-seq:
+      #   failure(Exception error) -> Failure
+      def failure(error)
+        Failure.new(error)
+      end
+
       # These arguments are given to `dataloader.with(source_class, ...)`. The object
       # returned from this method is used to de-duplicate batch loads under the hood
       # by using it as a Hash key.
@@ -304,7 +333,13 @@ This key should have been loaded already. This is a bug in GraphQL::Dataloader, 
 ERR
         end
         result = @results[key]
-        if result.is_a?(StandardError)
+        if result.is_a?(Failure)
+          # An explicit per-key failure returned from `#fetch`.
+          # Dup it because the rescuer may modify it.
+          # (This happens for GraphQL::ExecutionErrors, at least)
+          raise result.error.dup
+        elsif result.is_a?(StandardError)
+          # The whole batch failed while `#fetch` was running.
           # Dup it because the rescuer may modify it.
           # (This happens for GraphQL::ExecutionErrors, at least)
           raise result.dup

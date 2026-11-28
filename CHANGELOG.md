@@ -8,6 +8,8 @@
 
 ### New features
 
+- Dataloader: support per-key failures from `Source#fetch` via `Source::Failure` (or `Source#failure`), so a backend can reject one key without failing the whole batch; the error propagates only through the GraphQL field that read that key, while the batch-level exception behavior is unchanged
+
 ### Bug fixes
 
 # 2.6.16 (17 Nov 2026)
