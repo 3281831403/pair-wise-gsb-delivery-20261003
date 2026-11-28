@@ -2005,4 +2005,217 @@ describe GraphQL::Dataloader do
       assert_equal 2, dataloader_result["data"]["foo"]["dataloaderValue"]["id"]
     end
   end
+
+  describe "invalidating specific keys" do
+    module InvalidationBackend
+      class << self
+        attr_accessor :log, :rows
+      end
+      self.log = []
+      self.rows = {}
+    end
+
+    class InvalidationTestSchema < GraphQL::Schema
+      class RecordSource < GraphQL::Dataloader::Source
+        def fetch(ids)
+          InvalidationBackend.log << [:fetch, ids.first]
+          ids.map { |id| InvalidationBackend.rows[id] }
+        end
+      end
+
+      class RecordByNameSource < GraphQL::Dataloader::Source
+        def fetch(names)
+          InvalidationBackend.log << [:fetch_by_name, names.first]
+          names.map { |n| InvalidationBackend.rows.key(n) }
+        end
+      end
+
+      class WriteSource < GraphQL::Dataloader::Source
+        def fetch(writes)
+          writes.each do |id, new_value|
+            InvalidationBackend.log << [:write, id, new_value]
+            InvalidationBackend.rows[id] = new_value
+          end
+          writes.map { |id, _| id }
+        end
+      end
+
+      class Mutation < GraphQL::Schema::Object
+        field :write_record, String, null: true, resolve_legacy_instance_method: true do
+          argument :id, String
+          argument :value, String
+        end
+
+        def write_record(id:, value:)
+          log = InvalidationBackend.log
+          log << [:resolver, :write_begin, id]
+          # Prime the cache with a record which this mutation won't change:
+          dataloader.with(RecordSource).load("second")
+          # Declare which keys this mutation changed, before the write has finished:
+          dataloader.invalidate(RecordSource, id)
+          dataloader.invalidate(RecordByNameSource, value)
+          # A lazy write: it hasn't happened yet!
+          -> {
+            log << [:resolver, :write_end, id]
+            dataloader.with(WriteSource).load([id, value])
+            value
+          }
+        end
+
+        field :read_record, String, null: true, resolve_legacy_instance_method: true do
+          argument :id, String
+        end
+
+        def read_record(id:)
+          InvalidationBackend.log << [:resolver, :read_begin, id]
+          dataloader.with(RecordSource).load(id)
+        end
+
+        field :read_by_name, String, null: true, resolve_legacy_instance_method: true do
+          argument :name, String
+        end
+
+        def read_by_name(name:)
+          dataloader.with(RecordByNameSource).load(name)
+        end
+      end
+
+      class Query < GraphQL::Schema::Object
+        field :nothing, String, null: true
+        def nothing; nil; end
+      end
+
+      query(Query)
+      mutation(Mutation)
+      use GraphQL::Dataloader
+      lazy_resolve Proc, :call
+    end
+
+    def run_invalidation_mutation(query_str)
+      InvalidationBackend.log = []
+      InvalidationBackend.rows = { "first" => "old", "second" => "second", "third" => "third" }
+      res = InvalidationTestSchema.execute(query_str)
+      [res, InvalidationBackend.log]
+    end
+
+    it "sees a lazy write's value in the next mutation field, and reloads derived lookups" do
+      res, log = run_invalidation_mutation(<<~GRAPHQL)
+        mutation {
+          write: writeRecord(id: "first", value: "new")
+          byId: readRecord(id: "first")
+          byName: readByName(name: "new")
+          unrelated: readRecord(id: "second")
+        }
+      GRAPHQL
+
+      assert_equal({ "write" => "new", "byId" => "new", "byName" => "first", "unrelated" => "second" }, res["data"])
+      # The lazy write finished before the next field ran, and only the invalidated
+      # keys were fetched again:
+      assert_equal [
+        [:resolver, :write_begin, "first"],
+        [:fetch, "second"],        # primed by the write resolver
+        [:resolver, :write_end, "first"],
+        [:write, "first", "new"],  # the lazy write
+        [:resolver, :read_begin, "first"],
+        [:fetch, "first"],         # reloaded because it was invalidated
+        [:fetch_by_name, "new"],   # derived lookup, invalidated too
+        [:resolver, :read_begin, "second"],
+        # `second` came from the cache -- no second `[:fetch, "second"]` entry.
+      ], log
+    end
+
+    it "keeps cached values for keys the mutation didn't invalidate" do
+      res, log = run_invalidation_mutation(<<~GRAPHQL)
+        mutation {
+          write: writeRecord(id: "first", value: "new")
+          sameSecond: readRecord(id: "second")
+        }
+      GRAPHQL
+
+      assert_equal({ "write" => "new", "sameSecond" => "second" }, res["data"])
+      # `second` was fetched exactly once:
+      assert_equal 1, log.count { |entry| entry == [:fetch, "second"] }
+    end
+
+    it "clears the whole cache between fields when the query doesn't declare any keys" do
+      res, log = run_invalidation_mutation(<<~GRAPHQL)
+        mutation {
+          prime: readRecord(id: "second")
+          again: readRecord(id: "second")
+        }
+      GRAPHQL
+      assert_equal({ "prime" => "second", "again" => "second" }, res["data"])
+      # Without any declared keys, each mutation field starts with an empty cache:
+      assert_equal [
+        [:resolver, :read_begin, "second"],
+        [:fetch, "second"],
+        [:resolver, :read_begin, "second"],
+        [:fetch, "second"],
+      ], log
+    end
+  end
+
+  describe "Source#invalidate" do
+    class InvalidateSource < GraphQL::Dataloader::Source
+      def fetch(keys)
+        keys.map { |k| "value-#{k}" }
+      end
+    end
+
+    it "drops only the given keys and returns them" do
+      dl = GraphQL::Dataloader.new
+      source = InvalidateSource.new
+      source.setup(dl)
+      source.merge(1 => "one", 2 => "two", 3 => "three")
+      removed = source.invalidate([2, 99])
+      assert_equal [2], removed
+      assert_equal({ 1 => "one", 3 => "three" }, source.results)
+    end
+
+    it "re-fetches invalidated keys on the next load" do
+      values = { 1 => "a", 2 => "b" }
+      fetches = []
+      source_class = Class.new(GraphQL::Dataloader::Source) do
+        define_method(:fetch) do |keys|
+          fetches << keys.dup
+          keys.map { |k| values[k] }
+        end
+      end
+
+      result = GraphQL::Dataloader.with_dataloading do |dl|
+        src = dl.with(source_class)
+        first = src.load(1)
+        # Simulate an external write plus a declared invalidation:
+        values[1] = "new"
+        src.invalidate([1])
+        after = src.load(1)
+        other = src.load(2)
+        [first, after, other]
+      end
+
+      assert_equal ["a", "new", "b"], result
+      # Key 1 was fetched, then re-fetched after invalidation. Key 2 was fetched
+      # once (in a later batch, because `.load` blocks until its own batch is done).
+      assert_equal [[1], [1], [2]], fetches
+    end
+
+    it "normalizes keys with result_key_for" do
+      source_class = Class.new(GraphQL::Dataloader::Source) do
+        def result_key_for(record)
+          record[:id]
+        end
+
+        def fetch(records)
+          records.map { |r| r[:id] * 10 }
+        end
+      end
+
+      GraphQL::Dataloader.with_dataloading do |dl|
+        src = dl.with(source_class)
+        assert_equal 10, src.load({ id: 1, extra: "first" })
+        # Pass a different Hash with the same id -- it should invalidate the same key:
+        assert_equal [1], src.invalidate([{ id: 1, extra: "second" }])
+      end
+    end
+  end
 end

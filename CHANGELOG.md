@@ -8,6 +8,8 @@
 
 ### New features
 
+- Dataloader: add `Dataloader#invalidate(...)` and `Source#invalidate(...)` for dropping specific cached keys. Top-level mutation fields apply declared invalidations when they finish (including lazy values), so the next mutation field reads fresh values while unrelated cached values stay in place.
+
 ### Bug fixes
 
 # 2.6.16 (17 Nov 2026)

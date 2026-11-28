@@ -13,6 +13,11 @@ module GraphQL
         @fetching = {}
         # { key => result }
         @results = {}
+        # { key => Integer }, the invalidation generation of each key.
+        # `run_pending_keys` compares generations so a fetch which was already in flight
+        # can't write a stale value into the cache after the key was invalidated.
+        @invalidation_generation = 0
+        @invalidation_keys = nil
         @dataloader = dataloader
       end
 
@@ -214,20 +219,37 @@ module GraphQL
         fetch_h = @pending
         @fetching.merge!(fetch_h)
         @pending = {}
+        # Remember the invalidation generation before calling `fetch`. If a key is
+        # invalidated while `fetch` is running, its (possibly stale) result must not
+        # overwrite the fresher value which was loaded after the invalidation.
+        fetch_generation = @invalidation_generation
         results = fetch(fetch_h.values)
         idx = 0
+        refetch_keys = nil
 
         fetch_h.each_key do |key|
-          @results[key] = results[idx]
+          if stale_fetch?(key, fetch_generation)
+            # The key changed while `fetch` was running: throw this result away
+            # and fetch it again, since some caller may still be waiting on it.
+            (refetch_keys ||= []) << key
+          else
+            @results[key] = results[idx]
+          end
           @fetching.delete(key)
           idx += 1
         end
+        refetch(refetch_keys, fetch_h)
         nil
       rescue StandardError => error
         fetch_h.each_key { |key|
-          @results[key] = error
+          if stale_fetch?(key, fetch_generation)
+            (refetch_keys ||= []) << key
+          else
+            @results[key] = error
+          end
           @fetching.delete(key)
         }
+        refetch(refetch_keys, fetch_h)
       end
 
       # These arguments are given to `dataloader.with(source_class, ...)`. The object
@@ -273,9 +295,77 @@ module GraphQL
         nil
       end
 
+      # Drop cached values for the given keys so they'll be fetched again on the next `.load(...)`.
+      # Other keys in this source's cache are kept. If `keys` is `nil`, every cached value is
+      # dropped (the same as [clear_cache](rdoc-ref:#clear_cache)).
+      #
+      # This is useful after a mutation writes data: the calling code can declare exactly which
+      # keys it changed, so only those values (and anything derived from them) are reloaded while
+      # unrelated cached values stay in place.
+      #
+      # Keys are compared using [result_key_for](rdoc-ref:#result_key_for), so you can pass either
+      # the original value or the result key itself.
+      #
+      # **Parameters**
+      #
+      # - `keys` (`Array<Object>, nil`) — Keys to drop from the cache. `nil` drops every key.
+      #
+      # **Returns**
+      #
+      # - `Array<Object>` — The result keys which were actually removed from the cache.
+      #
+      # :call-seq:
+      #   invalidate(Array[Object] | nil keys) -> Array[Object]
+      def invalidate(keys = nil)
+        if keys.nil?
+          removed = @results.keys
+          @results.clear
+          # Any fetch which is already in flight is now stale:
+          @fetching.each_key { |k| record_invalidation(k) } if @fetching
+          removed
+        else
+          removed = []
+          keys.each do |k|
+            result_key = result_key_for(k)
+            if @results.key?(result_key)
+              @results.delete(result_key)
+              removed << result_key
+            end
+            # Also discard a stale in-flight result for this key, if there is one.
+            record_invalidation(result_key)
+          end
+          removed
+        end
+      end
+
       attr_reader :pending, :results
 
       private
+
+      # Mark `result_key` as invalidated. Any `fetch` which is already in flight
+      # for this key will skip writing its (possibly stale) result when it finishes.
+      def record_invalidation(result_key)
+        @invalidation_generation += 1
+        (@invalidation_keys ||= {})[result_key] = @invalidation_generation
+        nil
+      end
+
+      # True if `key` was invalidated after `fetch_generation` was captured.
+      def stale_fetch?(key, fetch_generation)
+        last_invalidation = @invalidation_keys && @invalidation_keys[key]
+        !last_invalidation.nil? && last_invalidation > fetch_generation
+      end
+
+      # Put `keys` back in the pending list so that they'll be fetched again.
+      # (They were invalidated while their first `fetch` was running.)
+      def refetch(keys, fetch_h)
+        if keys
+          was_empty = @pending.empty?
+          keys.each { |k| @pending[k] = fetch_h[k] }
+          @dataloader.queue_pending_source(self) if was_empty
+        end
+        nil
+      end
 
       def add_pending_key(result_key, value)
         return false if @results.key?(result_key)

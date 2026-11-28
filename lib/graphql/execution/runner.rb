@@ -125,11 +125,29 @@ module GraphQL
           end
 
           trace.execute_query_lazy(query: @multiplex.queries.size == 1 ? @multiplex.queries.first : nil, multiplex: @multiplex) do
+            isolated_step_idx = -1
             while (next_isolated_steps = isolated_steps.shift)
+              isolated_step_idx += 1
+              # `isolated_steps[0]` holds queries/subscriptions. Each additional entry is
+              # one top-level mutation field, run serially. When a field has finished
+              # (including any lazy values it returned), apply the keys it declared with
+              # `dataloader.invalidate(...)` -- so the next field reloads just those values.
+              # Queries which never declare keys keep the original behavior: the whole
+              # cache is dropped between mutation fields.
+              is_mutation_field = isolated_step_idx > 0
+              if is_mutation_field && !@dataloader.declares_invalidations?
+                @dataloader.clear_cache
+              end
               next_isolated_steps.each do |step|
                 add_step(step)
               end
               @dataloader.run
+              if is_mutation_field
+                applied = @dataloader.apply_invalidations
+                if !applied && !@dataloader.declares_invalidations?
+                  @dataloader.clear_cache
+                end
+              end
             end
           end
 

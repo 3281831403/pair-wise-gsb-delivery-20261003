@@ -329,12 +329,29 @@ module GraphQL
               # so it wouldn't get to the `Resolve` call that happens below.
               # So instead trigger a run from this outer context.
               if selections_result.graphql_is_eager
-                @dataloader.clear_cache
-                @dataloader.run_isolated {
-                  evaluate_selection(
-                    result_name, field_ast_nodes_or_ast_node, selections_result
-                  )
+                # Top-level mutation fields run one-at-a-time. When a field _actually
+                # finishes_ -- including any lazy values it returned -- the keys it
+                # declared with `dataloader.invalidate(...)` are dropped, so the next
+                # field reloads them (and anything derived from them) while unrelated
+                # cached values stay put.
+                #
+                # Queries which never call `dataloader.invalidate` keep the original
+                # behavior: the whole cache is dropped between mutation fields so they
+                # can't read stale data from each other.
+                if !@dataloader.declares_invalidations?
                   @dataloader.clear_cache
+                end
+                @dataloader.run_isolated {
+                  begin
+                    evaluate_selection(
+                      result_name, field_ast_nodes_or_ast_node, selections_result
+                    )
+                  ensure
+                    applied = @dataloader.apply_invalidations
+                    if !applied && !@dataloader.declares_invalidations?
+                      @dataloader.clear_cache
+                    end
+                  end
                 }
               else
                 @dataloader.append_job {

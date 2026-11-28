@@ -167,3 +167,39 @@ def result_key_for(record)
   record.object_id # even if the records are equivalent, handle each distinct Ruby object separately
 end
 ```
+
+## Invalidating Cached Values
+
+To drop cached values so they'll be fetched again, use [Dataloader#invalidate](rdoc-ref:GraphQL::Dataloader#invalidate). This is `clear_cache`'s counterpart for cases where you know _exactly_ which values changed:
+
+```ruby
+dataloader.invalidate(Sources::Record, [1, 2, 3])    # just these keys
+dataloader.invalidate(Sources::RecordByName, "alice") # a single key
+```
+
+Only the given keys are dropped -- other cached values for that source (and for other sources) are kept. Keys are normalized with [Source#result_key_for](rdoc-ref:GraphQL::Dataloader::Source#result_key_for), so you can pass either the original value or the result key itself.
+
+`Dataloader#invalidate` is meant for mutation resolvers. Top-level mutation fields still run one at a time. The first time a mutation field calls `invalidate(...)` in an operation, that operation switches to _partial_ invalidation: from then on, mutation fields don't clear the whole cache between them. Instead, when a mutation field _actually finishes_ (including any lazy values it returned), the keys it declared with `invalidate(...)` are dropped. Then the next field's `.load(...)` calls fetch fresh values for those keys (and anything derived from them). You can call `invalidate(...)` _before_ the write finishes -- it's applied when the field is finished, not when it's called:
+
+```ruby
+class Mutations::RenameRecord < GraphQL::Schema::Mutation
+  argument :id, ID
+  argument :name, String
+
+  def resolve(id:, name:)
+    # Drop the affected keys now...
+    dataloader.invalidate(Sources::Record, id)
+    dataloader.invalidate(Sources::RecordByName, name)
+    # ...and return a lazy write which hasn't finished yet:
+    -> { RecordService.update(id, name: name) }
+  end
+end
+```
+
+Then, the next mutation field in the same operation will `.load(id)` and get the new value. Other cached values (for example, records whose IDs weren't passed to `invalidate`) stay cached.
+
+If no mutation field in the operation calls `dataloader.invalidate`, then the whole cache is cleared between top-level mutation fields, the same as before -- mutations never read stale data from each other.
+
+Note that calls to `invalidate` in the `async`-backed [AsyncDataloader](/dataloader/async_dataloader) are applied the same way.
+
+If a key is invalidated while its `fetch` is already in progress, that in-flight result is discarded and the key is fetched again -- a stale value can't overwrite a newer one.

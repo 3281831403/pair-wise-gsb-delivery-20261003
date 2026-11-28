@@ -117,4 +117,92 @@ describe GraphQL::Dataloader::Source do
     expected_message = exec_next_error_message "Query.thing", "GraphQL::Dataloader is not running -- add `use GraphQL::Dataloader` to your schema to use Dataloader sources."
     assert_equal expected_message, err.message
   end
+
+  describe "#invalidate" do
+    class MutableSource < GraphQL::Dataloader::Source
+      class << self
+        attr_accessor :values, :fetches
+      end
+
+      self.values = {}
+      self.fetches = []
+
+      def fetch(keys)
+        self.class.fetches << keys.dup
+        keys.map { |k| self.class.values[k] }
+      end
+    end
+
+    before do
+      MutableSource.values = { "a" => "a-1", "b" => "b-1" }
+      MutableSource.fetches = []
+    end
+
+    it "removes only the given keys" do
+      dl = GraphQL::Dataloader.new
+      source = MutableSource.new
+      source.setup(dl)
+      source.merge("a" => "a-1", "b" => "b-1", "c" => "c-1")
+      assert_equal ["b"], source.invalidate(["b", "missing"])
+      assert_equal({ "a" => "a-1", "c" => "c-1" }, source.results)
+    end
+
+    it "clears every key when nil is given" do
+      dl = GraphQL::Dataloader.new
+      source = MutableSource.new
+      source.setup(dl)
+      source.merge("a" => "a-1", "b" => "b-1")
+      assert_equal ["a", "b"], source.invalidate(nil).sort
+      assert_equal({}, source.results)
+    end
+
+    it "loads fresh values for invalidated keys, keeping other values cached" do
+      results = GraphQL::Dataloader.with_dataloading do |dl|
+        source = dl.with(MutableSource)
+        first_a = source.load("a")
+        first_b = source.load("b")
+        MutableSource.values["a"] = "a-2"
+        source.invalidate(["a"])
+        [first_a, first_b, source.load("a"), source.load("b")]
+      end
+
+      assert_equal ["a-1", "b-1", "a-2", "b-1"], results
+      # `b` was fetched once; `a` was fetched again after invalidation, but
+      # `b` was never re-fetched.
+      assert_equal [["a"], ["b"], ["a"]], MutableSource.fetches
+    end
+
+    it "doesn't let an in-flight fetch overwrite a key invalidated while it ran" do
+      stale_written = false
+      source_class = Class.new(GraphQL::Dataloader::Source) do
+        class << self
+          attr_accessor :fetch_count
+        end
+        self.fetch_count = 0
+
+        def fetch(keys)
+          self.class.fetch_count += 1
+          first_fetch = self.class.fetch_count == 1
+          keys.map do |k|
+            if first_fetch
+              # Simulate an external write landing mid-fetch, plus a declared invalidation:
+              invalidate([k])
+            end
+            "value-#{k}-#{self.class.fetch_count}"
+          end
+        end
+      end
+
+      value = GraphQL::Dataloader.with_dataloading do |dl|
+        source = dl.with(source_class)
+        # The first fetch returns a "stale" value, but since the key was invalidated
+        # while it was running, the value is thrown away and re-fetched:
+        source.load(:x)
+      end
+
+      # The second fetch is the one whose value is used:
+      assert_equal "value-x-2", value
+      assert_equal 2, source_class.fetch_count
+    end
+  end
 end

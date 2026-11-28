@@ -203,6 +203,89 @@ module GraphQL
       nil
     end
 
+    # Declare that some cached values are out of date, so they should be dropped
+    # and fetched again. Unlike [clear_cache](rdoc-ref:#clear_cache), only the given
+    # keys are dropped -- other cached values are kept.
+    #
+    # The invalidation is applied when the currently-resolving mutation field _actually
+    # finishes_ (including any lazy values it returned). It's safe to call this before an
+    # asynchronous write has completed: the next top-level mutation field will load fresh
+    # values for `keys`, plus anything derived from them, while unrelated cached values
+    # stay in place.
+    #
+    # Call it from a mutation resolver:
+    #
+    # ```ruby
+    # def resolve(id:, name:)
+    #   # This write is lazy -- it hasn't happened yet!
+    #   write = -> { Sources::Record.write(id, name: name) }
+    #   # Only these keys are affected, so unrelated cached values are kept:
+    #   dataloader.invalidate(Sources::Record, id)
+    #   dataloader.invalidate(Sources::RecordByName, name)
+    #   write
+    # end
+    # ```
+    #
+    # **Parameters**
+    #
+    # - `source_class` (`Class<GraphQL::Dataloader::Source>`) — The source whose cached values changed
+    # - `keys` (`Object, Array<Object>`) — The key(s) to drop. They're normalized with [Source#result_key_for](rdoc-ref:Source#result_key_for).
+    # - `batch_args` (`Array<Object>`) — Batch parameters passed to `dataloader.with(source_class, *batch_args)`, if any.
+    #
+    # **Returns**
+    #
+    # - `void`
+    #
+    # :call-seq:
+    #   invalidate(Class[GraphQL::Dataloader::Source] source_class, Object | Array[Object] keys, Array[Object] batch_args) -> void
+    def invalidate(source_class, keys, *batch_args, **batch_kwargs)
+      batch_key = source_class.batch_key_for(*batch_args, **batch_kwargs)
+      (@deferred_invalidations ||= []) << [source_class, batch_key, keys]
+      # Declaring keys opts this query into partial invalidation. From then on,
+      # top-level mutation fields only drop the keys they declare -- other cached
+      # values are kept (including across read-only mutation fields).
+      @declares_invalidations = true
+      nil
+    end
+
+    # @return [Boolean] True if [invalidate](rdoc-ref:#invalidate) has been used in this query.
+    def declares_invalidations? # :nodoc:
+      !!@declares_invalidations
+    end
+
+    # @return [Boolean] True if some [invalidate](rdoc-ref:#invalidate) calls are waiting to be applied.
+    def invalidations_pending? # :nodoc:
+      !!(@deferred_invalidations && !@deferred_invalidations.empty?)
+    end
+
+    # Apply any invalidations declared by [invalidate](rdoc-ref:#invalidate) since the last time
+    # this was called. The execution runtime calls this when a top-level mutation field has
+    # finished resolving, including its lazy values.
+    #
+    # **Returns**
+    #
+    # - `Boolean` — `true` if any invalidations were applied, `false` if there weren't any.
+    def apply_invalidations # :nodoc:
+      if (pending = @deferred_invalidations) && !pending.empty?
+        @deferred_invalidations = nil
+        if defined?(@source_cache) && (source_cache = @source_cache)
+          pending.each do |source_class, batch_key, keys|
+            batched_sources = source_cache[source_class]
+            if (source = batched_sources[batch_key])
+              if keys.is_a?(Array)
+                source.invalidate(keys)
+              else
+                source.invalidate([keys])
+              end
+            end
+          end
+        end
+        true
+      else
+        false
+      end
+    end
+
     # Use a self-contained queue for the work in the block.
     def run_isolated
       prev_queue = @pending_jobs
