@@ -4,7 +4,7 @@ import pickle
 import socket
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timedelta, timezone
 from pickle import dumps, loads
 from threading import Event
@@ -881,6 +881,131 @@ class test_Scheduler:
         assert 'headers' in sent_task['options']
         assert sent_task['options']['headers']['existing_header'] == 'value'
         assert sent_task['options']['headers']['celery_beat_task'] is True
+
+    def test_apply_async_does_not_mutate_shared_entry_options(self):
+        # The same options dict backs the stored entry, so adding the beat
+        # marker must never be written back into it -- including nested
+        # header values such as the baggage mapping.
+        shared_options = {
+            'queue': 'test_queue',
+            'headers': {
+                'trace': 'trace-value',
+                'baggage': {'nested': {'key': 'value'}},
+            },
+        }
+        original = {
+            'queue': 'test_queue',
+            'headers': {
+                'trace': 'trace-value',
+                'baggage': {'nested': {'key': 'value'}},
+            },
+        }
+        scheduler = mScheduler(app=self.app)
+        entry = scheduler.Entry(
+            name='test_task',
+            task='test_task',
+            schedule=schedule(10.0),
+            options=shared_options,
+            app=self.app,
+        )
+
+        scheduler.apply_async(entry)
+
+        assert entry.options == original
+        assert shared_options == original
+        assert 'celery_beat_task' not in shared_options['headers']
+
+    def test_apply_async_isolates_headers_when_publish_mutates_and_raises(self):
+        # One message configuration is shared by two entries and a manual
+        # send.  A publishing double supplements the ordinary headers on the
+        # first scheduled send (an extra baggage label), overwrites beat's
+        # own marker and then raises: none of that half-built message may
+        # leak into the shared configuration or into later publishes.
+        shared_options = {
+            'headers': {
+                'trace': 'trace-value',
+                'baggage': {'nested': {'key': 'value'}},
+            },
+        }
+        original_headers = {
+            'trace': 'trace-value',
+            'baggage': {'nested': {'key': 'value'}},
+        }
+
+        class PublishDouble:
+            def __init__(self):
+                self.connection = self
+                self.published = []
+
+            def _reraise_as_library_errors(self):
+                return nullcontext()
+
+            def publish(self, body, **kwargs):
+                headers = kwargs['headers']
+                self.published.append(headers)
+                if len(self.published) == 1:
+                    headers['baggage']['label'] = 'beat-label'
+                    headers['celery_beat_task'] = False
+                    raise RuntimeError('boom on first publish')
+                return None
+
+        double = PublishDouble()
+        # Use the real Scheduler: mScheduler.send_task() bypasses the
+        # injected producer, whereas the scheduler must hand the double to
+        # the application's publish path so it can mutate the message.
+        scheduler = beat.Scheduler(app=self.app)
+        first_entry = scheduler.Entry(
+            name='first_task', task='test_task', schedule=schedule(10.0),
+            options=shared_options, app=self.app,
+        )
+        second_entry = scheduler.Entry(
+            name='second_task', task='test_task', schedule=schedule(10.0),
+            options=shared_options, app=self.app,
+        )
+
+        # First scheduled send: the double raises after mutating headers.
+        with pytest.raises(beat.SchedulingError):
+            scheduler.apply_async(first_entry, producer=double, advance=False)
+
+        # The first message carried the source header beat had added before
+        # the double overwrote it, plus the ordinary business headers.
+        first_headers = double.published[0]
+        assert first_headers['celery_beat_task'] is False
+        assert first_headers['trace'] == 'trace-value'
+        assert first_headers['baggage'] == {
+            'nested': {'key': 'value'}, 'label': 'beat-label',
+        }
+        # The shared configuration is untouched by the failed publish.
+        assert shared_options['headers'] == original_headers
+        assert first_entry.options is shared_options
+        assert second_entry.options is shared_options
+
+        # Second scheduled send publishes normally without any leftover
+        # state from the failed first message.
+        scheduler.apply_async(second_entry, producer=double, advance=False)
+        second_headers = double.published[1]
+        assert second_headers['celery_beat_task'] is True
+        assert second_headers['trace'] == 'trace-value'
+        assert second_headers['baggage'] == {'nested': {'key': 'value'}}
+
+        # A manual send using the original configuration keeps the custom
+        # headers and never receives a beat-derived marker.
+        self.app.send_task(
+            'test_task', (), {}, producer=double,
+            headers=dict(shared_options['headers']),
+        )
+        manual_headers = double.published[2]
+        assert 'celery_beat_task' not in manual_headers
+        assert manual_headers['trace'] == 'trace-value'
+        assert manual_headers['baggage'] == {'nested': {'key': 'value'}}
+
+        # Re-sending the original entry still produces the correct source
+        # header, and the shared configuration stays clean throughout.
+        scheduler.apply_async(first_entry, producer=double, advance=False)
+        resent_headers = double.published[3]
+        assert resent_headers['celery_beat_task'] is True
+        assert resent_headers['baggage'] == {'nested': {'key': 'value'}}
+        assert shared_options['headers'] == original_headers
 
 
 def create_persistent_scheduler(shelv=None):

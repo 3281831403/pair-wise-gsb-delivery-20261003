@@ -436,8 +436,15 @@ class Scheduler:
             entry_args = _evaluate_entry_args(entry.args)
             entry_kwargs = _evaluate_entry_kwargs(entry.kwargs)
 
-            # Add custom header to identify tasks from Celery Beat
-            options = entry.options.copy()
+            # Add custom header to identify tasks from Celery Beat.
+            # The entry's options (including its headers and any nested
+            # values inside them) are shared with the schedule entry and
+            # may also be reused for manual sends, so work on a deep copy:
+            # the beat marker must never be written back into the stored
+            # options, and a publisher or serialization hook that mutates
+            # headers mid-publish -- even when it raises afterwards -- must
+            # not leave half-built headers for the next consumer.
+            options = copy.deepcopy(entry.options)
             options.setdefault('headers', {})['celery_beat_task'] = True
 
             if task:
