@@ -289,6 +289,9 @@ class HttpToolsProtocol(asyncio.Protocol):
             keep_alive=http_version != "1.0" and self.parser.should_keep_alive(),
             on_response=self.on_response_complete,
         )
+        # The default headers are snapshotted when the request is handed over to
+        # the application, in `_start_asgi_task`. Pipelined cycles keep the
+        # snapshot taken when they finally start.
         if existing_cycle is None or existing_cycle.response_complete:
             # Standard case - start processing the request.
             self._start_asgi_task(self.cycle, app)
@@ -298,6 +301,10 @@ class HttpToolsProtocol(asyncio.Protocol):
             self.pipeline.appendleft((self.cycle, app))
 
     def _start_asgi_task(self, cycle: RequestResponseCycle, app: ASGI3Application) -> None:
+        # Freeze the default headers at the moment the request is admitted into
+        # the ASGI application. Later server-side updates only affect requests
+        # that are admitted after this point.
+        cycle.default_headers = list(self.server_state.default_headers)
         if self.config.reset_contextvars:
             # Opt-in workaround for https://github.com/python/cpython/issues/140947:
             # asyncio can leak context vars between tasks. Hides context set in the

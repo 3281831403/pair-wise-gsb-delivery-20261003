@@ -12,7 +12,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Iterable, Sequence
 from email.utils import formatdate
 from types import FrameType
 from typing import TYPE_CHECKING, TypeAlias
@@ -52,6 +52,39 @@ if sys.platform == "win32":  # pragma: py-not-win32
 logger = logging.getLogger("uvicorn.error")
 
 
+def _merge_default_headers(
+    current: Iterable[tuple[bytes, bytes]],
+    updates: Iterable[tuple[bytes | str, bytes | str]],
+) -> list[tuple[bytes, bytes]]:
+    """Swap every occurrence of an updated header name for the new entries.
+
+    All occurrences of a name are replaced together, in the order the new
+    entries were supplied, at the position of the first old occurrence. Names
+    that were not mentioned keep their original position and order, so a
+    ``Date`` header refreshed by the server survives an update untouched.
+    """
+    replacement: dict[bytes, list[tuple[bytes, bytes]]] = {}
+    for name, value in updates:
+        name_bytes = name.lower().encode("latin1") if isinstance(name, str) else name.lower()
+        value_bytes = value.encode("latin1") if isinstance(value, str) else value
+        replacement.setdefault(name_bytes, []).append((name_bytes, value_bytes))
+
+    merged: list[tuple[bytes, bytes]] = []
+    done: set[bytes] = set()
+    for name, value in current:
+        lowered = name.lower()
+        values = replacement.get(lowered)
+        if values is None:
+            merged.append((name, value))
+        elif lowered not in done:
+            merged.extend(values)
+            done.add(lowered)
+    for name, values in replacement.items():
+        if name not in done:
+            merged.extend(values)
+    return merged
+
+
 class ServerState:
     """
     Shared servers state that is available between all protocol instances.
@@ -62,6 +95,47 @@ class ServerState:
         self.connections: set[Protocols] = set()
         self.tasks: set[asyncio.Task[None]] = set()
         self.default_headers: list[tuple[bytes, bytes]] = []
+        self._default_header_overrides: list[tuple[bytes, bytes]] = []
+        self._has_default_header_overrides = False
+        self._refreshed_headers: list[tuple[bytes, bytes]] = []
+
+    def update_default_headers(self, headers: Iterable[tuple[bytes | str, bytes | str]]) -> None:
+        """Update the default headers carrying the names in ``headers``.
+
+        Every occurrence of a given name is replaced at once, preserving the
+        order of ``headers``. A brand new list is published, so request cycles
+        that already captured the previous one are unaffected. The overrides are
+        remembered so that the periodic ``Date`` refresh cannot drop them.
+        """
+        updates = list(headers)
+        if not updates:
+            return
+        self._default_header_overrides = _merge_default_headers(self._default_header_overrides, updates)
+        self._has_default_header_overrides = True
+        self.default_headers = _merge_default_headers(self.default_headers, updates)
+        self._refreshed_headers = list(self.default_headers)
+
+    def refresh_default_headers(self, base: Iterable[tuple[bytes, bytes]]) -> None:
+        """Recalculate the default headers from ``base``, keeping live overrides.
+
+        Called by the periodic ``Date`` refresh. If ``default_headers`` was
+        replaced since the previous refresh, the ordinary headers found there
+        are taken as the new overrides, so an update applied directly on the
+        shared list survives the tick instead of being overwritten.
+        """
+        if self.default_headers != self._refreshed_headers:
+            self._default_header_overrides = [
+                (name.lower(), value) for name, value in self.default_headers if name.lower() != b"date"
+            ]
+            self._has_default_header_overrides = True
+
+        base_headers = list(base)
+        if self._has_default_header_overrides:
+            headers = _merge_default_headers(base_headers, self._default_header_overrides)
+        else:
+            headers = base_headers
+        self.default_headers = headers
+        self._refreshed_headers = list(headers)
 
 
 class Server:
@@ -75,6 +149,18 @@ class Server:
         self.last_notified = 0.0
 
         self._captured_signals: list[int] = []
+
+    def update_default_headers(self, headers: Iterable[tuple[bytes | str, bytes | str]]) -> None:
+        """Update the default response headers of this server at runtime.
+
+        Each name present in ``headers`` replaces *every* default header with
+        that name, in the order given, so duplicate ordinary headers can be
+        swapped in one step. The change only affects requests that enter the
+        ASGI application afterwards; requests already being handled keep the
+        snapshot they started with. Header names not mentioned, including the
+        periodically refreshed ``Date``, are preserved.
+        """
+        self.server_state.update_default_headers(headers)
 
     @functools.cached_property
     def limit_max_requests(self) -> int | None:
@@ -259,7 +345,7 @@ class Server:
             else:
                 date_header = []
 
-            self.server_state.default_headers = date_header + self.config.encoded_headers
+            self.server_state.refresh_default_headers(date_header + self.config.encoded_headers)
 
             # Callback to `callback_notify` once every `timeout_notify` seconds.
             if self.config.callback_notify is not None:

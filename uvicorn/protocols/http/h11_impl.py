@@ -241,7 +241,10 @@ class H11Protocol(asyncio.Protocol):
                     logger=self.logger,
                     access_logger=self.access_logger,
                     access_log=self.access_log,
-                    default_headers=self.server_state.default_headers,
+                    # Freeze the default headers at the moment the request is
+                    # handed over to the ASGI application. Runtime updates only
+                    # affect requests admitted after this point.
+                    default_headers=list(self.server_state.default_headers),
                     message_event=asyncio.Event(),
                     on_response=self.on_response_complete,
                 )

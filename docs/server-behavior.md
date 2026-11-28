@@ -16,6 +16,23 @@ If a `Transfer-Encoding` header is included then any `Content-Length` header wil
 
 HTTP headers are mandated to be case-insensitive. Uvicorn will always send response headers strictly in lowercase.
 
+### Runtime default header updates
+
+A running `Server` instance can replace its default response headers through
+`server.update_default_headers(headers)`. Each name in `headers` replaces every
+default header with that name, keeping the order in which the new entries are
+given, so duplicate ordinary headers can be swapped in one step. Header names
+that are not mentioned, including the periodically refreshed `Date`, are left
+untouched.
+
+The headers are snapshotted per request when it is handed over to the ASGI
+application, so an update only affects requests that enter the application
+afterwards. A request that is already being handled, including one that is
+queued for a keep-alive connection, keeps the headers it started with. Headers
+that the application sets itself are still merged by the HTTP backend as usual.
+Servers that never call this method keep the existing configuration-only
+behavior.
+
 ---
 
 ## Flow Control
