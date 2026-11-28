@@ -258,7 +258,7 @@ Book.import columns, books, batch_size: 2, batch_progress: my_proc
 #### Recursive
 
 > **Note**
-> This only works with PostgreSQL and MariaDB 10.5+, and with ActiveRecord objects. This won't work with hashes or arrays as recursive inputs.
+> This only works with PostgreSQL, MariaDB 10.5+, and SQLite 3.35+, and with ActiveRecord objects. This won't work with hashes or arrays as recursive inputs.
 
 Assume that Books <code>has_many</code> Reviews.
 
@@ -271,6 +271,11 @@ books = []
 end
 Book.import books, recursive: true
 ```
+
+When `:validate` is on, the records each book brings along are validated too. A book with an
+invalid review is not committed, and the failure names the book's row, the association and the
+review's position in it. See `failed_rows` under [Return Info](#return-info). The other books
+of the batch are imported as usual.
 
 #### Annotating the SQL
 
@@ -466,6 +471,39 @@ demo.results
 => ["First Article", "Second Article"] # for Postgres and MariaDB 10.5+
 => [] # for other DBs
 ```
+
+`failed_instances` keeps reporting the objects that failed validation, as it always has. The
+result also has `failed_rows`, which pairs each failure with the source row it came from:
+
+```ruby
+demo.failed_rows.first.index      # => 2, the position of the row in the imported data
+demo.failed_rows.first.model      # => #<Article id: 3, ...>
+demo.failed_rows.first.errors     # => the model's errors
+```
+
+A recursive import also validates the records each model brings along. When one of them is
+rejected, the model is not committed either, the other models of the batch are unaffected, and
+the failure names the row the model came from, the association the record is part of and its
+position in it:
+
+```ruby
+topic = Topic.new(title: "Book", author_name: "Author")
+topic.books.build(title: "A book", author_name: "Author")
+topic.books.build(title: nil, author_name: "Author") # invalid: title is required
+
+result = Topic.import [topic], recursive: true
+failure = result.failed_rows.first
+failure.index                                 # => 0, the position of the topic's row
+failure.parent_index                          # => 0, the position of the topic in the batch
+failure.association                           # => :books
+failure.child_index                           # => 1, the position of the book in the association
+failure.model                                 # => the book, with its errors
+failure.path                                  # => [{ association: :books, index: 1 }]
+```
+
+`path` lists every association and position from the source row down to the failed record, so a
+record nested several associations deep can still be traced back to its row. A failure of the
+row itself has no `association`, `child_index` or `parent_index`.
 
 ### Counter Cache
 

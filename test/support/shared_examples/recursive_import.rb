@@ -105,6 +105,142 @@ def should_support_recursive_import
       end
     end
 
+    describe "failed_rows" do
+      let(:group_p) do
+        Catalog.new(name: "P").tap do |catalog|
+          catalog.catalog_entries.build(label: "P entry 1")
+          catalog.catalog_entries.build(label: "P entry 2")
+        end
+      end
+
+      let(:group_q) do
+        Catalog.new(name: "Q").tap do |catalog|
+          catalog.catalog_entries.build(label: "Q entry 1")
+          catalog.catalog_entries.build(label: "Q entry 2")
+        end
+      end
+
+      let(:group_r) { Catalog.new(name: nil) }
+
+      it "reports a rejected record with the row, association and position it came from" do
+        group_p.catalog_entries.last.label = nil
+
+        result = Catalog.import [group_p], recursive: true
+        failure = result.failed_rows.first
+
+        assert_equal 1, result.failed_rows.size
+        assert_equal 0, failure.index
+        assert_equal 0, failure.parent_index
+        assert_equal :catalog_entries, failure.association
+        assert_equal 1, failure.child_index
+        assert_equal group_p, failure.parent
+        assert_equal [{ association: :catalog_entries, index: 1 }], failure.path
+        assert_equal ["Label can't be blank"], failure.errors.full_messages
+      end
+
+      it "keeps the position of each row and leaves the other parent groups alone" do
+        group_p.catalog_entries.last.label = nil
+
+        assert_difference "Catalog.count", +1 do
+          assert_difference "CatalogEntry.count", +2 do
+            result = Catalog.import [group_p, group_q, group_r], recursive: true
+
+            assert_equal [0, 2], result.failed_rows.map(&:index)
+            assert_equal [0, nil], result.failed_rows.map(&:parent_index)
+            assert_equal [:catalog_entries, nil], result.failed_rows.map(&:association)
+            assert_equal [1, nil], result.failed_rows.map(&:child_index)
+            assert_equal ["Q"], Catalog.order(:id).pluck(:name)
+          end
+        end
+
+        assert_equal ["Q entry 1", "Q entry 2"], CatalogEntry.order(:id).pluck(:label)
+        assert_equal [group_q.id, group_q.id], CatalogEntry.order(:id).pluck(:catalog_id)
+      end
+
+      it "doesn't shift the rows of a retry when the earlier batch left some out" do
+        group_p.catalog_entries.last.label = nil
+
+        Catalog.import [group_p, group_q, group_r], recursive: true
+
+        group_p.catalog_entries.last.label = "P entry 2"
+        group_r.name = "R"
+
+        result = Catalog.import [group_p, group_r], recursive: true
+
+        assert_equal [], result.failed_rows
+        assert_equal %w[Q P R], Catalog.order(:id).pluck(:name)
+        assert_equal [group_p.id, group_p.id], CatalogEntry.where(label: ["P entry 1", "P entry 2"]).order(:label).pluck(:catalog_id)
+        assert_equal [group_q.id, group_q.id], CatalogEntry.where(label: ["Q entry 1", "Q entry 2"]).order(:label).pluck(:catalog_id)
+      end
+
+      it "reports a failure of the row itself without an association" do
+        result = Catalog.import [group_r], recursive: true
+        failure = result.failed_rows.first
+
+        assert_equal 0, failure.index
+        assert_nil failure.parent_index
+        assert_nil failure.association
+        assert_nil failure.child_index
+        assert_equal [], failure.path
+        assert_equal [group_r], result.failed_instances
+      end
+
+      it "reports the deepest rejected record of a nested association" do
+        topic = Topic.new(title: "Nested", author_name: "Author")
+        book = topic.books.build(title: "Book", author_name: "Author")
+        book.chapters.build(title: "Good chapter")
+        book.chapters.build(title: nil)
+
+        result = Topic.import [topic], recursive: true
+        failure = result.failed_rows.first
+
+        assert_equal 1, result.failed_rows.size
+        assert_equal :chapters, failure.association
+        assert_equal 1, failure.child_index
+        assert_equal [{ association: :books, index: 0 }, { association: :chapters, index: 1 }], failure.path
+      end
+
+      it "is empty when every row is imported" do
+        result = Catalog.import [group_q], recursive: true
+
+        assert_equal [], result.failed_rows
+      end
+
+      it "is empty without validations" do
+        group_p.catalog_entries.last.label = nil
+
+        result = Catalog.import [group_p], validate: false, recursive: true
+
+        assert_equal [], result.failed_rows
+      end
+
+      it "keeps failed_instances reporting the same objects as before" do
+        group_p.catalog_entries.last.label = nil
+
+        result = Catalog.import [group_p, group_r], recursive: true
+
+        assert_equal([[group_p, ["Catalog entries is invalid"]], [group_r, ["Name can't be blank"]]],
+          result.failed_instances.map { |instance| [instance, instance.errors.full_messages] })
+      end
+
+      it "reports failures of non-recursive imports by row" do
+        result = Topic.import [:title, :author_name], [%w[First Author], ["Second", nil]], validate: true
+        failure = result.failed_rows.first
+
+        assert_equal 1, result.failed_rows.size
+        assert_equal 1, failure.index
+        assert_nil failure.association
+        assert_equal "Second", failure.model.title
+      end
+
+      it "keeps track_validation_failures reporting the same pairs as before" do
+        result = Topic.import [:title, :author_name], [%w[First Author], ["Second", nil]],
+          validate: true, track_validation_failures: true
+
+        assert_equal([[1, "Second"]], result.failed_instances.map { |index, model| [index, model.title] })
+      end
+    end
+
     context "when associations have uniqueness validators" do
       let(:new_playlist) do
         Playlist.new(name: "Playlist").tap { |playlist| playlist.songs.build(title: "Song") }

@@ -257,4 +257,15 @@ ActiveRecord::Schema.define do
     t.integer :warehouse_id, null: false
     t.string :description
   end
+
+  # A parent with records of a validated association, used to check how an import
+  # reports a record of an association that a model validation rejected.
+  create_table :catalogs, force: :cascade do |t|
+    t.string :name
+  end
+
+  create_table :catalog_entries, force: :cascade do |t|
+    t.integer :catalog_id
+    t.string :label
+  end
 end

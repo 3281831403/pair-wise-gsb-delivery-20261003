@@ -1,3 +1,15 @@
+## Unreleased
+
+### New Features
+
+* An import's `Result` has `failed_rows`, which pairs each validation failure with the source
+  row it came from. A recursive import also validates the records the imported models bring
+  along, so a rejected associated record names the row its model came from, the association and
+  the record's position in it, and the model is not committed with it. `failed_instances` still
+  reports the failing objects, and non-recursive imports work as before.
+* Recursive imports work on SQLite 3.35+, which returns the imported models' primary keys with
+  `INSERT ... RETURNING` so their associations can be linked.
+
 ## Changes in 3.0.1
 
 ### Fixes

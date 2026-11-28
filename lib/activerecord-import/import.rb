@@ -3,7 +3,63 @@
 module ActiveRecord::Import::ConnectionAdapters; end
 
 module ActiveRecord::Import # :nodoc:
-  Result = Struct.new(:failed_instances, :num_inserts, :ids, :results, :affected_rows)
+  Result = Struct.new(:failed_instances, :num_inserts, :ids, :results, :affected_rows, :failed_rows) do
+    # The validation failures paired with the source row they came from, as
+    # ActiveRecord::Import::FailedRow objects. Unlike +failed_instances+, which
+    # reports each failing object, this also gives the row's position in the
+    # imported data and, for a recursive import, the parent row, association
+    # name and child row of a failed associated record. Empty when no validation
+    # was performed.
+    def failed_rows
+      self[:failed_rows] || []
+    end
+  end
+
+  # A validation failure paired with the source row it came from.
+  #
+  # +index+ is the position of the source row in the outermost import. When a
+  # record of an association failed, +association+ is the association's name,
+  # +child_index+ is the record's position in that association, +parent+ is the
+  # record it belongs to, and +parent_index+ is the position of that parent
+  # within its own list (the source row's position for a top-level association).
+  # +path+ lists every association name and position from the source row down to
+  # the failed record, so nested associations keep their original provenance.
+  class FailedRow
+    attr_reader :index, :model, :association, :child_index, :parent, :parent_index, :path
+
+    def initialize(index:, model:, association: nil, child_index: nil, parent: nil, parent_index: nil, path: []) # rubocop:disable Metrics/ParameterLists
+      @index = index
+      @model = model
+      @association = association
+      @child_index = child_index
+      @parent = parent
+      @parent_index = parent_index
+      @path = path
+    end
+
+    alias row_index index
+
+    def errors
+      model.errors
+    end
+
+    # True when the source row itself failed, rather than a record of one of
+    # its associations.
+    def top_level?
+      association.nil?
+    end
+
+    def to_h
+      { index: index, parent_index: parent_index, association: association,
+        child_index: child_index, path: path }
+    end
+
+    def inspect
+      "#<#{self.class.name} index=#{index.inspect} parent_index=#{parent_index.inspect} " \
+        "association=#{association.inspect} child_index=#{child_index.inspect} " \
+        "errors=#{errors.full_messages.inspect}>"
+    end
+  end
 
   module ImportSupport # :nodoc:
     def supports_import? # :nodoc:
@@ -572,6 +628,10 @@ class ActiveRecord::Base
         is_validating = options[:validate_with_context].present? || options[:validate]
         validator = ActiveRecord::Import::Validator.new(options) if is_validating
 
+        # Collected while validating, so each failure keeps the source row it came from
+        options[:import_failures] = []
+        options[:rejected_models] = []
+
         # supports empty array
         return ActiveRecord::Import::Result.new([], 0, [], []) if args.last.is_a?( Array ) && args.last.empty?
 
@@ -613,7 +673,7 @@ class ActiveRecord::Base
           import_without_validations_or_callbacks( conn, column_names, array_of_attributes, options )
         end
 
-        return return_obj if options[:all_or_none] && return_obj.failed_instances.any?
+        return return_obj if options[:all_or_none] && (return_obj.failed_instances.any? || return_obj.failed_rows.any?)
 
         if options[:synchronize]
           sync_keys = options[:synchronize_keys] || Array(primary_key)
@@ -622,7 +682,7 @@ class ActiveRecord::Base
         return_obj.num_inserts = 0 if return_obj.num_inserts.nil?
 
         # if we have ids, then set the id on the models and mark the models as clean.
-        if models && supports_setting_primary_key_of_imported_objects?(conn)
+        if models && imported_objects_get_primary_keys?(conn, options)
           set_attributes_and_mark_clean(conn, models, return_obj, timestamps, options)
 
           # if there are auto-save associations on the models we imported that are new, import them as well
@@ -651,12 +711,13 @@ class ActiveRecord::Base
 
       yield failed_instances if block_given?
 
-      result = if options[:all_or_none] && failed_instances.any?
+      failed_rows = Array(options[:import_failures])
+      result = if options[:all_or_none] && (failed_instances.any? || failed_rows.any?)
         ActiveRecord::Import::Result.new([], 0, [], [])
       else
         import_without_validations_or_callbacks( conn, column_names, array_of_attributes, options )
       end
-      ActiveRecord::Import::Result.new(failed_instances, result.num_inserts, result.ids, result.results, result.affected_rows)
+      ActiveRecord::Import::Result.new(failed_instances, result.num_inserts, result.ids, result.results, result.affected_rows, failed_rows)
     end
 
     # Imports the passed in +column_names+ and +array_of_attributes+
@@ -795,6 +856,10 @@ class ActiveRecord::Base
     # Returns the values of +column_names+ for each of +models+, the rows to import. Models
     # that +validator+ finds invalid are left out, or raise ActiveRecord::RecordInvalid with
     # the :raise_error option. Without a +validator+, the models aren't validated.
+    #
+    # A model of a recursive import is also left out when one of the records it brings along
+    # fails validation, so neither the parent nor that record is committed, while the other
+    # parents of the batch are unaffected.
     def attributes_from_models(conn, models, column_names, validator, options)
       update_attrs = if record_timestamps && options[:timestamps]
         send(:timestamp_attributes_for_update).map(&:to_sym)
@@ -802,14 +867,24 @@ class ActiveRecord::Base
 
       array_of_attributes = []
 
-      models.each do |model|
-        if supports_setting_primary_key_of_imported_objects?(conn)
+      models.each_with_index do |model, index|
+        if imported_objects_get_primary_keys?(conn, options)
           load_association_ids(model)
         end
 
-        if validator && !validator.valid_model?(model)
-          raise(ActiveRecord::RecordInvalid, model) if options[:raise_error]
-          next
+        if validator
+          valid = validator.valid_model?(model)
+          # A recursive import also commits the records the model brings along, so they are
+          # validated too, and each rejected record keeps the row the model came from.
+          association_failures, failing_associations =
+            options[:recursive] ? validate_associated_records(model, index, validator, []) : [[], []]
+
+          unless valid && association_failures.empty?
+            raise(ActiveRecord::RecordInvalid, model) if options[:raise_error]
+            record_validation_failure(model, index, association_failures, failing_associations, options)
+            reject_model(model, options)
+            next
+          end
         end
 
         array_of_attributes << column_names.map do |name|
@@ -827,6 +902,130 @@ class ActiveRecord::Base
       end
 
       array_of_attributes
+    end
+
+    # Returns the failures of the records that +model+ brings along through its associations,
+    # validating each record as a model of its own. +model+ is at +index+ in the imported rows
+    # and +path+ gives the associations from that row down to +model+.
+    #
+    # Returns an Array of the failures found and an Array of the names of +model+'s
+    # associations that hold one of them. A record is reported when it fails on its own
+    # attributes; when it only fails because of the records of its own associations, those
+    # are reported instead, so every failure names the row it came from, the association
+    # the record is part of and its position in it.
+    def validate_associated_records(model, index, validator, path, visited = nil)
+      visited ||= {}.compare_by_identity
+      visited[model] = true
+
+      failures = []
+      failing_associations = []
+
+      each_associated_record(model) do |reflection, records|
+        records.each_with_index do |record, position|
+          next if visited[record]
+          next unless record.new_record? || record.changed?
+          visited[record] = true
+
+          # Validating the model has already validated the records of a collection
+          # association, and of the associations that enable validation or autosave
+          validator.valid_model?(record) unless reflection.validate?
+
+          record_path = path + [{ association: reflection.name, index: position }]
+          nested_failures, nested_failing_associations =
+            validate_associated_records(record, index, validator, record_path, visited)
+          record_failed = own_validation_errors?(record, nested_failing_associations)
+
+          next unless record_failed || nested_failures.any?
+
+          failures.concat(nested_failures)
+          failing_associations << reflection.name
+          next unless record_failed
+
+          failures << ActiveRecord::Import::FailedRow.new(
+            index: index,
+            model: record,
+            association: reflection.name,
+            child_index: position,
+            parent: model,
+            parent_index: path.empty? ? index : path.last[:index],
+            path: record_path
+          )
+        end
+      end
+
+      [failures, failing_associations.uniq]
+    end
+
+    # Yields each has_one and has_many association of +model+ with the records it holds in
+    # memory, in their original order. Records that were never read aren't loaded from the
+    # database, since the import only brings along the records the model holds, and through
+    # associations are imported through the model that owns the join records.
+    def each_associated_record(model)
+      klass = model.class
+      reflections = [
+        *klass.reflect_on_all_associations(:has_one),
+        *klass.reflect_on_all_associations(:has_many)
+      ]
+
+      reflections.each do |reflection|
+        next if reflection.through_reflection?
+        next unless model.association_cached?(reflection.name)
+
+        records = Array(model.association(reflection.name).target)
+        yield reflection, records unless records.empty?
+      end
+    end
+
+    # Returns true when +record+ failed on its own attributes, rather than only because of
+    # the records its +failing_associations+ hold, which are reported separately.
+    def own_validation_errors?(record, failing_associations)
+      errors = record.errors.objects
+
+      return errors.any? if failing_associations.empty?
+
+      names = failing_associations.map(&:to_s)
+      errors.any? do |error|
+        attribute = error.attribute.to_s
+        names.none? do |name|
+          attribute == name || attribute.start_with?("#{name}.") || attribute.start_with?("#{name}[")
+        end
+      end
+    end
+
+    # Records the failure of +model+, which is at +index+ in the imported rows. A model that
+    # failed only because of the records its +failing_associations+ hold is reported through
+    # those, which name the row, their association and their position in it.
+    def record_validation_failure(model, index, association_failures, failing_associations, options)
+      # ActiveRecord reports an invalid association on the model for has_many, but not for a
+      # has_one it doesn't validate, which a recursive import brings along all the same.
+      failing_associations.each do |name|
+        model.errors.add(name, :invalid) unless model.errors.added?(name, :invalid)
+      end
+
+      failures = options[:import_failures]
+      return if failures.nil?
+
+      failures.concat(association_failures)
+
+      if own_validation_errors?(model, failing_associations)
+        failures << ActiveRecord::Import::FailedRow.new(index: index, model: model)
+      end
+    end
+
+    # Remembers that +model+ was left out of the import, so importing its associations
+    # afterwards doesn't bring along the records that were rejected with it.
+    def reject_model(model, options)
+      rejected = options[:rejected_models]
+      rejected << model if rejected
+    end
+
+    # Returns true when the imported models get their primary keys back from the database,
+    # so their new and changed associations can be imported recursively afterwards. Adapters
+    # that only return them for a recursive import, such as SQLite, do so when asked to.
+    def imported_objects_get_primary_keys?(conn, options)
+      supports_setting_primary_key_of_imported_objects?(conn) ||
+        (conn.respond_to?(:returns_primary_keys_for_recursive_import?) &&
+          conn.returns_primary_keys_for_recursive_import?(options))
     end
 
     # Returns the column names and the rows to import from +args+, which are either an
@@ -957,6 +1156,7 @@ class ActiveRecord::Base
         failure = model.dup
         failure.errors.send(:initialize_dup, model.errors)
         failed_instances << (options[:track_validation_failures] ? [i, failure] : failure )
+        options[:import_failures] << ActiveRecord::Import::FailedRow.new(index: i, model: failure) if options[:import_failures]
       end
       array_of_attributes.compact!
     end
@@ -996,7 +1196,10 @@ class ActiveRecord::Base
     def imported_models(models, import_result, options)
       failed_instances = import_result.failed_instances
       failed_instances = failed_instances.map(&:last) if options[:track_validation_failures]
-      models - failed_instances
+      # A recursive import also rejects a model whose associations brought along a record
+      # that failed, which the model itself may not have an error for.
+      rejected = Array(options[:rejected_models])
+      models - failed_instances - rejected
     end
 
     # Synchronizes +instances+ with the database like ActiveRecord::Base.synchronize,

@@ -6,6 +6,7 @@ module ActiveRecord::Import::SQLite3Adapter
 
   MIN_VERSION_FOR_IMPORT = "3.7.11"
   MIN_VERSION_FOR_UPSERT = "3.24.0"
+  MIN_VERSION_FOR_RETURNING = "3.35.0"
   SQLITE_LIMIT_COMPOUND_SELECT = 500
 
   # Override our conformance to ActiveRecord::Import::ImportSupport interface
@@ -23,10 +24,18 @@ module ActiveRecord::Import::SQLite3Adapter
     false
   end
 
+  # SQLite gives the primary keys of imported models back with INSERT ... RETURNING
+  # (3.35+) when they're needed to link the associations of a recursive import.
+  def returns_primary_keys_for_recursive_import?(options)
+    options[:recursive] && options[:primary_key].present? && database_version >= MIN_VERSION_FOR_RETURNING
+  end
+
   # +sql+ can be a single string or an array. If it is an array all
   # elements that are in position >= 1 will be appended to the final SQL.
-  def insert_many( sql, values, _options = {}, *args ) # :nodoc:
+  def insert_many( sql, values, options = {}, *args ) # :nodoc:
     number_of_inserts = 0
+    ids = []
+    results = []
 
     base_sql, post_sql = case sql
                          when String
@@ -35,6 +44,7 @@ module ActiveRecord::Import::SQLite3Adapter
                            [sql.shift, sql.join( ' ' )]
     end
 
+    selections = returns_primary_keys_for_recursive_import?(options) ? returning_selections(options) : []
     value_sets = ::ActiveRecord::Import::ValueSetsRecordsParser.parse(values,
       max_records: SQLITE_LIMIT_COMPOUND_SELECT)
 
@@ -42,11 +52,25 @@ module ActiveRecord::Import::SQLite3Adapter
       value_sets.each do |value_set|
         number_of_inserts += 1
         sql2insert = base_sql + value_set.join( ',' ) + post_sql
-        insert( sql2insert, *args )
+
+        if selections.blank?
+          insert( sql2insert, *args )
+        else
+          # Don't use #insert here: ActiveRecord appends its own RETURNING clause
+          db_result = select_all( "#{sql2insert} RETURNING #{selections.join(', ')}", *args )
+          returned_values = if db_result.columns.size > 1
+            { values: db_result.rows, columns: db_result.columns }
+          else
+            { values: db_result.rows.map(&:first) }
+          end
+          returned_ids, returned_results = ids_and_results_from_returned_values(returned_values, options)
+          ids.concat(returned_ids)
+          results.concat(returned_results)
+        end
       end
     end
 
-    ActiveRecord::Import::Result.new([], number_of_inserts, [], [])
+    ActiveRecord::Import::Result.new([], number_of_inserts, ids, results)
   end
 
   def pre_sql_statements( options )
