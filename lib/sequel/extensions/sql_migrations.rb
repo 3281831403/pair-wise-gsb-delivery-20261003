@@ -14,6 +14,7 @@
 Sequel.extension :migration
 
 require "rom/sql/migration/sql_parser"
+require "rom/sql/migration/scoped_files"
 
 module ROM
   module SQL
@@ -142,3 +143,9 @@ Sequel::Migrator.prepend(ROM::SQL::Migration::SequelExtension::FileLoader)
 Sequel::Migrator.singleton_class.prepend(ROM::SQL::Migration::SequelExtension::MigratorClassSelector)
 Sequel::IntegerMigrator.prepend(ROM::SQL::Migration::SequelExtension::IntegerMigratorFiles)
 Sequel::TimestampMigrator.prepend(ROM::SQL::Migration::SequelExtension::TimestampMigratorFiles)
+Sequel::IntegerMigrator.prepend(
+  ROM::SQL::Migration::ScopedFiles::Integer
+)
+Sequel::TimestampMigrator.prepend(
+  ROM::SQL::Migration::ScopedFiles::Timestamp
+)

@@ -21,6 +21,7 @@ module ROM
     UnsupportedConversion     = Class.new(MigrationError)
     SQLParseError             = Class.new(MigrationError)
     SQLEnvError               = Class.new(MigrationError)
+    MigrationScopeError       = Class.new(MigrationError)
 
     ERROR_MAP = {
       Sequel::DatabaseError => DatabaseError,

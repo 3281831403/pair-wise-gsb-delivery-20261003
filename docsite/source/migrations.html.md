@@ -91,6 +91,90 @@ end
 migration.apply(gateway.connection, :up)
 ```
 
+### Dialect-scoped steps
+
+A migration can keep ordinary steps shared across every database while
+declaring additional steps that only apply to specific dialects. Plain
+`up`/`down`/`change` blocks behave exactly like Sequel migrations and run on
+every connection; a `dialect` block restricts its paired up/down actions to
+the listed database types.
+
+```ruby
+ROM::SQL.migration do
+  # shared by every dialect
+  change do
+    create_table :users do
+      primary_key :id
+      column :name, String
+    end
+  end
+
+  # only runs on PostgreSQL and SQLite
+  dialect(:postgres, :sqlite) do
+    up { run "CREATE TABLE shared_extra (id INTEGER PRIMARY KEY)" }
+    down { run "DROP TABLE shared_extra" }
+  end
+
+  # only runs on PostgreSQL
+  dialect(:postgres) do
+    up { run "CREATE EXTENSION pg_trgm" }
+    down { run "DROP EXTENSION pg_trgm" }
+  end
+end
+```
+
+Dialect-exclusive steps always come in a matched `up`/`down` pair (or use a
+reversible `change` block), so rollback stays symmetric.
+
+#### Selection gates
+
+A dialect step can additionally be guarded by a selection gate so it stays
+opt-in:
+
+```ruby
+ROM::SQL.migration do
+  change do
+    create_table :users do
+      primary_key :id
+    end
+  end
+
+  dialect(:sqlite, gate: :experimental) do
+    up { run "CREATE TABLE experiments (id INTEGER PRIMARY KEY)" }
+    down { run "DROP TABLE experiments" }
+  end
+end
+```
+
+Gates are configured on the migrator, either when it is constructed or per
+run:
+
+```ruby
+migrator = ROM::SQL::Migration::Migrator.new(connection, path: "db/migrate",
+                                             gates: { experimental: true })
+migrator.run
+```
+
+#### Planning and recorded scope
+
+Before running, the migrator can report the exact entries a run would apply
+without touching the schema:
+
+```ruby
+migrator.plan # => [{ filename:, direction:, step: { scope:, ... } }, ...]
+```
+
+Every step that is actually applied is recorded in a separate
+`rom_schema_migration_steps` table. Rollbacks read that history instead of
+re-evaluating the current gates, so changing the selection configuration after
+a successful up never makes a later rollback touch a branch that was not
+applied. Applied steps are always reversed in the opposite order.
+
+Scoped migrations run inside a transaction per migration file; if a step
+fails, the whole file (including its step records) is rolled back, leaving no
+success record behind. Re-running the migrator then resumes from the first
+pending file.
+
 ## Learn more
 
 * [api::rom-sql::SQL](Migration)
