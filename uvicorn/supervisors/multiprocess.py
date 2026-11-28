@@ -6,6 +6,7 @@ import pickle
 import signal
 import threading
 import time
+from collections.abc import Callable
 from multiprocessing import Pipe
 from socket import socket
 
@@ -28,9 +29,16 @@ class Process:
         self,
         config: Config,
         sockets: list[socket],
+        target: Callable[[list[socket] | None], None] | None = None,
     ) -> None:
         self.config = config
         self._server: Server | None = None
+        # An optional callable to run in the child instead of `Server.run()`.
+        # Used by the reloader, which supervises a single child at a time.
+        self._target = target
+        # Latches to True once the child has reported a finished startup, so a
+        # later exit can be told apart from a startup failure.
+        self._ready = False
 
         self.parent_conn, self.child_conn = Pipe()
         self.process = get_subprocess(config, self.target, sockets)
@@ -52,7 +60,15 @@ class Process:
 
     def is_ready(self, timeout: float = 5) -> bool:
         """Receives a timeout and returns True if the worker answers and its server has finished startup."""
-        return self._healthcheck(timeout) is True
+        ready = self._healthcheck(timeout) is True
+        if ready:
+            self._ready = True
+        return ready
+
+    @property
+    def was_ready(self) -> bool:
+        """Whether the worker has finished startup at some point, even if it has exited since."""
+        return self._ready
 
     def pong(self) -> None:
         """Receives one healthcheck ping and replies with whether the server has finished startup."""
@@ -74,7 +90,15 @@ class Process:
             )
 
         threading.Thread(target=self.always_pong, daemon=True).start()
-        self.server.run(sockets)
+        if self._target is None:
+            self.server.run(sockets)
+        else:
+            # The reloader hands us its own target (usually `Server.run`). If it is
+            # bound to a `Server`, report that server's startup status to the parent.
+            server = getattr(self._target, "__self__", None)
+            if isinstance(server, Server):
+                self._server = server
+            self._target(sockets=sockets)
 
     def is_alive(self, timeout: float = 5) -> bool:
         if not self.process.is_alive():

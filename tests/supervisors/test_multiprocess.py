@@ -70,6 +70,23 @@ def test_process_ready() -> None:
     assert process.is_ready()
 
 
+def test_process_ready_latches() -> None:
+    """Once a worker has reported ready, `was_ready` stays True even if it is no longer ready."""
+    process = Process(Config(app=app), sockets=[])
+    threading.Thread(target=process.always_pong, daemon=True).start()
+
+    assert not process.is_ready()
+    assert not process.was_ready
+
+    process.server.started = True
+    assert process.is_ready()
+    assert process.was_ready
+
+    process.server.started = False
+    assert not process.is_ready()
+    assert process.was_ready
+
+
 @new_console_in_windows
 def test_multiprocess_run() -> None:
     """

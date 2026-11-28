@@ -12,8 +12,9 @@ import pytest
 from pytest_mock import MockerFixture
 
 from tests.utils import as_cwd
-from uvicorn.config import Config
-from uvicorn.supervisors.basereload import BaseReload, _display_path
+from uvicorn.config import STARTUP_FAILURE, Config
+from uvicorn.server import Server
+from uvicorn.supervisors.basereload import BaseReload, StartupStatus, _display_path
 from uvicorn.supervisors.statreload import StatReload
 
 try:
@@ -436,3 +437,248 @@ def test_file_filter_excluded_directory(tmp_path: Path) -> None:
 
     assert file_filter(tmp_path / "app.py")
     assert not file_filter(excluded_dir / "app.py")
+
+
+def wait_for(predicate: Callable[[], bool], timeout: float = 15.0) -> None:
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        if predicate():
+            return
+        sleep(0.05)
+    raise AssertionError("Timed out waiting for condition")  # pragma: no cover
+
+
+def wait_for_status(reloader: BaseReload, status: StartupStatus, timeout: float = 15.0) -> None:
+    wait_for(lambda: reloader.startup_status is status, timeout)
+
+
+class FakeChildProcess:
+    """Mimics the parts of `multiprocess.Process` that the reloader relies on.
+
+    The test drives the child's lifecycle by setting `ready` and `exitcode`,
+    which also decides when each child's exit notification "arrives".
+    """
+
+    def __init__(
+        self,
+        config: Config,
+        sockets: list[socket.socket],
+        target: Callable[..., None] | None = None,
+    ) -> None:
+        self.exitcode: int | None = None
+        self.ready = False
+        self._was_ready = False
+        self.pid = id(self)
+        self.process = self  # the reloader's monitor checks `process.process.is_alive()`
+
+    def start(self) -> None:
+        pass
+
+    def join(self) -> None:
+        pass
+
+    def terminate(self) -> None:
+        pass  # death is simulated by the test setting `exitcode`
+
+    def is_alive(self) -> bool:
+        return self.exitcode is None
+
+    def is_ready(self, timeout: float = 5) -> bool:
+        if self.ready:
+            self._was_ready = True
+        return self.ready
+
+    @property
+    def was_ready(self) -> bool:
+        return self._was_ready
+
+
+def test_startup_status_tracks_the_current_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`startup_status` reports the current child generation's startup result.
+
+    A config load failure (child exits before ready), a new round starting or
+    ready, and a ready child exiting are told apart; a stale notification from
+    a previous child must not pollute the current child's result.
+    """
+    children: list[FakeChildProcess] = []
+
+    def fake_process(
+        config: Config, sockets: list[socket.socket], target: Callable[..., None] | None = None
+    ) -> FakeChildProcess:
+        child = FakeChildProcess(config, sockets, target)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr("uvicorn.supervisors.basereload.Process", fake_process)
+    if sys.platform == "win32":  # pragma: py-not-win32
+        # The reloader kills the old child through `os.kill` on Windows; route it
+        # to the fake child's `terminate` so the test decides when each exit
+        # notification arrives.
+        def fake_kill(pid: int, sig: int) -> None:
+            for child in children:
+                if child.pid == pid:
+                    child.terminate()
+
+        monkeypatch.setattr("os.kill", fake_kill)
+
+    config = Config(app="tests.test_config:asgi_app", reload=True)
+    reloader = StatReload(config, target=run, sockets=[])
+
+    # Nothing has been spawned yet: a new round is about to start.
+    assert reloader.startup_status is StartupStatus.STARTING
+
+    reloader.startup()
+    gen1 = reloader.process
+    assert gen1 is not None
+    assert reloader.startup_status is StartupStatus.STARTING
+
+    # The config fails to load: the child exits before it is ready.
+    gen1.exitcode = STARTUP_FAILURE
+    assert reloader.startup_status is StartupStatus.STARTUP_FAILED
+
+    # A file change spawns a second child...
+    reloader.restart()
+    gen2 = reloader.process
+    assert gen2 is not None
+    assert gen2 is not gen1
+    assert reloader.startup_status is StartupStatus.STARTING
+
+    # ...and another change during its startup spawns a third one.
+    reloader.restart()
+    gen3 = reloader.process
+    assert gen3 is not None
+    assert gen3 is not gen2
+    assert reloader.startup_status is StartupStatus.STARTING
+
+    # The third child finishes startup.
+    gen3.ready = True
+    wait_for_status(reloader, StartupStatus.READY)
+
+    # Only now does the second child's failure notification arrive: it is stale
+    # and must not pollute the third child's result.
+    gen2.exitcode = STARTUP_FAILURE
+    assert not gen2.was_ready
+    assert reloader.process is gen3
+    assert reloader.startup_status is StartupStatus.READY
+
+    # A ready child exits with the same exit code as a config failure. The two
+    # failures are told apart by the phase the child was in when it exited.
+    gen3.exitcode = STARTUP_FAILURE
+    assert reloader.startup_status is StartupStatus.EXITED
+
+    reloader.should_exit.set()
+    reloader.shutdown()
+
+
+# A module that imports fine but has no `app` attribute: loading it fails with
+# `ImportFromStringError`, which makes the child exit with `STARTUP_FAILURE`.
+APP_FAIL = 'not_the_app = 1\n'
+# Touches a marker file when the import starts, then blocks for a while before
+# failing the same way: the child stays in the starting phase, and the marker
+# tells the test when the rewrite below can no longer reach this child.
+APP_SLOW_FAIL = '''\
+import time
+from pathlib import Path
+
+Path({marker!r}).touch()
+time.sleep(5)
+not_the_app = 1
+'''
+APP_OK = '''\
+import os
+import threading
+import time
+from pathlib import Path
+
+_FLAG = Path({flag!r})
+
+
+def _exit_when_flagged() -> None:
+    while not _FLAG.exists():
+        time.sleep(0.05)
+    os._exit(3)  # the same exit code as a config load failure
+
+
+threading.Thread(target=_exit_when_flagged, daemon=True).start()
+
+
+async def app(scope, receive, send):
+    pass
+'''
+
+
+def test_reload_startup_status_with_real_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End-to-end: the reloader reports each child generation's startup result.
+
+    First a config failure, then a slow second startup interrupted by another
+    file change, then a healthy third child. The second child's failure
+    notification is only inspected after the third child is ready, and finally
+    the ready child exits with the config-failure exit code.
+    """
+    monkeypatch.syspath_prepend(str(tmp_path))
+    # Keep each child generation from reading a stale bytecode cache.
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    flag = tmp_path / "exit.flag"
+    marker = tmp_path / "import_started.flag"
+    app_file = tmp_path / "reload_status_app.py"
+    app_file.write_text(APP_FAIL)
+
+    config = Config(app="reload_status_app:app", reload=True, reload_dirs=[str(tmp_path)])
+    config.reload_delay = 0.05
+    server = Server(config)
+    reloader = StatReload(config, target=server.run, sockets=[])
+
+    reloader.startup()
+    try:
+        # The config is broken: the first child dies before it is ready.
+        wait_for_status(reloader, StartupStatus.STARTUP_FAILED)
+        gen1 = reloader.process
+        assert gen1 is not None
+        assert gen1.exitcode == STARTUP_FAILURE
+        assert not gen1.was_ready
+
+        # A file change spawns a second child; the config is still broken and
+        # slow to fail, so the child stays in the starting phase.
+        assert not next(reloader)  # baseline scan
+        sleep(0.1)
+        app_file.write_text(APP_SLOW_FAIL.format(marker=str(marker)))
+        assert next(reloader)
+        reloader.restart()
+        gen2 = reloader.process
+        assert gen2 is not None
+        assert reloader.startup_status is StartupStatus.STARTING
+        # Wait until the second child has started importing the (still broken)
+        # app, so the rewrite below cannot reach it anymore.
+        wait_for(lambda: marker.exists())
+
+        # Another change while the second child is starting spawns a third
+        # child, this time with a fixed config.
+        assert not next(reloader)  # baseline scan after the restart
+        sleep(0.1)
+        app_file.write_text(APP_OK.format(flag=str(flag)))
+        assert next(reloader)
+        reloader.restart()
+        gen3 = reloader.process
+        assert gen3 is not None
+        wait_for_status(reloader, StartupStatus.READY)
+
+        # The second child's failure notification is only delivered now: it is
+        # stale and must not pollute the third child's result.
+        assert gen2.exitcode is not None
+        assert not gen2.was_ready
+        assert reloader.process is gen3
+        assert reloader.startup_status is StartupStatus.READY
+
+        # The ready child exits with the same exit code as a config failure;
+        # the phase differs, so the reported status differs.
+        flag.touch()
+        wait_for(lambda: gen3.exitcode is not None)
+        assert gen3.exitcode == STARTUP_FAILURE
+        assert reloader.startup_status is StartupStatus.EXITED
+    finally:
+        reloader.should_exit.set()
+        process = reloader.process
+        if process is not None:
+            if process.exitcode is None:  # pragma: no cover
+                process.kill()
+            process.join()
