@@ -832,6 +832,36 @@ class test_Consumer(ConsumerTestCase):
         assert running in state.active_requests
         assert running not in state.scheduled_requests
 
+    def test_on_close_keeps_takeover_of_orphan_reservation(self, on_close_ctx):
+        """Two requests can share an id: the newer one takes over
+        ``requests[id]``.  Dropping an orphaned older reservation must not
+        pop the id while it still maps to the takeover, or the running
+        request disappears from ``inspect``/``query_task``.
+        """
+        state, Consumer, consumer = on_close_ctx
+        old = FakeOnCloseRequest('same-id')
+        new = FakeOnCloseRequest('same-id')
+        state.task_accepted(new)   # new owns requests['same-id'], is active
+        state.reserved_requests.add(old)  # old is reserved but not active
+
+        Consumer.on_close(consumer)
+
+        assert state.requests.get('same-id') is new
+        assert new in state.active_requests
+
+    def test_on_close_keeps_takeover_of_orphan_scheduled(self, on_close_ctx):
+        state, Consumer, consumer = on_close_ctx
+        old = FakeOnCloseRequest('same-id', entry=Mock())
+        new = FakeOnCloseRequest('same-id')
+        state.task_accepted(new)
+        state.scheduled_requests.add(old)
+
+        Consumer.on_close(consumer)
+
+        assert state.requests.get('same-id') is new
+        assert new in state.active_requests
+        assert old not in state.scheduled_requests
+
     def test_connect_error_handler(self):
         self.app._connection = _amqp_connection()
         conn = self.app._connection.return_value

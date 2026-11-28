@@ -1086,6 +1086,47 @@ class test_ControlPanel:
             worker_state.requests.pop(req1.id, None)
             worker_state.scheduled_requests.discard(req1)
 
+    def test_query_task_after_old_request_of_same_id_is_ready(self):
+        """The worker can hold two requests with the same task id: A is
+        accepted, then B (same id) is re-reserved and accepted too, so B
+        takes over ``requests[id]``.  A finishing afterwards must not
+        unbind B: ``query_task`` still reports the active B, and the id
+        only disappears once B itself is ready.
+        """
+        consumer = Consumer(self.app)
+        consumer.controller = _WC(app=self.app)
+        consumer.controller.consumer = consumer
+        panel = self.create_panel(consumer=consumer)
+        panel.app = self.app
+        task_id = uuid()
+        req_a = Request(
+            self.TaskMessage(self.mytask.name, task_id), app=self.app,
+        )
+        req_b = Request(
+            self.TaskMessage(self.mytask.name, task_id), app=self.app,
+        )
+        worker_state.task_accepted(req_a)
+        worker_state.task_accepted(req_b)
+        try:
+            assert worker_state.requests[task_id] is req_b
+
+            worker_state.task_ready(req_a)
+
+            ret = panel.handle('query_task', {'ids': {task_id}})
+            assert ret[task_id][0] == 'active'
+            assert ret[task_id][1]['id'] == task_id
+            assert worker_state.requests[task_id] is req_b
+            assert req_b in worker_state.active_requests
+            assert req_a not in worker_state.active_requests
+
+            worker_state.task_ready(req_b)
+
+            assert task_id not in worker_state.requests
+            assert task_id not in panel.handle('query_task', {'ids': {task_id}})
+        finally:
+            worker_state.task_ready(req_a)
+            worker_state.task_ready(req_b)
+
     @patch('celery.Celery.backend', new=PropertyMock(name='backend'))
     def test_revoke_backend_status_update(self):
         self.app.backend.get_state.return_value = states.PENDING

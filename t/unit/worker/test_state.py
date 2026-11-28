@@ -281,6 +281,68 @@ class test_state:
         state.reset_state()
         assert len(state.scheduled_requests) == 0
 
+    def test_ready_of_old_request_keeps_new_takeover_bound(self):
+        """Two requests can share a task id: the message is re-reserved and
+        accepted while the first request is still running, so the newer
+        request takes over ``requests[id]``.  Finishing the older one must
+        only clear its own state -- popping the id unconditionally would
+        unbind the still-active newer request and hide it from
+        ``query_task``.
+        """
+        first, second = SimpleReq('foo'), SimpleReq('foo')
+        first.id = second.id = 'same-id'
+
+        state.task_accepted(first)
+        state.task_reserved(second)
+        state.task_accepted(second)
+        assert state.requests['same-id'] is second
+        assert first in state.active_requests
+        assert second in state.active_requests
+
+        state.task_ready(first)
+
+        assert state.requests['same-id'] is second
+        assert first not in state.active_requests
+        assert second in state.active_requests
+
+        # Only once the takeover itself finishes does the id disappear.
+        state.task_ready(second)
+
+        assert 'same-id' not in state.requests
+        assert second not in state.active_requests
+
+    def test_ready_of_takeover_removes_old_from_sets(self):
+        """The reverse order: the newer request finishes first.  It owns the
+        id, so the id goes away and neither request is finalized through
+        the other's membership.
+        """
+        first, second = SimpleReq('foo'), SimpleReq('foo')
+        first.id = second.id = 'same-id'
+
+        state.task_accepted(first)
+        state.task_accepted(second)
+
+        state.task_ready(second)
+
+        assert 'same-id' not in state.requests
+        assert second not in state.active_requests
+        # The older request is still running; its state is its own to clear.
+        assert first in state.active_requests
+
+    def test_ready_keeps_successful_dedup_per_id(self):
+        first, second = SimpleReq('foo'), SimpleReq('foo')
+        first.id = second.id = 'successful-id'
+        try:
+            state.task_accepted(first)
+            state.task_accepted(second)
+
+            state.task_ready(first, successful=True)
+
+            assert first.id in state.successful_requests
+            assert state.requests[first.id] is second
+        finally:
+            state.successful_requests.clear()
+
 
 class test_state_configuration():
 

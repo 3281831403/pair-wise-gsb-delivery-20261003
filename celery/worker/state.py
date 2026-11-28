@@ -215,14 +215,27 @@ def task_accepted(request,
 def task_ready(request,
                successful=False,
                remove_request=requests.pop,
+               get_request=requests.get,
                discard_active_request=active_requests.discard,
                discard_reserved_request=reserved_requests.discard,
                discard_scheduled_request=scheduled_requests.discard):
-    """Update global state when a task is ready."""
+    """Update global state when a task is ready.
+
+    The worker can hold two requests with the same task id at once: the
+    message may be re-reserved (and accepted) while the previous request
+    for that id is still running, and the newer request takes over
+    ``requests[id]``.  Removing the id unconditionally would then unbind
+    the newer, still-active request and hide it from ``query_task``, so
+    the id is only dropped when the mapping still points at *this*
+    request.  Its own membership in the ``*_requests`` sets is always
+    discarded (they compare by identity): finishing one of the two must
+    not finalize the other.
+    """
     if successful:
         successful_requests.add(request.id)
 
-    remove_request(request.id, None)
+    if get_request(request.id) is request:
+        remove_request(request.id, None)
     discard_active_request(request)
     discard_reserved_request(request)
     discard_scheduled_request(request)

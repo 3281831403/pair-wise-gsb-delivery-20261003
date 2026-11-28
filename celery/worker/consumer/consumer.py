@@ -588,7 +588,10 @@ class Consumer:
             if bucket:
                 bucket.clear_pending()
         for r in tuple(reserved_requests):
-            if r not in active_requests:
+            # Only drop the id if it still maps to this request: a newer
+            # request with the same id may have taken it over, and popping
+            # by id would unbind that one instead.
+            if r not in active_requests and requests.get(r.id) is r:
                 requests.pop(r.id, None)
         reserved_requests.clear()
         reserved_requests.update(tuple(active_requests))
@@ -615,7 +618,8 @@ class Consumer:
             # already in the past fires immediately, so task_reserved() may
             # have run before the strategy registered the request as
             # scheduled.  Never drop one that's reserved/running.
-            if r not in active_requests and r not in reserved_requests:
+            if (r not in active_requests and r not in reserved_requests
+                    and requests.get(r.id) is r):
                 requests.pop(r.id, None)
         scheduled_requests.clear()
         if self.pool and self.pool.flush:
