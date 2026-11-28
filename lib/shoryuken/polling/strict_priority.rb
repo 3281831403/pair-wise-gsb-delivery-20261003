@@ -81,6 +81,44 @@ module Shoryuken
         end
       end
 
+      # Adds a queue to the rotation at runtime, or updates its weight when it is already polled.
+      #
+      # The queue is placed at the position its weight gives among the queues already polled, so the order is the one a
+      # boot configuration with the same weights would have produced. A queue that is already polled keeps its pause
+      # status and is only moved to match the new weight.
+      #
+      # @param queue [String] the queue name
+      # @param weight [Integer] the maximum weight of the queue
+      # @return [void]
+      def add_queue(queue, weight = 1)
+        weight = [weight.to_i, 1].max
+
+        @mutex.synchronize do
+          @paused_until[queue] ||= Time.at(0)
+
+          ordered = @queues.reject { |q| q == queue }
+          # Priorities reported by #active_queues are the queue's distance from the bottom of the order, so placing the
+          # queue at this index gives it the closest achievable priority to the requested weight
+          index = [[ordered.length + 1 - weight, 0].max, ordered.length].min
+          @queues = ordered.dup.insert(index, queue)
+          reset_next_queue
+        end
+      end
+
+      # Removes a queue from the rotation at runtime, including any pause it was under.
+      #
+      # Polls already issued for the queue are not cancelled: the manager that issued them settles their responses.
+      #
+      # @param queue [String] the queue name
+      # @return [void]
+      def remove_queue(queue)
+        @mutex.synchronize do
+          @queues = @queues.reject { |q| q == queue }
+          @paused_until.delete(queue)
+          reset_next_queue
+        end
+      end
+
       private
 
       # Finds the next active (non-paused) queue

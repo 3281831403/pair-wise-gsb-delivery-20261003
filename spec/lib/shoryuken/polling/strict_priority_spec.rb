@@ -146,6 +146,49 @@ RSpec.describe Shoryuken::Polling::StrictPriority do
     end
   end
 
+  describe '#add_queue' do
+    it 'starts polling a queue added at runtime' do
+      queues << queue1
+      strategy = described_class.new(queues)
+
+      strategy.add_queue(queue2)
+
+      expect(strategy.active_queues).to contain_exactly([queue1, 2], [queue2, 1])
+    end
+
+    it 'places a high weight queue ahead of the existing ones' do
+      queues << queue1
+      queues << queue2
+      strategy = described_class.new(queues)
+
+      strategy.add_queue(queue3, 3)
+
+      # Highest priority first: queue3 with weight 3 starts each round
+      expect(strategy.next_queue).to eq(queue3)
+    end
+
+    it 'does not add a queue twice' do
+      queues << queue1
+      strategy = described_class.new(queues)
+
+      strategy.add_queue(queue1)
+
+      expect(strategy.active_queues).to eq([[queue1, 1]])
+    end
+  end
+
+  describe '#remove_queue' do
+    it 'stops polling a queue removed at runtime' do
+      queues << queue1
+      queues << queue2
+      strategy = described_class.new(queues)
+
+      strategy.remove_queue(queue1)
+
+      expect(strategy.active_queues).to eq([[queue2, 1]])
+    end
+  end
+
   describe '#message_processed' do
     it 'removes paused queue, adds to active queues' do
       strategy = Shoryuken::Polling::StrictPriority.new([queue1, queue2])

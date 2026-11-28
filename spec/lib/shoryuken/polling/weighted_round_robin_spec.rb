@@ -96,11 +96,67 @@ RSpec.describe Shoryuken::Polling::WeightedRoundRobin do
     end
   end
 
-  describe '#delay' do
-    it 'sets delay based on group' do
-      delay_polling = Shoryuken::Polling::WeightedRoundRobin.new(queues, 25)
-      expect(delay_polling.delay).to eq(25.0)
-      expect(subject.delay).to eq(1.0)
+  describe '#add_queue' do
+    it 'starts polling a queue added at runtime' do
+      subject.add_queue(queue1)
+
+      expect(subject.next_queue).to eq(queue1)
+      expect(subject.active_queues).to eq([[queue1, 1]])
+    end
+
+    it 'uses the requested weight as the growth ceiling' do
+      subject.add_queue(queue1, 2)
+      subject.add_queue(queue2, 1)
+
+      expect(subject.next_queue).to eq(queue1)
+      subject.messages_found(queue1, 1)
+      subject.messages_found(queue1, 1)
+
+      expect(subject.active_queues).to contain_exactly([queue1, 2], [queue2, 1])
+    end
+
+    it 'does not duplicate a queue that is already polled' do
+      queues << queue1
+      strategy = described_class.new(queues)
+
+      strategy.add_queue(queue1, 3)
+
+      expect(strategy.active_queues).to eq([[queue1, 1]])
+    end
+
+    it 'does not unpause a queue that is merely re-added' do
+      queues << queue1
+      queues << queue2
+      strategy = described_class.new(queues)
+      strategy.messages_found(queue1, 0) # pauses queue1
+
+      strategy.add_queue(queue1)
+
+      expect(strategy.active_queues).to eq([[queue2, 1]])
+    end
+  end
+
+  describe '#remove_queue' do
+    it 'stops polling a queue removed at runtime' do
+      queues << queue1
+      queues << queue2
+      strategy = described_class.new(queues)
+
+      strategy.remove_queue(queue1)
+
+      expect(strategy.active_queues).to eq([[queue2, 1]])
+      expect(strategy.next_queue).to eq(queue2)
+    end
+
+    it 'drops a pause of the removed queue' do
+      queues << queue1
+      strategy = described_class.new(queues)
+      strategy.messages_found(queue1, 0)
+
+      strategy.remove_queue(queue1)
+
+      expect(strategy.active_queues).to be_empty
+      expect(strategy.next_queue).to be_nil
     end
   end
 

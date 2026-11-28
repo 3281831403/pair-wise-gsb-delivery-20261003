@@ -27,6 +27,18 @@ RSpec.describe Shoryuken::Message do
       expect(subject.queue_name).to eq('test-queue')
       expect(subject.data).to eq(data)
     end
+
+    it 'does not carry a poll attribution until a fetch sets one' do
+      expect(subject.poll_binding).to be_nil
+    end
+
+    it 'exposes the attribution a fetch stamps on it' do
+      binding = Shoryuken::Polling::BindingRegistry.new.assign('test-queue', 'default')
+
+      subject.poll_binding = binding
+
+      expect(subject.poll_binding).to be(binding)
+    end
   end
 
   describe 'delegated methods' do

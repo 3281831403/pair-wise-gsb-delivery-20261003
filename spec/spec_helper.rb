@@ -99,6 +99,7 @@ RSpec.configure do |config|
     Shoryuken::Client.sqs = nil
 
     Shoryuken.groups.clear
+    Shoryuken.polling_bindings.clear
 
     Shoryuken.options[:concurrency] = 1
     Shoryuken.options[:delay]       = 1.0

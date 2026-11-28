@@ -201,6 +201,201 @@ RSpec.describe Shoryuken::Manager do
     end
   end
 
+  describe 'rotation adoption' do
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.polling_bindings.clear
+      Shoryuken.add_group('default', 1)
+      Shoryuken.add_queue(queue, 1, 'default')
+      allow(subject).to receive(:running?).and_return(true, true, false)
+    end
+
+    it 'does not touch the rotation on startup, which the strategy was built with' do
+      expect(polling_strategy).not_to receive(:add_queue)
+      expect(polling_strategy).not_to receive(:remove_queue)
+
+      subject.start
+    end
+
+    it 'adds a queue rebound into the group at runtime' do
+      other = 'rebound-in'
+      Shoryuken.add_group('elsewhere', 1)
+      Shoryuken.add_queue(other, 1, 'elsewhere')
+
+      allow(polling_strategy).to receive(:next_queue).and_return(nil)
+      allow(fetcher).to receive(:fetch).and_return([])
+      subject.start
+
+      expect(polling_strategy).to receive(:add_queue).with(other, 1)
+
+      Shoryuken.rebind_queue(other, to: 'default')
+    end
+
+    it 'removes a queue rebound out of the group at runtime' do
+      Shoryuken.add_group('elsewhere', 1)
+
+      allow(polling_strategy).to receive(:next_queue).and_return(nil)
+      allow(fetcher).to receive(:fetch).and_return([])
+      subject.start
+
+      expect(polling_strategy).to receive(:remove_queue).with(queue)
+
+      Shoryuken.rebind_queue(queue, to: 'elsewhere')
+    end
+
+    it 'leaves the rotation alone when a queue moves between two other groups' do
+      Shoryuken.add_group('left', 1)
+      Shoryuken.add_group('right', 1)
+      Shoryuken.add_queue('moving', 1, 'left')
+
+      allow(polling_strategy).to receive(:next_queue).and_return(nil)
+      allow(fetcher).to receive(:fetch).and_return([])
+      subject.start
+
+      expect(polling_strategy).not_to receive(:add_queue)
+      expect(polling_strategy).not_to receive(:remove_queue)
+
+      Shoryuken.rebind_queue('moving', to: 'right')
+    end
+
+    it 'stops reacting to rebindings once the manager stops dispatching' do
+      allow(polling_strategy).to receive(:next_queue).and_return(nil)
+      allow(fetcher).to receive(:fetch).and_return([])
+      subject.start
+
+      subject.stop_new_dispatching
+
+      Shoryuken.add_group('elsewhere', 1)
+      expect(polling_strategy).not_to receive(:remove_queue)
+
+      Shoryuken.rebind_queue(queue, to: 'elsewhere')
+    end
+  end
+
+  describe 'poll attribution' do
+    let(:registry) { Shoryuken.polling_bindings }
+    let(:message) do
+      double(
+        Shoryuken::Message,
+        message_id: 'm-1',
+        queue_name: queue,
+        'visibility_timeout=': nil
+      )
+    end
+    let(:configuration) do
+      Shoryuken::Polling::QueueConfiguration.new(queue, {}, binding)
+    end
+
+    before do
+      allow(subject).to receive(:running?).and_return(true)
+      allow(Shoryuken::Processor).to receive(:process)
+      allow(polling_strategy).to receive(:messages_found)
+    end
+
+    context 'when the queue still belongs to the group' do
+      let(:binding) { registry.assign(queue, 'default') }
+
+      it 'delivers the messages and feeds the strategy' do
+        expect(fetcher).to receive(:fetch).with(configuration, concurrency).and_return([message])
+        expect(polling_strategy).to receive(:messages_found).with(queue, 1)
+        expect(subject).to receive(:assign).with(queue, message)
+
+        subject.send(:dispatch_single_messages, configuration)
+      end
+    end
+
+    context 'when the queue moved to another group while the poll was open' do
+      let(:binding) do
+        stale = registry.assign(queue, 'default')
+        registry.rebind(queue, to: 'other')
+        stale
+      end
+
+      it 'still delivers what was already received' do
+        expect(fetcher).to receive(:fetch).with(configuration, concurrency).and_return([message])
+
+        subject.send(:dispatch_single_messages, configuration)
+
+        expect(Shoryuken::Processor).to have_received(:process).with(queue, message)
+      end
+
+      it 'does not feed this manager strategy, which no longer owns the queue' do
+        allow(fetcher).to receive(:fetch).and_return([message])
+
+        expect(polling_strategy).not_to receive(:messages_found)
+
+        subject.send(:dispatch_single_messages, configuration)
+      end
+    end
+
+    context 'when the queue was unbound while the poll was open' do
+      let(:binding) do
+        stale = registry.assign(queue, 'default')
+        registry.unbind(queue)
+        stale
+      end
+
+      it 'returns the fetched messages to SQS instead of dispatching them' do
+        allow(fetcher).to receive(:fetch).and_return([message])
+        allow(Shoryuken.logger).to receive(:info)
+
+        subject.send(:dispatch_single_messages, configuration)
+
+        expect(message).to have_received(:visibility_timeout=).with(0)
+        expect(Shoryuken::Processor).not_to have_received(:process)
+      end
+
+      it 'does not feed the strategy of a queue it no longer polls' do
+        allow(fetcher).to receive(:fetch).and_return([message])
+        allow(Shoryuken.logger).to receive(:info)
+        allow(message).to receive(:visibility_timeout=)
+
+        expect(polling_strategy).not_to receive(:messages_found)
+
+        subject.send(:dispatch_single_messages, configuration)
+      end
+    end
+
+    context 'without an attribution' do
+      let(:binding) { nil }
+
+      it 'delivers and feeds the strategy as before' do
+        allow(fetcher).to receive(:fetch).and_return([message])
+
+        expect(polling_strategy).to receive(:messages_found).with(queue, 1)
+
+        subject.send(:dispatch_single_messages, configuration)
+      end
+    end
+  end
+
+  describe '#dispatch attribution capture' do
+    let(:registry) { Shoryuken.polling_bindings }
+
+    before do
+      allow(subject).to receive(:running?).and_return(true, true, false)
+      registry.assign(queue, 'default')
+    end
+
+    it 'captures the binding before the fetch, so a rebind during the poll is detected' do
+      captured = nil
+      allow(fetcher).to receive(:fetch) do |config, _limit|
+        captured = config.binding
+        # Rebind while the poll is "open"
+        registry.rebind(queue, to: 'other')
+        []
+      end
+
+      expect(polling_strategy).not_to receive(:messages_found)
+
+      subject.send(:dispatch)
+
+      expect(captured).not_to be_nil
+      expect(captured.group).to eq('default')
+      expect(captured.current?).to be(false)
+    end
+  end
+
   context 'with an executor that is not a concurrent-ruby one' do
     let(:executor) do
       Class.new do

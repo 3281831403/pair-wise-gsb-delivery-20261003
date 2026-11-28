@@ -61,6 +61,10 @@ module Shoryuken
     # @return [Logger] the logger instance
     attr_writer :default_worker_options, :sqs_client, :logger
 
+    # @return [Shoryuken::Polling::BindingRegistry] the registry of the group that owns each polled queue, used to give
+    #   an already issued fetch a stable attribution
+    attr_reader :polling_bindings
+
     # @return [Hash] options passed to SQS receive_message calls
     attr_reader :sqs_client_receive_message_opts
 
@@ -68,6 +72,7 @@ module Shoryuken
     def initialize
       self.groups = {}
       self.worker_registry = DefaultWorkerRegistry.new
+      @polling_bindings = Polling::BindingRegistry.new
       self.exception_handlers = [DefaultExceptionHandler]
       self.active_job_queue_name_prefixing = false
       self.active_job_fifo_message_deduplication = true
@@ -121,6 +126,51 @@ module Shoryuken
       weight.times do
         groups[group][:queues] << queue
       end
+
+      polling_bindings.assign(queue, group)
+    end
+
+    # Moves a queue to a processing group while the process is running, or unbinds it from every group.
+    #
+    # The group configuration is updated first, so a queue newly added to the target group is polled by it, and one
+    # moved away is removed from every other group's configuration. A fetch that was already issued keeps the
+    # attribution it was created with: its response is delivered only when the queue is still recognized (see
+    # {Polling::QueueBinding#current?}), and is returned to SQS instead of being dispatched under the new identity when
+    # the queue was unbound ({Polling::QueueBinding#orphaned?}). In-flight fetches are never cancelled, and queues that
+    # are not being rebound are left untouched.
+    #
+    # @param queue [String, Symbol] the name of the queue
+    # @param to [String, Symbol, nil] the group that must poll the queue, or nil to unbind it from every group
+    # @param weight [Integer] the weight (priority) to give the queue in its new group
+    # @return [Polling::QueueBinding] the resulting attribution of the queue
+    # @raise [ArgumentError] when the target group is not configured
+    #
+    # @example Move a queue into an existing group
+    #   Shoryuken.rebind_queue('events', to: 'priority')
+    #
+    # @example Stop polling a queue while it is being retired
+    #   Shoryuken.rebind_queue('events', to: nil)
+    def rebind_queue(queue, to:, weight: 1)
+      queue = queue.to_s
+
+      unless to.nil?
+        to = to.to_s
+        raise ArgumentError, "Unknown processing group #{to.inspect}" unless groups.key?(to)
+      end
+
+      groups.each do |name, options|
+        # Remove every occurrence so no weight of the queue lingers in a group it is leaving
+        options[:queues].delete(queue) unless name == to
+      end
+
+      if to
+        weight = [weight.to_i, 1].max
+        to_options = groups[to]
+        to_options[:queues].delete(queue)
+        weight.times { to_options[:queues] << queue }
+      end
+
+      polling_bindings.rebind(queue, to: to)
     end
 
     # Returns all queues from all groups
@@ -188,6 +238,15 @@ module Shoryuken
       options ||= sqs_client_receive_message_opts[group]
 
       options.to_h.dup
+    end
+
+    # Returns the group that currently polls a queue, or nil when no group does
+    #
+    # @api private
+    # @param queue [String, Symbol] the queue name
+    # @return [String, nil] the group name
+    def group_for_queue(queue)
+      polling_bindings.group_for(queue)
     end
 
     # Returns the global options hash

@@ -75,6 +75,40 @@ module Shoryuken
         end
       end
 
+      # Adds a queue to the rotation at runtime, or updates its weight when it is already polled.
+      #
+      # The queue starts at weight 1, exactly as a queue configured at boot does, and may grow up to the new weight as
+      # fetches find messages. Re-adding a queue that is still active or paused only updates its maximum weight, so the
+      # rotation it already earned is kept.
+      #
+      # @param queue [String] the queue name
+      # @param weight [Integer] the maximum weight of the queue
+      # @return [void]
+      def add_queue(queue, weight = 1)
+        weight = [weight.to_i, 1].max
+
+        @mutex.synchronize do
+          @initial_queues = @initial_queues.reject { |q| q == queue } + Array.new(weight, queue)
+          next if @queues.include?(queue) || @paused_queues.any? { |_time, name| name == queue }
+
+          @queues << queue
+        end
+      end
+
+      # Removes a queue from the rotation at runtime, including any pause it was under.
+      #
+      # Polls already issued for the queue are not cancelled: the manager that issued them settles their responses.
+      #
+      # @param queue [String] the queue name
+      # @return [void]
+      def remove_queue(queue)
+        @mutex.synchronize do
+          @initial_queues = @initial_queues.reject { |q| q == queue }
+          @queues.delete(queue)
+          @paused_queues.reject! { |_time, name| name == queue }
+        end
+      end
+
       private
 
       # Pauses a queue by removing it from active rotation

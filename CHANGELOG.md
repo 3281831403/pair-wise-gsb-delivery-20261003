@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+- Feature: A queue can be moved to another processing group while the process runs, with `Shoryuken.rebind_queue`
+  (`to: 'group'`, or `to: nil` to stop polling it)
+  - A long poll that was already issued keeps a stable attribution: the response of a queue that still belongs to a
+    group is delivered under the queue it actually came from, and the response of a queue that was unbound from every
+    group is returned to SQS (made visible at once) instead of being dispatched under an identity that no longer exists
+  - A late response never touches the strategy of the group that gave the queue up, so the new group is not disturbed
+  - In-flight fetches are never cancelled, and a queue that is not being rebound keeps polling exactly as before
+  - `QueueConfiguration` gained a `binding` member; it does not take part in equality, so existing strategies, fetcher
+    and manager code is unaffected. `Polling::BaseStrategy#add_queue`/`#remove_queue` let a strategy take on and give up
+    queues at runtime; the built-in strategies implement them, a custom strategy that does not keeps its rotation
+
 - Fix: `perform_async`, `perform_in` and `perform_at` of a raw worker with several queues (an Array, or a lambda that
   returns several) raise an `ArgumentError` that names the worker and its queues and asks for `queue:` when called
   without `queue:`

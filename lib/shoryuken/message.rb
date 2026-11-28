@@ -87,6 +87,12 @@ module Shoryuken
     # @return [Aws::SQS::Types::Message] The raw SQS message data
     attr_accessor :data
 
+    # @return [Shoryuken::Polling::QueueBinding, nil] The attribution of the poll this message was received by: the
+    #   queue it actually came from and the processing group that polled it, captured when the fetch was issued. Set by
+    #   {Shoryuken::Fetcher} on receipt, so a message is never re-labelled with a group that took the queue over while
+    #   its long poll was still open. nil marks a message that did not come through a fetch (e.g. an inline message).
+    attr_accessor :poll_binding
+
     # Creates a new Message instance wrapping SQS message data.
     #
     # @param client [Aws::SQS::Client] The SQS client for message operations

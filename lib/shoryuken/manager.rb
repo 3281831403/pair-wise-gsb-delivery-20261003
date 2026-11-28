@@ -34,6 +34,13 @@ module Shoryuken
       @stop_new_dispatching       = Shoryuken::Helpers::AtomicBoolean.new(false)
       @dispatch_started           = Shoryuken::Helpers::AtomicBoolean.new(false)
       @dispatching_release_signal = ::Queue.new
+      # Queue => weight this manager last applied to its polling strategy. Seeded with the group's construction-time
+      # queues - the strategy was built with them - so startup never re-adds (and thus unpauses) anything; only a runtime
+      # rebinding produces a difference to apply.
+      @applied_queues             = group_queue_weights
+      # Serializes rotation adoption: rebindings can arrive from several operator threads, and each must apply its whole
+      # diff before the next one computes its own.
+      @rotation_mutex             = Mutex.new
     end
 
     # Starts the dispatch loop
@@ -41,6 +48,8 @@ module Shoryuken
     # @return [void]
     def start
       fire_utilization_update_event
+      subscribe_to_rebindings
+      adopt_rotation
       dispatch_loop
     end
 
@@ -49,6 +58,7 @@ module Shoryuken
     # @return [void]
     def stop_new_dispatching
       @stop_new_dispatching.make_true
+      unsubscribe_from_rebindings
 
       # If the dispatch loop never ran (e.g. a stop arrives before the start
       # Future is scheduled, or in an embedded host whose executor is
@@ -133,7 +143,13 @@ module Shoryuken
 
       logger.debug { "Ready: #{ready}, Busy: #{busy}, Active Queues: #{@polling_strategy.active_queues}" }
 
-      batched_queue?(queue) ? dispatch_batch(queue) : dispatch_single_messages(queue)
+      # Snapshot the attribution before the (potentially very long) fetch. The response must be settled against the
+      # group the poll was issued for, even if the queue is rebound to another group - or unbound - while the poll is
+      # still open. Capturing here, on the dispatch thread, also keeps every fetch this manager issues for one queue
+      # attributable to exactly one assignment.
+      attributed = queue.with_binding(binding_for(queue.name))
+
+      batched_queue?(queue) ? dispatch_batch(attributed) : dispatch_single_messages(attributed)
     rescue => e
       handle_dispatch_error(e)
     ensure
@@ -162,6 +178,10 @@ module Shoryuken
       @busy_processors.decrement
       fire_utilization_update_event
 
+      # The queue may have been rebound to another group while this message was being processed; the group that owns it
+      # now is responsible for its FIFO bookkeeping, so this manager must not unpause it in its own strategy.
+      return unless group_owns_queue?(queue)
+
       client_queue = Shoryuken::Client.queues(queue)
       return unless client_queue.fifo?
       return unless @polling_strategy.respond_to?(:message_processed)
@@ -173,6 +193,15 @@ module Shoryuken
       # must not run completion twice
       logger.error { "Processor completion failed for #{queue}: #{e.message}" }
       logger.debug { e.backtrace.join("\n") } unless e.backtrace.nil?
+    end
+
+    # Checks whether this manager's group still owns a queue
+    #
+    # @param queue [String] the queue name
+    # @return [Boolean] true when this group polls the queue, or when it is unattributed
+    def group_owns_queue?(queue)
+      binding = Shoryuken.polling_bindings.binding_for(queue)
+      binding.nil? || binding.group == @group
     end
 
     # Assigns a message to a processor
@@ -237,24 +266,163 @@ module Shoryuken
       end
     end
 
+    # Returns the attribution to capture for a poll of a queue, or nil when the queue is not attributed.
+    #
+    # The binding is read from the live polling registry when the poll is issued, so a fetch that is already open when
+    # the queue is rebound keeps the attribution it started with.
+    #
+    # @param queue_name [String] the queue name
+    # @return [Shoryuken::Polling::QueueBinding, nil] the attribution to carry with the fetch
+    def binding_for(queue_name)
+      Shoryuken.polling_bindings.binding_for(queue_name)
+    end
+
+    # Applies the queues of this manager's group to its polling strategy.
+    #
+    # Runs once when the manager starts, and again after a runtime rebinding, so a queue moved into this group at runtime
+    # is polled from then on and one moved out stops being selected. Queues are added to or removed from the strategy
+    # itself; fetches already in flight are untouched and settled by the manager that issued them. Strategies that do not
+    # implement the runtime hooks - a custom strategy, say - keep the rotation they were built with.
+    #
+    # @return [void]
+    def adopt_rotation
+      @rotation_mutex.synchronize do
+        desired = group_queue_weights
+        previously_applied = @applied_queues
+        @applied_queues = desired
+
+        (previously_applied.keys - desired.keys).each { |queue| safe_strategy_call(:remove_queue, queue) }
+        desired.each do |queue, weight|
+          next if previously_applied[queue] == weight
+
+          safe_strategy_call(:add_queue, queue, weight)
+        end
+      end
+    rescue => e
+      logger.error { "Could not apply the queues of #{@group} to its polling strategy: #{e.message}" }
+    end
+
+    # Returns the queues of this manager's group with their weights, as the polling strategy expects them
+    #
+    # @return [Hash{String => Integer}] the queue weights
+    def group_queue_weights
+      options = Shoryuken.groups[@group]
+      return {} if options.nil?
+
+      queues = Array(options[:queues])
+      queues.uniq.each_with_object({}) { |queue, weights| weights[queue] = queues.count(queue) }
+    end
+
+    # Calls an optional runtime hook on the polling strategy, ignoring a strategy that does not implement it
+    #
+    # @param hook [Symbol] the hook name
+    # @param args [Array] the hook arguments
+    # @return [void]
+    def safe_strategy_call(hook, *args)
+      return unless @polling_strategy.respond_to?(hook)
+
+      @polling_strategy.public_send(hook, *args)
+    rescue => e
+      logger.error { "Polling strategy #{hook} failed for #{args.first}: #{e.message}" }
+    end
+
+    # Subscribes this manager to runtime queue rebindings, so a queue moved into or out of its group is reflected in its
+    # rotation without restarting the process.
+    #
+    # @return [void]
+    def subscribe_to_rebindings
+      registry = Shoryuken.polling_bindings
+      return if @binding_subscription
+
+      @binding_subscription = registry.subscribe do |binding, previous|
+        queue = (binding || previous)&.queue_name
+        next if queue.nil?
+
+        # Only react when this group owns the queue on one side of the change: a queue moved between two other groups
+        # leaves this rotation and everything it is polling untouched.
+        next unless previous&.group == @group || registry.group_for(queue) == @group
+
+        adopt_rotation
+      end
+    end
+
+    # Drops the runtime rebinding subscription, so a stopped manager is not woken by later configuration changes
+    #
+    # @return [void]
+    def unsubscribe_from_rebindings
+      return if @binding_subscription.nil?
+
+      Shoryuken.polling_bindings.unsubscribe(@binding_subscription)
+      @binding_subscription = nil
+    end
+
     # Dispatches a batch of messages from a queue
     #
-    # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
+    # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration, carrying the attribution captured
+    #   when the poll was issued
     # @return [void]
     def dispatch_batch(queue)
       batch = @fetcher.fetch(queue, BATCH_LIMIT)
-      @polling_strategy.messages_found(queue.name, batch.size)
-      assign(queue.name, patch_batch!(batch)) if batch.any?
+
+      settle(queue, batch) do |origin, owned|
+        @polling_strategy.messages_found(origin, batch.size) if owned
+        assign(origin, patch_batch!(batch)) if batch.any?
+      end
     end
 
     # Dispatches individual messages from a queue
     #
-    # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
+    # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration, carrying the attribution captured
+    #   when the poll was issued
     # @return [void]
     def dispatch_single_messages(queue)
       messages = @fetcher.fetch(queue, ready)
-      @polling_strategy.messages_found(queue.name, messages.size)
-      messages.each { |message| assign(queue.name, message) }
+
+      settle(queue, messages) do |origin, owned|
+        @polling_strategy.messages_found(origin, messages.size) if owned
+        messages.each { |message| assign(origin, message) }
+      end
+    end
+
+    # Settles a fetch response against the attribution the poll was issued with.
+    #
+    # The messages always belong to the queue that produced them, which is where they are accounted and dispatched. The
+    # attribution decides *whether* they are dispatched at all, and whether this manager should keep feeding the response
+    # back into its polling strategy:
+    #
+    # - a current assignment (or no attribution, as for a hand-built configuration) is delivered and its result is fed
+    #   back into this manager's strategy, exactly as before;
+    # - a superseded assignment - the queue was moved to another group while the poll was open - is still delivered,
+    #   since the queue is still recognized, but this manager no longer feeds its strategy: the group that owns the
+    #   queue now is authoritative for it;
+    # - an orphaned assignment - the queue was unbound from every group - is returned to SQS (made visible again at
+    #   once) instead of being dispatched under an identity that no longer exists, so a new owner can receive it.
+    #
+    # A queue being rebound never cancels an in-flight poll of this manager, and queues other than the rebound one are
+    # unaffected.
+    #
+    # @param queue [Shoryuken::Polling::QueueConfiguration] the attributed configuration the fetch was issued with
+    # @param sqs_msgs [Shoryuken::Message, Array<Shoryuken::Message>] the fetched message or batch
+    # @yieldparam origin [String] the queue the messages came from, once they are accepted for dispatch
+    # @yieldparam owned [Boolean] whether the outcome still belongs to this manager's polling strategy
+    # @return [void]
+    def settle(queue, sqs_msgs)
+      origin = queue.origin_name_for(sqs_msgs)
+      binding = queue.binding
+
+      if binding&.orphaned?
+        logger.info do
+          "#{origin} is no longer bound to a processing group; returning fetched message(s) to SQS"
+        end
+        release(sqs_msgs)
+        return
+      end
+
+      # Feed the result back into this manager's strategy only while the queue still belongs to its group. A queue that
+      # moved to another group while the poll was open is delivered, but its new group's strategy stays authoritative.
+      owned = binding.nil? || Shoryuken.polling_bindings.group_for(origin) == @group
+
+      yield origin, owned
     end
 
     # Checks if a queue uses batch message processing

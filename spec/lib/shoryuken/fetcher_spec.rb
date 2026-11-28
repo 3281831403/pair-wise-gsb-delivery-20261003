@@ -190,5 +190,47 @@ RSpec.describe Shoryuken::Fetcher do
         expect { subject.fetch(queue_config, 1) }.to raise_error('persistent')
       end
     end
+
+    context 'poll attribution' do
+      let(:registry) { Shoryuken.polling_bindings }
+      let(:message) do
+        double(Shoryuken::Message, message_id: 'm-1', queue_name: queue_name, 'poll_binding=': nil)
+      end
+
+      before do
+        allow(Shoryuken::Client).to receive(:queues).with(queue_name).and_return(queue)
+        allow(queue).to receive(:receive_messages).and_return([message])
+      end
+
+      it 'stamps the binding captured by the poll configuration onto every fetched message' do
+        binding = registry.assign(queue_name, 'default')
+        attributed = Shoryuken::Polling::QueueConfiguration.new(queue_name, {}, binding)
+
+        subject.fetch(attributed, 1)
+
+        expect(message).to have_received(:poll_binding=).with(binding)
+      end
+
+      it 'leaves messages from hand-built configurations unattributed' do
+        subject.fetch(queue_config, 1)
+
+        expect(message).not_to have_received(:poll_binding=)
+      end
+
+      it 'uses the receive options of the group the poll was issued under, even after a rebind' do
+        Shoryuken.sqs_client_receive_message_opts.clear
+        Shoryuken.sqs_client_receive_message_opts['old'] = { wait_time_seconds: 10 }
+        Shoryuken.sqs_client_receive_message_opts['new'] = { wait_time_seconds: 20 }
+        binding = registry.assign(queue_name, 'old')
+        attributed = Shoryuken::Polling::QueueConfiguration.new(queue_name, {}, binding)
+
+        registry.rebind(queue_name, to: 'new')
+
+        expect(queue).to receive(:receive_messages)
+          .with(hash_including(wait_time_seconds: 10)).and_return([])
+
+        subject.fetch(attributed, 1)
+      end
+    end
   end
 end

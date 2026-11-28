@@ -96,6 +96,58 @@ RSpec.describe Shoryuken::Options do
     end
   end
 
+  describe '.rebind_queue' do
+    before do
+      Shoryuken.groups.clear
+      Shoryuken.polling_bindings.clear
+      Shoryuken.add_group('first', 1)
+      Shoryuken.add_group('second', 1)
+      subject.add_queue('events', 1, 'first')
+      subject.add_queue('other', 1, 'first')
+    end
+
+    it 'moves a queue to another group and updates both groups' do
+      subject.rebind_queue('events', to: 'second')
+
+      expect(subject.groups['first'][:queues]).to eq(%w[other])
+      expect(subject.groups['second'][:queues]).to eq(%w[events])
+      expect(subject.group_for_queue('events')).to eq('second')
+    end
+
+    it 'keeps the queues it does not touch' do
+      subject.rebind_queue('events', to: 'second')
+
+      expect(subject.group_for_queue('other')).to eq('first')
+    end
+
+    it 'gives the queue the requested weight in its new group' do
+      subject.rebind_queue('events', to: 'second', weight: 3)
+
+      expect(subject.groups['second'][:queues].count('events')).to eq(3)
+    end
+
+    it 'unbinds a queue when the target is nil' do
+      subject.rebind_queue('events', to: nil)
+
+      expect(subject.groups['first'][:queues]).to eq(%w[other])
+      expect(subject.groups['second'][:queues]).to be_empty
+      expect(subject.group_for_queue('events')).to be_nil
+    end
+
+    it 'raises for an unknown target group' do
+      expect { subject.rebind_queue('events', to: 'missing') }
+        .to raise_error(ArgumentError, /missing/)
+    end
+
+    it 'returns the new attribution of the queue' do
+      binding = subject.rebind_queue('events', to: 'second')
+
+      expect(binding.queue_name).to eq('events')
+      expect(binding.group).to eq('second')
+      expect(binding.current?).to be(true)
+    end
+  end
+
   describe '.ungrouped_queues' do
     before do
       Shoryuken.groups.clear

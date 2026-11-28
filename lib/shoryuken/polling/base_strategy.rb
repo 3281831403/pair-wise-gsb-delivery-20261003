@@ -74,6 +74,28 @@ module Shoryuken
       # @return [void]
       def message_processed(_queue); end
 
+      # Adds a queue to the rotation at runtime, or updates its weight when it is already polled.
+      #
+      # This optional hook is called when a queue is rebound to the group while the process is running (see
+      # {Shoryuken::Options#rebind_queue}) and when a manager starts polling a group whose queues it did not receive at
+      # construction. Strategies that can take on queues while they run override it; the default does nothing, so a
+      # custom strategy that does not support runtime changes simply keeps polling the queues it was built with.
+      #
+      # @param _queue [String] The name of the queue to poll
+      # @param _weight [Integer] The weight (priority) the queue has in the group
+      # @return [void]
+      def add_queue(_queue, _weight = 1); end
+
+      # Removes a queue from the rotation at runtime, so it is no longer polled by this strategy.
+      #
+      # This optional hook is called when a queue is rebound to another group or unbound from every group while the
+      # process is running. In-flight polls are not cancelled: their responses are settled by the manager that issued
+      # them. The default does nothing.
+      #
+      # @param _queue [String] The name of the queue to stop polling
+      # @return [void]
+      def remove_queue(_queue); end
+
       # Returns the list of currently active queues.
       #
       # This method should return an array representing the queues that are currently active and available for polling. The

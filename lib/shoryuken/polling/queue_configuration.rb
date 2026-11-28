@@ -28,7 +28,10 @@ module Shoryuken
     #
     # @attr_reader [String] name The name of the queue
     # @attr_reader [Hash] options Additional options or metadata for the queue
-    QueueConfiguration = Struct.new(:name, :options) do
+    # @attr_reader [QueueBinding, nil] binding The stable attribution captured for a poll, or nil when the poll is not
+    #   attributed (e.g. a configuration built by hand). A binding never takes part in equality: two configurations of
+    #   the same queue with the same options are equal regardless of the attribution they carry.
+    QueueConfiguration = Struct.new(:name, :options, :binding) do
       # Generates a hash value based on the queue name.
       #
       # This method ensures that QueueConfiguration objects can be used as hash keys and that configurations with the same
@@ -39,10 +42,35 @@ module Shoryuken
         name.hash
       end
 
+      # Returns a copy of this configuration that carries a stable poll attribution, leaving the receiver untouched so a
+      # polling strategy may reuse or freeze the configuration it returned.
+      #
+      # @param binding [QueueBinding, nil] the attribution captured when the poll is issued
+      # @return [QueueConfiguration] the attributed configuration, or the receiver when there is no attribution
+      def with_binding(binding)
+        return self if binding.nil?
+
+        self.class.new(name, options, binding)
+      end
+
+      # Returns the queue name a fetched message actually came from. The message is authoritative: a late response of a
+      # fetch issued before a queue was rebound must be recorded under the queue that produced it, never under the
+      # queue label of the group that owns the queue by the time the response arrives.
+      #
+      # @param sqs_msg [Object, Array<Object>] the fetched message or batch
+      # @return [String] the origin queue name, falling back to this configuration's name
+      def origin_name_for(sqs_msg)
+        message = sqs_msg.is_a?(Array) ? sqs_msg.first : sqs_msg
+        name = message.respond_to?(:queue_name) ? message.queue_name : nil
+        name || self.name
+      end
+
       # Compares this configuration with another object for equality.
       #
-      # Two QueueConfiguration objects are equal if they have the same name and options. For convenience, a configuration
-      # with empty options can also be compared directly with a string queue name.
+      # Two QueueConfiguration objects are equal if they have the same name and options. The poll attribution a
+      # configuration may carry does not take part, so a strategy, fetcher or manager may attach or drop a binding
+      # without changing what the configuration denotes. For convenience, a configuration with empty options can also be
+      # compared directly with a string queue name.
       #
       # @param other [Object] The object to compare with
       # @return [Boolean] true if the objects are considered equal
@@ -61,13 +89,11 @@ module Shoryuken
       def ==(other)
         case other
         when String
-          if options.empty?
-            name == other
-          else
-            false
-          end
+          options.empty? && name == other
+        when QueueConfiguration
+          name == other.name && options == other.options
         else
-          super
+          false
         end
       end
 

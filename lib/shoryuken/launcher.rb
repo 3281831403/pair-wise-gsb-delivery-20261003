@@ -238,6 +238,10 @@ module Shoryuken
     #
     # @return [Array<Shoryuken::Manager>] the created managers
     def create_managers
+      # Align the polling attribution with the boot configuration before any poll is issued, so every fetch carries the
+      # group that the launcher is actually starting.
+      Shoryuken.polling_bindings.synchronize(Shoryuken.groups)
+
       Shoryuken.groups.map do |group, options|
         Shoryuken::Manager.new(
           group,

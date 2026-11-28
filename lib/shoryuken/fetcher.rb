@@ -20,7 +20,7 @@ module Shoryuken
     #
     # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
     # @param limit [Integer] the maximum number of messages to fetch
-    # @return [Array<Aws::SQS::Types::Message>] the fetched messages
+    # @return [Array<Shoryuken::Message>] the fetched messages
     def fetch(queue, limit)
       fetch_with_auto_retry(3) do
         started_at = Time.now
@@ -32,11 +32,28 @@ module Shoryuken
         logger.debug { "Found #{sqs_msgs.size} messages for #{queue.name}" } unless sqs_msgs.empty?
         logger.debug { "Fetcher for #{queue} completed in #{elapsed(started_at)} ms" }
 
-        sqs_msgs
+        attribute(queue, sqs_msgs)
       end
     end
 
     private
+
+    # Stamps the poll attribution on every fetched message.
+    #
+    # A fetch is issued for one queue under one assignment. By the time it returns, the queue may have been rebound to
+    # another group (or unbound) and the configuration object this call was handed might no longer describe it. Each
+    # message therefore carries the attribution it was received under, so the receipt, the processing record and any
+    # later settlement all point at the queue the message actually came from - never at whoever polls that queue now.
+    #
+    # @param queue [Shoryuken::Polling::QueueConfiguration] the configuration the poll was issued with
+    # @param sqs_msgs [Array<Shoryuken::Message>] the fetched messages
+    # @return [Array<Shoryuken::Message>] the same messages, with their attribution set
+    def attribute(queue, sqs_msgs)
+      return sqs_msgs if queue.binding.nil?
+
+      sqs_msgs.each { |sqs_msg| sqs_msg.poll_binding = queue.binding if sqs_msg.respond_to?(:poll_binding=) }
+      sqs_msgs
+    end
 
     # Fetches with automatic retry on errors
     #
@@ -123,10 +140,23 @@ module Shoryuken
 
     # Returns the receive options for a queue
     #
+    # A poll carries a stable attribution, so its receive options come from the group that issued the poll - even if the
+    # queue was rebound to another group (or unbound) since. A configuration without a binding falls back to this
+    # fetcher's construction-time group, preserving the behaviour of hand-built fetchers and configurations.
+    #
     # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
     # @return [Hash] the receive options hash
     def receive_options(queue)
-      Shoryuken.receive_message_opts_for(queue.name, @group)
+      Shoryuken.receive_message_opts_for(queue.name, group_for(queue))
+    end
+
+    # Returns the processing group whose receive options apply to a poll
+    #
+    # @param queue [Shoryuken::Polling::QueueConfiguration] the queue configuration
+    # @return [String, nil] the group name
+    def group_for(queue)
+      binding = queue.respond_to?(:binding) ? queue.binding : nil
+      binding&.group || @group
     end
 
     # Checks if a queue uses batch message processing

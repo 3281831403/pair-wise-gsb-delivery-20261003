@@ -164,6 +164,50 @@ RSpec.describe Shoryuken::Polling::QueueConfiguration do
     end
   end
 
+  describe 'poll attribution' do
+    let(:registry) { Shoryuken::Polling::BindingRegistry.new }
+
+    it 'carries a binding without changing equality' do
+      binding = registry.assign('queue', 'default')
+      plain = described_class.new('queue', {})
+      attributed = plain.with_binding(binding)
+
+      expect(attributed.binding).to be(binding)
+      expect(attributed).to eq(plain)
+      expect(attributed).to eq('queue')
+      expect(plain.binding).to be_nil
+    end
+
+    it 'returns itself when there is no binding to attach' do
+      plain = described_class.new('queue', {})
+
+      expect(plain.with_binding(nil)).to be(plain)
+    end
+
+    context '#origin_name_for' do
+      it 'uses the queue the message came from, not the configuration name' do
+        config = described_class.new('current_queue', {})
+        message = double('message', queue_name: 'origin_queue')
+
+        expect(config.origin_name_for(message)).to eq('origin_queue')
+      end
+
+      it 'uses the first message of a batch' do
+        config = described_class.new('current_queue', {})
+        batch = [double('message', queue_name: 'origin_queue'), double('message', queue_name: 'origin_queue')]
+
+        expect(config.origin_name_for(batch)).to eq('origin_queue')
+      end
+
+      it 'falls back to the configuration name when the message does not name its queue' do
+        config = described_class.new('current_queue', {})
+        message = double('message')
+
+        expect(config.origin_name_for(message)).to eq('current_queue')
+      end
+    end
+  end
+
   describe 'usage as hash key' do
     it 'can be used as hash keys' do
       config1 = described_class.new('queue', {})
