@@ -80,6 +80,13 @@ class Router:
         if isinstance(route, str):
             queue, route = route, {}
         else:
+            # Copy the mapping before resolving 'queue' so that a route
+            # returned by a router callable is never modified in place.
+            # A router can be shared between apps and return the same
+            # dict for every message, in which case the queue name has to
+            # be looked up in the current app's queue registry instead of
+            # leaving a normalized Queue from a previously used app behind.
+            route = dict(route)
             # can use defaults from configured queue, but override specific
             # things (like the routing_key): great for topic exchanges.
             queue = route.pop('queue', None)

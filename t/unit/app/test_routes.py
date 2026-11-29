@@ -155,6 +155,27 @@ class test_lookup_route(RouteCase):
         dest = x.expand_destination({'queue': queue})
         assert dest['queue'] is queue
 
+    def test_expand_destination_does_not_modify_route(self):
+        set_queues(self.app, foo=self.a_queue)
+        x = Router(self.app, {}, self.app.amqp.queues)
+        route = {'queue': 'foo', 'routing_key': 'xuzzy.other'}
+        dest = x.expand_destination(route)
+        assert dest['queue'].name == 'foo'
+        assert dest['routing_key'] == 'xuzzy.other'
+        # The route mapping itself must stay untouched, so that a router
+        # callable can safely return the same mapping for many messages.
+        assert route == {'queue': 'foo', 'routing_key': 'xuzzy.other'}
+
+    def test_expand_destination_failure_does_not_modify_route(self):
+        x = Router(
+            self.app, {}, self.app.amqp.Queues({}, create_missing=False),
+        )
+        route = {'queue': 'bulk', 'priority': 2}
+        with pytest.raises(QueueNotFound):
+            x.expand_destination(route)
+        # A failed lookup must not leave a partially expanded route behind.
+        assert route == {'queue': 'bulk', 'priority': 2}
+
     def test_lookup_paths_traversed(self):
         self.simple_queue_setup()
         R = routes.prepare((
@@ -232,3 +253,80 @@ class test_prepare:
         R = {'foo': 'bar'}
         p = routes.prepare(R)
         assert isinstance(p[0], routes.MapRoute)
+
+
+class test_shared_router_cross_app:
+    """A router callable can be shared by apps and return the same dict.
+
+    The queue name in the returned route must be resolved using the
+    queue registry of the app that is currently publishing, and options
+    passed explicitly by the caller must still win over route defaults.
+    """
+
+    shared_route = {'queue': 'bulk', 'priority': 2}
+
+    def route(self, name, args, kwargs, options, task=None):
+        return self.shared_route
+
+    def make_app(self, name, exchange, routing_key):
+        from celery.contrib.testing.app import TestApp
+        return TestApp(name, config={
+            'task_create_missing_queues': False,
+            'task_default_queue': f'{name}.default',
+            'task_default_exchange': f'{name}.default.exchange',
+            'task_default_routing_key': f'{name}.default.key',
+            'task_queues': {
+                f'{name}.default': {
+                    'exchange': f'{name}.default.exchange',
+                    'exchange_type': 'direct',
+                    'routing_key': f'{name}.default.key',
+                },
+                'bulk': {
+                    'exchange': exchange,
+                    'exchange_type': 'topic',
+                    'routing_key': routing_key,
+                },
+            },
+            'task_routes': (self.route,),
+        })
+
+    def publish(self, app, **options):
+        from celery.contrib.testing.mocks import ContextMock
+        producer = Mock(name='producer')
+        producer.connection._reraise_as_library_errors = ContextMock()
+        app.send_task('t', (1,), {}, producer=producer,
+                      ignore_result=True, **options)
+        kwargs = producer.publish.call_args[1]
+        return (kwargs['exchange'], kwargs['routing_key'],
+                kwargs.get('priority'))
+
+    def test_publish_params_resolved_per_app(self):
+        app_a = self.make_app('A', 'exA', 'rkA')
+        app_b = self.make_app('B', 'exB', 'rkB')
+        try:
+            assert self.publish(app_a, priority=8) == ('exA', 'rkA', 8)
+            assert self.publish(app_b) == ('exB', 'rkB', 2)
+            assert self.publish(app_a) == ('exA', 'rkA', 2)
+            # The shared route is never rewritten with a resolved Queue
+            # or with options explicitly passed by one of the callers.
+            assert self.shared_route == {'queue': 'bulk', 'priority': 2}
+        finally:
+            app_a.close()
+            app_b.close()
+
+    def test_unresolvable_queue_does_not_affect_shared_route(self):
+        app_a = self.make_app('A', 'exA', 'rkA')
+        app_b = self.make_app('B', 'exB', 'rkB')
+        try:
+            assert self.publish(app_a) == ('exA', 'rkA', 2)
+            app_b.amqp.queues.create_missing = False
+            app_b.amqp.queues.pop('bulk')
+            with pytest.raises(QueueNotFound):
+                self.publish(app_b)
+            # app B's failure leaves the shared route untouched.
+            assert self.shared_route == {'queue': 'bulk', 'priority': 2}
+            # and app A keeps routing to its own queue using its defaults.
+            assert self.publish(app_a) == ('exA', 'rkA', 2)
+        finally:
+            app_a.close()
+            app_b.close()
