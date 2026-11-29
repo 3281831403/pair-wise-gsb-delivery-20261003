@@ -76,17 +76,35 @@ module Down
       @size
     end
 
-    # Yields elements of the underlying enumerator.
-    #: () { (String) -> void } -> void
-    #: () -> Enumerator[String, void]
-    def each_chunk
+    # Yields elements of the underlying enumerator. Retrieved chunks are not
+    # cached into the store, so they won't be included when reading via the
+    # IO methods.
+    #
+    # With `consume: true` it instead consumes content from the current
+    # position, caching it into the store like the reading methods do. It
+    # first yields any retrieved content that hasn't been read yet, then
+    # yields remaining chunks as they're retrieved. Breaking out of the
+    # iteration leaves the position after the last yielded chunk, so reading
+    # can be resumed via the IO methods, and the consumed content remains
+    # available after rewinding.
+    #: (?consume: boolish) { (String) -> void } -> void
+    #: (?consume: boolish) -> Enumerator[String, void]
+    def each_chunk(consume: false)
       fail IOError, "closed stream" if closed?
 
-      return enum_for(:each_chunk) unless block_given?
+      return enum_for(:each_chunk, consume: consume) unless block_given?
 
-      until chunks_depleted?
-        chunk = retrieve_chunk #: String
-        yield chunk
+      if consume
+        # yield content that was retrieved but not yet read
+        yield read_buffered_chunk if pos < @stored_bytes
+
+        # retrieve and yield remaining chunks
+        yield read_buffered_chunk while fill_chunk
+      else
+        until chunks_depleted?
+          chunk = retrieve_chunk #: String
+          yield chunk
+        end
       end
     end
 
@@ -424,6 +442,18 @@ module Down
       when File     then store.pread(length, position)
       when StringIO then store.string.byteslice(position, length).to_s.b
       end
+    end
+
+    # Reads all content currently buffered in the store from the current
+    # position onwards, advancing the position to the end of the store.
+    #: () -> String
+    def read_buffered_chunk
+      chunk = store.read || String.new
+
+      # work with raw bytes, matching chunks returned by #retrieve_chunk
+      chunk = chunk.b if chunk.encoding != Encoding::BINARY
+
+      chunk
     end
 
     # Retrieves the next chunk and appends it to the store, without changing

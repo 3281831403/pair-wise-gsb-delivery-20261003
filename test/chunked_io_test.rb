@@ -749,6 +749,50 @@ describe Down::ChunkedIO do
       assert_equal "", io.read
     end
 
+    it "consumes content from the current position with :consume" do
+      io = chunked_io(chunks: ["abc", "de", "fg"].each)
+
+      assert_equal "a", io.read(1)
+
+      io.each_chunk(consume: true) { |chunk| (@chunks ||= []) << chunk; break }
+      assert_equal ["bc"], @chunks
+
+      assert_equal "de", io.read(2)
+
+      io.rewind
+      assert_equal "abcdefg", io.read
+    end
+
+    it "yields remaining chunks with :consume" do
+      io = chunked_io(chunks: ["ab", "c"].each)
+      io.each_chunk(consume: true) { |chunk| (@chunks ||= []) << chunk }
+      assert_equal ["ab", "c"], @chunks
+    end
+
+    it "caches consumed chunks with :consume" do
+      io = chunked_io(chunks: ["ab", "c"].each)
+      io.each_chunk(consume: true) {}
+      io.rewind
+      assert_equal "abc", io.read
+    end
+
+    it "consumes content with :consume when not rewindable" do
+      io = chunked_io(chunks: ["abc", "de", "fg"].each, rewindable: false)
+
+      assert_equal "a", io.read(1)
+
+      io.each_chunk(consume: true) { |chunk| (@chunks ||= []) << chunk; break }
+      assert_equal ["bc"], @chunks
+
+      assert_equal "de", io.read(2)
+      assert_equal "fg", io.read
+    end
+
+    it "returns an enumerator without a block with :consume" do
+      io = chunked_io(chunks: ["ab", "c"].each)
+      assert_equal ["ab", "c"], io.each_chunk(consume: true).to_a
+    end
+
     it "raises IOError when closed" do
       io = chunked_io(chunks: ["ab", "c"].each)
       io.close

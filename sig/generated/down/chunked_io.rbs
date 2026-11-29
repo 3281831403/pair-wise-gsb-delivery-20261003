@@ -63,11 +63,21 @@ module Down
     # : () -> Integer?
     def length: () -> Integer?
 
-    # Yields elements of the underlying enumerator.
-    # : () { (String) -> void } -> void
-    # : () -> Enumerator[String, void]
-    def each_chunk: () { (String) -> void } -> void
-                  | () -> Enumerator[String, void]
+    # Yields elements of the underlying enumerator. Retrieved chunks are not
+    # cached into the store, so they won't be included when reading via the
+    # IO methods.
+    #
+    # With `consume: true` it instead consumes content from the current
+    # position, caching it into the store like the reading methods do. It
+    # first yields any retrieved content that hasn't been read yet, then
+    # yields remaining chunks as they're retrieved. Breaking out of the
+    # iteration leaves the position after the last yielded chunk, so reading
+    # can be resumed via the IO methods, and the consumed content remains
+    # available after rewinding.
+    # : (?consume: boolish) { (String) -> void } -> void
+    # : (?consume: boolish) -> Enumerator[String, void]
+    def each_chunk: (?consume: boolish) { (String) -> void } -> void
+                  | (?consume: boolish) -> Enumerator[String, void]
 
     # Implements IO#read semantics. Without arguments it retrieves and returns
     # all content in the external encoding.
@@ -209,6 +219,11 @@ module Down
     # Returns the given number of bytes stored at the given store position.
     # : (Integer position, Integer length) -> String
     def store_bytes: (Integer position, Integer length) -> String
+
+    # Reads all content currently buffered in the store from the current
+    # position onwards, advancing the position to the end of the store.
+    # : () -> String
+    def read_buffered_chunk: () -> String
 
     # Retrieves the next chunk and appends it to the store, without changing
     # the store position. Returns false if there are no more chunks.
