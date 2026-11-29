@@ -3462,6 +3462,39 @@ class DescribeCommandTest(DulwichCliTestCase):
             _result, _stdout, _stderr = self._run_cli("describe")
             self.assertIn("v1.0", cm.output[0])
 
+    def test_describe_first_parent(self):
+        # mainline commit tagged v1.0
+        test_file = os.path.join(self.repo_path, "test.txt")
+        with open(test_file, "w") as f:
+            f.write("test")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "--message=Initial")
+        self._run_cli("tag", "v1.0")
+
+        # A second mainline commit, then a side branch carrying a newer tag
+        # which is merged back with --no-ff.
+        with open(test_file, "w") as f:
+            f.write("mainline")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "--message=Mainline")
+        self._run_cli("branch", "side")
+        self._run_cli("checkout", "side")
+        with open(test_file, "w") as f:
+            f.write("side")
+        self._run_cli("add", "test.txt")
+        self._run_cli("commit", "--message=Side")
+        self._run_cli("tag", "v99.0")
+        self._run_cli("checkout", "master")
+        self._run_cli("merge", "side", "--no-ff", "-m", "Merge side")
+
+        # Mainline mode follows the first-parent line of the merge commit and
+        # so cannot see the side-branch v99.0 tag: v1.0 is two commits away.
+        # This result is deterministic, unlike ordinary describe which picks
+        # between tags based on (possibly equal) commit timestamps.
+        with self.assertLogs("dulwich.cli", level="INFO") as cm:
+            self._run_cli("describe", "--first-parent")
+            self.assertTrue(cm.output[0].startswith("INFO:dulwich.cli:v1.0-2-"))
+
 
 class FsckCommandTest(DulwichCliTestCase):
     """Tests for fsck command."""

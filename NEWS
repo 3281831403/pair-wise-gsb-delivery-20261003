@@ -24,6 +24,12 @@
    ``Bundle`` and other classes when their constructor failed before
    setting any attributes. (Jelmer Vernooĳ)
 
+ * Add a ``first_parent`` argument to ``porcelain.describe`` and a
+   ``--first-parent`` option to the ``describe`` command. In this mainline
+   mode the nearest tag is found by walking HEAD's first-parent chain only,
+   so tags merged in from side branches are ignored and the distance is
+   measured along that line. The default behaviour is unchanged.
+
 1.2.21	2026-11-04
 
  * SECURITY: Refuse ``porcelain.submodule_update`` when the submodule path

@@ -7178,7 +7178,9 @@ def find_unique_abbrev(
 
 
 def describe(
-    repo: str | os.PathLike[str] | Repo | None = None, abbrev: int | None = None
+    repo: str | os.PathLike[str] | Repo | None = None,
+    abbrev: int | None = None,
+    first_parent: bool = False,
 ) -> str:
     """Describe the repository version.
 
@@ -7189,6 +7191,12 @@ def describe(
       repo: git repository
       abbrev: number of hex characters of the commit hash to take (not
         counting the "g" prefix), default is 7
+      first_parent: only follow the first-parent chain of HEAD when looking
+        for the nearest tag. This is the "mainline" mode (matching
+        ``git describe --first-parent``): tags that were merged in from a
+        side branch and never appear on the first-parent line are ignored,
+        and the distance is measured along that line only. Defaults to
+        False, which preserves the ordinary behaviour.
     Returns: a string description of the current git revision
 
     Examples: "gabcdefg", "v0.1" or "v0.1-5-gabcdefa".
@@ -7239,35 +7247,55 @@ def describe(
                 return "g{}".format(latest_commit.id.decode("ascii")[abbrev_slice])
             return f"g{find_unique_abbrev(r.object_store, latest_commit.id)}"
 
-        # We're now 0 commits from the top
-        commit_count = 0
+        def _abbrev_hash() -> str:
+            if abbrev is not None:
+                return latest_commit.id.decode("ascii")[abbrev_slice]
+            return find_unique_abbrev(r.object_store, latest_commit.id)
 
-        # Walk through all commits
-        walker = r.get_walker()
-        for entry in walker:
-            # Check if tag
-            commit_id = entry.commit.id.decode("ascii")
+        def _description_for(tag_name: str, distance: int) -> str:
+            if distance == 0:
+                return tag_name
+            return f"{tag_name}-{distance}-g{_abbrev_hash()}"
+
+        def _matches_tag(commit_id: str) -> str | None:
             for tag_item in sorted_tags:
-                tag_name = tag_item[0]
-                tag_commit = tag_item[1][1]
-                if commit_id == tag_commit:
-                    if commit_count == 0:
-                        return tag_name
-                    else:
-                        if abbrev is not None:
-                            abbrev_hash = latest_commit.id.decode("ascii")[abbrev_slice]
-                        else:
-                            abbrev_hash = find_unique_abbrev(
-                                r.object_store, latest_commit.id
-                            )
-                        return f"{tag_name}-{commit_count}-g{abbrev_hash}"
+                if commit_id == tag_item[1][1]:
+                    return tag_item[0]
+            return None
 
-            commit_count += 1
+        if first_parent:
+            # Mainline mode: walk the first-parent line only. Tags that were
+            # merged in from a side branch never appear on this line, and the
+            # distance is counted along it (matching git describe
+            # --first-parent).
+            commit: Commit | None = latest_commit
+            distance = 0
+            while commit is not None:
+                tag_name = _matches_tag(commit.id.decode("ascii"))
+                if tag_name is not None:
+                    return _description_for(tag_name, distance)
+                distance += 1
+                if commit.parents:
+                    commit = r[commit.parents[0]]
+                else:
+                    commit = None
+        else:
+            # We're now 0 commits from the top
+            commit_count = 0
+
+            # Walk through all commits
+            walker = r.get_walker()
+            for entry in walker:
+                # Check if tag
+                commit_id = entry.commit.id.decode("ascii")
+                tag_name = _matches_tag(commit_id)
+                if tag_name is not None:
+                    return _description_for(tag_name, commit_count)
+
+                commit_count += 1
 
         # Return plain commit if no parent tag can be found
-        if abbrev is not None:
-            return "g{}".format(latest_commit.id.decode("ascii")[abbrev_slice])
-        return f"g{find_unique_abbrev(r.object_store, latest_commit.id)}"
+        return f"g{_abbrev_hash()}"
 
 
 def get_object_by_path(

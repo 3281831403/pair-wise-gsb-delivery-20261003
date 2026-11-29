@@ -10821,6 +10821,68 @@ class DescribeTests(PorcelainTestCase):
         # Should be a prefix of the full SHA
         self.assertTrue(sha.decode("ascii").startswith(result[1:]))
 
+    def test_first_parent_ignores_side_branch_tag(self) -> None:
+        # main:  c1 (tag v1) -- c2 -----------.
+        #              \                        \
+        # side:         c3 (tag v99) ---------> c4 (merge, no-ff)
+        c1, c2, c3, c4 = build_commit_graph(
+            self.repo.object_store,
+            [[1], [2, 1], [3, 1], [4, 2, 3]],
+        )
+        self.repo.refs[b"refs/tags/v1"] = c1.id
+        self.repo.refs[b"refs/tags/v99"] = c3.id
+        self.repo.refs[b"HEAD"] = c4.id
+
+        # Ordinary describe walks the whole history and finds the newer v99
+        # tag first (distance 1 from the merge commit via the side parent).
+        self.assertEqual(
+            "v99-1-g{}".format(c4.id.decode("ascii")),
+            porcelain.describe(self.repo, abbrev=40),
+        )
+
+        # Mainline mode follows the first-parent chain c4 -> c2 -> c1: v99 is
+        # not on that line, so the description is based on v1 at distance 2.
+        self.assertEqual(
+            "v1-2-g{}".format(c4.id.decode("ascii")),
+            porcelain.describe(self.repo, abbrev=40, first_parent=True),
+        )
+
+    def test_first_parent_tag_on_head(self) -> None:
+        c1, c2, c3 = build_commit_graph(
+            self.repo.object_store,
+            [[1], [2, 1], [3, 1]],
+        )
+        self.repo.refs[b"refs/tags/v1"] = c1.id
+        self.repo.refs[b"refs/tags/v99"] = c3.id
+        self.repo.refs[b"HEAD"] = c1.id
+
+        # Describing the tagged commit itself always yields the bare tag name.
+        self.assertEqual("v1", porcelain.describe(self.repo, first_parent=True))
+        self.assertEqual("v1", porcelain.describe(self.repo))
+
+    def test_first_parent_no_tag_on_chain(self) -> None:
+        # main:  c1 -- c2 ----.
+        #          \           \
+        # side:     c3 (tag) -> c4 (merge)
+        c1, c2, c3, c4 = build_commit_graph(
+            self.repo.object_store,
+            [[1], [2, 1], [3, 1], [4, 2, 3]],
+        )
+        self.repo.refs[b"refs/tags/v99"] = c3.id
+        self.repo.refs[b"HEAD"] = c4.id
+
+        # The only tag lives on the side branch; it is invisible to mainline
+        # mode, so the plain abbreviated commit is returned.
+        self.assertEqual(
+            "g{}".format(c4.id.decode("ascii")),
+            porcelain.describe(self.repo, abbrev=40, first_parent=True),
+        )
+        # Ordinary describe still reaches the side-branch tag.
+        self.assertEqual(
+            "v99-1-g{}".format(c4.id.decode("ascii")),
+            porcelain.describe(self.repo, abbrev=40),
+        )
+
 
 class PathToTreeTests(PorcelainTestCase):
     def setUp(self) -> None:

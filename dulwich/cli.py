@@ -5242,8 +5242,16 @@ class cmd_describe(Command):
             args: Command line arguments
         """
         parser = argparse.ArgumentParser()
-        parser.parse_args(args)
-        logger.info(porcelain.describe(None))
+        parser.add_argument(
+            "--first-parent",
+            action="store_true",
+            help=(
+                "find the tag by walking the first-parent (mainline) chain "
+                "only, ignoring tags merged in from side branches"
+            ),
+        )
+        options = parser.parse_args(args)
+        logger.info(porcelain.describe(None, first_parent=options.first_parent))
 
 
 class cmd_diagnose(Command):
