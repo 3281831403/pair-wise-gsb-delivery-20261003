@@ -1040,7 +1040,10 @@ class DiskRefsContainer(RefsContainer):
     def get_packed_refs(self) -> dict[Ref, ObjectID]:
         """Get contents of the packed-refs file.
 
-        Returns: Dictionary mapping ref names to SHA1s
+        Returns: Dictionary mapping ref names to SHA1s. This is a copy of
+            the internally cached mapping, so callers may freely mutate it
+            without affecting this container (or the on-disk packed-refs
+            file).
 
         Note: Will return an empty dictionary when no packed-refs file is
             present.
@@ -1081,7 +1084,9 @@ class DiskRefsContainer(RefsContainer):
                 # rather than the path to avoid picking up a newer file that
                 # was renamed into place while we were reading.
                 self._packed_refs_key = _packed_refs_key(os.fstat(f.fileno()))
-        return self._packed_refs
+        # Hand out a copy so that callers mutating the result cannot corrupt
+        # the cached mapping shared by this container.
+        return dict(self._packed_refs)
 
     def add_packed_refs(self, new_refs: Mapping[Ref, ObjectID | None]) -> None:
         """Add the given refs as packed refs.
@@ -1098,7 +1103,8 @@ class DiskRefsContainer(RefsContainer):
         try:
             with GitFile(path, "wb") as f:
                 # reread cached refs from disk, while holding the lock
-                packed_refs = self.get_packed_refs().copy()
+                # (get_packed_refs returns a private copy we can mutate)
+                packed_refs = self.get_packed_refs()
 
                 for ref, target in new_refs.items():
                     # sanity check
@@ -1200,7 +1206,7 @@ class DiskRefsContainer(RefsContainer):
         f = GitFile(filename, "wb")
         try:
             self._invalidate_packed_refs_cache()
-            packed_refs = self.get_packed_refs().copy()
+            packed_refs = self.get_packed_refs()
             peeled_refs = (
                 self._peeled_refs.copy() if self._peeled_refs is not None else None
             )

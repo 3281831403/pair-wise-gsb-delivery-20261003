@@ -534,6 +534,37 @@ class DiskRefsContainerTests(RefsContainerTests, TestCase):
             self._refs.get_packed_refs(),
         )
 
+    def test_get_packed_refs_mutation_does_not_leak(self) -> None:
+        # Pack a ref and read it back through the container.
+        self._refs.add_packed_refs({b"refs/heads/stable": ONES})
+        self.assertEqual(ONES, self._refs[b"refs/heads/stable"])
+
+        # A caller mutating the returned mapping (e.g. popping entries while
+        # computing over it) must not corrupt this container's cached packed
+        # refs.
+        packed = self._refs.get_packed_refs()
+        del packed[b"refs/heads/stable"]
+        self.assertNotIn(b"refs/heads/stable", packed)
+
+        # Normal queries still resolve the originally packed SHA.
+        self.assertEqual(ONES, self._refs[b"refs/heads/stable"])
+        self.assertEqual(ONES, self._refs.get_packed_refs()[b"refs/heads/stable"])
+
+        # The temporary deletion never reached the on-disk packed-refs file.
+        other = DiskRefsContainer(self._refs.path)
+        self.assertEqual(ONES, other.get_packed_refs()[b"refs/heads/stable"])
+
+        # Updating the ref through the regular API is still observed; the
+        # new loose ref takes priority over the packed entry.
+        self._refs[b"refs/heads/stable"] = TWOS
+        self.assertEqual(TWOS, self._refs[b"refs/heads/stable"])
+        self.assertEqual(TWOS, other[b"refs/heads/stable"])
+
+    def test_get_packed_refs_returns_copy(self) -> None:
+        packed = self._refs.get_packed_refs()
+        packed.clear()
+        self.assertNotEqual({}, self._refs.get_packed_refs())
+
     def test_remove_packed_ref_with_unread_packed_refs(self) -> None:
         # An unconditional delete never reads packed-refs on the way in, so
         # _remove_packed_ref() is reached without the cache being populated.
