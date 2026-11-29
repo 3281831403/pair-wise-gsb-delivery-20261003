@@ -3,7 +3,7 @@ import pytest
 from multidict import MultiDict
 
 from grpclib.metadata import Deadline
-from grpclib.metadata import encode_timeout, decode_timeout
+from grpclib.metadata import encode_timeout, decode_timeout, _TIMEOUT_UNITS
 from grpclib.metadata import encode_metadata, decode_metadata
 from grpclib.metadata import encode_grpc_message, decode_grpc_message
 
@@ -17,9 +17,43 @@ from grpclib.metadata import encode_grpc_message, decode_grpc_message
     (0.00002, '20u'),
     (0.000001, '1000n'),
     (0.00000002, '20n'),
+    # fractional seconds must keep sub-second precision instead of being
+    # truncated at the second boundary
+    (10.0001, '10000100u'),
+    (11.75, '11750m'),
+    # very large budgets pick a coarser unit so the integer stays within the
+    # eight-digit limit mandated by the gRPC spec
+    (100000000, '1666666M'),
+    (99999999, '99999999S'),
 ])
 def test_encode_timeout(value, expected):
     assert encode_timeout(value) == expected
+
+
+def test_encode_timeout_roundtrip():
+    # tiny timeouts stay serializable
+    tiny = encode_timeout(0.000000001)
+    assert tiny == '1n'
+    assert decode_timeout(tiny) == pytest.approx(0.000000001)
+
+    # values around the second boundary stay within a millisecond
+    for value in (10.0001, 11.75):
+        encoded = encode_timeout(value)
+        assert len(encoded[:-1]) <= 8
+        assert decode_timeout(encoded) == pytest.approx(value, abs=1e-3)
+
+    # a very large budget is at most eight digits and uses a unit that can
+    # hold it, while remaining recognizable by the decoder
+    encoded = encode_timeout(100000000)
+    assert len(encoded[:-1]) <= 8
+    assert encoded[-1] in {unit for unit, _ in _TIMEOUT_UNITS}
+    decode_timeout(encoded)
+
+
+def test_encode_timeout_too_large():
+    # no unit can keep such a budget inside eight digits
+    with pytest.raises(ValueError):
+        encode_timeout(10 ** 12)
 
 
 @pytest.mark.parametrize('value, expected', [

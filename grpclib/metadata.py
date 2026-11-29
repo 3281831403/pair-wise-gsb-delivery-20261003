@@ -46,15 +46,62 @@ def decode_timeout(value: str) -> float:
     return int(timeout) * _UNITS[unit]
 
 
+# gRPC timeout values are serialized as a positive integer of at most eight
+# digits followed by a single unit character (the gRPC spec).
+_TIMEOUT_MAX_DIGITS = 8
+_TIMEOUT_MAX_VALUE = 10 ** _TIMEOUT_MAX_DIGITS - 1
+
+# Encoding units ordered from the coarsest to the finest, each mapped to the
+# multiplier converting a timeout in seconds into an integer count of that
+# unit. Finer units recover truncated sub-second precision, while coarser
+# units keep a too-large timeout inside the eight-digit limit.
+_TIMEOUT_UNITS = (
+    ('H', 1.0 / _UNITS['H']),
+    ('M', 1.0 / _UNITS['M']),
+    ('S', 1.0 / _UNITS['S']),
+    ('m', 10 ** 3),
+    ('u', 10 ** 6),
+    ('n', 10 ** 9),
+)
+
+
 def encode_timeout(timeout: float) -> str:
+    # Pick the natural unit for the timeout's magnitude, mirroring the
+    # historical band boundaries.
     if timeout > 10:
-        return '{}S'.format(int(timeout))
+        band = 2  # 'S'
     elif timeout > 0.01:
-        return '{}m'.format(int(timeout * 10 ** 3))
+        band = 3  # 'm'
     elif timeout > 0.00001:
-        return '{}u'.format(int(timeout * 10 ** 6))
+        band = 4  # 'u'
     else:
-        return '{}n'.format(int(timeout * 10 ** 9))
+        band = 5  # 'n'
+
+    unit, multiplier = _TIMEOUT_UNITS[band]
+    value = int(timeout * multiplier)
+
+    # If the natural unit truncates the timeout, refine to smaller units just
+    # until the precision is recovered or the eight-digit limit is reached.
+    while timeout * multiplier != value and band < len(_TIMEOUT_UNITS) - 1:
+        finer_unit, finer_multiplier = _TIMEOUT_UNITS[band + 1]
+        finer_value = int(timeout * finer_multiplier)
+        if finer_value > _TIMEOUT_MAX_VALUE:
+            break
+        unit, multiplier = finer_unit, finer_multiplier
+        value = finer_value
+        band += 1
+
+    # A value too large for its unit is scaled up to a coarser unit so that
+    # the serialized integer never exceeds eight digits.
+    while value > _TIMEOUT_MAX_VALUE and band > 0:
+        band -= 1
+        unit, multiplier = _TIMEOUT_UNITS[band]
+        value = int(timeout * multiplier)
+
+    if value > _TIMEOUT_MAX_VALUE:
+        raise ValueError('Timeout is too large to encode: {!r}'.format(timeout))
+
+    return '{}{}'.format(value, unit)
 
 
 class Deadline:
