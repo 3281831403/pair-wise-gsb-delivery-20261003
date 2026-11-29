@@ -163,6 +163,106 @@ describe Delayed::Worker do
     end
   end
 
+  describe '#name' do
+    it 'defaults to the hostname and pid' do
+      worker = Delayed::Worker.new
+      expect(worker.name).to eq("host:#{Socket.gethostname} pid:#{Process.pid}")
+    end
+
+    it 'keeps the default format unchanged across reads' do
+      worker = Delayed::Worker.new
+      expect(worker.name).to eq(worker.name)
+    end
+
+    it 'uses the name_prefix in the default name' do
+      worker = Delayed::Worker.new
+      worker.name_prefix = 'prefix '
+      expect(worker.name).to eq("prefix host:#{Socket.gethostname} pid:#{Process.pid}")
+    end
+
+    it 'uses the slot instead of the pid when a slot is given' do
+      worker = Delayed::Worker.new(:slot => 'A')
+      expect(worker.name).to eq("host:#{Socket.gethostname} slot:A")
+    end
+
+    it 'accepts the slot after construction' do
+      worker = Delayed::Worker.new
+      worker.slot = 'B'
+      expect(worker.name).to eq("host:#{Socket.gethostname} slot:B")
+    end
+
+    it 'combines name_prefix and slot' do
+      worker = Delayed::Worker.new(:slot => 'A')
+      worker.name_prefix = 'pool '
+      expect(worker.name).to eq("pool host:#{Socket.gethostname} slot:A")
+    end
+
+    it 'gives workers in the same process with different slots distinct names' do
+      worker_a = Delayed::Worker.new(:slot => 'A')
+      worker_b = Delayed::Worker.new(:slot => 'B')
+      expect(worker_a.name).not_to eq(worker_b.name)
+    end
+
+    it 'reuses the same name when recreated with the same slot' do
+      worker_a = Delayed::Worker.new(:slot => 'A')
+      worker_a.name_prefix = 'pool '
+      recovery = Delayed::Worker.new
+      recovery.name_prefix = 'pool '
+      recovery.slot = 'A'
+      expect(recovery.name).to eq(worker_a.name)
+    end
+
+    it 'prefers an explicitly set name over the slot' do
+      worker = Delayed::Worker.new(:slot => 'A')
+      worker.name = 'hand-written'
+      expect(worker.name).to eq('hand-written')
+    end
+
+    it 'falls back to the default name when the explicit name is reset' do
+      worker = Delayed::Worker.new(:slot => 'A')
+      worker.name = 'hand-written'
+      worker.name = nil
+      expect(worker.name).to eq("host:#{Socket.gethostname} slot:A")
+    end
+  end
+
+  context 'slot based reservation' do
+    before do
+      Delayed::Backend::Test::Job.delete_all
+      @job = Delayed::Backend::Test::Job.create(:payload_object => Object.new)
+    end
+
+    let(:worker_a) do
+      Delayed::Worker.new(:slot => 'A').tap { |w| w.name_prefix = 'pool ' }
+    end
+    let(:worker_b) do
+      Delayed::Worker.new(:slot => 'B').tap { |w| w.name_prefix = 'pool ' }
+    end
+
+    it 'lets another slot reserve an open job' do
+      expect(Delayed::Job.reserve(worker_a)).to eq(@job)
+      expect(@job.locked_by).to eq(worker_a.name)
+    end
+
+    it 'does not treat another slot unexpired lock as its own' do
+      Delayed::Job.reserve(worker_a)
+      expect(Delayed::Job.reserve(worker_b)).to be_nil
+    end
+
+    it 'lets the same slot resume its own unexpired lock' do
+      Delayed::Job.reserve(worker_a)
+      expect(Delayed::Job.reserve(worker_a)).to eq(@job)
+    end
+
+    it 'lets a recovery worker with the same slot reclaim the lock' do
+      Delayed::Job.reserve(worker_a)
+      recovery = Delayed::Worker.new(:slot => 'A').tap { |w| w.name_prefix = 'pool ' }
+      expect(recovery.name).to eq(worker_a.name)
+      expect(Delayed::Job.reserve(recovery)).to eq(@job)
+      expect(@job.locked_by).to eq(worker_a.name)
+    end
+  end
+
   describe 'plugin registration' do
     it 'does not double-register plugins on worker instantiation' do
       performances = 0

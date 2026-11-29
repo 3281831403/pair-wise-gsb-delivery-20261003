@@ -33,6 +33,13 @@ module Delayed
     # name_prefix is ignored if name is set directly
     attr_accessor :name_prefix
 
+    # Logical slot identifying this worker within a process. When set, it is
+    # used instead of the pid in the default worker name. This lets multiple
+    # workers coexist in the same process while keeping an identity that can
+    # survive restarts (e.g. a recovery worker reusing the same slot).
+    # Ignored if name is set directly.
+    attr_accessor :slot
+
     def self.reset
       self.default_log_level = DEFAULT_LOG_LEVEL
       self.sleep_delay       = DEFAULT_SLEEP_DELAY
@@ -136,6 +143,8 @@ module Delayed
         self.class.send("#{option}=", options[option]) if options.key?(option)
       end
 
+      @slot = options[:slot] if options.key?(:slot)
+
       # Reset lifecycle on the offhand chance that something lazily
       # triggered its creation before all plugins had been registered.
       self.class.setup_lifecycle
@@ -145,9 +154,15 @@ module Delayed
     # advantages to overriding this with something which survives worker restarts:  Workers can
     # safely resume working on tasks which are locked by themselves. The worker will assume that
     # it crashed before.
+    #
+    # When a logical #slot is assigned it replaces the pid in the default name, so several
+    # workers in the same process can be told apart while a worker recreated with the same
+    # slot keeps the same identity (and therefore its unexpired locks).
     def name
       return @name unless @name.nil?
-      "#{@name_prefix}host:#{Socket.gethostname} pid:#{Process.pid}" rescue "#{@name_prefix}pid:#{Process.pid}"
+
+      identity = @slot ? "slot:#{@slot}" : "pid:#{Process.pid}"
+      "#{@name_prefix}host:#{Socket.gethostname} #{identity}" rescue "#{@name_prefix}#{identity}"
     end
 
     # Sets the name of the worker.
