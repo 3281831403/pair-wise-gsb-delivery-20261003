@@ -118,6 +118,13 @@ _SPECIAL = {
     'user-agent',
 }
 
+#: These headers are managed by grpclib itself, but they're still valid
+#: metadata keys, so they're allowed to pass through
+_GRPC_COMPRESSION_KEYS = {
+    'grpc-encoding',
+    'grpc-accept-encoding',
+}
+
 
 _Value = Union[str, bytes]
 _Metadata = NewType('_Metadata', 'MultiDict[_Value]')
@@ -151,7 +158,7 @@ def encode_metadata(metadata: _MetadataLike) -> _Headers:
     for key, value in metadata:
         if (
             key in _SPECIAL
-            or key.startswith('grpc-')
+            or (key.startswith('grpc-') and key not in _GRPC_COMPRESSION_KEYS)
             or not _KEY_RE.fullmatch(key)
         ):
             raise ValueError('Invalid metadata key: {!r}'.format(key))

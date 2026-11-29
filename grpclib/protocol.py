@@ -31,6 +31,7 @@ from .exceptions import StreamTerminatedError
 
 if TYPE_CHECKING:
     from typing import Deque
+    from .const import Compression
 
 
 log = logging.getLogger(__name__)
@@ -301,6 +302,13 @@ class Stream:
     API for working with streams, used by clients and request handlers
     """
     id: Optional[int] = None
+    #: Compression algorithm used to compress outgoing messages, ``None``
+    #: means that messages are sent as is. Whether a particular message is
+    #: compressed is still decided by its per-message flag.
+    compression: Optional['Compression'] = None
+    #: Compression algorithm used by the other party to compress incoming
+    #: messages, ``None`` means that messages are received as is
+    recv_compression: Optional['Compression'] = None
 
     # stats
     created: Optional[float] = None

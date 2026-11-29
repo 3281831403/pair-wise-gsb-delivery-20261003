@@ -105,3 +105,46 @@ Client example
     await ping_stub.Ping({'value': 'ping'})
 
 .. _Protocol Buffers Style Guide: https://developers.google.com/protocol-buffers/docs/style
+
+.. _message-compression:
+
+Compression
+~~~~~~~~~~~
+
+gRPC supports per-message compression, which is optional and requires
+negotiation between the two parties. grpclib supports ``gzip`` and ``deflate``
+algorithms, represented by the :py:class:`~grpclib.const.Compression` enum.
+
+To compress outgoing messages, pass ``compression`` to the
+:py:class:`~grpclib.client.Channel`:
+
+.. code-block:: python3
+
+    from grpclib.client import Channel
+    from grpclib.const import Compression
+
+    channel = Channel('127.0.0.1', 50051, compression=Compression.Gzip)
+
+Nothing else is required - messages are compressed after they're encoded by
+the codec, so you don't have to compress your protobuf messages manually.
+
+The algorithm is announced to the other party in the ``grpc-encoding``
+header, and supported algorithms are announced in the ``grpc-accept-encoding``
+header. Compression is used only when both parties support it. When the other
+party didn't advertise any algorithm (i.e. no negotiation happened), messages
+are sent as is, exactly like before.
+
+Whether a particular message is compressed is still decided by the
+per-message compression flag in its prefix. This means that compressed and
+uncompressed messages can be mixed in the same stream, for example when
+a message is too small for compression to be beneficial - such messages are
+sent without the flag set.
+
+On the receiving side a compressed message is decompressed before it is passed
+to the codec. If a compressed message is received, but no algorithm was
+negotiated, a :py:class:`~grpclib.exceptions.GRPCError` with
+:py:attr:`~grpclib.const.Status.INTERNAL` status is raised, because the other
+party violated the protocol.
+
+.. note:: Custom message encodings (codecs) work with compression as well,
+    because compression is applied to the encoded message.

@@ -61,6 +61,23 @@ class Cardinality(_Cardinality, enum.Enum):
     STREAM_STREAM = _Cardinality(True, True)
 
 
+@enum.unique
+class Compression(enum.Enum):
+    """gRPC compression algorithm
+
+    Compression is negotiated using ``grpc-encoding`` and
+    ``grpc-accept-encoding`` headers. Whether a particular gRPC message is
+    compressed or not is still decided by a per-message compressed flag, so
+    compressed and uncompressed messages can be mixed in the same stream.
+    """
+    #: No compression, messages are sent as is
+    NoCompression = 'identity'
+    #: Gzip compression
+    Gzip = 'gzip'
+    #: Deflate compression
+    Deflate = 'deflate'
+
+
 Handler = collections.namedtuple(
     'Handler', 'func, cardinality, request_type, reply_type',
 )

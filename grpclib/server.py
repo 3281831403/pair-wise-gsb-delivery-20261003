@@ -16,7 +16,7 @@ import h2.exceptions
 from multidict import MultiDict
 
 from .utils import DeadlineWrapper, Wrapper
-from .const import Status, Cardinality
+from .const import Status, Cardinality, Compression
 from .config import Configuration
 from .stream import send_message, recv_message, StreamIterator
 from .stream import _RecvType, _SendType
@@ -42,6 +42,82 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _Headers = List[Tuple[str, str]]
+
+_ENCODING_KEY = 'grpc-encoding'
+_ACCEPT_ENCODING_KEY = 'grpc-accept-encoding'
+
+#: Algorithms supported by grpclib, advertised in the
+#: ``grpc-accept-encoding`` header
+_ACCEPT_ENCODING = ', '.join(
+    c.value for c in Compression if c is not Compression.NoCompression
+)
+
+
+def _parse_encoding(
+    value: Optional[str],
+) -> Tuple[Optional[Compression], Optional[str]]:
+    """Parses ``grpc-encoding`` header value
+
+    Returns a tuple of the algorithm (``None`` for ``identity`` or a missing
+    header) and an unsupported value, if it can not be recognized.
+    """
+    if value is None:
+        return None, None
+    try:
+        compression = Compression(value)
+    except ValueError:
+        return None, value
+    if compression is Compression.NoCompression:
+        return None, None
+    return compression, None
+
+
+def _select_compression(
+    accept_encoding: Optional[str],
+) -> Optional[Compression]:
+    """Selects an algorithm supported by us and accepted by the client
+
+    ``None`` is returned when the client didn't advertise any algorithm we
+    support, which means that the old uncompressed path should be used.
+    """
+    if not accept_encoding:
+        return None
+    accepted = {token.strip() for token in accept_encoding.split(',')}
+    for compression in Compression:
+        if compression is Compression.NoCompression:
+            continue
+        if compression.value in accepted:
+            return compression
+    return None
+
+
+def _negotiate_compression(
+    stream: 'protocol.Stream',
+    headers_map: Dict[str, str],
+) -> None:
+    """Negotiates compression for the given stream
+
+    Compression is used only when both parties support it:
+
+    - incoming messages are decompressed using the algorithm from the
+      ``grpc-encoding`` header, which the client uses to compress its messages
+    - outgoing messages are compressed only when the client advertised a
+      supported algorithm in the ``grpc-accept-encoding`` header
+
+    When the client didn't advertise anything, the old uncompressed path is
+    used.
+
+    :raises ValueError: when the client uses an unsupported algorithm
+    """
+    recv_compression, unsupported = _parse_encoding(
+        headers_map.get(_ENCODING_KEY),
+    )
+    if unsupported is not None:
+        raise ValueError(unsupported)
+    stream.recv_compression = recv_compression
+    stream.compression = _select_compression(
+        headers_map.get(_ACCEPT_ENCODING_KEY),
+    )
 
 
 class Stream(StreamIterator[_RecvType], Generic[_RecvType, _SendType]):
@@ -107,6 +183,15 @@ class Stream(StreamIterator[_RecvType], Generic[_RecvType, _SendType]):
     def _content_type(self) -> str:
         return GRPC_CONTENT_TYPE + '+' + self._codec.__content_subtype__
 
+    def _compression_headers(self) -> _Headers:
+        headers: _Headers = []
+        compression = getattr(self._stream, 'compression', None)
+        if compression is not None:
+            headers.append((_ENCODING_KEY, compression.value))
+        if getattr(self._stream, 'recv_compression', None) is not None:
+            headers.append((_ACCEPT_ENCODING_KEY, _ACCEPT_ENCODING))
+        return headers
+
     async def recv_message(self) -> Optional[_RecvType]:
         """Coroutine to receive incoming message from the client.
 
@@ -169,6 +254,7 @@ class Stream(StreamIterator[_RecvType], Generic[_RecvType, _SendType]):
             (':status', '200'),
             ('content-type', self._content_type),
         ]
+        headers.extend(self._compression_headers())
         metadata = MultiDict(metadata or ())
         metadata, = await self._dispatch.send_initial_metadata(metadata)
         headers.extend(encode_metadata(cast(_Metadata, metadata)))
@@ -414,6 +500,13 @@ async def request_handler(
         except ValueError:
             await _abort(_stream, 200, Status.UNKNOWN,
                          'Invalid grpc-timeout header')
+            return
+
+        try:
+            _negotiate_compression(_stream, headers_map)
+        except ValueError as exc:
+            await _abort(_stream, 200, Status.UNIMPLEMENTED,
+                         'Unsupported grpc-encoding: {!r}'.format(str(exc)))
             return
 
         metadata = decode_metadata(headers)

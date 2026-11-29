@@ -19,7 +19,7 @@ from h2.config import H2Configuration
 from multidict import MultiDict
 
 from .utils import Wrapper, DeadlineWrapper
-from .const import Status, Cardinality
+from .const import Status, Cardinality, Compression
 from .config import Configuration
 from .stream import send_message, recv_message, StreamIterator
 from .stream import _RecvType, _SendType
@@ -40,6 +40,12 @@ if TYPE_CHECKING:
 
 
 _H2_OK = '200'
+
+#: Algorithms supported by grpclib, advertised in the
+#: ``grpc-accept-encoding`` header together with ``identity``
+_SUPPORTED_ENCODINGS = ', '.join(
+    c.value for c in Compression if c is not Compression.NoCompression
+)
 
 # https://github.com/grpc/grpc/blob/master/doc/http-grpc-status-mapping.md
 _H2_TO_GRPC_STATUS_MAP = {
@@ -139,6 +145,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
         status_details_codec: Optional[StatusDetailsCodecBase],
         dispatch: _DispatchChannelEvents,
         deadline: Optional[Deadline] = None,
+        compression: Optional[Compression] = None,
     ) -> None:
         self._channel = channel
         self._method_name = method_name
@@ -150,6 +157,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
         self._status_details_codec = status_details_codec
         self._dispatch = dispatch
         self._deadline = deadline
+        self._compression = compression
 
     async def send_request(self, *, end: bool = False) -> None:
         """Coroutine to send request headers with metadata to the server.
@@ -196,6 +204,16 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 ('content-type', content_type),
                 ('user-agent', USER_AGENT),
             ))
+            if (
+                self._compression is not None
+                and self._compression is not Compression.NoCompression
+            ):
+                headers.append(
+                    ('grpc-encoding', self._compression.value)
+                )
+                headers.append(
+                    ('grpc-accept-encoding', _SUPPORTED_ENCODINGS)
+                )
             metadata, = await self._dispatch.send_request(
                 self._metadata,
                 method_name=self._method_name,
@@ -207,6 +225,11 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 headers, end_stream=end, _processor=protocol.processor,
             )
             self._stream = stream
+            if (
+                self._compression is not None
+                and self._compression is not Compression.NoCompression
+            ):
+                self._stream.compression = self._compression
             self._release_stream = release_stream
             self.peer = self._stream.connection.get_peer()
             self._send_request_done = True
@@ -313,6 +336,24 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                             'Invalid content-type: {!r}'
                             .format(content_type))
 
+    def _process_compression(self, headers_map: Dict[str, str]) -> None:
+        """Selects an algorithm to decompress messages received from the server
+
+        The server announces the algorithm used to compress its messages in
+        the ``grpc-encoding`` header. When it is missing, messages are
+        received as is, which keeps the old behaviour.
+        """
+        grpc_encoding = headers_map.get('grpc-encoding')
+        if grpc_encoding is None:
+            return
+
+        try:
+            self._stream.recv_compression = Compression(grpc_encoding)
+        except ValueError:
+            raise GRPCError(Status.INTERNAL,
+                            'Unsupported grpc-encoding: {!r}'
+                            .format(grpc_encoding)) from None
+
     def _process_grpc_status(
         self, headers_map: Dict[str, str],
     ) -> Tuple[Status, Optional[str], Any]:
@@ -371,6 +412,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
             headers_map = dict(headers)
             self._raise_for_status(headers_map)
             self._raise_for_content_type(headers_map)
+            self._process_compression(headers_map)
             if 'grpc-status' in headers_map:  # trailers-only response
                 self._trailers_only = True
 
@@ -626,6 +668,7 @@ class Channel:
             None, bool, "_ssl.SSLContext", "_ssl.DefaultVerifyPaths"
         ] = None,
         config: Optional[Configuration] = None,
+        compression: Optional[Compression] = None,
     ):
         """Initialize connection to the server
 
@@ -648,6 +691,10 @@ class Channel:
         :param ssl: ``True`` or :py:class:`~python:ssl.SSLContext` object or
             ``ssl.DefaultVerifyPaths`` object; if ``True``, default SSL context
             is used.
+
+        :param compression: compression algorithm to compress outgoing
+            messages, if omitted messages are sent as is; see
+            :py:class:`~grpclib.const.Compression`
         """
         if path is not None and (host is not None or port is not None):
             raise ValueError("The 'path' parameter can not be used with the "
@@ -683,6 +730,7 @@ class Channel:
         self._path = path
         self._codec = codec
         self._status_details_codec = status_details_codec
+        self._compression = compression
         self._ssl = ssl or None
         self._scheme = 'https' if self._ssl else 'http'
         self._authority = self._get_authority(self._host, self._port)
@@ -809,7 +857,8 @@ class Channel:
         return Stream(self, name, metadata, cardinality,
                       request_type, reply_type, codec=self._codec,
                       status_details_codec=self._status_details_codec,
-                      dispatch=self.__dispatch__, deadline=deadline)
+                      dispatch=self.__dispatch__, deadline=deadline,
+                      compression=self._compression)
 
     def close(self) -> None:
         """Closes connection to the server.

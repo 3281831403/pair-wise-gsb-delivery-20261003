@@ -1,6 +1,18 @@
 Changelog
 =========
 
+Unreleased
+~~~~~~~~~~
+
+  - Added optional ``gzip`` and ``deflate`` compression support. The algorithm
+    is negotiated with the ``grpc-encoding`` and ``grpc-accept-encoding``
+    headers, and whether a particular message is compressed is still decided
+    by its per-message flag, so compressed and uncompressed messages can be
+    mixed in the same stream. Compression is enabled by passing
+    ``compression=Compression.Gzip`` to the ``Channel``; without negotiation
+    messages are sent as is, and a compressed message received without
+    negotiation is rejected
+
 0.4.9
 ~~~~~
 

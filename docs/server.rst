@@ -27,6 +27,18 @@ It is also important to handle server's exit properly:
 :py:func:`~grpclib.utils.graceful_exit` helps you handle ``SIGINT`` and
 ``SIGTERM`` signals.
 
+Compression
+~~~~~~~~~~~
+
+Servers accept compressed messages automatically: the algorithm is taken from
+the ``grpclib``-managed ``grpc-encoding`` header, and the server compresses its
+own messages only when the client advertised a supported algorithm in the
+``grpc-accept-encoding`` header. See :ref:`message-compression` for details, no
+additional configuration is required.
+
+When an existing application relies on the old behaviour, messages are still
+sent and received as is, unless the client explicitly negotiates compression.
+
 When things become complicated you can start using
 :py:class:`~python:contextlib.AsyncExitStack` and
 :py:func:`~python:contextlib.asynccontextmanager` to manage lifecycle of your
@@ -52,3 +64,4 @@ Reference
 
 .. automodule:: grpclib.utils
   :members: graceful_exit
+

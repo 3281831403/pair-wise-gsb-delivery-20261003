@@ -47,9 +47,25 @@ There are two ways to call RPC methods:
 See reference docs for all method types and for the
 :py:class:`~grpclib.client.Stream` methods and attributes.
 
+Compression
+~~~~~~~~~~~
+
+Messages can be compressed on the wire, see :ref:`message-compression` for
+details. To enable it, pass a compression algorithm to the channel:
+
+.. code-block:: python3
+
+  from grpclib.const import Compression
+
+  async with Channel(host, port, compression=Compression.Gzip) as channel:
+      ...
+
+Compression is applied after messages are encoded by the codec, so nothing
+else is required from the caller. When the server doesn't support the
+algorithm, messages are sent as is.
+
 Secure Channels
 ~~~~~~~~~~~~~~~
-
 Here is how to establish a secure connection to a public gRPC server:
 
 .. code-block:: python3
@@ -96,3 +112,4 @@ Reference
     StreamUnaryMethod, StreamStreamMethod
 
 .. _certifi: https://github.com/certifi/python-certifi
+

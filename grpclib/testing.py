@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Collection, Optional, Type
 from .client import Channel
 from .server import Server
 from .protocol import H2Protocol
+from .const import Compression
 from .encoding.base import CodecBase, StatusDetailsCodecBase
 
 if TYPE_CHECKING:
@@ -81,6 +82,8 @@ class ChannelFor:
         services: Collection['IServable'],
         codec: Optional[CodecBase] = None,
         status_details_codec: Optional[StatusDetailsCodecBase] = None,
+        *,
+        compression: Optional[Compression] = None,
     ) -> None:
         """
         :param services: list of services you want to test
@@ -91,10 +94,15 @@ class ChannelFor:
         :param status_details_codec: instance of a status details codec to
             encode and decode error details in a trailing metadata, if omitted
             ``ProtoStatusDetailsCodec`` is used by default
+
+        :param compression: compression algorithm to compress outgoing
+            messages on the client side, see
+            :py:class:`~grpclib.const.Compression`
         """
         self._services = services
         self._codec = codec
         self._status_details_codec = status_details_codec
+        self._compression = compression
 
     async def __aenter__(self) -> Channel:
         """
@@ -112,6 +120,7 @@ class ChannelFor:
         self._channel = Channel(
             codec=self._codec,
             status_details_codec=self._status_details_codec,
+            compression=self._compression,
         )
         self._channel._protocol = self._channel._protocol_factory()
 
