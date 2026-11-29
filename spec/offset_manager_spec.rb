@@ -15,12 +15,13 @@ describe Kafka::OffsetManager do
       fetcher: fetcher,
       logger: logger,
       commit_interval: commit_interval,
-      commit_threshold: 0,
+      commit_threshold: commit_threshold,
       offset_retention_time: offset_retention_time
     )
   }
   let(:offset_retention_time) { nil }
   let(:commit_interval) { 0 }
+  let(:commit_threshold) { 0 }
   let(:partition_assignments) { { 'greetings' => [0, 1, 2] } }
 
   before do
@@ -201,6 +202,118 @@ describe Kafka::OffsetManager do
 
     def fetch_committed_offsets
       offset_manager.next_offset_for("greetings", 1)
+    end
+
+    def partition_offset_info(offset)
+      Kafka::Protocol::OffsetFetchResponse::PartitionOffsetInfo.new(offset: offset, metadata: nil, error_code: 0)
+    end
+  end
+
+  describe "#commit_offsets_if_necessary with a commit threshold" do
+    let(:commit_threshold) { 2 }
+    let(:commits) { [] }
+
+    before do
+      allow(group).to receive(:fetch_offsets).and_return(
+        Kafka::Protocol::OffsetFetchResponse.new(topics: {
+          "greetings" => { 2 => partition_offset_info(4) }
+        })
+      )
+      allow(group).to receive(:commit_offsets) { |offsets| commits << offsets }
+
+      # The very first commit is a keep-alive recommit of the offsets that are
+      # already known; after it, commits are driven by the threshold.
+      offset_manager.commit_offsets_if_necessary
+      expect(commits.size).to eq(1)
+      commits.clear
+    end
+
+    it "only counts callbacks that advance the partition position" do
+      offset_manager.mark_as_processed("greetings", 0, 7)
+      offset_manager.mark_as_processed("greetings", 0, 7) # duplicate
+      offset_manager.mark_as_processed("greetings", 0, 5) # stale
+      offset_manager.mark_as_processed("greetings", 5, 9) # not assigned
+
+      offset_manager.commit_offsets_if_necessary
+
+      expect(commits).to be_empty
+    end
+
+    it "aggregates genuine progress across partitions" do
+      offset_manager.mark_as_processed("greetings", 0, 7)
+      offset_manager.mark_as_processed("greetings", 1, 3)
+
+      offset_manager.commit_offsets_if_necessary
+
+      expect(commits).to eq(["greetings" => { 0 => 8, 1 => 4 }])
+    end
+
+    it "drops the pending progress of a partition abandoned during a rebalance" do
+      offset_manager.mark_as_processed("greetings", 0, 7)
+      offset_manager.mark_as_processed("greetings", 0, 7)
+
+      allow(group).to receive(:assigned_to?).with("greetings", 0) { false }
+      offset_manager.clear_offsets_excluding("greetings" => [1])
+
+      offset_manager.commit_offsets_if_necessary
+
+      expect(commits).to be_empty
+    end
+
+    it "keeps committed progress of the partitions that are still assigned" do
+      offset_manager.mark_as_processed("greetings", 1, 3)
+      offset_manager.mark_as_processed("greetings", 0, 7)
+
+      allow(group).to receive(:assigned_to?).with("greetings", 0) { false }
+      offset_manager.clear_offsets_excluding("greetings" => [1])
+
+      offset_manager.mark_as_processed("greetings", 1, 4)
+
+      offset_manager.commit_offsets_if_necessary
+
+      expect(commits).to eq(["greetings" => { 1 => 5 }])
+    end
+
+    it "keeps the pending progress for a retry when the broker rejects the commit" do
+      offset_manager.mark_as_processed("greetings", 0, 7)
+      offset_manager.mark_as_processed("greetings", 0, 7)
+
+      allow(group).to receive(:assigned_to?).with("greetings", 0) { false }
+      offset_manager.clear_offsets_excluding("greetings" => [1])
+
+      offset_manager.mark_as_processed("greetings", 1, 3)
+      offset_manager.mark_as_processed("greetings", 1, 4)
+
+      allow(group).to receive(:commit_offsets).and_raise(Kafka::OffsetCommitError, "rejected")
+
+      expect {
+        offset_manager.commit_offsets_if_necessary
+      }.to raise_error(Kafka::OffsetCommitError)
+      expect(commits).to be_empty
+
+      allow(group).to receive(:commit_offsets) { |offsets| commits << offsets }
+
+      offset_manager.commit_offsets_if_necessary
+      expect(commits).to eq(["greetings" => { 1 => 5 }])
+
+      # The stale count must not trigger another commit on its own.
+      offset_manager.commit_offsets_if_necessary
+      expect(commits.size).to eq(1)
+    end
+
+    it "does not count progress from before an explicit seek" do
+      offset_manager.mark_as_processed("greetings", 1, 3)
+
+      offset_manager.seek_to("greetings", 1, 50)
+      offset_manager.mark_as_processed("greetings", 1, 50)
+
+      offset_manager.commit_offsets_if_necessary
+      expect(commits).to be_empty
+
+      offset_manager.mark_as_processed("greetings", 1, 51)
+
+      offset_manager.commit_offsets_if_necessary
+      expect(commits).to eq(["greetings" => { 1 => 52 }])
     end
 
     def partition_offset_info(offset)

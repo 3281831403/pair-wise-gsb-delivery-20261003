@@ -18,6 +18,7 @@ module Kafka
       @commit_threshold = commit_threshold
 
       @uncommitted_offsets = 0
+      @uncommitted_offsets_by_partition = {}
       @processed_offsets = {}
       @default_offsets = {}
       @committed_offsets = nil
@@ -56,17 +57,23 @@ module Kafka
       end
       @processed_offsets[topic] ||= {}
 
-      last_processed_offset = @processed_offsets[topic][partition] || -1
-      if last_processed_offset > offset + 1
+      # The committed offset should always be the offset of the next message that the
+      # application will read, thus adding one to the last message processed.
+      next_offset = offset + 1
+
+      last_processed_offset = @processed_offsets[topic][partition]
+      if last_processed_offset && last_processed_offset >= next_offset
         @logger.debug "Not overwriting newer offset #{topic}/#{partition}:#{last_processed_offset - 1} with older #{offset}"
         return
       end
 
-      @uncommitted_offsets += 1
+      # Only callbacks that actually move the partition position forward count
+      # towards the commit threshold. Duplicates, stale offsets, and offsets
+      # from unassigned partitions never inflate the number of uncommitted
+      # offsets, while genuine progress is aggregated across partitions.
+      record_uncommitted_offset(topic, partition)
 
-      # The committed offset should always be the offset of the next message that the
-      # application will read, thus adding one to the last message processed.
-      @processed_offsets[topic][partition] = offset + 1
+      @processed_offsets[topic][partition] = next_offset
       @logger.debug "Marking #{topic}/#{partition}:#{offset} as processed"
     end
 
@@ -94,6 +101,11 @@ module Kafka
     def seek_to(topic, partition, offset)
       @processed_offsets[topic] ||= {}
       @processed_offsets[topic][partition] = offset
+
+      # The offset is a new base for re-consumption. Any progress that was
+      # recorded before the seek belongs to a different position in the
+      # partition and must not be committed anymore.
+      forget_uncommitted_offsets(topic, partition)
 
       @fetcher.seek(topic, partition, offset)
     end
@@ -130,6 +142,7 @@ module Kafka
     # @return [nil]
     def commit_offsets(recommit = false)
       offsets = offsets_to_commit(recommit)
+      offsets = offsets.reject { |_topic, partitions| partitions.empty? }
       unless offsets.empty?
         @logger.debug "Committing offsets#{recommit ? ' with recommit' : ''}: #{prettify_offsets(offsets)}"
 
@@ -138,7 +151,11 @@ module Kafka
         @last_commit = Time.now
         @last_recommit = Time.now if recommit
 
+        # Only forget the progress once the broker has accepted the commit.
+        # If the commit fails, the offsets and the threshold count must be
+        # kept around so that a retry can commit the same progress.
         @uncommitted_offsets = 0
+        @uncommitted_offsets_by_partition.clear
         @committed_offsets = nil
       end
     end
@@ -161,6 +178,11 @@ module Kafka
       @processed_offsets.clear
       @resolved_offsets.clear
 
+      # All pending progress is discarded, so nothing counts towards the
+      # commit threshold anymore.
+      @uncommitted_offsets = 0
+      @uncommitted_offsets_by_partition.clear
+
       # Clear the cached commits from the brokers.
       @committed_offsets = nil
     end
@@ -169,6 +191,11 @@ module Kafka
     # in `excluded`.
     #
     #     offset_manager.clear_offsets_excluding("my-topic" => [1, 2, 3])
+    #
+    # Partitions that are no longer assigned lose their pending progress: their
+    # uncommitted offsets are dropped from the commit plan and no longer count
+    # towards the commit threshold. Progress for the partitions that are still
+    # assigned is preserved.
     #
     # @return [nil]
     def clear_offsets_excluding(excluded)
@@ -179,12 +206,35 @@ module Kafka
         end
       end
 
+      # Don't leave topics behind without any partitions to commit.
+      @processed_offsets.delete_if { |_topic, partitions| partitions.empty? }
+
+      # Abandoned partitions must not keep counting towards the commit
+      # threshold or show up in a later commit. Progress for the partitions
+      # that are still assigned is preserved.
+      @uncommitted_offsets_by_partition.delete_if do |(topic, partition), _|
+        !excluded.fetch(topic, []).include?(partition)
+      end
+      @uncommitted_offsets = @uncommitted_offsets_by_partition.values.sum
+
       # Clear the cached commits from the brokers.
       @committed_offsets = nil
       @resolved_offsets.clear
     end
 
     private
+
+    def record_uncommitted_offset(topic, partition)
+      key = [topic, partition]
+      @uncommitted_offsets_by_partition[key] = @uncommitted_offsets_by_partition.fetch(key, 0) + 1
+      @uncommitted_offsets += 1
+    end
+
+    def forget_uncommitted_offsets(topic, partition)
+      pending = @uncommitted_offsets_by_partition.delete([topic, partition])
+      @uncommitted_offsets -= pending if pending
+      @uncommitted_offsets = 0 if @uncommitted_offsets < 0
+    end
 
     def clear_resolved_offset(topic)
       @resolved_offsets.delete(topic)

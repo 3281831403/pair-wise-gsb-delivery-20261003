@@ -362,7 +362,9 @@ module Kafka
     # @param offset_commit_interval [Integer] the interval between offset commits,
     #   in seconds.
     # @param offset_commit_threshold [Integer] the number of messages that can be
-    #   processed before their offsets are committed. If zero, offset commits are
+    #   processed before their offsets are committed. Only messages that advance
+    #   a partition's position count; duplicates and stale offsets do not.
+    #   If zero, offset commits are
     #   not triggered by message processing.
     # @param heartbeat_interval [Integer] the interval between heartbeats; must be less
     #   than the session window.
