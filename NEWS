@@ -1,5 +1,15 @@
 1.2.22	UNRELEASED
 
+ * Add ``RefsContainer.set_refs_if_equal`` for updating several refs behind a
+   single validation pass. Every ref is compared before any is written and
+   the update is applied as a unit, so a comparison failure raises
+   ``RefConflict`` listing the offending refs (with their expected and
+   actual values) and leaves all of them untouched, without a reflog entry.
+   ``DiskRefsContainer`` locks every ref before re-checking it, so a
+   concurrent writer cannot produce a partial update. ``set_if_equals`` and
+   the other single-ref methods keep their existing behaviour.
+   (Jelmer Vernooĳ)
+
  * Fix ``PanicException`` from the Rust ``sorted_tree_items`` on trees
    whose entry names contain '/'. (Jelmer Vernooĳ)
 

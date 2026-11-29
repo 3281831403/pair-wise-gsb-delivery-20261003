@@ -68,17 +68,20 @@ import sys
 import time
 import zlib
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 from types import TracebackType
 from typing import BinaryIO
 
 from dulwich.object_format import SHA1
-from dulwich.objects import ObjectID
+from dulwich.objects import ZERO_SHA, ObjectID
 from dulwich.refs import (
     SYMREF,
     Ref,
+    RefConflict,
     RefsContainer,
+    _ref_update_conflicts,
 )
 
 if sys.version_info >= (3, 11):
@@ -1177,6 +1180,84 @@ class ReftableRefsContainer(RefsContainer):
                     writer.delete_ref(refname)
             writer.write()
 
+        self._update_tables_list()
+
+    def _write_ref_updates(
+        self,
+        updates: Mapping[Ref, tuple[ObjectID | None, ObjectID]],
+        committer: bytes | None = None,
+        timestamp: int | None = None,
+        timezone: int | None = None,
+        message: bytes | None = None,
+    ) -> None:
+        """Write several refs in a single new reftable file.
+
+        The new table is written in full before ``tables.list`` starts
+        referring to it, so a failure part way through leaves the old refs in
+        place and no ref from the update becomes visible.
+
+        Args:
+          updates: Mapping of resolved ref name to an ``(old_ref, new_ref)``
+            tuple.
+          committer: Unused; reftables here carry no reflog messages.
+          timestamp: Unused; reftables here carry no reflog messages.
+          timezone: Unused; reftables here carry no reflog messages.
+          message: Unused; reftables here carry no reflog messages.
+        Raises:
+          RefConflict: if any ref does not hold its expected value. Nothing is
+            written in that case.
+        """
+        if not updates:
+            return
+
+        # Compare every ref before writing anything, still following the same
+        # conventions as set_if_equals(): a missing ref counts as ZERO_SHA.
+        current = {
+            realname: self._read_ref_for_update(realname) for realname in updates
+        }
+        expected = {
+            realname: old_ref
+            for realname, (old_ref, _) in updates.items()
+            if old_ref is not None
+        }
+        comparable = {
+            name: current[name] if current[name] is not None else ZERO_SHA
+            for name in expected
+        }
+        conflicts = _ref_update_conflicts(comparable, expected)
+        if conflicts:
+            raise RefConflict(conflicts)
+
+        # All refs in one transaction share an update index, as git's reftable
+        # backend does, so readers see them as a single change.
+        update_index = self._get_next_update_index()
+        table_path = self._generate_table_path(update_index, update_index)
+        try:
+            with open(table_path, "wb") as f:
+                writer = ReftableWriter(
+                    f,
+                    auto_create_head=False,
+                    is_batch_operation=True,
+                )
+                writer.min_update_index = update_index
+                writer.max_update_index = update_index
+                for realname, (_old_ref, new_ref) in updates.items():
+                    if new_ref.startswith(SYMREF):
+                        writer.add_symbolic_ref(
+                            bytes(realname), bytes(new_ref[len(SYMREF) :])
+                        )
+                    else:
+                        writer.add_ref(bytes(realname), bytes(new_ref))
+                writer.write()
+        except BaseException:
+            # A half-written table must not be picked up by a later
+            # _update_tables_list() scan of the directory.
+            with suppress(OSError):
+                os.remove(table_path)
+            raise
+
+        # Only now does the new table become visible; before this point every
+        # reader still sees the old refs.
         self._update_tables_list()
 
     def set_if_equals(

@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from io import BytesIO
 
+from dulwich.refs import RefConflict
 from dulwich.reftable import (
     REF_VALUE_REF,
     REF_VALUE_SYMREF,
@@ -213,6 +214,33 @@ class TestReftableRefsContainer(unittest.TestCase):
         success = self.container.set_if_equals(b"refs/heads/master", sha1, b"c" * 40)
         self.assertFalse(success)
         self.assertEqual(sha2, self.container.read_loose_ref(b"refs/heads/master"))
+
+    def test_set_refs_if_equal(self):
+        """Multiple refs are updated together or not at all."""
+        sha_a = b"a" * 40
+        sha_b = b"b" * 40
+        sha_c = b"c" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+
+        self.container.set_if_equals(staging, None, sha_a)
+        self.container.set_if_equals(published, None, sha_a)
+
+        # Wrong expectation for published: nothing may be written.
+        with self.assertRaises(RefConflict) as caught:
+            self.container.set_refs_if_equal(
+                {staging: (sha_a, sha_b), published: (sha_c, sha_b)}
+            )
+        self.assertEqual({published: (sha_c, sha_a)}, caught.exception.conflicts)
+        self.assertEqual(sha_a, self.container.read_loose_ref(staging))
+        self.assertEqual(sha_a, self.container.read_loose_ref(published))
+
+        # Correct expectations move both refs together.
+        self.container.set_refs_if_equal(
+            {staging: (sha_a, sha_b), published: (sha_a, sha_b)}
+        )
+        self.assertEqual(sha_b, self.container.read_loose_ref(staging))
+        self.assertEqual(sha_b, self.container.read_loose_ref(published))
 
     def test_remove_ref(self):
         """Test removing a reference."""

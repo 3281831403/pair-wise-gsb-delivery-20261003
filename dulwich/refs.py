@@ -35,6 +35,7 @@ __all__ = [
     "DiskRefsContainer",
     "NamespacedRefsContainer",
     "Ref",
+    "RefConflict",
     "RefsContainer",
     "SymrefLoop",
     "check_ref_format",
@@ -105,6 +106,71 @@ class SymrefLoop(Exception):
         """Initialize SymrefLoop exception."""
         self.ref = ref
         self.depth = depth
+
+
+class RefConflict(Exception):
+    """A conditional ref update was refused because a ref held another value.
+
+    Raised by :meth:`RefsContainer.set_refs_if_equal` when one or more refs do
+    not hold the value the caller expected. No ref from that update is
+    modified before the exception is raised, so a failure never leaves a
+    partially applied update behind.
+
+    Attributes:
+      conflicts: Mapping of each ref that did not match its expected value to
+        an ``(expected, actual)`` tuple. A ref that does not exist is reported
+        with ``ZERO_SHA`` as its actual value, matching the convention that
+        :meth:`RefsContainer.set_if_equals` uses. Refs that did match are not
+        listed, so the mapping pinpoints what made the update fail.
+    """
+
+    def __init__(
+        self, conflicts: Mapping[Ref, tuple[bytes | None, bytes | None]]
+    ) -> None:
+        """Initialize RefConflict.
+
+        Args:
+          conflicts: Mapping of ref name to an ``(expected, actual)`` tuple.
+        """
+        self.conflicts: dict[Ref, tuple[bytes | None, bytes | None]] = dict(
+            conflicts
+        )
+        details = "; ".join(
+            f"{name.decode('utf-8', 'replace')} expected "
+            f"{_describe_ref_value(expected)}, "
+            f"found {_describe_ref_value(actual)}"
+            for name, (expected, actual) in sorted(self.conflicts.items())
+        )
+        super().__init__(f"conflicting ref update: {details}")
+
+
+def _describe_ref_value(value: bytes | None) -> str:
+    """Render a ref value for an error message."""
+    if value is None:
+        return "no value"
+    return value.decode("ascii", "replace")
+
+
+def _ref_update_conflicts(
+    current: Mapping[Ref, bytes | None],
+    expected: Mapping[Ref, bytes | None],
+) -> dict[Ref, tuple[bytes | None, bytes | None]]:
+    """Return the refs whose current value differs from the expected one.
+
+    Args:
+      current: Mapping of ref name to its current raw value; a missing ref is
+        already normalized to ``ZERO_SHA``.
+      expected: Mapping of ref name to the value it must hold.
+    Returns:
+      Mapping of mismatching ref names to ``(expected, actual)`` tuples. Empty
+      when every ref holds its expected value.
+    """
+    conflicts: dict[Ref, tuple[bytes | None, bytes | None]] = {}
+    for name, expected_value in expected.items():
+        actual_value = current.get(name)
+        if actual_value != expected_value:
+            conflicts[name] = (expected_value, actual_value)
+    return conflicts
 
 
 def parse_symref_value(contents: bytes) -> bytes:
@@ -537,6 +603,147 @@ class RefsContainer:
         if sha is None:
             raise KeyError(name)
         return sha
+
+    def _read_ref_for_update(self, name: Ref) -> bytes | None:
+        """Read the value stored under a ref, or None if it does not exist.
+
+        Subclasses read a missing ref either as ``None`` or by raising
+        ``KeyError``; both mean the ref is absent.
+
+        Args:
+          name: the refname to read
+        Returns: The stored value, or None if the ref does not exist.
+        """
+        try:
+            return self.read_ref(name)
+        except KeyError:
+            return None
+
+    def _resolve_ref_for_update(self, name: Ref) -> Ref:
+        """Return the ref that :meth:`set_if_equals` would actually write.
+
+        The default does not follow symrefs, matching ``set_if_equals`` for
+        containers that compare the raw stored value. Containers whose
+        ``set_if_equals`` follows symrefs override this.
+
+        Args:
+          name: the refname to resolve
+        Returns: The resolved ref name.
+        """
+        return name
+
+    def set_refs_if_equal(
+        self,
+        updates: Mapping[Ref, tuple[ObjectID | None, ObjectID]],
+        committer: bytes | None = None,
+        timestamp: int | None = None,
+        timezone: int | None = None,
+        message: bytes | None = None,
+    ) -> None:
+        """Update several refs, each only if it still holds the expected value.
+
+        This is the multi-ref counterpart of :meth:`set_if_equals`: all
+        comparisons happen before any ref is written, and the update is
+        applied as a unit. When a ref does not hold its expected value,
+        :class:`RefConflict` lists every offending ref and no ref is
+        modified, so callers never observe a partially applied result.
+
+        Refs that are missing are compared against ``ZERO_SHA``, as with
+        :meth:`set_if_equals`, and can be created by expecting ``ZERO_SHA``.
+        Symrefs are resolved exactly as :meth:`set_if_equals` resolves them
+        for this container.
+
+        This does not change the behaviour of :meth:`set_if_equals`,
+        :meth:`add_if_new` or :meth:`remove_if_equals`.
+
+        Args:
+          updates: Mapping of ref name to an ``(old_ref, new_ref)`` tuple.
+            ``old_ref`` is the value the ref must currently hold, or ``None``
+            to update it unconditionally.
+          committer: Optional committer name/email
+          timestamp: Optional timestamp
+          timezone: Optional timezone
+          message: Message for the reflog of every updated ref
+        Raises:
+          RefConflict: if any ref does not hold its expected value. Its
+            ``conflicts`` attribute maps each such ref to an
+            ``(expected, actual)`` tuple.
+          ValueError: if a value is not a valid object id or symref, or if two
+            names in the update resolve to the same ref.
+          RefFormatError: if a ref name is not valid.
+        """
+        if not updates:
+            return
+
+        # Validate and resolve every name before touching anything, so that a
+        # rejected update is reported without having written a subset of it.
+        resolved: dict[Ref, tuple[ObjectID | None, ObjectID]] = {}
+        for name, (old_ref, new_ref) in updates.items():
+            self._check_refname(name)
+            self._check_ref_value(new_ref)
+            realname = self._resolve_ref_for_update(name)
+            self._check_refname(realname)
+            if not refname_is_safe(realname):
+                raise RefFormatError(realname)
+            if realname in resolved:
+                raise ValueError(f"ref {realname!r} is updated more than once")
+            resolved[realname] = (old_ref, new_ref)
+
+        self._write_ref_updates(resolved, committer, timestamp, timezone, message)
+
+    def _write_ref_updates(
+        self,
+        updates: Mapping[Ref, tuple[ObjectID | None, ObjectID]],
+        committer: bytes | None = None,
+        timestamp: int | None = None,
+        timezone: int | None = None,
+        message: bytes | None = None,
+    ) -> None:
+        """Apply pre-resolved ref updates for :meth:`set_refs_if_equal`.
+
+        The default compares every ref first and only then writes it through
+        :meth:`set_if_equals`. That ordering is enough for containers where a
+        write cannot fail once the refs were compared (such as
+        :class:`DictRefsContainer`); containers that can write refs to disk
+        override this to make the writes themselves all-or-nothing.
+
+        Args:
+          updates: Mapping of resolved ref name to an ``(old_ref, new_ref)``
+            tuple.
+          committer: Optional committer name/email
+          timestamp: Optional timestamp
+          timezone: Optional timezone
+          message: Message for the reflog of every updated ref
+        """
+        current = {
+            realname: self._read_ref_for_update(realname) for realname in updates
+        }
+        expected = {
+            realname: old_ref
+            for realname, (old_ref, _) in updates.items()
+            if old_ref is not None
+        }
+        comparable = {
+            name: current[name] if current[name] is not None else ZERO_SHA
+            for name in expected
+        }
+        conflicts = _ref_update_conflicts(comparable, expected)
+        if conflicts:
+            raise RefConflict(conflicts)
+
+        for realname, (old_ref, new_ref) in updates.items():
+            if not self.set_if_equals(
+                realname,
+                old_ref,
+                new_ref,
+                committer=committer,
+                timestamp=timestamp,
+                timezone=timezone,
+                message=message,
+            ):
+                raise RefConflict(
+                    {realname: (old_ref, self._read_ref_for_update(realname))}
+                )
 
     def set_if_equals(
         self,
@@ -1259,6 +1466,132 @@ class DiskRefsContainer(RefsContainer):
             raise
         else:
             f.close()
+
+    def _resolve_ref_for_update(self, name: Ref) -> Ref:
+        """Resolve the ref ``set_if_equals`` would write, following symrefs.
+
+        Args:
+          name: the refname to resolve
+        Returns: The resolved ref name.
+        """
+        try:
+            realnames, _ = self.follow(name)
+            return realnames[-1] if realnames else name
+        except (KeyError, IndexError, SymrefLoop):
+            return name
+
+    def _write_ref_updates(
+        self,
+        updates: Mapping[Ref, tuple[ObjectID | None, ObjectID]],
+        committer: bytes | None = None,
+        timestamp: int | None = None,
+        timezone: int | None = None,
+        message: bytes | None = None,
+    ) -> None:
+        """Write loose refs all-or-nothing, re-checking each while locked.
+
+        Every ref is locked before any of them is renamed into place, and all
+        of them are re-compared against the expected values while the locks
+        are held. If one no longer matches, every lock is released and no ref
+        is written, so a concurrent writer cannot slip in between the check
+        and the write of :meth:`set_refs_if_equal`.
+
+        Args:
+          updates: Mapping of resolved ref name to an ``(old_ref, new_ref)``
+            tuple.
+          committer: Optional committer name/email
+          timestamp: Optional timestamp
+          timezone: Optional timezone
+          message: Message for the reflog of every updated ref
+        Raises:
+          RefConflict: if any ref does not hold its expected value. Nothing is
+            written and no reflog entry is recorded.
+          NotADirectoryError: if an ancestor of a ref is a packed ref.
+          FileLocked: if another process holds a lock on one of the refs.
+        """
+        if not updates:
+            return
+
+        # Refuse early if an ancestor of a ref is itself a packed ref, as
+        # set_if_equals() does, so the failure does not depend on write order.
+        packed_refs = self.get_packed_refs()
+        for realname in updates:
+            probe_ref = Ref(os.path.dirname(realname))
+            while probe_ref:
+                if packed_refs.get(probe_ref, None) is not None:
+                    raise NotADirectoryError(self.refpath(realname))
+                probe_ref = Ref(os.path.dirname(probe_ref))
+
+        files: dict[Ref, "_GitFile"] = {}
+        originals: dict[Ref, bytes | None] = {}
+        try:
+            # Acquire the locks in a stable order, like git does, so two
+            # transactions touching the same refs cannot deadlock each other.
+            for realname in sorted(updates):
+                filename = self.refpath(realname)
+                ensure_dir_exists(os.path.dirname(filename))
+                files[realname] = GitFile(filename, "wb")
+
+            # Read every ref again while the locks are held, then compare all
+            # of them before writing anything.
+            for realname in updates:
+                value = self._read_loose_ref_file(realname)
+                if value is None:
+                    value = self.get_packed_refs().get(realname)
+                originals[realname] = value
+
+            expected = {
+                realname: old_ref
+                for realname, (old_ref, _) in updates.items()
+                if old_ref is not None
+            }
+            comparable = {
+                name: originals[name] if originals[name] is not None else ZERO_SHA
+                for name in expected
+            }
+            conflicts = _ref_update_conflicts(comparable, expected)
+            if conflicts:
+                raise RefConflict(conflicts)
+
+            written: dict[Ref, tuple[ObjectID | None, ObjectID]] = {}
+            for realname, update in updates.items():
+                _old_ref, new_ref = update
+                if originals[realname] == new_ref:
+                    # Already at the desired value; drop the lock without
+                    # rewriting the ref, and leave no reflog entry behind.
+                    files[realname].abort()
+                    continue
+                files[realname].write(new_ref + b"\n")
+                written[realname] = update
+
+            # Rename every lock into place; this is the point at which the
+            # updates become visible.
+            visible: list[Ref] = []
+            try:
+                for realname in written:
+                    files[realname].close()
+                    visible.append(realname)
+            finally:
+                # Record reflog entries for exactly the refs that became
+                # visible, so the reflog always matches what readers can see.
+                # On a comparison failure this list is still empty, so a
+                # rejected transaction leaves no trace of a success.
+                for realname in visible:
+                    old_ref, new_ref = written[realname]
+                    self._log(
+                        realname,
+                        old_ref,
+                        new_ref,
+                        committer=committer,
+                        timestamp=timestamp,
+                        timezone=timezone,
+                        message=message,
+                    )
+        finally:
+            # Release anything still open (a conflict, a lock clash, or a
+            # failed write); abort() is a no-op for already closed files.
+            for f in files.values():
+                f.abort()
 
     def set_if_equals(
         self,
@@ -2192,6 +2525,37 @@ class NamespacedRefsContainer(RefsContainer):
             timezone=timezone,
             message=message,
         )
+
+    def set_refs_if_equal(
+        self,
+        updates: Mapping[Ref, tuple[ObjectID | None, ObjectID]],
+        committer: bytes | None = None,
+        timestamp: int | None = None,
+        timezone: int | None = None,
+        message: bytes | None = None,
+    ) -> None:
+        """Update several refs in this namespace, all or none."""
+        namespaced = {
+            Ref(self._apply_namespace(name)): update
+            for name, update in updates.items()
+        }
+        try:
+            self._refs.set_refs_if_equal(
+                namespaced,
+                committer=committer,
+                timestamp=timestamp,
+                timezone=timezone,
+                message=message,
+            )
+        except RefConflict as exc:
+            # Report the refs with the names the caller used, not the
+            # underlying (namespaced) names.
+            raise RefConflict(
+                {
+                    Ref(self._strip_namespace(name) or name): conflict
+                    for name, conflict in exc.conflicts.items()
+                }
+            ) from exc
 
     def pack_refs(self, all: bool = False) -> None:
         """Pack loose refs into packed-refs file.

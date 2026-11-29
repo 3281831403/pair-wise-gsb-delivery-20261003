@@ -38,6 +38,7 @@ from dulwich.refs import (
     DictRefsContainer,
     DiskRefsContainer,
     NamespacedRefsContainer,
+    RefConflict,
     SymrefLoop,
     _split_ref_line,
     check_ref_format,
@@ -326,6 +327,87 @@ class RefsContainerTests:
 
         self.assertTrue(self._refs.add_if_new(b"refs/some/ref", nines))
         self.assertEqual(nines, self._refs[b"refs/some/ref"])
+
+    def test_set_refs_if_equal(self) -> None:
+        ones = b"1" * 40
+        twos = b"2" * 40
+        threes = b"3" * 40
+        master = b"refs/heads/master"
+
+        self._refs[master] = ones
+        self._refs[b"refs/heads/staging"] = ones
+        self._refs[b"refs/heads/published"] = ones
+
+        self._refs.set_refs_if_equal(
+            {
+                b"refs/heads/staging": (ones, twos),
+                b"refs/heads/published": (ones, twos),
+            }
+        )
+        self.assertEqual(twos, self._refs[b"refs/heads/staging"])
+        self.assertEqual(twos, self._refs[b"refs/heads/published"])
+        # Refs that were not part of the update are left alone.
+        self.assertEqual(ones, self._refs[master])
+
+        # A new ref can be created by expecting the zero id.
+        self._refs.set_refs_if_equal({b"refs/heads/new": (ZERO_SHA, threes)})
+        self.assertEqual(threes, self._refs[b"refs/heads/new"])
+
+        # Unconditional updates use None as the expected value.
+        self._refs.set_refs_if_equal({b"refs/heads/new": (None, ones)})
+        self.assertEqual(ones, self._refs[b"refs/heads/new"])
+
+        # An empty update is a no-op.
+        self._refs.set_refs_if_equal({})
+        self.assertEqual(ones, self._refs[b"refs/heads/new"])
+
+    def test_set_refs_if_equal_rejects_all_on_mismatch(self) -> None:
+        ones = b"1" * 40
+        twos = b"2" * 40
+        threes = b"3" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+
+        self._refs[staging] = ones
+        self._refs[published] = ones
+
+        # staging matches, published does not: nothing may be written.
+        with self.assertRaises(RefConflict) as caught:
+            self._refs.set_refs_if_equal(
+                {staging: (ones, twos), published: (threes, twos)}
+            )
+        self.assertEqual({published: (threes, ones)}, caught.exception.conflicts)
+        self.assertEqual(ones, self._refs[staging])
+        self.assertEqual(ones, self._refs[published])
+
+        # The message names the offending ref so the caller can locate it.
+        self.assertIn(b"refs/heads/published".decode(), str(caught.exception))
+
+        # Once the expectations are right both refs move together.
+        self._refs.set_refs_if_equal(
+            {staging: (ones, twos), published: (ones, twos)}
+        )
+        self.assertEqual(twos, self._refs[staging])
+        self.assertEqual(twos, self._refs[published])
+
+    def test_set_refs_if_equal_reports_missing_ref(self) -> None:
+        ones = b"1" * 40
+        missing = b"refs/heads/missing"
+        with self.assertRaises(RefConflict) as caught:
+            self._refs.set_refs_if_equal({missing: (ones, b"2" * 40)})
+        # A missing ref is reported against the zero id.
+        self.assertEqual({missing: (ones, ZERO_SHA)}, caught.exception.conflicts)
+        self.assertNotIn(missing, self._refs)
+
+    def test_set_refs_if_equal_rejects_invalid_value(self) -> None:
+        with self.assertRaises(ValueError):
+            self._refs.set_refs_if_equal(
+                {b"refs/heads/master": (None, b"../../../../etc/passwd")}
+            )
+        self.assertEqual(
+            b"42d06bd4b77fed026b154d16493e5deab78f02ec",
+            self._refs[b"refs/heads/master"],
+        )
 
     def test_set_if_equals_rejects_invalid_value(self) -> None:
         # A non-hex value (e.g. one advertised by a malicious server) must be
@@ -832,6 +914,125 @@ class DiskRefsContainerTests(RefsContainerTests, TestCase):
             )
         )
         self.assertFalse(os.path.exists(os.path.join(self._refs.path, b"HEAD.lock")))
+
+    def test_set_refs_if_equal_writes_reflog_only_on_success(self) -> None:
+        sha_a = b"a" * 40
+        sha_b = b"b" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+        self._refs[staging] = sha_a
+        self._refs[published] = sha_a
+        reflog_message = b"publish"
+        committer = b"Test <test@example.com>"
+
+        with self.assertRaises(RefConflict):
+            self._refs.set_refs_if_equal(
+                {staging: (sha_a, sha_b), published: (b"c" * 40, sha_b)},
+                message=reflog_message,
+                committer=committer,
+                timestamp=1700000000,
+                timezone=0,
+            )
+        # A failed transaction must not leave a reflog trace of a success.
+        self.assertEqual([], list(self._repo.read_reflog(staging)))
+        self.assertEqual([], list(self._repo.read_reflog(published)))
+
+        self._refs.set_refs_if_equal(
+            {staging: (sha_a, sha_b), published: (sha_a, sha_b)},
+            message=reflog_message,
+            committer=committer,
+            timestamp=1700000000,
+            timezone=0,
+        )
+        for name in (staging, published):
+            entries = list(self._repo.read_reflog(name))
+            self.assertEqual(1, len(entries))
+            self.assertEqual(sha_b, entries[0].new_sha)
+            self.assertEqual(reflog_message, entries[0].message)
+
+    def test_set_refs_if_equal_updates_packed_refs(self) -> None:
+        # refs/tags/refs-0.1 only exists in packed-refs.
+        ones = b"1" * 40
+        old = b"df6800012397fb85c56e7418dd4eb9405dee075c"
+        self._refs.set_refs_if_equal(
+            {
+                b"refs/tags/refs-0.1": (old, ones),
+                b"refs/heads/master": (
+                    b"42d06bd4b77fed026b154d16493e5deab78f02ec",
+                    ones,
+                ),
+            }
+        )
+        self.assertEqual(ones, self._refs[b"refs/tags/refs-0.1"])
+        self.assertEqual(ones, self._refs[b"refs/heads/master"])
+
+    def test_set_refs_if_equal_release_locks_on_conflict(self) -> None:
+        # A failed transaction must not leave any *.lock files behind, or the
+        # refs could not be updated afterwards.
+        ones = b"1" * 40
+        twos = b"2" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+        self._refs[staging] = ones
+        self._refs[published] = ones
+
+        with self.assertRaises(RefConflict):
+            self._refs.set_refs_if_equal(
+                {staging: (ones, twos), published: (b"3" * 40, twos)}
+            )
+
+        for name in (staging, published):
+            ref_file = os.path.join(self._refs.path, name)
+            self.assertFalse(os.path.exists(ref_file + b".lock"))
+            self.assertEqual(ones, self._refs[name])
+
+    def test_set_refs_if_equal_raises_on_locked_ref(self) -> None:
+        # A ref locked by another process must fail the whole transaction
+        # without writing any of the other refs.
+        ones = b"1" * 40
+        twos = b"2" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+        self._refs[staging] = ones
+        self._refs[published] = ones
+
+        lock_file = os.path.join(self._refs.path, published) + b".lock"
+        with open(lock_file, "wb") as f:
+            f.write(b"locked by another process")
+            with self.assertRaises(FileLocked):
+                self._refs.set_refs_if_equal(
+                    {staging: (ones, twos), published: (ones, twos)}
+                )
+
+        self.assertEqual(ones, self._refs[staging])
+        self.assertEqual(ones, self._refs[published])
+
+    def test_set_refs_if_equal_rejects_duplicate_ref(self) -> None:
+        # HEAD is a symref to refs/heads/master; updating both names would
+        # resolve to the same file and the last write would silently win.
+        with self.assertRaises(ValueError):
+            self._refs.set_refs_if_equal(
+                {
+                    b"HEAD": (None, b"1" * 40),
+                    b"refs/heads/master": (None, b"2" * 40),
+                }
+            )
+        self.assertEqual(
+            b"42d06bd4b77fed026b154d16493e5deab78f02ec",
+            self._refs[b"refs/heads/master"],
+        )
+
+    def test_set_refs_if_equal_leaves_single_ref_behaviour(self) -> None:
+        # The multi-ref entry point must not change how set_if_equals works:
+        # a single conditional update still reports a plain bool and does not
+        # raise on a mismatch.
+        ones = b"1" * 40
+        master = b"refs/heads/master"
+        self._refs[master] = ones
+        self.assertFalse(self._refs.set_if_equals(master, b"2" * 40, b"3" * 40))
+        self.assertEqual(ones, self._refs[master])
+        self.assertTrue(self._refs.set_if_equals(master, ones, b"3" * 40))
+        self.assertEqual(b"3" * 40, self._refs[master])
 
     def test_add_if_new_packed(self) -> None:
         # don't overwrite packed ref
@@ -1653,3 +1854,33 @@ class NamespacedRefsContainerTests(TestCase):
         # Should succeed with correct old value
         self.assertTrue(self._refs.set_if_equals(b"refs/heads/test", sha1, sha2))
         self.assertEqual(sha2, self._refs[b"refs/heads/test"])
+
+    def test_set_refs_if_equal(self) -> None:
+        """Test set_refs_if_equal within a namespace."""
+        sha1 = b"a" * 40
+        sha2 = b"b" * 40
+        staging = b"refs/heads/staging"
+        published = b"refs/heads/published"
+        self._refs[staging] = sha1
+        self._refs[published] = sha1
+
+        self._refs.set_refs_if_equal(
+            {staging: (sha1, sha2), published: (sha1, sha2)}
+        )
+        self.assertEqual(sha2, self._refs[staging])
+        self.assertEqual(sha2, self._refs[published])
+
+        # Conflicts are reported with the names seen inside the namespace.
+        with self.assertRaises(RefConflict) as caught:
+            self._refs.set_refs_if_equal(
+                {staging: (sha2, sha1), published: (b"c" * 40, sha1)}
+            )
+        self.assertEqual({published: (b"c" * 40, sha2)}, caught.exception.conflicts)
+        self.assertEqual(sha2, self._refs[published])
+        self.assertEqual(sha2, self._refs[staging])
+
+        # Refs in other namespaces are untouched.
+        self.assertNotIn(
+            b"refs/namespaces/bar/refs/heads/staging",
+            self._underlying_refs.allkeys(),
+        )
