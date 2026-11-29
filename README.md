@@ -63,6 +63,21 @@ Down.download("http://example.com/image.jpg", destination: "/path/to/destination
 In this case `Down.download` won't have any return value, so if you need a File
 object you'll have to create it manually.
 
+If moving the downloaded tempfile to the destination fails (e.g. another
+process is holding a file at that path), a `Down::DestinationError` is raised
+which carries the downloaded content and the destination path, so you can
+retry persisting without downloading again:
+
+```rb
+begin
+  Down.download("http://example.com/image.jpg", destination: "/path/to/destination")
+rescue Down::DestinationError => error
+  error.tempfile    #=> Tempfile holding the downloaded content (re-opened for reading)
+  error.destination #=> "/path/to/destination"
+  error.retry       # retries moving the tempfile to the destination
+end
+```
+
 You can also keep the tempfile, but override the extension:
 
 ```rb

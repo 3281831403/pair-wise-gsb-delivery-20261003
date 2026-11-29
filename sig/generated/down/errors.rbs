@@ -53,4 +53,21 @@ module Down
   # raised when an SSL error was raised
   class SSLError < Error
   end
+
+  # raised when the downloaded tempfile couldn't be moved to the destination
+  # (e.g. another process is holding a file at the destination path)
+  class DestinationError < Error
+    # The Tempfile holding the downloaded content, re-opened for reading.
+    attr_reader tempfile: Tempfile
+
+    # The destination path the tempfile failed to be moved to.
+    attr_reader destination: String
+
+    # : (String message, tempfile: Tempfile, destination: String) -> void
+    def initialize: (String message, tempfile: Tempfile, destination: String) -> void
+
+    # Retries moving the downloaded tempfile to the destination.
+    # : () -> nil
+    def retry: () -> nil
+  end
 end

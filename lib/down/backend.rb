@@ -28,13 +28,25 @@ module Down
     private
 
     # If destination path is defined, move tempfile to the destination,
-    # otherwise return the tempfile unchanged.
+    # otherwise return the tempfile unchanged. If the move fails, raises
+    # Down::DestinationError which carries the downloaded tempfile and the
+    # destination path, allowing the caller to retry the move.
     #: (Tempfile tempfile, String? destination) -> Tempfile?
     def download_result(tempfile, destination)
       return tempfile unless destination
 
       tempfile.close # required for Windows
-      FileUtils.mv tempfile.path.to_s, destination
+
+      begin
+        FileUtils.mv tempfile.path.to_s, destination
+      rescue SystemCallError, IOError => exception
+        tempfile.open # make the downloaded content accessible again
+        raise Down::DestinationError.new(
+          "failed to move downloaded file to #{destination}: #{exception.message}",
+          tempfile:    tempfile,
+          destination: destination,
+        )
+      end
 
       nil
     end

@@ -1,5 +1,7 @@
 # frozen-string-literal: true
 
+require "fileutils"
+
 module Down
   # generic error which is a superclass to all other errors
   class Error < StandardError; end
@@ -45,4 +47,30 @@ module Down
 
   # raised when an SSL error was raised
   class SSLError < Error; end
+
+  # raised when the downloaded tempfile couldn't be moved to the destination
+  # (e.g. another process is holding a file at the destination path)
+  class DestinationError < Error
+    # The Tempfile holding the downloaded content, re-opened for reading.
+    attr_reader :tempfile #: Tempfile
+
+    # The destination path the tempfile failed to be moved to.
+    attr_reader :destination #: String
+
+    #: (String message, tempfile: Tempfile, destination: String) -> void
+    def initialize(message, tempfile:, destination:)
+      super(message)
+      @tempfile    = tempfile
+      @destination = destination
+    end
+
+    # Retries moving the downloaded tempfile to the destination.
+    #: () -> nil
+    def retry
+      tempfile.close # required for Windows
+      FileUtils.mv tempfile.path.to_s, destination
+
+      nil
+    end
+  end
 end

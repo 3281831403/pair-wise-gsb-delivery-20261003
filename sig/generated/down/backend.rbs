@@ -17,7 +17,9 @@ module Down
     private
 
     # If destination path is defined, move tempfile to the destination,
-    # otherwise return the tempfile unchanged.
+    # otherwise return the tempfile unchanged. If the move fails, raises
+    # Down::DestinationError which carries the downloaded tempfile and the
+    # destination path, allowing the caller to retry the move.
     # : (Tempfile tempfile, String? destination) -> Tempfile?
     def download_result: (Tempfile tempfile, String? destination) -> Tempfile?
 

@@ -8,6 +8,7 @@ require "zlib"
 require "socket"
 require "json"
 require "base64"
+require "tmpdir"
 
 describe Down do
   # Serves a fixed raw HTTP response, for cases Puma won't produce.
@@ -280,6 +281,28 @@ describe Down do
       result = Down::NetHttp.download("#{$httpbin}/bytes/#{20*1024}?seed=0", destination: tempfile.path)
       assert_equal HTTP.get("#{$httpbin}/bytes/#{20*1024}?seed=0").to_s, File.binread(tempfile.path)
       assert_nil result
+    end
+
+    it "raises DestinationError with the downloaded tempfile when moving to destination fails" do
+      destination = File.join(Dir.mktmpdir, "destination")
+
+      # simulate another process holding the destination file
+      FileUtils.stubs(:mv).raises(Errno::EACCES)
+
+      error = assert_raises(Down::DestinationError) do
+        Down::NetHttp.download("#{$httpbin}/robots.txt", destination: destination)
+      end
+
+      # the error carries the re-opened tempfile and the original destination
+      assert_equal destination, error.destination
+      assert_equal "User-agent: *\nDisallow: /deny\n", error.tempfile.read
+      assert File.exist?(error.tempfile.path)
+
+      # retrying only the move succeeds once the destination is writable
+      FileUtils.unstub(:mv)
+      assert_nil error.retry
+      assert_equal "User-agent: *\nDisallow: /deny\n", File.binread(destination)
+      refute File.exist?(error.tempfile.path)
     end
 
     it "raises on HTTP error responses" do

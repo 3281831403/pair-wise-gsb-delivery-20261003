@@ -1,3 +1,7 @@
+## Unreleased
+
+* Raise `Down::DestinationError` when moving the downloaded tempfile to `:destination` fails, carrying the re-opened `#tempfile` and the `#destination` path so the caller can retry persisting via `#retry` (@janko)
+
 ## 6.0.0 (2026-11-22)
 
 * Remove deprecated wget backend (@janko)
