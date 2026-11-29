@@ -118,14 +118,60 @@ describe Down::Http do
       tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "inline; filename=\"my filename.ext\"" })
       assert_equal "my filename.ext", tempfile.original_filename
 
+      # percent escapes are only interpreted in the extended filename* parameter
       tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "inline; filename=\"my%20filename.ext\"" })
-      assert_equal "my filename.ext", tempfile.original_filename
+      assert_equal "my%20filename.ext", tempfile.original_filename
 
       tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "inline; filename=my%20filename.ext; size=3718678" })
-      assert_equal "my filename.ext", tempfile.original_filename
+      assert_equal "my%20filename.ext", tempfile.original_filename
 
       tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "inline; filename=\"ascii%20filename.ext\"; filename*=UTF-8''utf8%20filename.ext" })
       assert_equal "utf8 filename.ext", tempfile.original_filename
+    end
+
+    it "handles escaped quotes and semicolons in Content-Disposition filenames" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"a\\\"b;c.txt\"" })
+      assert_equal "a\"b;c.txt", tempfile.original_filename
+    end
+
+    it "prefers the extended Content-Disposition filename regardless of parameter order" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"plain name.txt\"; filename*=UTF-8'en'A+B%20C.txt" })
+      assert_equal "A+B C.txt", tempfile.original_filename
+
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename*=UTF-8'en'A+B%20C.txt; filename=\"plain name.txt\"" })
+      assert_equal "A+B C.txt", tempfile.original_filename
+    end
+
+    it "prefers the decoded extended filename over a plain one with quotes and semicolons" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"a\\\"b;c.txt\"; filename*=UTF-8'en'A+B%20C.txt" })
+      assert_equal "A+B C.txt", tempfile.original_filename
+    end
+
+    it "falls back to the plain Content-Disposition filename when the extended one is invalid" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"plain name.txt\"; filename*=UTF-8''bad%FF.txt" })
+      assert_equal "plain name.txt", tempfile.original_filename
+
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"a\\\"b;c.txt\"; filename*=UTF-8''bad%FF.txt" })
+      assert_equal "a\"b;c.txt", tempfile.original_filename
+
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"plain name.txt\"; filename*=ISO-8859-1''caf%E9.txt" })
+      assert_equal "plain name.txt", tempfile.original_filename
+
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=\"plain name.txt\"; filename*=UTF-8''bad%ZZ.txt" })
+      assert_equal "plain name.txt", tempfile.original_filename
+    end
+
+    it "ignores filename= inside other Content-Disposition parameter values" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; name=\"filename=evil.txt\"; filename=\"real.txt\"" })
+      assert_equal "real.txt", tempfile.original_filename
+
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; name=\"filename*=UTF-8''evil.txt\"; filename=\"real.txt\"" })
+      assert_equal "real.txt", tempfile.original_filename
+    end
+
+    it "keeps the plain Content-Disposition filename verbatim" do
+      tempfile = Down::Http.download("#{$httpbin}/response-headers", params: { "Content-Disposition": "attachment; filename=A+B%20.txt" })
+      assert_equal "A+B%20.txt", tempfile.original_filename
     end
 
     it "adds #original_filename extracted from URI path if Content-Disposition is blank" do

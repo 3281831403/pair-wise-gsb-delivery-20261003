@@ -6,6 +6,39 @@ module Down
     # : (_ToS content_disposition) -> String?
     def self?.filename_from_content_disposition: (_ToS content_disposition) -> String?
 
+    # Reinterprets a binary string in the given encoding (UTF-8 when the
+    # header has no encoding), keeping it binary when its bytes aren't valid
+    # in that encoding.
+    # : (String value, Encoding encoding) -> String
+    def self?.restore_encoding: (String value, Encoding encoding) -> String
+
+    # Parses the parameters of the "Content-Disposition" header into a hash.
+    # Values are returned as binary strings, so that headers with invalid
+    # bytes don't raise when split.
+    # : (String header) -> Hash[String, String]
+    def self?.parse_content_disposition: (String header) -> Hash[String, String]
+
+    # Splits the "Content-Disposition" header into parameters, ignoring
+    # semicolons inside quoted strings.
+    # : (String header) -> Array[String]
+    def self?.split_content_disposition_params: (String header) -> Array[String]
+
+    # Removes surrounding quotes and resolves backslash escapes in the given
+    # parameter value.
+    # : (String value) -> String
+    def self?.unquote_header_value: (String value) -> String
+
+    # Decodes a filename from an RFC 5987 extended parameter value, returning
+    # nil if the charset is unsupported, a percent escape is malformed, or the
+    # result isn't valid UTF-8.
+    # : (String? value) -> String?
+    def self?.filename_from_extended_value: (String? value) -> String?
+
+    # Percent-decodes the given string as binary data, returning nil when a
+    # percent escape is malformed. Unlike CGI.unescape, it leaves "+" alone.
+    # : (String value) -> String?
+    def self?.percent_decode: (String value) -> String?
+
     # Retrieves potential filename from the URL path.
     # : (String path) -> String?
     def self?.filename_from_path: (String path) -> String?

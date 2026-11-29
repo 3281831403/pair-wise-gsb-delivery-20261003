@@ -227,14 +227,76 @@ describe Down do
       tempfile = Down::NetHttp.download("#{$httpbin}/response-headers?Content-Disposition=inline;%20filename=\"my%20filename.ext\"")
       assert_equal "my filename.ext", tempfile.original_filename
 
+      # percent escapes are only interpreted in the extended filename* parameter
       tempfile = Down::NetHttp.download("#{$httpbin}/response-headers?Content-Disposition=inline;%20filename=\"my%2520filename.ext\"")
-      assert_equal "my filename.ext", tempfile.original_filename
+      assert_equal "my%20filename.ext", tempfile.original_filename
 
       tempfile = Down::NetHttp.download("#{$httpbin}/response-headers?Content-Disposition=inline;%20filename=my%2520filename.ext; size=3718678")
-      assert_equal "my filename.ext", tempfile.original_filename
+      assert_equal "my%20filename.ext", tempfile.original_filename
 
       tempfile = Down::NetHttp.download("#{$httpbin}/response-headers?Content-Disposition=inline;%20filename=\"ascii%20filename.ext\"%3B%20filename*=UTF-8''utf8%2520filename.ext")
       assert_equal "utf8 filename.ext", tempfile.original_filename
+    end
+
+    it "handles escaped quotes and semicolons in Content-Disposition filenames" do
+      with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=\"a\\\"b;c.txt\"\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+        tempfile = Down::NetHttp.download(url)
+        assert_equal "a\"b;c.txt", tempfile.original_filename
+      end
+    end
+
+    it "prefers the extended Content-Disposition filename regardless of parameter order" do
+      [
+        "attachment; filename=\"plain name.txt\"; filename*=UTF-8'en'A+B%20C.txt",
+        "attachment; filename*=UTF-8'en'A+B%20C.txt; filename=\"plain name.txt\"",
+      ].each do |header|
+        with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: #{header}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+          tempfile = Down::NetHttp.download(url)
+          assert_equal "A+B C.txt", tempfile.original_filename
+        end
+      end
+    end
+
+    it "prefers the decoded extended filename over a plain one with quotes and semicolons" do
+      header = "attachment; filename=\"a\\\"b;c.txt\"; filename*=UTF-8'en'A+B%20C.txt"
+
+      with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: #{header}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+        tempfile = Down::NetHttp.download(url)
+        assert_equal "A+B C.txt", tempfile.original_filename
+      end
+    end
+
+    it "falls back to the plain Content-Disposition filename when the extended one is invalid" do
+      [
+        ["attachment; filename=\"plain name.txt\"; filename*=UTF-8''bad%FF.txt", "plain name.txt"],
+        ["attachment; filename=\"a\\\"b;c.txt\"; filename*=UTF-8''bad%FF.txt", "a\"b;c.txt"],
+        ["attachment; filename=\"plain name.txt\"; filename*=ISO-8859-1''caf%E9.txt", "plain name.txt"],
+        ["attachment; filename=\"plain name.txt\"; filename*=UTF-8''bad%ZZ.txt", "plain name.txt"],
+      ].each do |header, expected|
+        with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: #{header}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+          tempfile = Down::NetHttp.download(url)
+          assert_equal expected, tempfile.original_filename
+        end
+      end
+    end
+
+    it "ignores filename= inside other Content-Disposition parameter values" do
+      [
+        "attachment; name=\"filename=evil.txt\"; filename=\"real.txt\"",
+        "attachment; name=\"filename*=UTF-8''evil.txt\"; filename=\"real.txt\"",
+      ].each do |header|
+        with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: #{header}\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+          tempfile = Down::NetHttp.download(url)
+          assert_equal "real.txt", tempfile.original_filename
+        end
+      end
+    end
+
+    it "keeps the plain Content-Disposition filename verbatim" do
+      with_raw_server("HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=A+B%20.txt\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello") do |url|
+        tempfile = Down::NetHttp.download(url)
+        assert_equal "A+B%20.txt", tempfile.original_filename
+      end
     end
 
     it "adds #original_filename extracted from URI path if Content-Disposition is blank" do

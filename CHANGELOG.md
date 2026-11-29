@@ -1,3 +1,9 @@
+## Unreleased
+
+* Fix parsing of `Content-Disposition` parameters, so semicolons and quotes in `filename` values are handled, `filename` and `filename*` can appear in any order, and `filename=` inside other parameter values isn't mistaken for the filename.
+
+* Only percent-decode the extended `filename*` parameter, and fall back to the plain `filename` when its charset is unsupported, a percent escape is malformed, or the decoded value isn't valid UTF-8. Previously every filename was percent-decoded with `CGI.unescape`, which also converted `+` to a space.
+
 ## 6.0.0 (2026-11-22)
 
 * Remove deprecated wget backend (@janko)
