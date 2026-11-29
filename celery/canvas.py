@@ -1756,7 +1756,13 @@ class chunks(Signature):
 
 
 # Options that belong to the group itself, not to the tasks in it.
-_GROUP_ONLY_OPTIONS = frozenset({'task_id', 'group_id', 'group_index', 'chord'})
+_GROUP_ONLY_OPTIONS = frozenset({
+    'task_id', 'group_id', 'group_index', 'chord', 'group_failure',
+})
+
+# Option holding the group-level failure notifications of a group. Unlike
+# ``link_error``, it is not passed down to the tasks in the group.
+_GROUP_FAILURE_OPTION = 'group_failure'
 
 
 def _give_options(tasks, options, app):
@@ -1800,6 +1806,21 @@ def _maybe_group(tasks, app):
         else:
             tasks = [signature(t, app=app) for t in tasks]
     return tasks
+
+
+def _apply_group_failure_notification(signatures, failed_ids, app, eager):
+    """Run the group-level failure notifications with ``failed_ids``.
+
+    Each notification is applied once, with the failed ids as its only
+    positional argument: eagerly when the group itself ran eagerly,
+    otherwise as a regular task message so it runs on a worker.
+    """
+    for sig in signatures:
+        sig = maybe_signature(sig, app=app).clone()
+        if eager:
+            sig.apply(args=(failed_ids,))
+        else:
+            sig.apply_async(args=(failed_ids,))
 
 
 @Signature.register_type()
@@ -1958,6 +1979,8 @@ class group(Signature):
         if len(result) == 1 and isinstance(result[0], GroupResult):
             result = result[0]
 
+        result = self._attach_group_failure(result)
+
         parent_task = app.current_worker_task
         if add_to_parent and parent_task:
             parent_task.add_trail(result)
@@ -1975,9 +1998,12 @@ class group(Signature):
         tasks = self._prepared(
             self.tasks, [], group_id, root_id, app, freeze=False,
         )
-        return app.GroupResult(group_id, [
+        result = app.GroupResult(group_id, [
             sig.apply(args=args, kwargs=kwargs, **options) for sig, _, _ in tasks
         ])
+        # Members ran inline and are already finished, so the notification
+        # fires here and now if any of them failed.
+        return self._attach_group_failure(result, eager=True)
 
     def set_immutable(self, immutable):
         for task in self.tasks:
@@ -2028,6 +2054,61 @@ class group(Signature):
         sig = maybe_signature(sig)
 
         return tuple(child_task.link_error(sig.clone()) for child_task in self.tasks)
+
+    def on_group_failure(self, sig):
+        """Link a group-level failure notification to this group.
+
+        Unlike :meth:`link_error`, which hands the errback to every task of
+        the group (so it runs once per failing task), this notification is
+        called once, after the whole group has finished, with the ids of the
+        tasks that actually failed, in declaration order. Tasks that
+        succeeded or never ran are not included. When no task failed the
+        notification is not called at all.
+
+        The two layers are independent: per-task errbacks keep firing as
+        before, one per failing task, and the notification runs in addition
+        to them.
+
+        The notification is part of the group itself and is not passed down
+        to the tasks in it: it is stored in the ``group_failure`` option and
+        dispatched when the resulting :class:`~celery.result.GroupResult` is
+        complete.
+
+        .. versionadded:: 5.7.0
+
+        Arguments:
+            sig (Signature): Signature to call with the failed ids list.
+                It is applied once, with a single positional argument.
+
+        Returns:
+            Signature: The notification signature, for chaining.
+        """
+        sig = maybe_signature(sig, app=self.app)
+        self.append_to_list_option(_GROUP_FAILURE_OPTION, sig)
+        return sig
+
+    def _group_failure_signatures(self):
+        """Return the group-level failure notifications linked to this group."""
+        return maybe_list(self.options.get(_GROUP_FAILURE_OPTION)) or []
+
+    def _attach_group_failure(self, result, eager=False):
+        """Wire the group-level failure notifications to ``result``.
+
+        ``result`` is the :class:`~celery.result.GroupResult` the group just
+        produced; the notifications fire once from it, after every member
+        finished.
+        """
+        signatures = self._group_failure_signatures()
+        if not signatures or not isinstance(result, GroupResult):
+            return result
+
+        def notify(failed_ids):
+            _apply_group_failure_notification(
+                signatures, failed_ids, app=self.app, eager=eager,
+            )
+
+        result.on_group_failure(notify)
+        return result
 
     def _prepared(self, tasks, partial_args, group_id, root_id, app,
                   CallableSignature=abstract.CallableSignature,
@@ -2161,6 +2242,9 @@ class group(Signature):
             k: v for k, v in options.items()
             if k not in self._IMMUTABLE_OPTIONS or k not in self.options
         }}
+        # The group-level failure notification belongs to the group: the
+        # tasks in it must not receive it as an execution option.
+        options.pop(_GROUP_FAILURE_OPTION, None)
         options['group_id'] = group_id = (
             options.pop('task_id', uuid()))
         return options, group_id, options.get('root_id')

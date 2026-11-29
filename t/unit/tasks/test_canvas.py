@@ -8,6 +8,7 @@ from functools import reduce
 from unittest.mock import ANY, MagicMock, Mock, call, patch, sentinel
 
 import pytest
+from vine import barrier
 
 from celery import _state, states
 from celery._state import _task_stack
@@ -2239,6 +2240,131 @@ class test_group(CanvasCase):
         assert len(linked) == 2
         for child_sig in g1.tasks:
             assert child_sig.options['link_error'][0].immutable is False
+
+    def test_on_group_failure_is_not_passed_to_the_tasks(self):
+        # The notification belongs to the group, not to its members: it is
+        # not linked as a per-task errback and not given to them as an
+        # execution option.
+        g1 = group(self.add.s(2, 2), self.add.s(4, 4), app=self.app)
+        notify = signature('notify')
+        g1.on_group_failure(notify)
+        assert g1.options['group_failure'] == [notify]
+        for child_sig in g1.tasks:
+            assert 'group_failure' not in child_sig.options
+            assert 'link_error' not in child_sig.options
+
+    def test_on_group_failure_returns_the_signature(self):
+        g1 = group(self.add.s(2, 2), app=self.app)
+        notify = signature('notify')
+        assert g1.on_group_failure(notify) is notify
+
+    def test_on_group_failure_round_trips_through_a_dict(self):
+        self.app.conf.task_always_eager = True
+        seen = []
+
+        @self.app.task(shared=False)
+        def work(value):
+            if value != 'c':
+                raise ValueError(value)
+            return value
+
+        @self.app.task(shared=False)
+        def notify(ids):
+            seen.append(list(ids))
+
+        g = group(work.s(value).set(task_id=value) for value in ('a', 'b', 'c'))
+        g.on_group_failure(notify.s())
+        # A serialized group keeps the notification with the group itself.
+        rebuilt = signature(dict(g), app=self.app)
+        assert isinstance(rebuilt, group)
+        assert 'group_failure' in rebuilt.options
+        rebuilt.apply()
+        assert seen == [['a', 'b']]
+
+    def test_group_failure_is_not_a_task_option_on_apply(self):
+        g1 = group(self.add.s(1, 1), self.add.s(2, 2), app=self.app)
+        g1.on_group_failure(signature('notify'))
+        options, _, _ = g1._freeze_gid({})
+        assert 'group_failure' not in options
+
+    def test_acceptance_group_notified_once_per_task_still_each(self):
+        # Three independent tasks declared a, b, c. They finish C (success)
+        # first, then B and A fail. The group-level notification runs once
+        # with [a, b], while the per-task errbacks still run once each for
+        # A and B -- and never for the successful C.
+        self.app.conf.task_always_eager = True
+        group_calls = []
+        errback_ids = []
+
+        @self.app.task(shared=False)
+        def work(value):
+            if value != 'c':
+                raise ValueError(value)
+            return value
+
+        @self.app.task(shared=False)
+        def notify(ids):
+            group_calls.append(list(ids))
+
+        @self.app.task(shared=False)
+        def on_error(request, exc, traceback):
+            errback_ids.append(request.id)
+
+        g = group(work.s(value).set(task_id=value) for value in ('a', 'b', 'c'))
+        g.link_error(on_error.s())
+        g.on_group_failure(notify.s())
+        result = g.apply()
+
+        assert group_calls == [['a', 'b']]
+        assert errback_ids == ['a', 'b']
+        assert result.failed_ids() == ['a', 'b']
+
+    def test_group_notification_silent_when_all_succeed(self):
+        self.app.conf.task_always_eager = True
+        group_calls = []
+
+        @self.app.task(shared=False)
+        def notify(ids):
+            group_calls.append(list(ids))
+
+        g = group(self.add.si(1, 1), self.add.si(2, 2))
+        g.on_group_failure(notify.s())
+        g.apply()
+        assert group_calls == []
+
+    def test_group_notification_published_once_on_apply_async(self):
+        # Outside eager mode the group notification is published as a
+        # regular task, once, with the failed ids, after every member has
+        # finished. Declaration order a, b, c; c succeeds first, then b
+        # and a fail.
+        g = group(self.add.si(1, 1), self.add.si(2, 2))
+        g.on_group_failure(self.add.si(0))
+
+        members = [self.app.AsyncResult('a'), self.app.AsyncResult('b'),
+                   self.app.AsyncResult('c')]
+        for member in members:
+            member._cache = {'status': states.PENDING, 'result': None}
+
+        p = barrier()
+        result = self.app.GroupResult('gid', members, ready_barrier=p)
+        with patch('celery.canvas.Signature.apply_async') as apply_async:
+            g._attach_group_failure(result)
+            p.size += 3
+            for member in members:
+                member.then(p, weak=True)
+            p.finalize()
+            # Nothing published while members are still running.
+            assert apply_async.call_args_list == []
+            # Members finish in the order c (success), b (failed), a
+            # (failed), as in the acceptance case.
+            for member, state in zip(members, (states.FAILURE, states.FAILURE,
+                                               states.SUCCESS)):
+                member._cache = {'status': state, 'result': ValueError(member.id)}
+            for index in (2, 1, 0):
+                members[index].on_ready(members[index])
+            assert apply_async.call_args_list == [call(args=(['a', 'b'],))]
+            members[0].on_ready(members[0])
+            assert apply_async.call_args_list == [call(args=(['a', 'b'],))]
 
     def test_apply_empty(self):
         x = group(app=self.app)

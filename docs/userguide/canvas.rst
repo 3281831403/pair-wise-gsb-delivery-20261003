@@ -774,6 +774,45 @@ tasks which are tolerant to being called repeatedly for use as errbacks.
 These use cases are better addressed by the :class:`~celery.chord` class which
 is supported on certain backend implementations.
 
+.. _group-failure-notification:
+
+Group-level failure notification
+--------------------------------
+
+If you want a single, aggregated error signal for the whole group, use
+:meth:`group.on_group_failure <celery.canvas.group.on_group_failure>` instead
+of, or in addition to, ``link_error``. The notification is called **once**,
+after every task of the group has finished, with the ids of the tasks that
+actually failed:
+
+.. code-block:: pycon
+
+    >>> g = group(work.s("a").set(task_id="a"),
+    ...           work.s("b").set(task_id="b"),
+    ...           work.s("c").set(task_id="c"))
+    >>> g.on_group_failure(notify.s())
+    >>> res = g()
+
+When ``c`` succeeds first and then ``b`` and ``a`` fail, ``notify`` is applied
+as ``notify(['a', 'b'])``. The ids are always given in **declaration order**,
+regardless of the order in which the tasks happened to finish, and tasks that
+succeeded or never ran are never reported. If no task failed, the notification
+is not called at all.
+
+``on_group_failure`` and ``link_error`` are independent layers:
+
+* ``link_error`` stays per-task and runs once for each failing task, as shown
+  above. It keeps working unchanged.
+* ``on_group_failure`` runs once for the group and receives the aggregated,
+  ordered list of failed ids.
+
+The notification belongs to the group: it is not passed down to the tasks in
+it. With ``task_always_eager`` it is executed inline as soon as the group
+finished; otherwise it is published as a regular task message once the whole
+group is complete.
+
+.. versionadded:: 5.7
+
 .. _group-results:
 
 Group Results

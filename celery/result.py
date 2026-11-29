@@ -16,11 +16,14 @@ from ._state import _set_task_join_will_block, task_join_will_block
 from .app import app_or_default
 from .exceptions import ImproperlyConfigured, IncompleteStream, TaskRevokedError, TimeoutError
 from .utils.graph import DependencyGraph, GraphFormatter
+from .utils.log import get_logger
 
 try:
     import tblib
 except ImportError:
     tblib = None
+
+logger = get_logger(__name__)
 
 __all__ = (
     'ResultBase', 'AsyncResult', 'ResultSet',
@@ -676,6 +679,41 @@ class ResultSet(ResultBase):
         """
         return any(result.failed() for result in self.results)
 
+    def failed_results(self):
+        """Return the tasks of this set that actually failed.
+
+        The members are returned in declaration order, not in the order
+        they happened to finish. Only results in a propagating state
+        (:const:`~celery.states.FAILURE` or :const:`~celery.states.REVOKED`)
+        are included, so tasks that succeeded or never ran are never
+        reported as failures. A nested :class:`ResultSet` is flattened
+        into its own failed members.
+
+        .. versionadded:: 5.7.0
+
+        Returns:
+            List[AsyncResult]: The failed member results, in declaration order.
+        """
+        failed = []
+        for result in self.results:
+            if isinstance(result, ResultSet):
+                failed.extend(result.failed_results())
+            elif result.state in states.PROPAGATE_STATES:
+                failed.append(result)
+        return failed
+
+    def failed_ids(self):
+        """Return the ids of the tasks of this set that actually failed.
+
+        Same selection and ordering as :meth:`failed_results`, as ids.
+
+        .. versionadded:: 5.7.0
+
+        Returns:
+            List[str]: The ids of the failed members, in declaration order.
+        """
+        return [result.id for result in self.failed_results()]
+
     def maybe_throw(self, callback=None, propagate=True):
         for result in self.results:
             result.maybe_throw(callback=callback, propagate=propagate)
@@ -970,11 +1008,19 @@ class GroupResult(ResultSet):
     def __init__(self, id=None, results=None, parent=None, **kwargs):
         self.id = id
         self.parent = parent
+        # Group-level failure notifications (see ``on_group_failure``).
+        # They are armed only by a group that registered one, so a
+        # GroupResult built by hand stays silent.
+        self._failure_callbacks = []
+        self._failure_armed = False
+        self._failure_notified = False
+        self._failure_ids = []
         super().__init__(results, **kwargs)
 
     def _on_ready(self):
         self.backend.remove_pending_result(self)
         super()._on_ready()
+        self._check_failure_notification()
 
     def save(self, backend=None):
         """Save group-result for later retrieval using :meth:`restore`.
@@ -1027,6 +1073,95 @@ class GroupResult(ResultSet):
             (self.id, self.parent and self.parent.as_tuple()),
             [r.as_tuple() for r in self.results]
         )
+
+    def on_group_failure(self, callback):
+        """Register a notification called once when the group fails.
+
+        This is the group-level counterpart of the per-task errbacks: the
+        ``callback`` runs at most once, after every member of the group
+        has finished, and receives the ids of the members that actually
+        failed, in declaration order. It is not called at all when every
+        member succeeded.
+
+        The per-task errbacks keep firing as before -- once for each
+        failing task. This notification is an additional, aggregated
+        layer, and a task that succeeded or never ran is never reported.
+
+        A callback registered after the group already finished is called
+        immediately if any member failed.
+
+        Note:
+            With a synchronous result backend the notification is only
+            driven when something observes the group (for example
+            :meth:`get` or :meth:`join`); with an asynchronous backend
+            the result consumer drives it when the last result arrives.
+
+        .. versionadded:: 5.7.0
+
+        Arguments:
+            callback (Callable): Called with the list of failed ids.
+                It must accept one positional argument.
+        """
+        self._failure_armed = True
+        self._failure_callbacks.append(callback)
+        if self._failure_notified:
+            # The group already finished; answer a late registration at
+            # once, but only if it actually failed.
+            if self._failure_ids:
+                self._notify(callback, list(self._failure_ids))
+        else:
+            self._check_failure_notification()
+        return callback
+
+    def _check_failure_notification(self):
+        """Fire the group-level notification once, if the group failed."""
+        if not self._failure_armed or self._failure_notified:
+            return
+        # Wait for every member: a success may only arrive later.
+        if not self.ready():
+            return
+        self._failure_notified = True
+        failed_ids = self._failure_ids = self.failed_ids()
+        callbacks, self._failure_callbacks = self._failure_callbacks, []
+        if not failed_ids:
+            return
+        for callback in callbacks:
+            self._notify(callback, failed_ids)
+
+    @staticmethod
+    def _notify(callback, failed_ids):
+        try:
+            callback(failed_ids)
+        except Exception:  # pragma: no cover - defensive
+            # A notification must never break result consumption; the
+            # per-task errbacks remain unaffected either way.
+            logger.exception(
+                'Group failure notification %r raised an exception',
+                callback,
+            )
+
+    def get(self, *args, **kwargs):
+        # A synchronous result backend has no result consumer to push
+        # member completions, so joining the group is what lets the
+        # group-level notification see the finished members. This is a
+        # no-op when none is armed or once it has fired, and runs even if
+        # the join propagates a member's exception.
+        try:
+            return super().get(*args, **kwargs)
+        finally:
+            self._check_failure_notification()
+
+    def join(self, *args, **kwargs):
+        try:
+            return super().join(*args, **kwargs)
+        finally:
+            self._check_failure_notification()
+
+    def join_native(self, *args, **kwargs):
+        try:
+            return super().join_native(*args, **kwargs)
+        finally:
+            self._check_failure_notification()
 
     @property
     def children(self):

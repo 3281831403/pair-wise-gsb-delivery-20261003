@@ -1080,6 +1080,98 @@ class test_GroupResult:
         assert self.ts.completed_count() == len(self.ts)
 
 
+class test_GroupResult_failure_notification:
+
+    """Group-level failure aggregation, independent of the per-task errbacks."""
+
+    def _results(self, *members):
+        # (id, state) pairs; results are built in declaration order.
+        return [
+            EagerResult(task_id, ValueError(task_id) if state == states.FAILURE
+                        else 'ok', state)
+            for task_id, state in members
+        ]
+
+    def _group(self, results, ready_barrier=None):
+        return self.app.GroupResult(
+            uuid(), results, ready_barrier=ready_barrier,
+        )
+
+    def test_failed_results_in_declaration_order(self):
+        # Declaration order a, b, c; they finished c, then b, then a.
+        results = self._results(
+            ('a', states.FAILURE), ('b', states.FAILURE), ('c', states.SUCCESS),
+        )
+        assert [r.id for r in self._group(results).failed_results()] == ['a', 'b']
+
+    def test_failed_ids_in_declaration_order(self):
+        results = self._results(
+            ('a', states.FAILURE), ('b', states.SUCCESS), ('c', states.REVOKED),
+        )
+        assert self._group(results).failed_ids() == ['a', 'c']
+
+    def test_failed_ids_empty_when_all_succeeded(self):
+        results = self._results(('a', states.SUCCESS), ('b', states.SUCCESS))
+        group_result = self._group(results)
+        assert group_result.failed_ids() == []
+        assert group_result.failed_results() == []
+
+    def test_failed_ids_excludes_success_and_pending(self):
+        results = self._results(
+            ('a', states.FAILURE), ('b', states.SUCCESS), ('c', states.PENDING),
+        )
+        # PENDING is not a propagating state, so it is not reported.
+        assert self._group(results).failed_ids() == ['a']
+
+    def test_notification_called_once_with_failed_ids(self):
+        results = self._results(
+            ('a', states.FAILURE), ('b', states.FAILURE), ('c', states.SUCCESS),
+        )
+        group_result = self._group(results)
+        calls = []
+        group_result.on_group_failure(calls.append)
+        assert calls == [['a', 'b']]
+        # Repeated observation must not notify again.
+        group_result._check_failure_notification()
+        assert calls == [['a', 'b']]
+
+    def test_notification_not_called_when_all_succeeded(self):
+        results = self._results(('a', states.SUCCESS), ('b', states.SUCCESS))
+        group_result = self._group(results)
+        calls = []
+        group_result.on_group_failure(calls.append)
+        assert calls == []
+
+    def test_notification_waits_until_group_ready(self):
+        failed = AsyncResult('a', app=self.app)
+        failed._cache = {'status': states.FAILURE, 'result': ValueError('a')}
+        pending = AsyncResult('c', app=self.app)
+        pending._cache = {'status': states.PENDING, 'result': None}
+        group_result = self._group([failed, pending])
+        calls = []
+        group_result.on_group_failure(calls.append)
+        # One member is still running, so nothing is reported yet.
+        assert calls == []
+        pending._cache = {'status': states.SUCCESS, 'result': 'c'}
+        group_result._check_failure_notification()
+        assert calls == [['a']]
+
+    def test_notification_survives_raising_callback(self):
+        results = self._results(('a', states.FAILURE),)
+        group_result = self._group(results)
+        seen = []
+        group_result.on_group_failure(lambda ids: 1 / 0)
+        group_result.on_group_failure(seen.append)
+        assert seen == [['a']]
+
+    def test_nested_group_result_failures_are_flattened(self):
+        inner = self._group(self._results(
+            ('b', states.FAILURE), ('c', states.SUCCESS),
+        ))
+        outer = self._group([self._results(('a', states.FAILURE),)[0], inner])
+        assert outer.failed_ids() == ['a', 'b']
+
+
 class test_pending_AsyncResult:
 
     def test_result(self, app):
