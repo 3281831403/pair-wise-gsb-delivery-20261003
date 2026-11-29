@@ -361,32 +361,63 @@ module Excon
     end
 
     # Sends the supplied requests to the destination host using pipelining.
+    #
+    # A transport failure raises, as a single request does: the first request
+    # whose write or response read fails raises its error, and the connection
+    # is reset. Use #requests_with_results when the caller needs to tell the
+    # requests apart and decide how to continue after a failure.
     # @param pipeline_params [Array<Hash>] An array of one or more optional params, override defaults set in Connection.new, see #request for details
+    # @return [Array<Excon::Response>] one response per request, in request order
     def requests(pipeline_params)
+      requests_with_results(pipeline_params).map do |result|
+        result.complete? ? result.response : raise(result.error)
+      end
+    end
+
+    # Sends the supplied requests to the destination host using pipelining,
+    # returning one Excon::Result per request in request order instead of
+    # raising on a transport failure. Each result is an Excon::Result::Complete
+    # (its #response is the response), an Excon::Result::Unknown (the request
+    # may have reached the server but its outcome is not known; #error holds the
+    # transport failure), or an Excon::Result::Unattempted (the request was
+    # never written because an earlier write failed).
+    #
+    # All requests are written first, then their responses are read in order.
+    # If writing request N fails, request N and every request already written
+    # are Unknown and every request after N is Unattempted. If reading the
+    # response of request N fails, every request from N on is Unknown; the
+    # responses already read stay Complete. Unknown requests are not resent,
+    # since a non-idempotent request could act twice; the caller decides what
+    # to do with them. The real transport failure resets the connection either
+    # way, so a later call opens a fresh socket.
+    #
+    # An empty array returns an empty array without touching the connection.
+    # @param pipeline_params [Array<Hash>] An array of optional params, override defaults set in Connection.new, see #request for details
+    # @return [Array<Excon::Result>] one result per request, in request order
+    def requests_with_results(pipeline_params)
+      return [] if pipeline_params.empty?
+
       # as in #request: reset unless every response was read
       socket_reusable = false
-
       pipeline_params.each {|params| params.merge!(:pipeline => true, :persistent => true) }
       pipeline_params.last[:persistent] = @data[:persistent]
 
-      responses = pipeline_params.map do |params|
-        request(params)
-      end.map do |datum|
-        Excon::Response.new(response(datum)[:response])
+      results = Array.new(pipeline_params.length)
+      data, write_error, written = write_pipeline_requests(pipeline_params)
+      if write_error
+        mark_write_failure(results, write_error, written, pipeline_params.length)
+        return results
       end
 
-      if @data[:persistent]
-        if (key = responses.last[:headers].keys.detect {|k| k.casecmp?('Connection') })
-          if responses.last[:headers][key].casecmp?('close')
-            reset
-          end
-        end
-      else
+      if read_pipeline_responses(data, results)
+        # a transport failure left the socket mid-response, so it cannot be reused
         reset
+        return results
       end
 
+      reset unless keep_alive?(results.last.response)
       socket_reusable = true
-      responses
+      results
     ensure
       reset unless socket_reusable
     end
@@ -404,6 +435,22 @@ module Excon
       end
 
       responses
+    end
+
+    # Like #batch_requests, but each batch is sent with #requests_with_results
+    # and its Excon::Result objects are concatenated. A failed batch resets the
+    # connection, so the next batch opens a fresh socket and reads only its own
+    # responses.
+    # @param pipeline_params [Array<Hash>] An array of optional params, override defaults set in Connection.new, see #request for details
+    def batch_requests_with_results(pipeline_params, limit = nil)
+      limit ||= Process.respond_to?(:getrlimit) ? Process.getrlimit(:NOFILE).first : 256
+      results = []
+
+      pipeline_params.each_slice(limit) do |params|
+        results.concat(requests_with_results(params))
+      end
+
+      results
     end
 
     def reset
@@ -517,6 +564,69 @@ module Excon
       else
         raise_socket_error(error)
       end
+    end
+
+    # Failures that mean the transport itself broke, so the request's outcome
+    # cannot be determined and the socket must not be reused.
+    PIPELINE_TRANSPORT_ERRORS = [
+      Excon::Error::Socket, Excon::Error::Timeout, IOError, SystemCallError
+    ].freeze
+
+    # Writes every pipelined request in order, returning the request data (in
+    # request order), the transport error that stopped the writes (or nil), and
+    # how many requests were fully written before it. #request resets the
+    # connection itself when a pipeline write raises. A non-transport error
+    # (e.g. a validation error before a byte is written) propagates as before.
+    def write_pipeline_requests(pipeline_params)
+      data = []
+      written = 0
+      begin
+        pipeline_params.each do |params|
+          data << request(params)
+          written += 1
+        end
+      rescue *PIPELINE_TRANSPORT_ERRORS => error
+        return data, error, written
+      end
+      [data, nil, written]
+    end
+
+    # A write failed after +written+ requests went out: those and the request
+    # being written are Unknown (the server may have acted on them), and every
+    # later request was never attempted.
+    def mark_write_failure(results, error, written, count)
+      (written + 1).times {|index| results[index] = Excon::Result::Unknown.new(error) }
+      (written + 1).upto(count - 1) do |index|
+        results[index] = Excon::Result::Unattempted.new
+      end
+    end
+
+    # Reads the responses in request order, marking each one Complete until a
+    # transport failure leaves the rest unread, which are then Unknown. Returns
+    # the transport error (or nil). A non-transport error, such as an HTTP
+    # status raised by Expects, has still consumed a whole response, so it
+    # propagates without being turned into a result.
+    def read_pipeline_responses(data, results)
+      data.each_with_index do |datum, index|
+        response = Excon::Response.new(response(datum)[:response])
+        results[index] = Excon::Result::Complete.new(response)
+      end
+      nil
+    rescue *PIPELINE_TRANSPORT_ERRORS => error
+      results.each_index do |index|
+        results[index] ||= Excon::Result::Unknown.new(error)
+      end
+      error
+    end
+
+    # Whether the connection may be kept for the next request after a completed
+    # batch: a non-persistent connection always closes, and a persistent one
+    # closes only if the last response asked for it.
+    def keep_alive?(last_response)
+      return false unless @data[:persistent]
+
+      key = last_response[:headers].keys.detect {|k| k.casecmp?('Connection') }
+      key.nil? || !last_response[:headers][key].casecmp?('close')
     end
 
     def socket(datum = @data)

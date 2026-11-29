@@ -269,6 +269,29 @@ large_array_of_requests = [{:method => :get, :path => 'some_path'}, { ... }] # H
 connection.batch_requests(large_array_of_requests)
 ```
 
+### Handling a failed pipeline
+
+`requests` raises on a transport failure, as a single request does. When you need to tell the requests apart and decide how to continue yourself, use `requests_with_results`. It returns one `Excon::Result` per request, in the original request order, instead of raising:
+
+- `Excon::Result::Complete` — the whole response was read; `#response` holds it.
+- `Excon::Result::Unknown` — the request may have reached the server, but its outcome is not known. `#error` holds the transport failure. Excon does not resend these, since repeating a non-idempotent request could act twice; you decide what to do.
+- `Excon::Result::Unattempted` — the request was never written, because an earlier request's write failed and stopped the batch.
+
+A real transport failure still resets the connection, so a later call opens a fresh socket. An empty array returns an empty array without touching the connection.
+
+```ruby
+results = connection.requests_with_results([{:path => '/a'}, {:path => '/b'}, {:path => '/c'}])
+results.each do |result|
+  case
+  when result.complete?    then handle(result.response)
+  when result.unknown?     then decide_what_to_do(result.error)   # not resent for you
+  when result.unattempted? then safe_to_retry
+  end
+end
+```
+
+`batch_requests_with_results` does the same for `batch_requests`, concatenating each batch's results. `requests` and `batch_requests` keep their existing behavior (an array of responses, raising on failure).
+
 ## Streaming Responses
 
 You can stream responses by passing a block that will receive each chunk.

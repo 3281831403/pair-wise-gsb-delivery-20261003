@@ -1,6 +1,7 @@
 Unreleased
 ==========
 
+- add Connection#requests_with_results and #batch_requests_with_results, which pipeline requests and return one Excon::Result per request instead of raising on a transport failure: Complete holds the fully-read response, Unknown marks a request that may have been sent but whose outcome is not known (the transport error is on the result and the connection is reset, without resending it), and Unattempted marks a request that was never written because an earlier write failed; #requests and #batch_requests keep their existing response and exception behavior, and an empty batch returns an empty list without touching the reusable connection
 - wait on sockets with IO#wait_readable and #wait_writable instead of IO.select, so a fiber scheduler handles the wait in its event loop (io_wait) instead of on a new thread (Async's io_select) or with a select that blocks every fiber
 - warn about an https:// request through a unix:// proxy, which excon sends to the socket in plain text with no TLS and no CONNECT (#996)
 
