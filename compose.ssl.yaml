@@ -1,0 +1,293 @@
+---
+# @see https://redis.io/docs/manual/security/encryption/
+services:
+  node1: &node
+    image: "redis:${REDIS_VERSION:-8}"
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6379
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node1
+    restart: "${RESTART_POLICY:-always}"
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6379"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6379:6379"
+    volumes:
+      - "./test/ssl_certs:/etc/ssl/private:ro"
+  node2:
+    <<: *node
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6380
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node2
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6380"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6380:6380"
+  node3:
+    <<: *node
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6381
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node3
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6381"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6381:6381"
+  node4:
+    <<: *node
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6382
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node4
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6382"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6382:6382"
+  node5:
+    <<: *node
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6383
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node5
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6383"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6383:6383"
+  node6:
+    <<: *node
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+      --port                 0
+      --tls-port             6384
+      --tls-cert-file        /etc/ssl/private/redis-rb-cert.crt
+      --tls-key-file         /etc/ssl/private/redis-rb-cert.key
+      --tls-ca-cert-file     /etc/ssl/private/redis-rb-ca.crt
+      --tls-cluster          yes
+      --tls-replication      yes
+      --replica-announce-ip  node6
+    healthcheck:
+      test:
+        - "CMD"
+        - "redis-cli"
+        - "-h"
+        - "127.0.0.1"
+        - "-p"
+        - "6384"
+        - "--no-raw"
+        - "--tls"
+        - "--sni"
+        - "localhost"
+        - "--cert"
+        - "/etc/ssl/private/redis-rb-cert.crt"
+        - "--key"
+        - "/etc/ssl/private/redis-rb-cert.key"
+        - "--cacert"
+        - "/etc/ssl/private/redis-rb-ca.crt"
+        - "ping"
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6384:6384"
+  clustering:
+    image: "redis:${REDIS_VERSION:-8}"
+    # The nodes are dialed by IP address, which the certificate cannot carry
+    # since Docker assigns it dynamically. redis-cli verifies the server
+    # identity by default since Redis 8.12, so name the expected one explicitly.
+    command: >
+      bash -c "yes yes | redis-cli
+      --tls
+      --cert   /etc/ssl/private/redis-rb-cert.crt
+      --key    /etc/ssl/private/redis-rb-cert.key
+      --cacert /etc/ssl/private/redis-rb-ca.crt
+      --tls-expected-peer-name 'node1 node2 node3 node4 node5 node6'
+      --cluster create
+      $$(getent hosts node1 | awk '{print $$1}'):6379
+      $$(getent hosts node2 | awk '{print $$1}'):6380
+      $$(getent hosts node3 | awk '{print $$1}'):6381
+      $$(getent hosts node4 | awk '{print $$1}'):6382
+      $$(getent hosts node5 | awk '{print $$1}'):6383
+      $$(getent hosts node6 | awk '{print $$1}'):6384
+      --cluster-replicas 1"
+    volumes:
+      - "./test/ssl_certs:/etc/ssl/private:ro"
+    depends_on:
+      node1:
+        condition: service_healthy
+      node2:
+        condition: service_healthy
+      node3:
+        condition: service_healthy
+      node4:
+        condition: service_healthy
+      node5:
+        condition: service_healthy
+      node6:
+        condition: service_healthy

@@ -1,0 +1,87 @@
+---
+# 3 shards with double replicas
+services:
+  node1: &node
+    image: "redis:${REDIS_VERSION:-8}"
+    command: >
+      redis-server
+      --maxmemory            64mb
+      --maxmemory-policy     allkeys-lru
+      --appendonly           yes
+      --cluster-enabled      yes
+      --cluster-bus-port-protected-mode no
+      --cluster-config-file  nodes.conf
+      --cluster-node-timeout 5000
+    restart: "${RESTART_POLICY:-always}"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: "7s"
+      timeout: "5s"
+      retries: 10
+    ports:
+      - "6379:6379"
+  node2:
+    <<: *node
+    ports:
+      - "6380:6379"
+  node3:
+    <<: *node
+    ports:
+      - "6381:6379"
+  node4:
+    <<: *node
+    ports:
+      - "6382:6379"
+  node5:
+    <<: *node
+    ports:
+      - "6383:6379"
+  node6:
+    <<: *node
+    ports:
+      - "6384:6379"
+  node7:
+    <<: *node
+    ports:
+      - "6385:6379"
+  node8:
+    <<: *node
+    ports:
+      - "6386:6379"
+  node9:
+    <<: *node
+    ports:
+      - "6387:6379"
+  clustering:
+    image: "redis:${REDIS_VERSION:-8}"
+    command: >
+      bash -c "yes yes | redis-cli --cluster create
+      $$(getent hosts node1 | awk '{print $$1}'):6379
+      $$(getent hosts node2 | awk '{print $$1}'):6379
+      $$(getent hosts node3 | awk '{print $$1}'):6379
+      $$(getent hosts node4 | awk '{print $$1}'):6379
+      $$(getent hosts node5 | awk '{print $$1}'):6379
+      $$(getent hosts node6 | awk '{print $$1}'):6379
+      $$(getent hosts node7 | awk '{print $$1}'):6379
+      $$(getent hosts node8 | awk '{print $$1}'):6379
+      $$(getent hosts node9 | awk '{print $$1}'):6379
+      --cluster-replicas 2"
+    depends_on:
+      node1:
+        condition: service_healthy
+      node2:
+        condition: service_healthy
+      node3:
+        condition: service_healthy
+      node4:
+        condition: service_healthy
+      node5:
+        condition: service_healthy
+      node6:
+        condition: service_healthy
+      node7:
+        condition: service_healthy
+      node8:
+        condition: service_healthy
+      node9:
+        condition: service_healthy
