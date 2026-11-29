@@ -142,8 +142,6 @@ async def app(scope, receive, send):
 
 You can stream responses by sending multiple `http.response.body` messages to
 the `send` coroutine.
-
-```python
 import asyncio
 
 
@@ -170,6 +168,47 @@ async def app(scope, receive, send):
         'body': b'',
     })
 ```
+
+### Serving files with "pathsend"
+
+The h11 and httptools HTTP/1 backends advertise the `http.response.pathsend`
+extension. When an application sees `"http.response.pathsend"` in
+`scope["extensions"]`, it may hand a local file to the server instead of
+reading it into memory. Send the response start as usual, then a terminating
+`http.response.pathsend` message:
+
+```python
+async def app(scope, receive, send):
+    assert scope['type'] == 'http'
+    if 'http.response.pathsend' not in scope.get('extensions', {}):
+        # Fall back to reading the file yourself.
+        ...
+
+    await send({
+        'type': 'http.response.start',
+        'status': 200,
+        'headers': [
+            (b'content-type', b'application/octet-stream'),
+            (b'content-length', b'1024'),
+        ]
+    })
+    await send({
+        'type': 'http.response.pathsend',
+        'path': '/var/data/payload.bin',
+    })
+```
+
+The file is streamed in bounded chunks and is subject to the same write-side
+flow control as an ordinary response body, so memory use stays constant no
+matter how large the file is. Like a final `http.response.body` message,
+`http.response.pathsend` completes the response: a subsequent
+`http.response.body` is a protocol error and closes the connection.
+
+`HEAD` requests receive the headers a `GET` would, but no file content. If the
+file cannot be opened after the headers have been sent, the connection is
+closed (it cannot be reused) and the failure is logged. Because the file is
+passed by path, the application must already have validated that the path is
+safe to serve.
 
 ---
 

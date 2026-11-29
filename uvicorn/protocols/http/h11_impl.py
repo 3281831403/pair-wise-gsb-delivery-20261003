@@ -23,6 +23,7 @@ from uvicorn._types import (
 from uvicorn.config import Config
 from uvicorn.logging import TRACE_LOG_LEVEL
 from uvicorn.protocols.http.flow_control import CLOSE_HEADER, HIGH_WATER_LIMIT, FlowControl, service_unavailable
+from uvicorn.protocols.http.pathsend import send_path as stream_file
 from uvicorn.protocols.utils import get_client_addr, get_local_addr, get_path_with_query_string, get_remote_addr, is_ssl
 from uvicorn.server import ServerState
 
@@ -218,6 +219,7 @@ class H11Protocol(asyncio.Protocol):
                     "query_string": query_string,
                     "headers": self.headers,
                     "state": self.app_state.copy(),
+                    "extensions": {"http.response.pathsend": {}},
                 }
                 if self._should_upgrade():
                     self.handle_websocket_upgrade(event)
@@ -487,23 +489,25 @@ class RequestResponseCycle:
 
         elif not self.response_complete:
             # Sending response body
-            if message["type"] != "http.response.body":
+            if message["type"] == "http.response.pathsend":
+                await self.send_path(message["path"])
+            elif message["type"] != "http.response.body":
                 raise RuntimeError(f"Expected ASGI message 'http.response.body', but got '{message['type']}'.")
+            else:
+                body = message.get("body", b"")
+                more_body = message.get("more_body", False)
 
-            body = message.get("body", b"")
-            more_body = message.get("more_body", False)
-
-            # Write response body
-            data = b"" if self.scope["method"] == "HEAD" else body
-            output = self.conn.send(event=h11.Data(data=data))
-            self.transport.write(output)
-
-            # Handle response completion
-            if not more_body:
-                self.response_complete = True
-                self.message_event.set()
-                output = self.conn.send(event=h11.EndOfMessage())
+                # Write response body
+                data = b"" if self.scope["method"] == "HEAD" else body
+                output = self.conn.send(event=h11.Data(data=data))
                 self.transport.write(output)
+
+                # Handle response completion
+                if not more_body:
+                    self.response_complete = True
+                    self.message_event.set()
+                    output = self.conn.send(event=h11.EndOfMessage())
+                    self.transport.write(output)
 
         else:
             # Response already sent
@@ -514,6 +518,26 @@ class RequestResponseCycle:
                 self.conn.send(event=h11.ConnectionClosed())
                 self.transport.close()
             self.on_response()
+
+    async def send_path(self, path: str) -> None:
+        """Stream a local file as the response body, honouring HEAD and flow control."""
+        if self.scope["method"] == "HEAD":
+            self.response_complete = True
+            self.message_event.set()
+            output = self.conn.send(event=h11.EndOfMessage())
+            self.transport.write(output)
+            return
+
+        def write(chunk: bytes) -> None:
+            self.transport.write(self.conn.send(event=h11.Data(data=chunk)))
+
+        completed = await stream_file(path, write, self.flow, lambda: self.disconnected, self.logger)
+        if not completed:
+            return
+        self.response_complete = True
+        self.message_event.set()
+        output = self.conn.send(event=h11.EndOfMessage())
+        self.transport.write(output)
 
     async def receive(self) -> ASGIReceiveEvent:
         if self.waiting_for_100_continue and not self.transport.is_closing():

@@ -1331,3 +1331,240 @@ async def test_header_upgrade_is_websocket_depend_not_installed(
     assert msg in caplog.text
     assert b"HTTP/1.1 200 OK" in protocol.transport.buffer
     assert b"Hello, world" in protocol.transport.buffer
+
+
+# --- pathsend -------------------------------------------------------------
+
+PATHSEND_CONTENT = b"0123456789abcdef" * 4096
+
+
+def _require_pathsend_support(http_protocol_cls: type[HTTPProtocol]) -> None:
+    # The pathsend extension is implemented by the h11 and httptools backends.
+    if http_protocol_cls.__name__ == "ZttpProtocol":
+        pytest.skip("the zttp backend does not advertise http.response.pathsend")
+
+
+def _paths_app(path: str, size: int, status: int = 200, content_type: bytes = b"application/octet-stream"):
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable):
+        assert "http.response.pathsend" in scope["extensions"]
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", content_type),
+                    (b"content-length", str(size).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.pathsend", "path": path})
+
+    return app
+
+
+def _body_of(buffer: bytes) -> bytes:
+    return buffer.split(b"\r\n\r\n", 1)[1]
+
+
+def _write_temp_file(tmp_path) -> tuple[str, bytes]:
+    path = tmp_path / "payload.bin"
+    path.write_bytes(PATHSEND_CONTENT)
+    return str(path), PATHSEND_CONTENT
+
+
+async def test_pathsend_scoped_extension(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+    seen: dict[str, Any] = {}
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable):
+        seen["extensions"] = scope["extensions"]
+        await Response(content)(scope, receive, send)
+
+    protocol = get_connected_protocol(app, http_protocol_cls)
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+
+    assert "http.response.pathsend" in seen["extensions"]
+
+
+async def test_pathsend_matches_body_response(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+
+    body_protocol = get_connected_protocol(Response(content, media_type="application/octet-stream"), http_protocol_cls)
+    body_protocol.data_received(SIMPLE_GET_REQUEST)
+    await body_protocol.loop.run_one()
+
+    paths_protocol = get_connected_protocol(_paths_app(path, len(content)), http_protocol_cls)
+    paths_protocol.data_received(SIMPLE_GET_REQUEST)
+    await paths_protocol.loop.run_one()
+
+    body_response = body_protocol.transport.buffer
+    paths_response = paths_protocol.transport.buffer
+
+    assert b"HTTP/1.1 200 OK" in paths_response
+    assert _body_of(paths_response) == content
+    assert _body_of(paths_response) == _body_of(body_response)
+    # Same framing headers, same length, same body as an ordinary body response.
+    assert len(_body_of(paths_response)) == len(content)
+    assert paths_response.split(b"\r\n\r\n", 1)[0].lower() == body_response.split(b"\r\n\r\n", 1)[0].lower()
+    assert not paths_protocol.transport.is_closing()
+
+
+async def test_pathsend_without_content_length_streams_chunked(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable):
+        await send({"type": "http.response.start", "status": 200})
+        await send({"type": "http.response.pathsend", "path": path})
+
+    protocol = get_connected_protocol(app, http_protocol_cls)
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+
+    response = protocol.transport.buffer
+    assert b"HTTP/1.1 200 OK" in response
+    assert b"transfer-encoding: chunked" in response.lower()
+    assert content in response
+    assert response.endswith(b"0\r\n\r\n")
+    assert not protocol.transport.is_closing()
+
+
+async def test_pathsend_connection_reusable_for_next_request(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+
+    protocol = get_connected_protocol(_paths_app(path, len(content)), http_protocol_cls)
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+    assert _body_of(protocol.transport.buffer) == content
+    assert not protocol.transport.is_closing()
+
+    protocol.transport.clear_buffer()
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+    assert b"HTTP/1.1 200 OK" in protocol.transport.buffer
+    assert _body_of(protocol.transport.buffer) == content
+    assert not protocol.transport.is_closing()
+
+
+async def test_pathsend_head_sends_headers_without_body(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+
+    get_protocol = get_connected_protocol(_paths_app(path, len(content)), http_protocol_cls)
+    get_protocol.data_received(SIMPLE_GET_REQUEST)
+    await get_protocol.loop.run_one()
+    get_headers = get_protocol.transport.buffer.split(b"\r\n\r\n", 1)[0]
+
+    protocol = get_connected_protocol(_paths_app(path, len(content)), http_protocol_cls)
+    protocol.data_received(SIMPLE_HEAD_REQUEST)
+    await protocol.loop.run_one()
+
+    response = protocol.transport.buffer
+    assert b"HTTP/1.1 200 OK" in response
+    # A HEAD response carries the headers a GET would, but never the file bytes.
+    assert response.split(b"\r\n\r\n", 1)[0] == get_headers
+    assert content not in response
+    assert _body_of(response) == b""
+    assert not protocol.transport.is_closing()
+
+    protocol.transport.clear_buffer()
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+    assert _body_of(protocol.transport.buffer) == content
+
+
+async def test_pathsend_rejects_body_after_pathsend(http_protocol_cls: type[HTTPProtocol], tmp_path):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable):
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [(b"content-length", str(len(content)).encode())],
+            }
+        )
+        await send({"type": "http.response.pathsend", "path": path})
+        # Mixing a terminating file message with a follow-up body is a protocol error.
+        await send({"type": "http.response.body", "body": b"trailing"})
+
+    protocol = get_connected_protocol(app, http_protocol_cls)
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+
+    response = protocol.transport.buffer
+    assert response.count(b"HTTP/1.1 200 OK") == 1
+    assert b"HTTP/1.1 500 Internal Server Error" not in response
+    assert b"trailing" not in response
+    assert protocol.transport.is_closing()
+
+
+async def test_pathsend_closes_file_when_client_disconnects_while_paused(
+    http_protocol_cls: type[HTTPProtocol], tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    _require_pathsend_support(http_protocol_cls)
+    path, content = _write_temp_file(tmp_path)
+    import uvicorn.protocols.http.pathsend as pathsend
+
+    opened: list[Any] = []
+    real_open = open
+
+    def tracking_open(file, *args, **kwargs):
+        handle = real_open(file, *args, **kwargs)
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setattr(pathsend, "open", tracking_open, raising=False)
+
+    protocol = get_connected_protocol(_paths_app(path, len(content)), http_protocol_cls)
+
+    # Pause the write side as soon as the first file chunk is buffered, mimicking
+    # a transport hitting its high-water mark mid-file.
+    original_write = protocol.transport.write
+
+    def write(data: bytes) -> None:
+        original_write(data)
+        if content[:4] in data:
+            protocol.pause_writing()
+
+    protocol.transport.write = write  # type: ignore[method-assign]
+
+    protocol.data_received(SIMPLE_GET_REQUEST)
+
+    runner = asyncio.ensure_future(protocol.loop.run_one())
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert opened and not opened[0].closed
+
+    # The connection goes away while the producer is waiting for writable space.
+    protocol.connection_lost(None)
+    await asyncio.wait_for(runner, timeout=5)
+
+    assert opened[0].closed
+
+
+async def test_pathsend_open_failure_after_headers_fails_connection(
+    http_protocol_cls: type[HTTPProtocol], tmp_path, caplog: pytest.LogCaptureFixture
+):
+    _require_pathsend_support(http_protocol_cls)
+    missing = str(tmp_path / "does-not-exist.bin")
+    caplog.set_level(logging.ERROR, logger="uvicorn.error")
+
+    protocol = get_connected_protocol(_paths_app(missing, 10), http_protocol_cls)
+    protocol.data_received(SIMPLE_GET_REQUEST)
+    await protocol.loop.run_one()
+
+    response = protocol.transport.buffer
+    # Headers are already on the wire; a second response must not overwrite them.
+    assert response.count(b"HTTP/1.1 200 OK") == 1
+    assert b"HTTP/1.1 500 Internal Server Error" not in response
+    assert protocol.transport.is_closing()
+    assert "Failed to read file" in caplog.text
+
+
