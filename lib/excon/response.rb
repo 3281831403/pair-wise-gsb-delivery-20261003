@@ -123,6 +123,15 @@ module Excon
           if datum[:middlewares].include?(Excon::Middleware::Expects) && datum[:expects] &&
                                 !Array(datum[:expects]).include?(datum[:response][:status])
             response_block = nil
+          else
+            # Handing part of the body to the caller can't be undone, so record
+            # that it happened: a retry may only re-read a response whose
+            # bytes the caller hasn't seen (or can rewind away).
+            user_response_block = response_block
+            response_block = lambda do |chunk, remaining, total|
+              datum[:response_block_received_body] = true
+              user_response_block.call(chunk, remaining, total)
+            end
           end
         end
 

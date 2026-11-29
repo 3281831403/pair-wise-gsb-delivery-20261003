@@ -230,6 +230,9 @@ module Excon
     def response_call(datum)
       # ensure response_block is yielded to and body is empty from middlewares
       if datum.has_key?(:response_block) && !(datum[:response][:body].nil? || datum[:response][:body].empty?)
+        # The body handed to the block can't be taken back, so record that the
+        # block has seen some of it (see Middleware::Idempotent).
+        datum[:response_block_received_body] = true
         response_body = datum[:response][:body].dup
         datum[:response][:body] = ''
         content_length = remaining = response_body.bytesize

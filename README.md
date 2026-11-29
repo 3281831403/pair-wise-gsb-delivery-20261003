@@ -160,6 +160,8 @@ You can modify timeouts and define whether and how many (blocking) retries Excon
 
 Excon only retries requests marked `:idempotent`. Otherwise `:retry_limit`, `:retry_interval` and `:retry_errors` have no effect, whether they are set on the request, the connection or `Excon.defaults`.
 
+Retrying re-sends the request, but it can't undo what a `:response_block` has already been given. So a request that fails while its body is being streamed is only retried if the block implements `#rewind`, or if it hasn't been handed any byte yet; otherwise the error is raised, and the block keeps the bytes it got. Without a `:response_block` excon buffers the body itself, so a partial body is simply discarded and the request is retried.
+
 ```ruby
 # this request can be repeated safely, so retry on errors up to 4 times
 connection.request(:idempotent => true)

@@ -1,6 +1,7 @@
 Unreleased
 ==========
 
+- don't retry an :idempotent request whose :response_block has already been handed part of the body, unless the block implements #rewind, since a retry would hand those bytes to it again; previously a response that broke off mid-body was retried, duplicating what the block had already received
 - wait on sockets with IO#wait_readable and #wait_writable instead of IO.select, so a fiber scheduler handles the wait in its event loop (io_wait) instead of on a new thread (Async's io_select) or with a select that blocks every fiber
 - warn about an https:// request through a unix:// proxy, which excon sends to the socket in plain text with no TLS and no CONNECT (#996)
 

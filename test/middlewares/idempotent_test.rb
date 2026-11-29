@@ -218,3 +218,33 @@ class IdempotentRewindTest < Minitest::Test
     assert response_block.rewound
   end
 end
+
+# A :response_block that has not been handed any body yet hasn't made
+# anything that a retry would have to undo, so it doesn't stop a retry.
+class IdempotentUnusedResponseBlockTest < Minitest::Test
+  include IdempotentTestHelpers
+
+  def test_retries_up_to_the_retry_limit
+    stub_failures(5)
+
+    assert_raises(Excon::Error::Socket) do
+      @connection.request(
+        method: :get, idempotent: true, path: '/some-path',
+        response_block: ->(_chunk, _remaining, _total) {}, retry_limit: 3
+      )
+    end
+    assert_equal 3, @attempts
+  end
+
+  def test_succeeds_within_the_retry_limit
+    stub_failures(2)
+
+    # the stub's body is empty, so the block was never called
+    @connection.request(
+      method: :get, idempotent: true, path: '/some-path',
+      response_block: ->(_chunk, _remaining, _total) {}
+    )
+
+    assert_equal 3, @attempts
+  end
+end
