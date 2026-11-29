@@ -226,6 +226,8 @@ module Delayed
     end
 
     def run(job)
+      return finalize_failed(job) if job.terminal_failure_pending?
+
       job_say job, 'RUNNING'
       runtime = Benchmark.realtime do
         Timeout.timeout(max_run_time(job).to_i, WorkerTimeout) { job.invoke_job }
@@ -237,7 +239,8 @@ module Delayed
       job_say job, "FAILED permanently with #{error.class.name}: #{error.message}", 'error'
 
       job.error = error
-      failed(job)
+      fail_permanently(job)
+      false
     rescue Exception => error # rubocop:disable RescueException
       self.class.lifecycle.run_callbacks(:error, self, job) { handle_failed_job(job, error) }
       return false # work failed
@@ -253,8 +256,19 @@ module Delayed
         job.save!
       else
         job_say job, "FAILED permanently because of #{job.attempts} consecutive failures", 'error'
-        failed(job)
+        fail_permanently(job)
       end
+    end
+
+    # Permanently fail a job whose handler has just exhausted its attempts.
+    # The attempts counter and original error are persisted before the terminal
+    # state is written, so that a failure during the terminal write leaves a
+    # distinguishable, recoverable record instead of a job that looks untouched.
+    def fail_permanently(job)
+      job.unlock
+      job.mark_terminal_failure_pending
+      job.save
+      failed(job)
     end
 
     def failed(job)
@@ -265,9 +279,39 @@ module Delayed
           say "Error when running failure callback: #{error}", 'error'
           say error.backtrace.join("\n"), 'error'
         ensure
-          job.destroy_failed_jobs? ? job.destroy : job.fail!
+          mark_failed(job)
         end
       end
+    end
+
+    # Write the terminal state for a job that already failed permanently.
+    # If the write fails again the job stays reserved for another attempt, but
+    # the handler is never re-run because the job is flagged as terminal.
+    def finalize_failed(job)
+      job_say job, 'FINALIZING permanently failed job', 'error'
+      mark_failed(job)
+      false
+    end
+
+    def mark_failed(job)
+      if job.destroy_failed_jobs?
+        job.destroy
+      else
+        job.fail!
+      end
+    rescue Exception => error # rubocop:disable RescueException
+      record_terminal_state_error(job, error)
+      false
+    end
+
+    # Keep the original handler error associated with the job while recording
+    # that writing the terminal state itself failed.
+    def record_terminal_state_error(job, error)
+      job_say job, "Error while writing terminal failure state: #{error}", 'error'
+      detail = "#{error.class.name}: #{error.message}"
+      detail = "#{detail}\n#{error.backtrace.join("\n")}" if error.backtrace
+      job.last_error = [job.last_error, detail].compact.join("\n")
+      job.save
     end
 
     def job_say(job, text, level = default_log_level)

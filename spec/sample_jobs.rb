@@ -27,6 +27,26 @@ class ErrorJob
   end
 end
 
+class PermanentFailureJob
+  cattr_accessor :runs
+  cattr_accessor :failure_hook_runs
+  @runs = 0
+  @failure_hook_runs = 0
+
+  def perform
+    self.class.runs += 1
+    raise RuntimeError, 'task'
+  end
+
+  def failure(_job)
+    self.class.failure_hook_runs += 1
+  end
+
+  def max_attempts
+    1
+  end
+end
+
 CustomRescheduleJob = Struct.new(:offset)
 class CustomRescheduleJob
   cattr_accessor :runs

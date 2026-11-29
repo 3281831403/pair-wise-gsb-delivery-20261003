@@ -137,6 +137,22 @@ module Delayed
         save!
       end
 
+      # A job is awaiting its terminal state when the handler has already
+      # exhausted its attempts (and recorded the original error) but the
+      # terminal write (#fail! or #destroy) did not complete. Such a job must
+      # be finalized by the worker without invoking the payload again.
+      #
+      # Backends persist this through #mark_terminal_failure_pending. The
+      # in-memory flag keeps the marker distinct from an ordinary retry, where
+      # attempts are positive but the job is still allowed to run again.
+      def terminal_failure_pending?
+        !failed? && defined?(@terminal_failure_pending) && @terminal_failure_pending == true
+      end
+
+      def mark_terminal_failure_pending
+        @terminal_failure_pending = true
+      end
+
     protected
 
       def set_default_run_at

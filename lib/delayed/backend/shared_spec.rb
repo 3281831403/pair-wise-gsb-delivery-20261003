@@ -591,6 +591,42 @@ shared_examples_for 'a delayed_job backend' do
         expect(@job).to be_failed
       end
 
+      it 'recovers when writing the terminal state fails without re-running the job' do
+        Delayed::Worker.destroy_failed_jobs = false
+        PermanentFailureJob.runs = 0
+        PermanentFailureJob.failure_hook_runs = 0
+        job = Delayed::Job.enqueue(PermanentFailureJob.new)
+
+        terminal_write_attempts = 0
+        allow(job).to receive(:fail!) do
+          terminal_write_attempts += 1
+          raise IOError, 'terminal write failed' if terminal_write_attempts == 1
+          job.failed_at = described_class.db_time_now
+          job.send(:save)
+        end
+
+        # First pass: the handler fails once and the terminal state write raises.
+        expect(worker.run(job)).to eq(false)
+        expect(PermanentFailureJob.runs).to eq(1)
+        expect(PermanentFailureJob.failure_hook_runs).to eq(1)
+        expect(job.reload.attempts).to eq(1)
+        expect(job).not_to be_failed
+        expect(job).to be_terminal_failure_pending
+        expect(job.last_error).to match(/task/)
+        expect(job.last_error).to match(/IOError/)
+        expect(job.last_error).to match(/terminal write failed/)
+
+        # Second pass: the handler and failure hook are not invoked again, the
+        # terminal write succeeds and the job stays permanently terminal.
+        expect(worker.run(job)).to eq(false)
+        expect(PermanentFailureJob.runs).to eq(1)
+        expect(PermanentFailureJob.failure_hook_runs).to eq(1)
+        expect(job.reload.attempts).to eq(1)
+        expect(job).to be_failed
+        available = described_class.find_available(worker.name, worker.read_ahead, Delayed::Worker.max_run_time)
+        expect(available).not_to include(job)
+      end
+
       it 're-schedules jobs after failing' do
         worker.work_off
         @job.reload
@@ -607,6 +643,15 @@ shared_examples_for 'a delayed_job backend' do
         expect(@job.run_at).to be < Delayed::Job.db_time_now + 10.minutes
         expect(@job.locked_by).to be_nil
         expect(@job.locked_at).to be_nil
+      end
+
+      it 'does not treat a rescheduled retry as a terminal failure' do
+        Delayed::Worker.max_attempts = 3
+        worker.work_off
+        @job.reload
+        expect(@job.attempts).to eq(1)
+        expect(@job).not_to be_failed
+        expect(@job).not_to be_terminal_failure_pending
       end
 
       it 're-schedules jobs with handler provided time if present' do
