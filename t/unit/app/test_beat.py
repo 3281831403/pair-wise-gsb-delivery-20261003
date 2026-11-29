@@ -703,6 +703,119 @@ class test_Scheduler:
         assert 'baz' in a.schedule
         assert a.schedule['bar'].schedule._next_run_at == 40
 
+    def test_merge_inplace_schedule_change_keeps_progress_by_default(self):
+        # reset_on_schedule_change is opt-in: by default a changed
+        # schedule is merged in-place, keeping last_run_at/run count.
+        a = mScheduler(app=self.app)
+        assert not a.reset_on_schedule_change
+        a.update_from_dict({'foo': {'task': 't.foo',
+                                    'schedule': schedule(
+                                        timedelta(seconds=60))}})
+        entry = a.schedule['foo']
+        entry.last_run_at = entry.last_run_at - timedelta(minutes=5)
+        entry.total_run_count = 3
+        last_run_at = entry.last_run_at
+
+        a.merge_inplace({'foo': {'task': 't.foo',
+                                 'schedule': schedule(
+                                     timedelta(seconds=120))}})
+
+        merged = a.schedule['foo']
+        assert merged.schedule.run_every == timedelta(seconds=120)
+        assert merged.last_run_at == last_run_at
+        assert merged.total_run_count == 3
+
+    def test_merge_inplace_reset_on_schedule_change_args_only(self):
+        # Ordinary parameter changes keep the current cycle even when
+        # reset_on_schedule_change is enabled.
+        self.app.conf.beat_schedule_reset_on_change = True
+        a = mScheduler(app=self.app)
+        assert a.reset_on_schedule_change
+        a.update_from_dict({'foo': {'task': 't.foo', 'args': (1,),
+                                    'schedule': schedule(
+                                        timedelta(seconds=60))}})
+        entry = a.schedule['foo']
+        entry.last_run_at = entry.last_run_at - timedelta(minutes=2)
+        entry.total_run_count = 3
+        last_run_at = entry.last_run_at
+
+        a.merge_inplace({'foo': {'task': 't.foo', 'args': (2,),
+                                 'schedule': schedule(
+                                     timedelta(seconds=60))}})
+
+        merged = a.schedule['foo']
+        assert merged.args == (2,)
+        assert merged.last_run_at == last_run_at
+        assert merged.total_run_count == 3
+
+    def test_merge_inplace_reset_on_schedule_change_schedule_changed(self):
+        # A changed trigger rule restarts the entry's progress:
+        # the new cycle starts at the moment of the change and the
+        # old trigger is not caught up.
+        self.app.conf.beat_schedule_reset_on_change = True
+        a = mScheduler(app=self.app)
+        a.update_from_dict({'foo': {'task': 't.foo',
+                                    'schedule': schedule(
+                                        timedelta(seconds=60))}})
+        entry = a.schedule['foo']
+        entry.last_run_at = entry.last_run_at - timedelta(minutes=5)
+        entry.total_run_count = 3
+        old_last_run_at = entry.last_run_at
+
+        a.merge_inplace({'foo': {'task': 't.foo',
+                                 'schedule': schedule(
+                                     timedelta(seconds=120))}})
+
+        merged = a.schedule['foo']
+        assert merged.schedule.run_every == timedelta(seconds=120)
+        assert merged.total_run_count == 0
+        assert merged.last_run_at > old_last_run_at
+        is_due, next_time_to_run = merged.is_due()
+        assert not is_due
+        assert next_time_to_run > 60
+
+    def test_merge_inplace_reset_on_schedule_change_crontab(self):
+        self.app.conf.beat_schedule_reset_on_change = True
+        a = mScheduler(app=self.app)
+        a.update_from_dict({'foo': {'task': 't.foo',
+                                    'schedule': crontab(minute='*/5')}})
+        entry = a.schedule['foo']
+        entry.total_run_count = 7
+
+        # identical crontab: progress kept
+        a.merge_inplace({'foo': {'task': 't.foo',
+                                 'schedule': crontab(minute='*/5')}})
+        assert a.schedule['foo'].total_run_count == 7
+
+        # changed crontab: progress restarted
+        a.merge_inplace({'foo': {'task': 't.foo',
+                                 'schedule': crontab(minute='*/10')}})
+        assert a.schedule['foo'].total_run_count == 0
+
+    def test_schedule_changed_helper(self):
+        sched = schedule(timedelta(seconds=60))
+        entry = beat.ScheduleEntry(
+            name='x', task='t.x', schedule=sched, app=self.app)
+        same = beat.ScheduleEntry(
+            name='x', task='t.x', schedule=schedule(timedelta(seconds=60)),
+            app=self.app)
+        other = beat.ScheduleEntry(
+            name='x', task='t.x', schedule=schedule(timedelta(seconds=120)),
+            app=self.app)
+        no_schedule = beat.ScheduleEntry(
+            name='x', task='t.x', schedule=sched, app=self.app)
+        no_schedule.schedule = None
+
+        assert not beat.Scheduler._schedule_changed(entry, same)
+        assert beat.Scheduler._schedule_changed(entry, other)
+        assert beat.Scheduler._schedule_changed(entry, no_schedule)
+        assert beat.Scheduler._schedule_changed(no_schedule, entry)
+        no_schedule_b = beat.ScheduleEntry(
+            name='x', task='t.x', schedule=sched, app=self.app)
+        no_schedule_b.schedule = None
+        assert not beat.Scheduler._schedule_changed(no_schedule,
+                                                    no_schedule_b)
+
     def test_when(self):
         now_time_utc = datetime(2000, 10, 10, 10, 10,
                                 10, 10, tzinfo=ZoneInfo("UTC"))

@@ -4652,11 +4652,32 @@ Default: ``{}`` (empty mapping).
 The periodic task schedule used by :mod:`~celery.bin.beat`.
 See :ref:`beat-entries`.
 
+.. setting:: beat_schedule_reset_on_change
+
+``beat_schedule_reset_on_change``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. versionadded:: 5.7
+
+Default: :const:`False`.
+
+When the beat schedule is (re)merged -- e.g. on startup or when a
+scheduler such as :pypi:`django-celery-beat` reloads changed entries --
+entries whose *schedule* (trigger rule) changed will restart their
+progress: the new cycle starts at the moment of the change and
+``total_run_count`` is reset to 0, so the old trigger is not caught up.
+
+Changes to any other field (``task``, ``args``, ``kwargs``, ``options``)
+always keep the previous cycle (``last_run_at`` and run count).
+
+When disabled (the default), merging only updates the editable fields
+in-place and the entry keeps its previous cycle even if the schedule
+expression changed.
+
 .. setting:: beat_scheduler
 
 ``beat_scheduler``
 ~~~~~~~~~~~~~~~~~~
-
 Default: ``"celery.beat:PersistentScheduler"``.
 
 The default scheduler class. May be set to

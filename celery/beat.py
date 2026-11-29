@@ -250,6 +250,14 @@ class Scheduler:
     #: How many tasks can be called before a sync is forced.
     sync_every_tasks = None
 
+    #: If enabled, an entry whose schedule (trigger rule) changes when
+    #: the schedule is merged will restart its progress: the new cycle
+    #: starts at the moment of the change and the run count is reset.
+    #: Changes to other fields (task, args, kwargs, options) always keep
+    #: the previous cycle.  Disabled by default, in which case merging
+    #: only updates the editable fields in-place.
+    reset_on_schedule_change = False
+
     _last_sync = None
     _tasks_since_sync = 0
 
@@ -268,6 +276,9 @@ class Scheduler:
         self.sync_every_tasks = (
             app.conf.beat_sync_every if sync_every_tasks is None
             else sync_every_tasks)
+        self.reset_on_schedule_change = (
+            app.conf.beat_schedule_reset_on_change or
+            self.reset_on_schedule_change)
         if not lazy:
             self.setup_schedule()
 
@@ -527,10 +538,35 @@ class Scheduler:
         # Update and add new items in the schedule
         for key in B:
             entry = self.Entry(**dict(b[key], name=key, app=self.app))
-            if schedule.get(key):
-                schedule[key].update(entry)
-            else:
+            existing = schedule.get(key)
+            if existing is None:
                 schedule[key] = entry
+            elif (self.reset_on_schedule_change and
+                    self._schedule_changed(existing, entry)):
+                # The trigger rule changed: restart the entry's progress
+                # so a fresh cycle starts at this moment (no catch-up of
+                # the old schedule), instead of keeping the previous
+                # ``last_run_at``/``total_run_count``.
+                info('beat: Schedule of entry %r changed, '
+                     'resetting its progress', key)
+                schedule[key] = entry
+            else:
+                existing.update(entry)
+
+    @staticmethod
+    def _schedule_changed(old_entry, new_entry):
+        """Return True if the trigger rule differs between two entries."""
+        old_schedule = old_entry.schedule
+        new_schedule = new_entry.schedule
+        if old_schedule is None or new_schedule is None:
+            return old_schedule is not new_schedule
+        try:
+            return bool(old_schedule != new_schedule)
+        except Exception:  # pylint: disable=broad-except
+            # Uncomparable schedules: assume the rule changed so the
+            # entry is restarted rather than silently keeping a stale
+            # trigger.
+            return True
 
     def _ensure_connected(self):
         # callback called for each retry while the connection
