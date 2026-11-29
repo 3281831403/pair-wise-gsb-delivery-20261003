@@ -47,6 +47,48 @@ def test_get_build_requires_import():
         assert buildapi.get_requires_for_build_editable() == expected
         assert buildapi.get_requires_for_build_sdist() == expected
 
+def test_get_build_requires_import_excludes_extras(tmp_path, monkeypatch):
+    # The version must be found by importing the module, so the main runtime
+    # dependencies become build requirements - but optional dependencies
+    # (extras) are not needed to import the module.
+    (tmp_path / 'module1.py').write_text(
+        '"""Test module"""\n'
+        '__version__ = ".".join(["1", "0"])\n',
+        encoding='utf-8',
+    )
+    (tmp_path / 'pyproject.toml').write_text(
+        '[project]\nname = "module1"\ndescription = "Test"\n'
+        'dependencies = ["corelib; python_version >= \'3.10\'"]\n'
+        'dynamic = ["version"]\n'
+        '[project.optional-dependencies]\nfast = ["fastlib"]\n',
+        encoding='utf-8',
+    )
+    monkeypatch.chdir(tmp_path)
+    expected = ["corelib; python_version >= '3.10'"]
+    assert buildapi.get_requires_for_build_wheel() == expected
+    assert buildapi.get_requires_for_build_editable() == expected
+    assert buildapi.get_requires_for_build_sdist() == expected
+
+    # The full runtime metadata, including the extra's dependencies, is
+    # still recorded in the generated METADATA.
+    out = tmp_path / 'out'
+    out.mkdir()
+    result_dir = out / buildapi.prepare_metadata_for_build_wheel(str(out))
+    metadata = (result_dir / 'METADATA').read_bytes()
+    parsed = BytesParser().parsebytes(metadata)
+    assert parsed.get_all('Requires-Dist') == [
+        "corelib; python_version >= '3.10'",
+        'fastlib ; extra == "fast"',
+    ]
+    assert parsed.get_all('Provides-Extra') == ['fast']
+
+    # With the version as an AST-readable literal, no build requirements.
+    (tmp_path / 'module1.py').write_text(
+        '"""Test module"""\n__version__ = "1.0"\n',
+        encoding='utf-8',
+    )
+    assert buildapi.get_requires_for_build_wheel() == []
+
 def test_build_wheel():
     with TemporaryDirectory() as td, cwd(osp.join(samples_dir,'pep517')):
         filename = buildapi.build_wheel(td)

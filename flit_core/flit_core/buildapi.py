@@ -23,7 +23,9 @@ def get_requires_for_build_wheel(config_settings=None):
     # If we can get version & description from pyproject.toml (PEP 621), or
     # by parsing the module (_via_ast), we don't need any extra
     # dependencies. If not, we'll need to try importing it, so report any
-    # runtime dependencies as build dependencies.
+    # runtime dependencies as build dependencies. Optional dependencies
+    # (extras) are not needed to import the module, so only the main
+    # dependencies are reported.
     docstring = None
     version = None
     want_summary = 'description' in info.dynamic_metadata
@@ -34,7 +36,7 @@ def get_requires_for_build_wheel(config_settings=None):
         docstring, version = get_docstring_and_version_via_ast(module)
 
     if (want_summary and not docstring) or (want_version and not version):
-        return info.metadata.get('requires_dist', [])
+        return info.reqs_by_extra.get('.none', [])
     else:
         return []
 
