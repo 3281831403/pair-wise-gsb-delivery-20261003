@@ -4,6 +4,8 @@ require "tempfile"
 require "stringio"
 require "fiber"
 
+require "down/errors"
+
 module Down
   # Wraps an enumerator that yields chunks of content into an IO object. It
   # implements some essential IO methods:
@@ -45,6 +47,7 @@ module Down
     # @rbs @stored_bytes: Integer
     # @rbs @trimmed_bytes: Integer
     # @rbs @chunks_fiber: Fiber?
+    # @rbs @end_position: Integer?
 
     #: (chunks: _Each[String] & Object, ?size: Integer?, ?on_close: (^() -> void | (_Callable & Object))?, ?data: Hash[Symbol, untyped], ?rewindable: bool, ?encoding: (String | Encoding)?) -> void
     def initialize(chunks:, size: nil, on_close: nil, data: {}, rewindable: true, encoding: nil)
@@ -59,6 +62,7 @@ module Down
       @store         = nil
       @stored_bytes  = 0 # number of bytes appended to the store
       @trimmed_bytes = 0 # number of read bytes discarded from the store
+      @end_position  = nil # position reached by a lazy seek relative to the end
 
       retrieve_chunk # fetch first chunk so that we know whether the file is empty
     end
@@ -111,8 +115,10 @@ module Down
 
       if length
         fill_until(pos + length)
+        fill_end_position
       else
         fill_all
+        fill_end_position
       end
 
       encoding = outbuf&.encoding if length
@@ -147,6 +153,8 @@ module Down
       separator = separator_or_limit.is_a?(Integer) ? $/ : separator_or_limit
       limit     = separator_or_limit if separator_or_limit.is_a?(Integer)
 
+      fill_end_position
+
       if separator == "" && store.is_a?(StringIO)
         line = read_paragraph(limit, chomp)
       else
@@ -173,6 +181,7 @@ module Down
 
       maxlen = maxlen ? maxlen.to_int : 16*1024 # implicit conversion, like IO#readpartial
 
+      fill_end_position
       fill_chunk while maxlen > 0 && pos >= @stored_bytes && !chunks_depleted?
 
       # Reading only stored content allocates a string of that size, instead
@@ -189,28 +198,43 @@ module Down
 
     # Implements IO#seek semantics. It retrieves content up to the target
     # position. Raises Errno::ESPIPE if not rewindable.
+    #
+    # When seeking relative to the end of a download whose total size is known,
+    # the target position is computed up front without retrieving the remaining
+    # content: the store is lazily positioned past any unretrieved bytes, and
+    # reading fills in the required content on demand. Downloads of unknown
+    # length still retrieve all content to determine the end position.
     #: (int amount, ?(Integer | Symbol) whence) -> Integer
     def seek(amount, whence = IO::SEEK_SET)
       fail IOError, "closed stream" if closed?
       fail Errno::ESPIPE unless rewindable?
 
       amount = amount.to_int
+      @end_position = nil
 
       case whence
       when IO::SEEK_SET, :SET
-        whence = IO::SEEK_SET
         fill_until(amount)
+        store.seek(amount, IO::SEEK_SET)
       when IO::SEEK_CUR, :CUR
-        whence = IO::SEEK_CUR
         fill_until(pos + amount)
+        store.seek(amount, IO::SEEK_CUR)
       when IO::SEEK_END, :END
-        whence = IO::SEEK_END
-        fill_all
+        if @size
+          position = @size + amount
+          fail Errno::EINVAL if position < 0
+
+          # Position past unretrieved content without enumerating it; the
+          # required bytes are filled in lazily when they're actually read.
+          @end_position = position
+          store.seek(position, IO::SEEK_SET)
+        else
+          fill_all
+          store.seek(amount, IO::SEEK_END)
+        end
       else
         fail ArgumentError, "invalid whence: #{whence.inspect}"
       end
-
-      store.seek(amount, whence)
     end
 
     # Implements IO#pos semantics. Returns the current position of the
@@ -229,6 +253,10 @@ module Down
     #: () -> bool
     def eof?
       fail IOError, "closed stream" if closed?
+
+      # A lazy seek relative to the end positioned us at the announced end,
+      # so end of file is known without retrieving the remaining content.
+      return true if @end_position && pos >= @end_position
 
       pos >= @stored_bytes && chunks_depleted?
     end
@@ -481,6 +509,25 @@ module Down
     #: () -> void
     def fill_all
       fill_chunk until chunks_depleted?
+    end
+
+    # Fills the content required by a lazy seek relative to the end. If the
+    # download turns out to be shorter than the size it was announced with,
+    # raises with the actual and expected lengths instead of reading a hole.
+    # Seeking beyond the announced end is allowed, like IO#seek, and simply
+    # reaches end of file once the available content has been retrieved.
+    #: () -> void
+    def fill_end_position
+      position = @end_position or return
+
+      fill_until(position)
+
+      if chunks_depleted? && @stored_bytes < position && @stored_bytes < @size.to_i
+        fail Down::Error,
+          "download was announced with #{@size} bytes, but only #{@stored_bytes} bytes were retrieved"
+      end
+
+      @end_position = nil
     end
 
     # Returns current chunk and retrieves the next chunk, skipping empty ones.

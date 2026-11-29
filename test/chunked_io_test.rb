@@ -793,6 +793,108 @@ describe Down::ChunkedIO do
         assert_equal 2,    io.tell
         assert_equal "cd", io.read
       end
+
+      it "lazily positions without retrieving remaining chunks when size is known" do
+        chunks = Enumerator.new do |y|
+          ["ab", "cd", "ef"].each { |chunk| (@enumerated ||= []) << chunk; y << chunk }
+        end
+        io = chunked_io(chunks: chunks, size: 6)
+
+        io.seek(-2, IO::SEEK_END)
+
+        # the position is computed from the known size without enumerating
+        # the chunks needed to reach it
+        assert_equal 4,       io.pos
+        assert_equal ["ab"],  @enumerated
+      end
+
+      it "retrieves the required content on the first read after a lazy seek" do
+        chunks = Enumerator.new do |y|
+          ["ab", "cd", "ef"].each { |chunk| (@enumerated ||= []) << chunk; y << chunk }
+        end
+        io = chunked_io(chunks: chunks, size: 6)
+
+        io.seek(-2, IO::SEEK_END)
+        assert_equal "ef", io.read(2)
+        assert_equal ["ab", "cd", "ef"], @enumerated
+        assert_equal 6, io.pos
+      end
+
+      it "supports readpartial and gets after a lazy seek from the end" do
+        io = chunked_io(chunks: ["ab", "cd", "ef"].each, size: 6)
+        io.seek(-2, IO::SEEK_END)
+        assert_equal "ef", io.readpartial(2)
+
+        io = chunked_io(chunks: ["ab\n", "cd\n", "ef"].each, size: 8)
+        io.seek(-2, IO::SEEK_END)
+        assert_equal "ef", io.gets
+      end
+
+      it "fills lazily after some content was already read" do
+        chunks = Enumerator.new do |y|
+          ["ab", "cd", "ef"].each { |chunk| (@enumerated ||= []) << chunk; y << chunk }
+        end
+        io = chunked_io(chunks: chunks, size: 6)
+        io.read(2)
+        enumerated_after_read = @enumerated.dup
+
+        io.seek(-2, IO::SEEK_END)
+        assert_equal 4, io.pos
+        # the seek itself doesn't enumerate chunks beyond what reading did
+        assert_equal enumerated_after_read, @enumerated
+        assert_equal "ef", io.read(2)
+        assert_equal ["ab", "cd", "ef"], @enumerated
+      end
+
+      it "raises with actual and expected length when content is shorter than the size" do
+        io = chunked_io(chunks: ["ab", "c"].each, size: 6)
+        io.seek(-2, IO::SEEK_END)
+        assert_equal 4, io.pos
+
+        error = assert_raises(Down::Error) { io.read(2) }
+        assert_equal "download was announced with 6 bytes, but only 3 bytes were retrieved", error.message
+      end
+
+      it "still retrieves all content to locate the end when size is unknown" do
+        chunks = Enumerator.new do |y|
+          ["ab", "cd", "ef"].each { |chunk| (@enumerated ||= []) << chunk; y << chunk }
+        end
+        io = chunked_io(chunks: chunks)
+
+        io.seek(-2, IO::SEEK_END)
+
+        assert_equal ["ab", "cd", "ef"], @enumerated
+        assert_equal 4, io.pos
+        assert_equal "ef", io.read(2)
+      end
+
+      it "raises Errno::EINVAL when lazily seeking before the start of file" do
+        io = chunked_io(chunks: ["abcdef"].each, size: 6)
+        assert_raises(Errno::EINVAL) { io.seek(-7, IO::SEEK_END) }
+        assert_equal 0, io.pos
+      end
+
+      it "knows it's at end of file after lazily seeking to the end" do
+        chunks = Enumerator.new do |y|
+          ["ab", "cd", "ef"].each { |chunk| (@enumerated ||= []) << chunk; y << chunk }
+        end
+        io = chunked_io(chunks: chunks, size: 6)
+
+        io.seek(0, IO::SEEK_END)
+
+        assert_equal 6,     io.pos
+        assert_equal true,  io.eof?
+        assert_equal ["ab"], @enumerated
+        assert_nil io.read(1)
+        assert_equal "", io.read
+      end
+
+      it "allows lazily seeking beyond the announced end of file" do
+        io = chunked_io(chunks: ["ab", "cd", "ef"].each, size: 6)
+        io.seek(2, IO::SEEK_END)
+        assert_equal 8, io.pos
+        assert_nil io.read(1)
+      end
     end
 
     it "seeks uncached content" do

@@ -1,3 +1,7 @@
+## HEAD
+
+* Lazily position `Down::ChunkedIO` when seeking relative to the end of a rewindable download whose size is known, retrieving the required content only on read instead of enumerating all remaining chunks; downloads of unknown length still retrieve all content to determine the end position (@janko)
+
 ## 6.0.0 (2026-11-22)
 
 * Remove deprecated wget backend (@janko)
