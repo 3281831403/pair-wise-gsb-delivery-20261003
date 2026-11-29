@@ -1,0 +1,16 @@
+[build-system]
+requires = ["flit_core >=4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "module1"
+authors = [
+    {name = "Sir Robin", email = "robin@camelot.uk"}
+]
+dependencies = ["corelib"]
+dynamic = ["version", "description"]
+
+# The extra is declared with punctuation & a dot, so PEP 685 normalises its
+# name to 'build-tools'. Command-line selection uses the same rule.
+[project.optional-dependencies]
+"build.tools" = ["clocklib"]

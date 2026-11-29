@@ -128,7 +128,9 @@ Flit guess.
 
    Which named extra features to install dependencies for. Specify ``all`` to
    install all optional dependencies, or a comma-separated list of extras.
-   Default depends on ``--deps``.
+   Default depends on ``--deps``. Extra names are normalised according to
+   :pep:`685`, so for instance ``--extras=Build_Tools`` selects an extra
+   declared as ``build.tools`` in ``pyproject.toml``.
 
 .. option:: --only-deps
 

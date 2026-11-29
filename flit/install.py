@@ -225,12 +225,20 @@ class Installer:
                 self.installed_files.append(osp.join(dirpath, f))
 
     def _extras_to_install(self):
-        extras_to_install = set(self.extras)
+        # Extra names requested on the command line are normalised with the same
+        # PEP 685 rule used for names declared in pyproject.toml, so that e.g.
+        # 'Build_Tools' selects an extra declared as 'build.tools'.
+        extras_to_install = {
+            'all' if e == 'all' else common.normalise_core_metadata_name(e)
+            for e in self.extras
+        }
         if self.deps == 'all' or 'all' in extras_to_install:
             extras_to_install |= set(self.ini_info.reqs_by_extra.keys())
             # We don’t remove 'all' from the set because there might be an extra called “all”.
         elif self.deps == 'develop':
-            extras_to_install |= {'dev', 'doc', 'test'}
+            extras_to_install |= {
+                common.normalise_core_metadata_name(e) for e in ('dev', 'doc', 'test')
+            }
 
         if self.deps != 'none':
             # '.none' is an internal token for normal requirements
@@ -255,6 +263,11 @@ class Installer:
         # there aren't any requirements, so return
         if len(requirements) == 0:
             return
+
+        # A requirement can be listed in more than one selected extra; keep
+        # the first occurrence of each while removing duplicates.
+        seen = set()
+        requirements = [r for r in requirements if not (r in seen or seen.add(r))]
 
         requirements = [
             _requires_dist_to_pip_requirement(req_d)
@@ -371,8 +384,15 @@ class Installer:
         self.install_reqs_my_python_if_needed()
         extras = self._extras_to_install()
         extras.discard('.none')
-        req_with_extras = '{}[{}]'.format(self.directory, ','.join(extras)) \
-            if extras else str(self.directory)
+        # The special 'all' keyword is not an extra: only pass it on if the
+        # project actually declares an extra called 'all'.
+        if 'all' in extras and 'all' not in self.ini_info.reqs_by_extra:
+            extras.discard('all')
+        # Give pip the normalised names, matching the project's metadata.
+        extras = {common.normalise_core_metadata_name(e) for e in extras}
+        req_with_extras = '{}[{}]'.format(
+            self.directory, ','.join(sorted(extras))
+        ) if extras else str(self.directory)
         cmd = [self.python, '-m', 'pip', 'install', req_with_extras]
         if self.user:
             cmd.append('--user')

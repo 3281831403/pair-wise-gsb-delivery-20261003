@@ -4,6 +4,7 @@ import pathlib
 import sys
 import subprocess
 import tempfile
+import textwrap
 from unittest import TestCase, SkipTest, skipIf
 from unittest.mock import patch
 
@@ -355,6 +356,155 @@ def test_install_requires_extra(deps, extras, installed):
         assert set(deps) == installed
     finally:
         it.tearDown()
+
+def test_install_requires_normalised_extra():
+    # An extra declared as 'build.tools' is normalised to 'build-tools'
+    # (PEP 685). Selecting it as 'Build_Tools' on the command line must use
+    # the same normalisation rule and still match.
+    it = InstallTests()
+    try:
+        it.setUp()
+        ini_path = samples_dir / 'extras-normalised' / 'pyproject.toml'
+        ins = Installer.from_ini_path(ini_path, python='mock_python', user=False,
+                                      deps='production', extras=['Build_Tools'])
+
+        assert ins._extras_to_install() == {'.none', 'build-tools'}
+
+        cmd = MockCommand('mock_python')
+        get_reqs = (
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"with open({cmd.recording_file!r}, 'wb') as w, open(sys.argv[-1], 'rb') as r:\n"
+            "    w.write(r.read())\n"
+        )
+        cmd.content = get_reqs
+
+        with cmd as mock_py:
+            ins.install_requirements()
+        with open(mock_py.recording_file) as f:
+            requirements = f.read().splitlines()
+
+        # The extra's dependency and the base dependencies, nothing missing
+        # or duplicated.
+        assert sorted(requirements) == ['clocklib ;', 'corelib ;']
+    finally:
+        it.tearDown()
+
+
+def test_pip_install_normalised_extra_name():
+    # The extra name handed to the package index is the normalised
+    # 'build-tools', not the spelling used on the command line.
+    it = InstallTests()
+    try:
+        it.setUp()
+        ini_path = samples_dir / 'extras-normalised' / 'pyproject.toml'
+        ins = Installer.from_ini_path(ini_path, python='mock_python', user=False,
+                                      deps='production', extras=['Build_Tools'])
+
+        with MockCommand('mock_python') as mock_py:
+            ins.install_with_pip()
+
+        cmd = mock_py.get_calls()[0]['argv']
+        assert cmd[1:4] == ['-m', 'pip', 'install']
+        assert cmd[4].endswith('[build-tools]')
+        assert 'Build_Tools' not in cmd[4]
+    finally:
+        it.tearDown()
+
+
+def test_install_requires_dedupes_shared_dependency(tmp_path):
+    # A dependency listed in both the base requirements and a selected extra
+    # is only passed to pip once.
+    module = tmp_path / 'module1.py'
+    module.write_text('"""Example module"""\n__version__ = "0.1"\n')
+    (tmp_path / 'pyproject.toml').write_text(textwrap.dedent("""\
+        [build-system]
+        requires = ["flit_core >=4"]
+        build-backend = "flit_core.buildapi"
+
+        [project]
+        name = "module1"
+        dynamic = ["version", "description"]
+        dependencies = ["sharedlib", "corelib"]
+
+        [project.optional-dependencies]
+        "build.tools" = ["clocklib", "sharedlib"]
+    """))
+
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(tmp_path / 'pyproject.toml',
+                                      python='mock_python', user=False,
+                                      deps='production', extras=['Build_Tools'])
+
+        cmd = MockCommand('mock_python')
+        get_reqs = (
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"with open({cmd.recording_file!r}, 'wb') as w, open(sys.argv[-1], 'rb') as r:\n"
+            "    w.write(r.read())\n"
+        )
+        cmd.content = get_reqs
+
+        with cmd as mock_py:
+            ins.install_requirements()
+        with open(mock_py.recording_file) as f:
+            requirements = f.read().splitlines()
+
+        assert sorted(requirements) == [
+            'clocklib ;', 'corelib ;', 'sharedlib ;'
+        ]
+        assert len(requirements) == len(set(requirements))
+    finally:
+        it.tearDown()
+
+
+@pytest.mark.parametrize(('project_extras', 'requested', 'expected_pip_extras'), [
+    # The special 'all' keyword installs every declared extra, and is not
+    # itself passed to pip when no extra called 'all' is defined.
+    ({'build.tools': ['clocklib'], 'test': ['pytest']}, ['all'],
+     ['build-tools', 'test']),
+    # When the project really defines an 'all' extra, that name is preserved
+    # alongside the other extras.
+    ({'all': ['everything-lib'], 'test': ['pytest']}, ['all'],
+     ['all', 'test']),
+])
+def test_pip_install_all_extra(tmp_path, project_extras, requested,
+                               expected_pip_extras):
+    module = tmp_path / 'module1.py'
+    module.write_text('"""Example module"""\n__version__ = "0.1"\n')
+    optional_deps = '\n'.join(
+        f'{json.dumps(name)} = {json.dumps(reqs)}'
+        for name, reqs in project_extras.items()
+    )
+    (tmp_path / 'pyproject.toml').write_text(textwrap.dedent("""\
+        [build-system]
+        requires = ["flit_core >=4"]
+        build-backend = "flit_core.buildapi"
+
+        [project]
+        name = "module1"
+        dynamic = ["version", "description"]
+
+        [project.optional-dependencies]
+    """) + optional_deps + '\n')
+
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(tmp_path / 'pyproject.toml',
+                                      python='mock_python', user=False,
+                                      deps='production', extras=requested)
+
+        with MockCommand('mock_python') as mock_py:
+            ins.install_with_pip()
+
+        spec = mock_py.get_calls()[0]['argv'][4]
+        assert spec.endswith('[' + ','.join(expected_pip_extras) + ']')
+    finally:
+        it.tearDown()
+
 
 def test_requires_dist_to_pip_requirement():
     rd = 'pathlib2 (>=2.3); python_version == "2.7"'
