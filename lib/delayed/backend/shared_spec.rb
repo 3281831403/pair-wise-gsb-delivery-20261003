@@ -630,6 +630,43 @@ shared_examples_for 'a delayed_job backend' do
         @job = Delayed::Job.create :payload_object => SimpleJob.new
       end
 
+      context 'when saving the rescheduled job fails' do
+        let(:save_error) { Class.new(StandardError) }
+
+        before do
+          @original_run_at = described_class.db_time_now - 1.minute
+          @original_locked_at = described_class.db_time_now
+          @job.attempts = 2
+          @job.run_at = @original_run_at
+          @job.locked_by = 'worker1'
+          @job.locked_at = @original_locked_at
+        end
+
+        it 'leaves attempts, run_at and the lock untouched on the caller' do
+          expect(@job).to receive(:save!).and_raise(save_error)
+
+          expect { worker.reschedule(@job) }.to raise_error(save_error)
+
+          expect(@job.attempts).to eq(2)
+          expect(@job.run_at).to eq(@original_run_at)
+          expect(@job.locked_by).to eq('worker1')
+          expect(@job.locked_at).to eq(@original_locked_at)
+        end
+
+        it 'reschedules as usual when retried with the same input' do
+          expect(@job).to receive(:save!).and_raise(save_error).ordered
+          expect(@job).to receive(:save!).and_call_original.ordered
+
+          expect { worker.reschedule(@job) }.to raise_error(save_error)
+          worker.reschedule(@job)
+
+          expect(@job.attempts).to eq(3)
+          expect(@job.run_at).to be_within(1).of(described_class.db_time_now + (3**4) + 5)
+          expect(@job.locked_by).to be_nil
+          expect(@job.locked_at).to be_nil
+        end
+      end
+
       shared_examples_for 'any failure more than Worker.max_attempts times' do
         context "when the job's payload has a #failure hook" do
           before do

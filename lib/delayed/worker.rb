@@ -246,11 +246,26 @@ module Delayed
     # Reschedule the job in the future (when a job fails).
     # Uses an exponential scale depending on the number of failed attempts.
     def reschedule(job, time = nil)
+      previous_attempts = job.attempts
       if (job.attempts += 1) < max_attempts(job)
-        time ||= job.reschedule_at
-        job.run_at = time
-        job.unlock
-        job.save!
+        previous_run_at = job.run_at
+        previous_locked_at = job.locked_at
+        previous_locked_by = job.locked_by
+        begin
+          time ||= job.reschedule_at
+          job.run_at = time
+          job.unlock
+          job.save!
+        rescue Exception # rubocop:disable RescueException
+          # Callers keep using this job object, so a failed save must not
+          # leave it looking rescheduled. Restore it so retrying with the
+          # same input sees (and writes) the original state.
+          job.attempts = previous_attempts
+          job.run_at = previous_run_at
+          job.locked_at = previous_locked_at
+          job.locked_by = previous_locked_by
+          raise
+        end
       else
         job_say job, "FAILED permanently because of #{job.attempts} consecutive failures", 'error'
         failed(job)
