@@ -13,6 +13,16 @@ class SimpleJob
   end
 end
 
+class StopWorkerJob
+  cattr_accessor :runs, :worker
+  @runs = 0
+
+  def perform
+    self.class.runs += 1
+    self.class.worker.stop
+  end
+end
+
 class NamedQueueJob < SimpleJob
   def queue_name
     'job_tracking'

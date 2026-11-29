@@ -211,6 +211,8 @@ module Delayed
       failure = 0
 
       num.times do
+        break if stop? # leave before reserving if we're already exiting
+
         case reserve_and_run_one_job
         when true
           success += 1
@@ -310,7 +312,24 @@ module Delayed
     # If no jobs are left we return nil
     def reserve_and_run_one_job
       job = reserve_job
-      self.class.lifecycle.run_callbacks(:perform, self, job) { run(job) } if job
+      return unless job
+
+      # A stop may have been requested while the backend was busy locking
+      # the job. We must not start it: give the lock back so another worker
+      # can pick it up, and report that no work was done.
+      return release_job(job) if stop?
+
+      self.class.lifecycle.run_callbacks(:perform, self, job) { run(job) }
+    end
+
+    # Put a reserved job back on the queue without touching its scheduling
+    # attributes (queue, priority, run_at, attempts), then let another worker
+    # reserve it.
+    def release_job(job)
+      job.unlock
+      job.save!
+      job_say job, 'RELEASED without being run'
+      nil
     end
 
     def reserve_job

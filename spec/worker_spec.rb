@@ -116,6 +116,81 @@ describe Delayed::Worker do
     end
   end
 
+  context 'worker stop handoff' do
+    let(:first_worker) { Delayed::Worker.new.tap { |w| w.name = 'first-worker' } }
+    let(:second_worker) { Delayed::Worker.new.tap { |w| w.name = 'second-worker' } }
+
+    before do
+      Delayed::Job.delete_all
+      SimpleJob.runs = 0
+      StopWorkerJob.runs = 0
+      StopWorkerJob.worker = nil
+    end
+
+    def create_simple_job(attrs = {})
+      Delayed::Job.create({:payload_object => SimpleJob.new, :queue => 'default_tracking'}.merge(attrs))
+    end
+
+    it 'does not call the backend when the worker was stopped before reserving' do
+      create_simple_job
+      reserved_by = []
+      allow(Delayed::Job).to receive(:reserve).and_wrap_original do |original, reserving_worker|
+        reserved_by << reserving_worker.name
+        original.call(reserving_worker)
+      end
+
+      first_worker.stop
+
+      expect(first_worker.work_off).to eq([0, 0])
+      expect(reserved_by).to eq([])
+      expect(SimpleJob.runs).to eq(0)
+
+      expect(second_worker.work_off).to eq([1, 0])
+      expect(reserved_by.uniq).to eq(['second-worker'])
+      expect(SimpleJob.runs).to eq(1)
+    end
+
+    it 'releases a job whose lock arrived after the worker was stopped' do
+      job = create_simple_job(:queue => 'tracking', :priority => 7, :attempts => 3,
+                              :run_at => Delayed::Job.db_time_now - 60)
+
+      stopping_worker = first_worker
+      allow(Delayed::Job).to receive(:reserve).and_wrap_original do |original, reserving_worker|
+        reserving_worker.stop if reserving_worker.equal?(stopping_worker)
+        original.call(reserving_worker)
+      end
+
+      expect(first_worker.work_off).to eq([0, 0])
+      expect(SimpleJob.runs).to eq(0)
+
+      expect(job.locked_at).to be_nil
+      expect(job.locked_by).to be_nil
+      expect(job.queue).to eq('tracking')
+      expect(job.priority).to eq(7)
+      expect(job.attempts).to eq(3)
+      expect(job.run_at).to be_within(1).of(Delayed::Job.db_time_now - 60)
+
+      expect(second_worker.work_off).to eq([1, 0])
+      expect(SimpleJob.runs).to eq(1)
+    end
+
+    it 'finishes and counts a job stopped during perform, leaving the rest for another worker' do
+      stop_job = Delayed::Job.create(:payload_object => StopWorkerJob.new, :priority => 0,
+                                     :queue => 'default_tracking')
+      Delayed::Job.create(:payload_object => SimpleJob.new, :priority => 1, :queue => 'default_tracking')
+      StopWorkerJob.worker = first_worker
+
+      expect(first_worker.work_off).to eq([1, 0])
+      expect(StopWorkerJob.runs).to eq(1)
+      expect(SimpleJob.runs).to eq(0)
+      expect(Delayed::Job.all).not_to include(stop_job)
+
+      expect(second_worker.work_off).to eq([1, 0])
+      expect(SimpleJob.runs).to eq(1)
+      expect(StopWorkerJob.runs).to eq(1)
+    end
+  end
+
   context '#say' do
     before(:each) do
       @worker = Delayed::Worker.new
