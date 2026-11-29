@@ -30,6 +30,24 @@ module Delayed
 
     cattr_reader :backend, :queue_attributes
 
+    # Settings which can be overridden per worker instance. When an instance
+    # does not override one, the reader falls back to the class-level value,
+    # so the existing global configuration still supplies the defaults.
+    SETTING_NAMES = [:min_priority, :max_priority, :sleep_delay, :read_ahead,
+                     :queues, :exit_on_complete].freeze
+
+    attr_writer(*SETTING_NAMES)
+
+    SETTING_NAMES.each do |setting|
+      define_method(setting) do
+        if instance_variable_defined?("@#{setting}")
+          instance_variable_get("@#{setting}")
+        else
+          self.class.public_send(setting)
+        end
+      end
+    end
+
     # name_prefix is ignored if name is set directly
     attr_accessor :name_prefix
 
@@ -132,8 +150,11 @@ module Delayed
       @quiet = options.key?(:quiet) ? options[:quiet] : true
       @failed_reserve_count = 0
 
-      [:min_priority, :max_priority, :sleep_delay, :read_ahead, :queues, :exit_on_complete].each do |option|
-        self.class.send("#{option}=", options[option]) if options.key?(option)
+      # Keep these settings on the instance so multiple workers in the same
+      # process do not overwrite each other. Unset settings fall back to the
+      # class-level configuration via the readers defined above.
+      SETTING_NAMES.each do |option|
+        public_send("#{option}=", options[option]) if options.key?(option)
       end
 
       # Reset lifecycle on the offhand chance that something lazily
@@ -180,11 +201,11 @@ module Delayed
           count = @result[0] + @result[1]
 
           if count.zero?
-            if self.class.exit_on_complete
+            if exit_on_complete
               say 'No more jobs available. Exiting'
               break
             elsif !stop?
-              sleep(self.class.sleep_delay)
+              sleep(sleep_delay)
               reload!
             end
           else

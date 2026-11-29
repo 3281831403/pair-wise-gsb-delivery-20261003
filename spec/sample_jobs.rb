@@ -109,3 +109,18 @@ class EnqueueJobMod < SimpleJob
     job.run_at = 20.minutes.from_now
   end
 end
+
+class RecordingJob
+  cattr_accessor :ran
+  self.ran = []
+
+  attr_reader :label
+
+  def initialize(label = nil)
+    @label = label
+  end
+
+  def perform
+    self.class.ran << label
+  end
+end
