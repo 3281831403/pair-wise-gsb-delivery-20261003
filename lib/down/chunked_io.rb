@@ -17,6 +17,7 @@ module Down
   # * IO#eof?
   # * IO#rewind
   # * IO#close
+  # * IO#pread
   #
   # Retrieved chunks are appended to a backing store which the reading methods
   # delegate to, so they behave like the corresponding native IO methods. New
@@ -211,6 +212,44 @@ module Down
       end
 
       store.seek(amount, whence)
+    end
+
+    # Implements IO#pread semantics. Reads up to `maxlen` bytes starting at the
+    # given absolute `offset`, retrieving additional chunks as needed, without
+    # changing the position of the Down::ChunkedIO. This allows content to be
+    # inspected (for example, to detect a file type) alongside the main reading
+    # flow, which continues from its current position afterwards.
+    #
+    # Content already cached in the store is read directly, and only the chunks
+    # needed to cover the requested range are retrieved. If the end of the
+    # content is reached before `maxlen` bytes, the available bytes are
+    # returned. Raises EOFError if `offset` is at or beyond the end of the
+    # content and `maxlen` is positive, Errno::ESPIPE if the Down::ChunkedIO is
+    # not rewindable and the requested offset precedes the current position,
+    # because that content has been consumed, and IOError if closed.
+    #: (int maxlen, int offset) -> String
+    def pread(maxlen, offset)
+      fail IOError, "closed stream" if closed?
+
+      maxlen = maxlen.to_int # implicit conversion, like IO#pread
+      offset = offset.to_int
+
+      fail ArgumentError, "negative length #{maxlen} given" if maxlen < 0
+      fail Errno::EINVAL if offset < 0
+
+      return String.new(encoding: Encoding::BINARY) if maxlen.zero?
+
+      # A non-rewindable stream discards content as it's read, so an offset
+      # before the current position can no longer be accessed.
+      fail Errno::ESPIPE if !rewindable? && offset < pos
+
+      fill_until(offset + maxlen)
+
+      # The range wasn't fully available, so the offset is at or beyond the end
+      # of the content, which IO#pread signals with EOFError.
+      fail EOFError, "end of file reached" if offset >= @stored_bytes
+
+      store_bytes(offset - @trimmed_bytes, [maxlen, @stored_bytes - offset].min)
     end
 
     # Implements IO#pos semantics. Returns the current position of the

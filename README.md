@@ -142,10 +142,27 @@ The following IO methods are implemented:
 * `#rewind`
 * `#close` & `#closed?`
 * `#size` & `#length`
+* `#pread`
 
 Additionally, `#rewindable?` tells you whether the IO can be rewound (see
 [Caching](#caching)), and `#encoding=` changes the encoding that content is
 returned in.
+
+`#pread` reads bytes from an absolute offset without moving the current
+position, so it can be used to peek at the content (for instance, to detect a
+file type) while the main reading flow continues uninterrupted:
+
+```rb
+remote_file = Down.open("http://example.com/file")
+remote_file.read(2)            # main flow is at byte 2
+remote_file.pread(3, 3)        #=> reads bytes 3–5 ("def"), position stays at 2
+remote_file.read(3)            #=> continues the main flow ("cde")
+```
+
+It reads from already cached content when possible and downloads only the
+chunks needed to cover the requested range. On a non-rewindable IO it raises
+`Errno::ESPIPE` when the given offset precedes the current position, because
+that content has already been consumed and discarded.
 
 Since `Down::ChunkedIO` behaves like an IO, you can pass it to anything that
 accepts one. For example, you can stream the remote file into another IO

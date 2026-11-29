@@ -1,3 +1,7 @@
+## HEAD
+
+* Add `Down::ChunkedIO#pread` for reading bytes at an absolute offset without moving the current position, retrieving only the chunks needed to cover the requested range; raises `Errno::ESPIPE` on a non-rewindable IO when the offset precedes the current position
+
 ## 6.0.0 (2026-11-22)
 
 * Remove deprecated wget backend (@janko)

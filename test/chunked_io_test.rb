@@ -874,6 +874,136 @@ describe Down::ChunkedIO do
     end
   end
 
+  describe "#pread" do
+    it "reads content at the given offset without changing the position" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      io.read(2)
+      assert_equal 2, io.pos
+
+      assert_equal "def", io.pread(3, 3)
+      assert_equal 2, io.pos
+
+      assert_equal "cde", io.read(3)
+      assert_equal 5, io.pos
+    end
+
+    it "detects which ranges are cached and only pulls the chunks it needs" do
+      chunks = Enumerator.new do |y|
+        y << "ab"
+        y << "cde"
+        y << "fg"
+        raise "never reached"
+      end
+      io = chunked_io(chunks: chunks)
+      io.read(2) # caches "ab", position at byte 2
+
+      # bytes [2, 4) are already cached, so this side read pulls only "cde"
+      assert_equal "cd", io.pread(2, 2)
+      assert_equal 2, io.pos
+
+      # the main flow keeps reading its own next bytes from the cache
+      assert_equal "cde", io.read(3)
+      assert_equal 5, io.pos
+    end
+
+    it "reads across chunk boundaries" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_equal "abcdefg", io.pread(7, 0)
+      assert_equal 0, io.pos
+      assert_equal "def", io.pread(3, 3)
+      assert_equal 0, io.pos
+    end
+
+    it "returns only the available bytes near end of file" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_equal "fg", io.pread(10, 5)
+      assert_equal 0, io.pos
+    end
+
+    it "raises EOFError when the offset is at or beyond end of file" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_raises(EOFError) { io.pread(1, 7) }
+      assert_raises(EOFError) { io.pread(1, 10) }
+      assert_equal 0, io.pos
+    end
+
+    it "returns an empty string when length is zero" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_equal "", io.pread(0, 0)
+      assert_equal "", io.pread(0, 7)
+      assert_equal 0, io.pos
+    end
+
+    it "returns content in binary encoding" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each, encoding: "utf-8")
+      assert_equal Encoding::BINARY, io.pread(3, 3).encoding
+    end
+
+    it "keeps working after the content has been fully read and rewound" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      io.read
+      io.rewind
+      assert_equal "def", io.pread(3, 3)
+      assert_equal 0, io.pos
+    end
+
+    it "coerces arguments with #to_int" do
+      length = Object.new
+      offset = Object.new
+      def length.to_int; 3; end
+      def offset.to_int; 3; end
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_equal "def", io.pread(length, offset)
+    end
+
+    it "raises ArgumentError on negative length" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      error = assert_raises(ArgumentError) { io.pread(-1, 0) }
+      assert_equal "negative length -1 given", error.message
+    end
+
+    it "raises Errno::EINVAL on negative offset" do
+      io = chunked_io(chunks: ["ab", "cde", "fg"].each)
+      assert_raises(Errno::EINVAL) { io.pread(1, -1) }
+    end
+
+    it "raises IOError when closed" do
+      io = chunked_io(chunks: ["ab", "c"].each)
+      io.close
+      assert_raises(IOError) { io.pread(1, 0) }
+    end
+
+    describe "when not rewindable" do
+      it "reads buffered and not-yet-retrieved ranges without changing the position" do
+        io = chunked_io(chunks: ["ab", "cde", "fg"].each, rewindable: false)
+        io.read(2) # "ab" discarded, position at byte 2, buffer holds "cde"
+        assert_equal 2, io.pos
+
+        assert_equal "def", io.pread(3, 3)
+        assert_equal 2, io.pos
+
+        assert_equal "cde", io.read(3)
+        assert_equal 5, io.pos
+      end
+
+      it "raises a distinguishable error when the prefix is no longer buffered" do
+        io = chunked_io(chunks: ["ab", "cde", "fg"].each, rewindable: false)
+        io.read(3) # "ab" is discarded, position at byte 3
+        assert_raises(Errno::ESPIPE) { io.pread(1, 1) }
+        # the failed side read leaves the main flow untouched
+        assert_equal 3, io.pos
+        assert_equal "def", io.read(3)
+      end
+
+      it "still allows side reads starting at the current position" do
+        io = chunked_io(chunks: ["ab", "cde", "fg"].each, rewindable: false)
+        io.read(3) # position at byte 3
+        assert_equal "def", io.pread(3, 3)
+        assert_equal 3, io.pos
+      end
+    end
+  end
+
   describe "#pos" do
     it "raises IOError when closed" do
       io = chunked_io(chunks: ["ab", "c"].each)
