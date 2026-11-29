@@ -43,15 +43,13 @@ module Kafka
       end
 
       def offset_for(topic, partition)
-        topic_info = @topics.find {|t| t.name == topic }
+        topic_info = topic_info_for(topic)
 
         if topic_info.nil?
           raise UnknownTopicOrPartition, "Unknown topic #{topic}"
         end
 
-        partition_info = topic_info
-          .partition_offsets
-          .find {|p| p.partition == partition }
+        partition_info = partition_info_for(topic_info, partition)
 
         if partition_info.nil?
           raise UnknownTopicOrPartition, "Unknown partition #{topic}/#{partition}"
@@ -60,6 +58,38 @@ module Kafka
         Protocol.handle_error(partition_info.error_code)
 
         partition_info.offset
+      end
+
+      # Looks up the offset information for a partition without raising when
+      # the broker left that partition out of an otherwise valid topic entry.
+      #
+      # A missing entry and a genuine offset of `0` are deliberately distinct:
+      # a real offset of zero is returned as a `PartitionOffsetInfo` whose
+      # `offset` is `0`, while a missing entry yields `nil`. Callers that need
+      # to carry the request forward must therefore test explicitly for `nil`
+      # instead of relying on the truthiness of the offset.
+      #
+      # A topic that is absent from the response is still treated as an error,
+      # since none of its partitions can be answered and silently retrying would
+      # hide an unknown or unavailable topic. Error codes reported for a
+      # partition that *is* present are raised as usual.
+      #
+      # @param topic [String]
+      # @param partition [Integer]
+      # @return [PartitionOffsetInfo, nil]
+      def offset_info_for(topic, partition)
+        topic_info = topic_info_for(topic)
+
+        if topic_info.nil?
+          raise UnknownTopicOrPartition, "Unknown topic #{topic}"
+        end
+
+        partition_info = partition_info_for(topic_info, partition)
+        return nil if partition_info.nil?
+
+        Protocol.handle_error(partition_info.error_code)
+
+        partition_info
       end
 
       def self.decode(decoder)
@@ -83,6 +113,16 @@ module Kafka
         end
 
         new(topics: topics)
+      end
+
+      private
+
+      def topic_info_for(topic)
+        @topics.find {|t| t.name == topic }
+      end
+
+      def partition_info_for(topic_info, partition)
+        topic_info.partition_offsets.find {|p| p.partition == partition }
       end
     end
   end

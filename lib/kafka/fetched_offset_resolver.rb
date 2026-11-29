@@ -11,17 +11,40 @@ module Kafka
       return topics if pending_topics.empty?
 
       response = broker.list_offsets(topics: pending_topics)
+      unresolved = []
 
       pending_topics.each do |topic, partitions|
         partitions.each do |options|
           partition = options.fetch(:partition)
-          resolved_offset = response.offset_for(topic, partition)
+          offset_info = response.offset_info_for(topic, partition)
+
+          # The broker is not guaranteed to answer for every partition in a
+          # single round. A missing entry is not the same as an offset of `0`,
+          # so the partition keeps its negative `fetch_offset` sentinel and
+          # will be asked for again on the next round. Partition errors are
+          # raised by #offset_info_for, exactly like #offset_for would.
+          if offset_info.nil?
+            @logger.debug "No offset returned for #{topic}/#{partition}, keeping it pending"
+            unresolved << "#{topic}/#{partition}"
+            next
+          end
+
+          resolved_offset = offset_info.offset
 
           @logger.debug "Offset for #{topic}/#{partition} is #{resolved_offset.inspect}"
 
-          topics[topic][partition][:fetch_offset] = resolved_offset || 0
+          topics[topic][partition][:fetch_offset] = resolved_offset
         end
       end
+
+      # A single warning per round makes the incomplete resolution observable
+      # without a line per partition. Fetch rounds are paced by the fetch long
+      # poll, so this does not turn into a log flood.
+      if unresolved.any?
+        @logger.warn "list_offsets did not return an offset for #{unresolved.join(', ')}; will ask again on the next round"
+      end
+
+      topics
     end
 
     private

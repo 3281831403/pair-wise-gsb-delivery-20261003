@@ -4,6 +4,7 @@ Changes and additions to the library will be listed here.
 
 ## Unreleased
 
+- Batch offset resolution now tolerates `ListOffsets` responses that only cover some of the requested partitions: a genuinely returned offset of `0` is no longer confused with a missing entry, unanswered partitions stay pending for the next round instead of being fetched from a bogus offset, and already-resolved partitions are not requested again.
 - Removes trailing dots from broker hostnames for [rfc6066](https://datatracker.ietf.org/doc/html/rfc6066#section-3:~:text=without%20a%20trailing%20dot) compatibility.
 - Drop support for Ruby below 3.3
 - Retry producer ID initialization when Kafka reports `CoordinatorLoadInProgress`.

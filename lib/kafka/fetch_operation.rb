@@ -71,11 +71,28 @@ module Kafka
       topics_by_broker.flat_map do |broker, topics|
         @offset_resolver.resolve!(broker, topics)
 
+        # The offset resolver may not get an answer for every partition in a
+        # single round. Anything still marked as pending keeps its negative
+        # sentinel and must not be sent to the broker as a fetch offset; it will
+        # be asked for again on the next round.
+        fetchable_topics = topics.each_with_object({}) do |(topic, partitions), result|
+          fetchable = partitions.select {|_, options| options.fetch(:fetch_offset) >= 0 }
+          result[topic] = fetchable unless fetchable.empty?
+        end
+
+        if fetchable_topics.empty?
+          # Nothing can be fetched this round. Waiting here keeps the caller's
+          # loop from spinning on `list_offsets` while the broker catches up.
+          @logger.debug "Offsets for #{topics.keys.join(', ')} are still pending, waiting before retrying"
+          sleep(@max_wait_time) if @max_wait_time > 0
+          next []
+        end
+
         options = {
           max_wait_time: @max_wait_time * 1000, # Kafka expects ms, not secs
           min_bytes: @min_bytes,
           max_bytes: @max_bytes,
-          topics: topics,
+          topics: fetchable_topics,
         }
 
         response = broker.fetch_messages(**options)
@@ -87,7 +104,7 @@ module Kafka
             rescue Kafka::OffsetOutOfRange => e
               e.topic = fetched_topic.name
               e.partition = fetched_partition.partition
-              e.offset = topics.fetch(e.topic).fetch(e.partition).fetch(:fetch_offset)
+              e.offset = fetchable_topics.fetch(e.topic).fetch(e.partition).fetch(:fetch_offset)
 
               raise e
             rescue Kafka::Error => e
@@ -100,7 +117,7 @@ module Kafka
             Kafka::FetchedBatchGenerator.new(
               fetched_topic.name,
               fetched_partition,
-              topics.fetch(fetched_topic.name).fetch(fetched_partition.partition).fetch(:fetch_offset),
+              fetchable_topics.fetch(fetched_topic.name).fetch(fetched_partition.partition).fetch(:fetch_offset),
               logger: @logger
             ).generate
           end
