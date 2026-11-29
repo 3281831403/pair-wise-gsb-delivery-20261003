@@ -311,7 +311,12 @@ be included.
 Note that in the common case where a tool builds a sdist and then builds the wheel
 *from* that sdist, the ``exclude`` pattern can indirectly affect the content of the
 final wheel (by omitting content from the sdist that would otherwise have been
-included in the wheel).
+included in the wheel). To keep the two ways of building a wheel (straight from
+the source tree, or from the sdist) consistent, files in the :ref:`external data
+folder <pyproject_toml_external_data>` cannot be excluded from the sdist: Flit
+refuses to build an sdist which leaves out such a file, and names the file in the
+error message. Tests, documentation and other files which do not go into the
+wheel can still be excluded freely.
 
 Including files committed in git/hg
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -35,6 +35,11 @@ Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
     build it in a secure sandbox with no access to sensitive information.
 
 - Allow environment markers to start with a parenthesised clause (:ghpull:`836`).
+- Flit now refuses to build an sdist which would leave out files from the
+  external data directory. Such files are included in a wheel built directly
+  from the source tree, so excluding them from the sdist made a wheel rebuilt
+  from that sdist silently different. The error message names the excluded
+  paths. Ordinary test and documentation files can still be excluded.
 - Text in ``[]`` brackets in requirements should only be name normalised if it
   is the name of an extra group (:ghpull:`834`).
 - Allow uploading to PyPI with a configured URL missing the trailing slash

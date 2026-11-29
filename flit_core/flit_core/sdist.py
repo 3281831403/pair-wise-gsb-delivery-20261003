@@ -17,6 +17,10 @@ from .config import isabs_ish
 log = logging.getLogger(__name__)
 
 
+class SdistError(Exception):
+    """The sdist cannot be built as configured (e.g. a file is left out)."""
+
+
 def _normalize_for_match(path):
     """Return *path* in a canonical Unicode form for filename comparison.
 
@@ -202,6 +206,19 @@ class SdistBuilder:
         crucial_files = set(self.extra_files)
         if not self.module.is_stub_pkg:
             crucial_files.add(str(self.module.file.relative_to(self.cfgdir)))
+        # Every file in the external data directory is copied into the wheel
+        # (as ``{dist}.data/data/...``). If the sdist leaves one out, a wheel
+        # rebuilt from that sdist is silently different from a wheel built
+        # directly from the source tree - exactly the kind of divergence CI
+        # should not have to discover later. So these are crucial for the
+        # sdist too, just like the package itself. Ordinary test or
+        # documentation files may still be filtered out.
+        data_files = {
+            osp.relpath(p, cfgdir_s)
+            for p in common.walk_data_dir(self.data_directory)
+        }
+        crucial_files |= data_files
+        data_files = {_normalize_for_match(f) for f in data_files}
         # Compare normalisation-insensitively (the selected names come from
         # os.walk and may be NFD on macOS, while crucial names come from config
         # and are typically NFC); otherwise a present crucial file could be
@@ -211,6 +228,33 @@ class SdistBuilder:
             f for f in crucial_files if _normalize_for_match(f) not in selected
         }
         if missing_crucial:
+            # Report data-directory files separately: leaving one of these out
+            # makes the two build paths (wheel from source vs. wheel from
+            # sdist) disagree, rather than merely dropping a file which would
+            # not end up in the wheel anyway.
+            missing_data = sorted(
+                f for f in missing_crucial
+                if _normalize_for_match(f) in data_files
+            )
+            if missing_data:
+                left_out = ", ".join(
+                    f.replace(os.sep, '/') for f in missing_data
+                )
+                others = sorted(set(missing_crucial) - set(missing_data))
+                if others:
+                    left_out += " (plus other crucial files: {})".format(
+                        ", ".join(others)
+                    )
+                raise SdistError(
+                    "Files from the external data directory are left out of "
+                    "the sdist: {}. A wheel built directly from the source "
+                    "tree includes these files, so a wheel rebuilt from this "
+                    "sdist would contain different data (the two build paths "
+                    "would silently differ). Don't exclude them in "
+                    "[tool.flit.sdist], and make sure they are not ignored by "
+                    "version control if the file list comes from there."
+                    .format(left_out)
+                )
             raise Exception("Crucial files were excluded from the sdist: {}"
                             .format(", ".join(missing_crucial)))
 

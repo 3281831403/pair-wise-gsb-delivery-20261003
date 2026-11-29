@@ -9,6 +9,7 @@ import sys
 from typing import Optional
 
 from flit_core import common
+from flit_core.sdist import SdistError
 from .config import ConfigError
 from .log import enable_colourful_output
 
@@ -174,7 +175,7 @@ def main(argv=None):
         try:
             main(args.ini_file, formats=set(args.format or []),
                  use_vcs=args.use_vcs)
-        except (common.ProblemInModule, common.VCSError) as e:
+        except (common.ProblemInModule, common.VCSError, SdistError) as e:
             sys.exit(e.args[0])
     elif args.subcmd == 'publish':
         if args.deprecated_repository:
@@ -184,7 +185,7 @@ def main(argv=None):
         try:
             main(args.ini_file, repository, args.pypirc, formats=set(args.format or []),
                  use_vcs=args.use_vcs)
-        except (UploadRejectedError, common.ProblemInModule) as e:
+        except (UploadRejectedError, common.ProblemInModule, SdistError) as e:
             sys.exit(e.args[0])
 
     elif args.subcmd == 'install':

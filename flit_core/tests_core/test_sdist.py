@@ -82,6 +82,67 @@ def test_data_dir():
     assert osp.join('data', 'share', 'man', 'man1', 'foo.1') in files
 
 
+def _write_project_with_data(tmp_path, sdist_table):
+    """Project with a package, an external data dir and test/doc files."""
+    pkg = tmp_path / 'mypkg'
+    pkg.mkdir()
+    (pkg / '__init__.py').write_text('"""demo."""\n__version__ = "0.1"\n')
+    (tmp_path / 'data').mkdir()
+    (tmp_path / 'data' / 'runtime.json').write_text('{"runtime": true}\n')
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests' / 'case.json').write_text('{"case": 1}\n')
+    (tmp_path / 'doc').mkdir()
+    (tmp_path / 'doc' / 'index.rst').write_text('Docs\n')
+    (tmp_path / 'pyproject.toml').write_text(
+        "[build-system]\n"
+        "requires = ['flit_core >=3.2,<4']\n"
+        "build-backend = 'flit_core.buildapi'\n\n"
+        "[project]\n"
+        "name = 'mypkg'\n"
+        "version = '0.1'\n"
+        "description = 'demo'\n\n"
+        "[tool.flit.external-data]\n"
+        "directory = 'data'\n\n"
+        + sdist_table,
+        encoding='utf-8',
+    )
+
+
+def test_data_dir_excluded_is_an_error(tmp_path):
+    # A file in the external data dir ends up in the wheel, so dropping it from
+    # the sdist makes 'wheel from sdist' differ from 'wheel from source'. That
+    # must be reported, naming the offending path, rather than silently
+    # producing two different wheels.
+    _write_project_with_data(
+        tmp_path,
+        "[tool.flit.sdist]\n"
+        "exclude = ['tests/**', 'data/runtime.json']\n",
+    )
+    builder = sdist.SdistBuilder.from_ini_path(tmp_path / 'pyproject.toml')
+
+    with pytest.raises(Exception) as exc_info:
+        builder.apply_includes_excludes(builder.select_files())
+
+    msg = str(exc_info.value)
+    assert 'data/runtime.json' in msg
+    assert 'external data' in msg
+
+
+def test_test_files_may_still_be_excluded(tmp_path):
+    # Tests and docs do not go into the wheel, so excluding them is fine.
+    _write_project_with_data(
+        tmp_path,
+        "[tool.flit.sdist]\n"
+        "exclude = ['tests/**', 'doc/**']\n",
+    )
+    builder = sdist.SdistBuilder.from_ini_path(tmp_path / 'pyproject.toml')
+    files = builder.apply_includes_excludes(builder.select_files())
+
+    assert osp.join('data', 'runtime.json') in files
+    assert not any(f.startswith('tests' + osp.sep) for f in files)
+    assert not any(f.startswith('doc' + osp.sep) for f in files)
+
+
 def test_filepatterns_unicode_normalisation(tmp_path):
     # CWE-176 / CWE-697: file selection must be normalisation-insensitive, so an
     # exclude/include rule still matches the same file when it is stored on disk
