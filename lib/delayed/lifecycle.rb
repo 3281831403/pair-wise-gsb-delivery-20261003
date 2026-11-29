@@ -14,7 +14,7 @@ module Delayed
 
     def initialize
       @callbacks = EVENTS.keys.each_with_object({}) do |e, hash|
-        hash[e] = Callback.new
+        hash[e] = Callback.new(e)
       end
     end
 
@@ -53,7 +53,8 @@ module Delayed
   end
 
   class Callback
-    def initialize
+    def initialize(event = nil)
+      @event = event
       @before = []
       @after = []
 
@@ -76,9 +77,28 @@ module Delayed
         @after << callback
       when :around
         chain = @around # use a local variable so that the current chain is closed over in the following lambda
-        @around = lambda { |*a, &block| chain.call(*a) { |*b| callback.call(*b, &block) } }
+        @around = lambda do |*a, &block|
+          continuation = once_only(block)
+          chain.call(*a) { |*b| callback.call(*b, &continuation) }
+        end
       else
         raise InvalidCallback, "Invalid callback type: #{type}"
+      end
+    end
+
+  private
+
+    # Wraps the continuation handed to an around callback so that each layer
+    # can pass control to the next layer at most once per execution.
+    def once_only(block)
+      called = false
+      lambda do |*args|
+        if called
+          raise InvalidCallback,
+                "around callback for #{@event.inspect} invoked its continuation more than once"
+        end
+        called = true
+        block.call(*args)
       end
     end
   end

@@ -66,6 +66,47 @@ describe Delayed::Lifecycle do
       end
       lifecycle.run_callbacks(:execute, *arguments, &wrapped_block)
     end
+
+    it 'allows each layer to yield to the next layer at most once' do
+      count = 0
+
+      lifecycle.around(:execute) do |*args, &block|
+        behavior.outer_before!
+        block.call(*args)
+        behavior.outer_after!
+      end
+      lifecycle.around(:execute) do |*args, &block|
+        block.call(*args)
+        block.call(*args) # misused: second yield of the same continuation
+      end
+
+      expect do
+        lifecycle.run_callbacks(:execute, *arguments) { count += 1 }
+      end.to raise_error(Delayed::InvalidCallback, /execute/)
+      expect(count).to eq(1)
+    end
+
+    it 'keeps before/after order for legal single-yield around callbacks' do
+      order = []
+      lifecycle.before(:execute) { order << :before }
+      lifecycle.after(:execute) { order << :after }
+      lifecycle.around(:execute) do |*args, &block|
+        order << :around_before
+        block.call(*args)
+        order << :around_after
+      end
+
+      lifecycle.run_callbacks(:execute, *arguments) { order << :run }
+      expect(order).to eq([:before, :around_before, :run, :around_after, :after])
+    end
+
+    it 'still supports short-circuiting around callbacks' do
+      lifecycle.around(:execute) { |*_args, &_block| behavior.short_circuited! }
+
+      expect(behavior).to receive(:short_circuited!)
+      expect(behavior).not_to receive(:inside!)
+      lifecycle.run_callbacks(:execute, *arguments, &wrapped_block)
+    end
   end
 
   it 'raises if callback is executed with wrong number of parameters' do
