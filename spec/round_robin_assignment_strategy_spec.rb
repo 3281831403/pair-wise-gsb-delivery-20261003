@@ -331,4 +331,188 @@ describe Kafka::RoundRobinAssignmentStrategy do
       })
     end
   end
+
+  context 'with a previous assignment' do
+    def partition(topic, partition_id)
+      Kafka::ConsumerGroup::Assignor::Partition.new(topic, partition_id)
+    end
+
+    def metadata(topics)
+      double(topics: topics)
+    end
+
+    def assignment_summary(assignments)
+      assignments.each_with_object({}) do |(member_id, assigned_partitions), summary|
+        summary[member_id] = assigned_partitions.map { |p| [p.topic, p.partition_id] }.sort
+      end
+    end
+
+    it 'keeps valid previous assignments and only moves the new partition' do
+      members = {
+        'm1' => metadata(['a', 'b']),
+        'm2' => metadata(['b']),
+      }
+      partitions = [
+        partition('a', 0),
+        partition('b', 2),
+        partition('b', 3),
+        partition('b', 10),
+      ]
+      previous = {
+        'm1' => [partition('a', 0), partition('b', 10)],
+        'm2' => [partition('b', 2)],
+      }
+
+      assignments = strategy.call(
+        cluster: nil,
+        members: members,
+        partitions: partitions,
+        previous_assignment: previous,
+      )
+
+      expect(assignment_summary(assignments)).to eq(
+        'm1' => [['a', 0], ['b', 10]],
+        'm2' => [['b', 2], ['b', 3]],
+      )
+    end
+
+    it 'produces the same assignment when the inputs are reversed' do
+      members = {
+        'm1' => metadata(['a', 'b']),
+        'm2' => metadata(['b']),
+      }
+      partitions = [
+        partition('a', 0),
+        partition('b', 2),
+        partition('b', 3),
+        partition('b', 10),
+      ]
+      previous = {
+        'm1' => [partition('a', 0), partition('b', 10)],
+        'm2' => [partition('b', 2)],
+      }
+
+      forward = strategy.call(
+        cluster: nil,
+        members: members,
+        partitions: partitions,
+        previous_assignment: previous,
+      )
+      reversed = strategy.call(
+        cluster: nil,
+        members: members.to_a.reverse.to_h,
+        partitions: partitions.reverse,
+        previous_assignment: previous.to_a.reverse.to_h,
+      )
+
+      expect(assignment_summary(reversed)).to eq(assignment_summary(forward))
+    end
+
+    it 'reattributes departed members without moving more than necessary' do
+      members = {
+        'm1' => metadata(['a', 'b']),
+        'm3' => metadata(['a']),
+      }
+      partitions = [
+        partition('a', 0),
+        partition('b', 2),
+        partition('b', 3),
+        partition('b', 10),
+      ]
+      previous = {
+        'm1' => [partition('a', 0), partition('b', 10)],
+        'm2' => [partition('b', 2), partition('b', 3)],
+      }
+
+      assignments = strategy.call(
+        cluster: nil,
+        members: members,
+        partitions: partitions,
+        previous_assignment: previous,
+      )
+
+      expect(assignment_summary(assignments)).to eq(
+        'm1' => [['b', 2], ['b', 3], ['b', 10]],
+        'm3' => [['a', 0]],
+      )
+
+      assigned = assignments.values.flatten.map { |p| [p.topic, p.partition_id] }.sort
+      expect(assigned).to eq([['a', 0], ['b', 2], ['b', 3], ['b', 10]])
+    end
+
+    it 'ignores stale assignments that reference unknown members, topics or partitions' do
+      members = {
+        'm1' => metadata(['a']),
+      }
+      partitions = [
+        partition('a', 0),
+        partition('a', 1),
+      ]
+      previous = {
+        'gone' => [partition('a', 0)],
+        'm1' => [partition('a', 0), partition('removed', 7)],
+      }
+
+      assignments = strategy.call(
+        cluster: nil,
+        members: members,
+        partitions: partitions,
+        previous_assignment: previous,
+      )
+
+      expect(assignment_summary(assignments)).to eq(
+        'm1' => [['a', 0], ['a', 1]],
+      )
+    end
+
+    it 'orders partitions numerically rather than lexicographically' do
+      members = { 'm1' => metadata(['t']) }
+      partitions = [
+        partition('t', 10),
+        partition('t', 2),
+        partition('t', 1),
+      ]
+
+      assignments = strategy.call(cluster: nil, members: members, partitions: partitions)
+
+      expect(assignment_summary(assignments)).to eq('m1' => [['t', 1], ['t', 2], ['t', 10]])
+    end
+
+    it 'accepts a default previous assignment from the constructor' do
+      members = { 'm1' => metadata(['a', 'b']), 'm2' => metadata(['b']) }
+      partitions = [partition('a', 0), partition('b', 2), partition('b', 3), partition('b', 10)]
+      previous = {
+        'm1' => [partition('a', 0), partition('b', 10)],
+        'm2' => [partition('b', 2)],
+      }
+
+      sticky = described_class.new(previous_assignment: previous)
+      assignments = sticky.call(cluster: nil, members: members, partitions: partitions)
+
+      expect(assignment_summary(assignments)).to eq(
+        'm1' => [['a', 0], ['b', 10]],
+        'm2' => [['b', 2], ['b', 3]],
+      )
+    end
+  end
+
+  context 'with a previous assignment and no member able to take a stale partition' do
+    it 'still assigns every available partition' do
+      members = { 'm1' => double(topics: ['b']) }
+      partitions = [
+        Kafka::ConsumerGroup::Assignor::Partition.new('a', 0),
+        Kafka::ConsumerGroup::Assignor::Partition.new('b', 0),
+      ]
+      previous = { 'm1' => [Kafka::ConsumerGroup::Assignor::Partition.new('a', 0)] }
+
+      assignments = strategy.call(
+        cluster: nil,
+        members: members,
+        partitions: partitions,
+        previous_assignment: previous,
+      )
+
+      expect(assignments['m1'].map(&:topic)).to eq(['b'])
+    end
+  end
 end

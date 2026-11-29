@@ -4,6 +4,8 @@ Changes and additions to the library will be listed here.
 
 ## Unreleased
 
+- Make `RoundRobinAssignmentStrategy` produce a stable assignment across rebalances: the result is derived from sorted member ids, topics and numeric partition ids.
+- Allow supplying the previous assignment to `RoundRobinAssignmentStrategy` so it minimises the busiest member's load and then keeps as many still valid old assignments as possible. Stale entries (removed members, topics or partitions) never block reassignment.
 - Removes trailing dots from broker hostnames for [rfc6066](https://datatracker.ietf.org/doc/html/rfc6066#section-3:~:text=without%20a%20trailing%20dot) compatibility.
 - Drop support for Ruby below 3.3
 - Retry producer ID initialization when Kafka reports `CoordinatorLoadInProgress`.

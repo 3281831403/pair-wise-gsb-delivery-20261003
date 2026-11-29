@@ -20,6 +20,7 @@ module Kafka
       @members = {}
       @topics = Set.new
       @assigned_partitions = {}
+      @last_group_assignment = nil
       @assignor = Assignor.new(
         cluster: cluster,
         strategy: assignment_strategy || RoundRobinAssignmentStrategy.new
@@ -69,6 +70,7 @@ module Kafka
 
       # Having a generation id indicates that we're a member of the group.
       @generation_id = nil
+      @last_group_assignment = nil
 
       @instrumenter.instrument("leave_group.consumer", group_id: @group_id) do
         coordinator.leave_group(group_id: @group_id, member_id: @member_id)
@@ -196,6 +198,7 @@ module Kafka
         group_assignment = @assignor.assign(
           members: @members,
           topics: topics,
+          previous_assignment: @last_group_assignment,
         )
       end
 
@@ -214,6 +217,10 @@ module Kafka
         end
 
         @assigned_partitions.replace(response.member_assignment.topics)
+
+        # Remember the full group assignment so that the next rebalance can
+        # keep it stable instead of shuffling partitions between members.
+        @last_group_assignment = group_assignment unless group_assignment.empty?
       end
     end
 

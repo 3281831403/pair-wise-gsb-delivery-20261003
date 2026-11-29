@@ -79,5 +79,53 @@ describe Kafka::ConsumerGroup::Assignor do
         expect(member).to_not be_nil
       end
     end
+
+    context "when the strategy accepts a previous assignment" do
+      let(:strategy) do
+        strategy = Class.new do
+          attr_reader :previous_assignment
+
+          def call(cluster:, members:, partitions:, previous_assignment: nil)
+            @previous_assignment = previous_assignment
+            members.keys.each_with_object({}) {|member_id, assignment| assignment[member_id] = [] }
+          end
+        end
+
+        strategy.new
+      end
+
+      it "forwards the previous assignment to the strategy" do
+        members = { "member1" => nil }
+        partitions = [double(:partition, partition_id: 0)]
+        previous_assignment = { "member1" => [{ topic: "greetings", partition_id: 0 }] }
+
+        allow(cluster).to receive(:partitions_for) { partitions }
+
+        assignor.assign(
+          members: members,
+          topics: ["greetings"],
+          previous_assignment: previous_assignment,
+        )
+
+        expect(strategy.previous_assignment).to eq(previous_assignment)
+      end
+    end
+
+    context "when the strategy does not accept a previous assignment" do
+      it "still assigns partitions without passing the extra argument" do
+        members = { "member1" => nil }
+        partitions = (0...2).map {|i| double(:"partition#{i}", partition_id: i) }
+
+        allow(cluster).to receive(:partitions_for) { partitions }
+
+        assignments = assignor.assign(
+          members: members,
+          topics: ["greetings"],
+          previous_assignment: { "member1" => [] },
+        )
+
+        expect(assignments["member1"].topics).to eq("greetings" => [0, 1])
+      end
+    end
   end
 end
