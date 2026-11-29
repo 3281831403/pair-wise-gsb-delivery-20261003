@@ -92,6 +92,41 @@ class MockStubTest < Minitest::Test
     assert_equal 200, response.status
   end
 
+  def test_stub_matches_io_body_from_its_start_and_leaves_it_where_it_was
+    body = StringIO.new('abcdef')
+    body.pos = 2
+    # matching the whole body shows the read started at the beginning, not at 2
+    Excon.stub({ body: 'abcdef', method: :get }, { status: 200 })
+
+    response = connection.request(body: body, method: :get, path: '/')
+
+    assert_equal 200, response.status
+    assert_equal 2, body.pos
+    refute_predicate body, :closed?
+  end
+
+  def test_io_body_is_left_in_place_when_the_stub_raises
+    body = StringIO.new('abcdef')
+    body.pos = 2
+    requests = 0
+    Excon.stub({ body: 'abcdef', method: :get }) do
+      requests += 1
+      raise ArgumentError, 'from stub' if requests == 2
+
+      { status: 200 }
+    end
+
+    assert_equal 200, connection.request(body: body, method: :get, path: '/').status
+    assert_equal 2, body.pos
+
+    assert_raises(ArgumentError) { connection.request(body: body, method: :get, path: '/') }
+
+    # the raising stub still matched the whole body, and the caller's IO is untouched
+    assert_equal 2, requests
+    assert_equal 2, body.pos
+    refute_predicate body, :closed?
+  end
+
   def test_request_with_non_string_body_raises
     Excon.stub({ body: 42, method: :get }, { status: 200 })
 

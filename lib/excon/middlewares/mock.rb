@@ -14,13 +14,21 @@ module Excon
         if datum[:mock]
           # convert File/Tempfile body to string before matching:
           if datum[:body].respond_to?(:read)
-           if datum[:body].respond_to?(:binmode)
-             datum[:body].binmode
-           end
-           if datum[:body].respond_to?(:rewind)
-             datum[:body].rewind
-           end
-           datum[:body] = datum[:body].read
+            body = datum[:body]
+            # the IO belongs to the caller: match against the whole body, then
+            # put the IO back where they left it, even if reading raises
+            position = body.pos if body.respond_to?(:pos)
+            begin
+              if body.respond_to?(:binmode)
+                body.binmode
+              end
+              if body.respond_to?(:rewind)
+                body.rewind
+              end
+              datum[:body] = body.read
+            ensure
+              body.pos = position if position
+            end
           elsif !datum[:body].nil? && !datum[:body].is_a?(String)
             raise Excon::Errors::InvalidStub.new("Request body should be a string or an IO object. #{datum[:body].class} provided")
           end
