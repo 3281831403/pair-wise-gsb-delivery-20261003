@@ -176,6 +176,9 @@ Other
 .. autoclass:: as_completed
    :members:
 
+.. autoclass:: ResultStream
+   :members: in_flight_bytes, peak_in_flight_bytes, delivered_bytes, closed
+
 .. autofunction:: distributed.diagnostics.progressbar.progress
 .. autofunction:: wait
 .. autofunction:: fire_and_forget

@@ -16,7 +16,7 @@ import traceback
 import uuid
 import warnings
 import weakref
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import (
     Callable,
     Collection,
@@ -2543,6 +2543,85 @@ class Client(SyncMethodMixin):
                 local_worker=local_worker,
                 asynchronous=asynchronous,
             )
+
+    def gather_stream(
+        self,
+        futures,
+        *,
+        order="input",
+        batch_size=1,
+        max_in_flight=8,
+        max_in_flight_bytes=None,
+        errors="raise",
+    ):
+        """Stream gathered results back in bounded batches
+
+        Unlike :meth:`Client.gather`, this does not wait for all results to
+        arrive locally before handing them to the caller.  Results are pulled
+        from the cluster in the background, bounded by ``max_in_flight``
+        concurrent pulls and ``max_in_flight_bytes`` bytes held locally, and
+        are yielded back in batches of ``(key, result)`` tuples so that
+        consumers can process them incrementally.
+
+        Parameters
+        ----------
+        futures : Sequence of futures
+            The futures to gather.  Each item delivered by the returned
+            stream is paired with the key of the future it came from.
+        order : "input" or "completion", optional
+            If ``"input"`` (default), batches preserve the order in which the
+            futures were passed in; the stream only blocks at positions whose
+            results have not arrived yet while later results are prefetched
+            in the background.  If ``"completion"``, batches are emitted as
+            soon as results become available, whichever finishes first.
+        batch_size : int, optional
+            Maximum number of ``(key, result)`` pairs per batch.  Batches are
+            emitted as soon as at least one item is available; they are never
+            held back to fill up.
+        max_in_flight : int, optional
+            Maximum number of results being pulled from the cluster
+            concurrently.  Set to None for no limit.
+        max_in_flight_bytes : int, optional
+            Maximum number of result bytes buffered locally and not yet
+            consumed.  A pull that would exceed this budget waits until the
+            consumer has drained enough results.  A single result larger than
+            the budget is still delivered, so the actual in-flight bytes may
+            exceed this value by at most one result.  Set to None for no
+            limit.
+        errors : "raise" or "skip", optional
+            If ``"raise"`` (default), the first failure to retrieve a result
+            is raised on the consumer and all remaining pulls are cancelled.
+            If ``"skip"``, failed results are dropped from the stream.
+
+        Returns
+        -------
+        ResultStream
+            An iterator (both synchronous and asynchronous) of batches of
+            ``(key, result)`` tuples.  Should be closed explicitly - or used
+            as a context manager - to terminate outstanding pulls when not
+            fully consumed.
+
+        Examples
+        --------
+        >>> with client.gather_stream(futures, order="completion") as stream:  # doctest: +SKIP
+        ...     for batch in stream:
+        ...         for key, result in batch:
+        ...             print(key, result)
+
+        See Also
+        --------
+        Client.gather : Gather all results at once
+        as_completed : Iterate over futures as they complete
+        """
+        return ResultStream(
+            self,
+            futures,
+            order=order,
+            batch_size=batch_size,
+            max_in_flight=max_in_flight,
+            max_in_flight_bytes=max_in_flight_bytes,
+            errors=errors,
+        )
 
     async def _scatter(
         self,
@@ -5587,6 +5666,365 @@ async def _first_completed(futures):
     await _as_completed(futures, q)
     result = await q.get()
     return result
+
+
+class ResultStream:
+    """Bounded, batched delivery of gathered results
+
+    This pulls the results of many futures from the cluster in the
+    background - without first collecting all of them locally - and yields
+    them back in batches of ``(key, result)`` tuples, either in the order
+    the futures were provided (``order="input"``) or as results arrive
+    (``order="completion"``).
+
+    The amount of data held locally is bounded by ``max_in_flight``
+    concurrent pulls and ``max_in_flight_bytes`` buffered bytes.  Closing
+    the stream - or a failure to retrieve a result with ``errors="raise"``
+    - cancels all pulls whose results are not needed anymore.
+
+    This object is both a synchronous and an asynchronous iterator of
+    batches.  Do not instantiate it directly; use
+    :meth:`Client.gather_stream` instead.
+
+    See Also
+    --------
+    Client.gather_stream
+    as_completed
+    """
+
+    def __init__(
+        self,
+        client,
+        futures,
+        *,
+        order="input",
+        batch_size=1,
+        max_in_flight=8,
+        max_in_flight_bytes=None,
+        errors="raise",
+    ):
+        if order not in ("input", "completion"):
+            raise ValueError(f"order must be 'input' or 'completion', got {order!r}")
+        if errors not in ("raise", "skip"):
+            raise ValueError(f"errors must be 'raise' or 'skip', got {errors!r}")
+        if not isinstance(batch_size, Number) or batch_size < 1:
+            raise ValueError(f"batch_size must be a positive integer, got {batch_size}")
+        if max_in_flight is not None and (
+            not isinstance(max_in_flight, Number) or max_in_flight < 1
+        ):
+            raise ValueError(
+                f"max_in_flight must be a positive integer or None, got {max_in_flight!r}"
+            )
+        if max_in_flight_bytes is not None and (
+            not isinstance(max_in_flight_bytes, Number) or max_in_flight_bytes < 0
+        ):
+            raise ValueError(
+                "max_in_flight_bytes must be a non-negative number or None, "
+                f"got {max_in_flight_bytes!r}"
+            )
+        futures = list(futures)
+        mismatched = [f for f in futures if not isinstance(f, Future)]
+        if mismatched:
+            raise TypeError(
+                f"Input must be a sequence of futures, got {mismatched[0]!r}"
+            )
+        mismatched = [f for f in futures if f.client is not client]
+        if mismatched:
+            raise ValueError("Cannot stream Futures created by another client")
+
+        self.client = client
+        self._futures = futures
+        self._order = order
+        self._batch_size = int(batch_size)
+        self._errors = errors
+        self._max_in_flight = max_in_flight
+        self._max_in_flight_bytes = max_in_flight_bytes
+
+        # Shared state, guarded by ``self._lock``
+        self._lock = threading.RLock()
+        self._thread_condition = threading.Condition(self._lock)
+        self._ready_by_index = {}  # order == "input"
+        self._ready_queue = deque()  # order == "completion"
+        self._skipped = set()  # indices dropped with errors == "skip"
+        self._next_index = 0
+        self._remaining = len(futures)
+        self._in_flight_bytes = 0
+        self._peak_in_flight_bytes = 0
+        self._delivered_bytes = 0
+        self._error = None
+        self._closed = False
+        self._finished = False
+        self._started = False
+        self._tasks = []
+        self._slots = None
+        # Loop-side notification; created lazily on the client loop thread
+        self._condition = None  # asyncio.Condition
+
+        self.client.loop.add_callback(self._ensure_started)
+
+    @property
+    def _acondition(self):
+        # Created lazily so that it is bound to the client loop's thread
+        if self._condition is None:
+            self._condition = asyncio.Condition()
+        return self._condition
+
+    @property
+    def in_flight_bytes(self):
+        """Bytes of results pulled from the cluster but not yet consumed"""
+        with self._lock:
+            return self._in_flight_bytes
+
+    @property
+    def peak_in_flight_bytes(self):
+        """High-water mark of :attr:`in_flight_bytes` so far"""
+        with self._lock:
+            return self._peak_in_flight_bytes
+
+    @property
+    def delivered_bytes(self):
+        """Total bytes of results handed to the consumer so far"""
+        with self._lock:
+            return self._delivered_bytes
+
+    @property
+    def closed(self):
+        """Whether :meth:`close` has been called (explicitly or after failure)"""
+        with self._lock:
+            return self._closed
+
+    def __repr__(self):
+        with self._lock:
+            return (
+                f"<ResultStream: order={self._order} remaining={self._remaining} "
+                f"in_flight_bytes={self._in_flight_bytes}>"
+            )
+
+    def _ensure_started(self):
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+            if self._closed:
+                self._finished = True
+                return
+            futures = list(self._futures)
+            if not futures:
+                self._finished = True
+                return
+            if self._max_in_flight is not None:
+                self._slots = asyncio.Semaphore(int(self._max_in_flight))
+            # Create the pulls while holding the lock so that a concurrent
+            # ``close()`` (which also takes the lock) is guaranteed to either
+            # see these tasks and cancel them, or run first and skip creation.
+            self._tasks = [
+                asyncio.ensure_future(self._fetch(i, future))
+                for i, future in enumerate(futures)
+            ]
+
+    async def _fetch(self, index, future):
+        try:
+            if self._slots is not None:
+                await self._slots.acquire()
+            try:
+                result = await future._result()
+                size = sizeof(result)
+                # Wait for the byte budget before buffering the result; the
+                # slot is held while waiting so that at most ``max_in_flight``
+                # unbudgeted results are held at any time.
+                while True:
+                    with self._lock:
+                        if self._closed:
+                            return
+                        if (
+                            self._max_in_flight_bytes is None
+                            or self._in_flight_bytes < self._max_in_flight_bytes
+                        ):
+                            self._in_flight_bytes += size
+                            self._peak_in_flight_bytes = max(
+                                self._peak_in_flight_bytes, self._in_flight_bytes
+                            )
+                            item = (future.key, result, size)
+                            if self._order == "input":
+                                self._ready_by_index[index] = item
+                            else:
+                                self._ready_queue.append(item)
+                            break
+                    async with self._acondition:
+                        await self._acondition.wait()
+            finally:
+                if self._slots is not None:
+                    self._slots.release()
+        except asyncio.CancelledError:
+            # The pull itself was cancelled (stream closed or a sibling failure)
+            raise
+        except Exception as exc:
+            self._on_fetch_error(index, future, exc)
+            return
+        self._notify()
+
+    def _on_fetch_error(self, index, future, exc):
+        cancel = False
+        with self._lock:
+            if self._closed:
+                return
+            if self._errors == "raise":
+                self._error = exc
+                self._closed = True
+                cancel = True
+            else:  # skip
+                logger.debug("Skipping result of %s after error", future, exc_info=exc)
+                self._skipped.add(index)
+                self._remaining -= 1
+                if not self._remaining:
+                    self._finished = True
+                    self._closed = True
+        if cancel:
+            # End all pulls whose results are not needed anymore
+            self.client.loop.add_callback(self._cancel_tasks)
+        self._notify()
+
+    def _cancel_tasks(self):
+        for task in self._tasks:
+            task.cancel()
+
+    def _notify(self):
+        """Wake up any consumer and any budget-blocked fetcher"""
+        with self._thread_condition:
+            self._thread_condition.notify_all()
+
+        async def _notify_loop():
+            async with self._acondition:
+                self._acondition.notify_all()
+
+        try:
+            self.client.loop.add_callback(_notify_loop)
+        except RuntimeError:  # pragma: no cover
+            pass  # loop is closed; nothing left to wake up
+
+    def _collect_batch(self):
+        """Move available buffered results into a batch; holds ``self._lock``"""
+        batch = []
+        if self._order == "input":
+            while self._next_index in self._skipped:
+                self._skipped.discard(self._next_index)
+                self._next_index += 1
+            while len(batch) < self._batch_size:
+                if self._next_index in self._skipped:
+                    self._skipped.discard(self._next_index)
+                    self._next_index += 1
+                    continue
+                if self._next_index not in self._ready_by_index:
+                    break
+                key, result, size = self._ready_by_index.pop(self._next_index)
+                self._next_index += 1
+                batch.append((key, result))
+                self._in_flight_bytes -= size
+                self._delivered_bytes += size
+        else:
+            while len(batch) < self._batch_size and self._ready_queue:
+                key, result, size = self._ready_queue.popleft()
+                batch.append((key, result))
+                self._in_flight_bytes -= size
+                self._delivered_bytes += size
+        self._remaining -= len(batch)
+        if not self._remaining:
+            self._finished = True
+        return batch
+
+    def _pop_error(self):
+        exc, self._error = self._error, None
+        self._finished = True
+        return exc
+
+    def __iter__(self):
+        return self
+
+    def _ensure_started_sync(self):
+        # ``_ensure_started`` runs on the client loop; make sure it has been
+        # scheduled even if the consumer never gave the loop a chance to run
+        # the callback registered in ``__init__``.
+        try:
+            self.client.loop.add_callback(self._ensure_started)
+        except RuntimeError:  # pragma: no cover
+            with self._lock:
+                self._closed = True
+                self._finished = True
+
+    def __next__(self):
+        self._ensure_started_sync()
+        while True:
+            with self._thread_condition:
+                if self._error is not None:
+                    raise self._pop_error()
+                batch = self._collect_batch()
+                if batch:
+                    # Byte budget freed up; wake budget-blocked fetchers
+                    self._notify()
+                    return batch
+                if self._finished:
+                    raise StopIteration
+                self._thread_condition.wait(timeout=0.1)
+
+    next = __next__
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self._ensure_started()
+        while True:
+            with self._lock:
+                if self._error is not None:
+                    raise self._pop_error()
+                batch = self._collect_batch()
+                if batch:
+                    self._notify()
+                    return batch
+                if self._finished:
+                    raise StopAsyncIteration
+            async with self._acondition:
+                await self._acondition.wait()
+
+    def close(self):
+        """Terminate all pulls whose results have not been delivered yet"""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._finished = True
+            # Drop buffered results that were not consumed; they are not
+            # needed anymore
+            self._ready_by_index.clear()
+            self._ready_queue.clear()
+            self._in_flight_bytes = 0
+        try:
+            self.client.loop.add_callback(self._cancel_tasks)
+        except RuntimeError:  # pragma: no cover
+            pass  # loop is closed; nothing left to cancel
+        self._notify()
+
+    async def aclose(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            # Interpreter shutdown or partially initialized instance
+            pass
 
 
 class as_completed:
