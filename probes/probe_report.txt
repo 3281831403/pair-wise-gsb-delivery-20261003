@@ -1,0 +1,24 @@
+joblib Parallel generator early-return probe
+============================================================
+shared scenario: task 0 blocked manually, task 1 finishes fast
+
+[generator] while task 0 is still gated, completed tasks: ['task1 finish']
+[generator] first next(): BLOCKED for 5.0s (task 1 is done but ordered retrieval waits on task 0)
+[generator] next() after gate release returned: 'result-0'
+[generator] final result order after draining: ['result-0', 'result-1']
+[generator] task completion order (worker side): ['task1 finish', 'task0 finish']
+
+[generator_unordered] while task 0 is still gated, completed tasks: ['task1 finish']
+[generator_unordered] first next() returned item: 'result-1'
+[generator_unordered] final result order after draining: ['result-1', 'result-0']
+[generator_unordered] task completion order (worker side): ['task1 finish', 'task0 finish']
+
+------------------------------------------------------------
+SUMMARY (same task pair, same timeline, two modes)
+mode                  first next()    final order             completion order
+generator             blocked         ['result-0', 'result-1']['task1 finish', 'task0 finish']
+generator_unordered   'result-1'      ['result-1', 'result-0']['task1 finish', 'task0 finish']
+
+Interpretation: both modes see task 1 finish first on the workers, but only
+generator_unordered lets the first next() return result-1 early; the ordered
+generator parks next() until the manually blocked task 0 is released.
