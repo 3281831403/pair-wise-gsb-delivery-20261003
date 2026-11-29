@@ -1,6 +1,15 @@
 Changelog
 =========
 
+0.4.10
+~~~~~~
+
+  - Added client-side ``RecvTrailersOnlyMetadata`` event, which is dispatched
+    only for trailers-only responses, so observers (e.g. tracing plugins) can
+    distinguish a real initial response from a trailers-only failure. The
+    existing ``RecvInitialMetadata`` and ``RecvTrailingMetadata`` events are
+    still dispatched for such responses, preserving backward compatibility
+
 0.4.9
 ~~~~~
 

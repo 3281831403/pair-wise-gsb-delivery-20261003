@@ -66,7 +66,8 @@ See also :py:class:`~grpclib.events.SendMessage` and
 client-side.
 
 .. automodule:: grpclib.events
-  :members: SendRequest, RecvInitialMetadata, RecvTrailingMetadata
+  :members: SendRequest, RecvInitialMetadata, RecvTrailingMetadata,
+      RecvTrailersOnlyMetadata
 
 Server-Side Events
 ~~~~~~~~~~~~~~~~~~

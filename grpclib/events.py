@@ -277,6 +277,11 @@ class RecvInitialMetadata(_Event, metaclass=_EventMeta):
     """Dispatches after headers with initial metadata were received
     from the server
 
+    .. note:: For a trailers-only response this event is still dispatched
+        (with an empty metadata), so listeners registered for this event keep
+        working as before. Use :py:class:`RecvTrailersOnlyMetadata` to tell a
+        real initial response apart from a trailers-only response.
+
     :param mutable metadata: initial metadata
     """
     __payload__ = ('metadata',)
@@ -288,12 +293,46 @@ class RecvTrailingMetadata(_Event, metaclass=_EventMeta):
     """Dispatches after trailers with trailing metadata were received
     from the server
 
+    .. note:: This event is dispatched both for a regular response, when
+        trailers arrive in their own HEADERS frame, and for a trailers-only
+        response, when trailers arrive together with the response headers.
+        Listen for :py:class:`RecvTrailersOnlyMetadata` to distinguish the
+        two cases.
+
     :param mutable metadata: trailing metadata
     :param read-only status: status of the RPC call
     :param read-only status_message: description of the status
     :param read-only status_details: additional status details
     """
     __payload__ = ('metadata',)
+
+    metadata: _Metadata
+    status: Status
+    status_message: Optional[str]
+    status_details: Any
+
+
+class RecvTrailersOnlyMetadata(_Event, metaclass=_EventMeta):
+    """Dispatches after a trailers-only response was received from the server
+
+    A trailers-only response carries the status and the trailing metadata in a
+    single (and the only) HEADERS frame, i.e. there is no separate frame with
+    the initial metadata. This event is dispatched only for such responses,
+    right after :py:class:`RecvInitialMetadata` and before
+    :py:class:`RecvTrailingMetadata` (which are both still dispatched for
+    backward compatibility). A regular response never triggers this event.
+
+    This allows observers, such as tracing plugins, to measure the time to
+    first byte using real initial metadata only, without mistaking a
+    trailers-only failure response for a successful start of a call.
+
+    :param read-only metadata: trailing metadata, same as in the
+        :py:class:`RecvTrailingMetadata` event
+    :param read-only status: status of the RPC call
+    :param read-only status_message: description of the status
+    :param read-only status_details: additional status details
+    """
+    __payload__ = ()
 
     metadata: _Metadata
     status: Status
@@ -326,6 +365,22 @@ class _DispatchChannelEvents(_DispatchCommonEvents):
     ) -> Tuple[_Metadata]:
         return await self.__dispatch__(RecvInitialMetadata(  # type: ignore
             metadata=metadata,
+        ))
+
+    @_dispatches(RecvTrailersOnlyMetadata)
+    async def recv_trailers_only_metadata(
+        self,
+        metadata: _Metadata,
+        *,
+        status: Status,
+        status_message: Optional[str],
+        status_details: Any,
+    ) -> None:
+        await self.__dispatch__(RecvTrailersOnlyMetadata(  # type: ignore
+            metadata=metadata,
+            status=status,
+            status_message=status_message,
+            status_details=status_details,
         ))
 
     @_dispatches(RecvTrailingMetadata)

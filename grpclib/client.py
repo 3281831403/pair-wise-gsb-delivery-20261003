@@ -383,6 +383,17 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 )
 
                 tm = decode_metadata(headers)
+
+                # New observation entry: delivered only for trailers-only
+                # responses, before the trailing metadata event. It carries the
+                # same failure status and metadata as the trailers do.
+                await self._dispatch.recv_trailers_only_metadata(
+                    tm,
+                    status=status,
+                    status_message=message,
+                    status_details=details,
+                )
+
                 tm, = await self._dispatch.recv_trailing_metadata(
                     tm,
                     status=status,
