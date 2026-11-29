@@ -1,6 +1,8 @@
+import hashlib
 import os
 import stat
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -10,6 +12,12 @@ from testpath import assert_isfile
 from flit_core.wheel import make_wheel_in, main
 
 samples_dir = Path(__file__).parent / 'samples'
+
+# A legal SOURCE_DATE_EPOCH whose year (2200) is far beyond what the zip DOS
+# date/time fields can represent (max 2107-12-31 23:59:58).
+EPOCH_YEAR_2200 = int(
+    datetime(2200, 1, 1, tzinfo=timezone.utc).timestamp()
+)
 
 
 def _mkdir(p):
@@ -79,6 +87,31 @@ def test_zero_timestamp(tmp_path, monkeypatch):
     # Minimum value for zip timestamps is 1980-1-1
     with ZipFile(info.file, 'r') as zf:
         assert zf.getinfo('module1a.py').date_time == (1980, 1, 1, 0, 0, 0)
+
+
+def test_timestamp_above_zip_range_is_clamped(tmp_path, monkeypatch):
+    # The maximum representable zip timestamp is 2107-12-31 23:59:58; an epoch
+    # in the year 2200 must be clamped to that endpoint instead of overflowing
+    # the DOS date field and crashing the build.
+    monkeypatch.setenv('SOURCE_DATE_EPOCH', str(EPOCH_YEAR_2200))
+    info = make_wheel_in(samples_dir / 'pep621' / 'pyproject.toml', tmp_path)
+    assert_isfile(info.file)
+    with ZipFile(info.file, 'r') as zf:
+        for zinfo in zf.infolist():
+            assert (1980, 1, 1, 0, 0, 0) <= zinfo.date_time <= (2107, 12, 31, 23, 59, 58)
+        assert zf.getinfo('module1a.py').date_time == (2107, 12, 31, 23, 59, 58)
+
+
+def test_wheel_reproducible_with_above_range_epoch(tmp_path, monkeypatch):
+    # Building twice with the same (out-of-zip-range) SOURCE_DATE_EPOCH must
+    # produce byte-identical wheels.
+    monkeypatch.setenv('SOURCE_DATE_EPOCH', str(EPOCH_YEAR_2200))
+    first = _mkdir(tmp_path / 'first')
+    second = _mkdir(tmp_path / 'second')
+    w1 = make_wheel_in(samples_dir / 'pep621' / 'pyproject.toml', first).file
+    w2 = make_wheel_in(samples_dir / 'pep621' / 'pyproject.toml', second).file
+    assert hashlib.sha256(w1.read_bytes()).digest() == \
+        hashlib.sha256(w2.read_bytes()).digest()
 
 
 def test_main(tmp_path):

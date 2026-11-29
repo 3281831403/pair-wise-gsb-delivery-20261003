@@ -17,6 +17,23 @@ from .config import isabs_ish
 log = logging.getLogger(__name__)
 
 
+# The gzip header records its modification time as a 32-bit unsigned integer
+# (seconds since the Unix epoch), so it can only represent values between
+# 1970-01-01 00:00:00 UTC (0) and 2106-02-07 06:28:15 UTC (2**32 - 1). A
+# SOURCE_DATE_EPOCH outside that range is clamped to the nearest representable
+# value for the gzip header only; the tar member mtimes keep the original
+# epoch unchanged (the PAX format can express those larger values).
+GZIP_MTIME_MIN = 0
+GZIP_MTIME_MAX = 2 ** 32 - 1
+
+
+def gzip_mtime(mtime):
+    """Clamp a SOURCE_DATE_EPOCH value to what a gzip header can represent."""
+    if mtime is None:
+        return None
+    return max(GZIP_MTIME_MIN, min(mtime, GZIP_MTIME_MAX))
+
+
 def _normalize_for_match(path):
     """Return *path* in a canonical Unicode form for filename comparison.
 
@@ -228,7 +245,12 @@ class SdistBuilder:
         # For the gzip timestamp, default to 2016-1-1 00:00 (UTC)
         # This makes the sdist reproducible even without SOURCE_DATE_EPOCH,
         # if the source file mtimes don't change, i.e. from the same checkout.
-        gz = GzipFile(str(target), mode='wb', mtime=(mtime or 1451606400))
+        # The gzip header only stores a 32-bit unsigned mtime, so clamp the
+        # epoch to its representable range; the tar members below still use the
+        # original (unclamped) mtime.
+        gz = GzipFile(
+            str(target), mode='wb', mtime=(gzip_mtime(mtime) or 1451606400)
+        )
         tf = tarfile.TarFile(str(target), mode='w', fileobj=gz,
                              format=tarfile.PAX_FORMAT)
 

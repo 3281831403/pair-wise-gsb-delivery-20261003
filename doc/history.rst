@@ -35,6 +35,11 @@ Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
     build it in a secure sandbox with no access to sensitive information.
 
 - Allow environment markers to start with a parenthesised clause (:ghpull:`836`).
+- A ``SOURCE_DATE_EPOCH`` later than the timestamps which an archive format can
+  represent no longer crashes a reproducible build. Wheel (zip) timestamps are
+  clamped to ``2107-12-31 23:59:58`` and sdist gzip header timestamps to the
+  32-bit maximum, while the sdist's tar members keep the original epoch. The
+  existing clamping of pre-1980 values for zip timestamps is unchanged.
 - Text in ``[]`` brackets in requirements should only be name normalised if it
   is the name of an extra group (:ghpull:`834`).
 - Allow uploading to PyPI with a configured URL missing the trailing slash

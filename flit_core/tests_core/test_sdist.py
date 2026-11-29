@@ -1,12 +1,26 @@
+from datetime import datetime, timezone
 from io import BytesIO
 import os.path as osp
 from pathlib import Path
+import struct
 import tarfile
 import unicodedata
 import pytest
 from testpath import assert_isfile
 
 from flit_core import sdist
+
+
+# A legal SOURCE_DATE_EPOCH whose year (2200) exceeds the gzip header's
+# 32-bit unsigned mtime (max 2106-02-07 06:28:15 UTC).
+EPOCH_YEAR_2200 = int(
+    datetime(2200, 1, 1, tzinfo=timezone.utc).timestamp()
+)
+
+
+def _gzip_header_mtime(path):
+    # The gzip header stores its mtime as a little-endian uint32 at bytes 4-8.
+    return struct.unpack('<I', Path(path).read_bytes()[4:8])[0]
 
 
 def _write_minimal_project(proj):
@@ -50,6 +64,42 @@ def test_make_sdist_pep621_nodynamic(tmp_path):
     path = builder.build(tmp_path)
     assert path == tmp_path / 'module1-0.3.tar.gz'
     assert_isfile(path)
+
+
+def test_gzip_mtime_clamp():
+    assert sdist.gzip_mtime(None) is None
+    # In-range values pass through unchanged
+    assert sdist.gzip_mtime(1451606400) == 1451606400
+    # The gzip header mtime is a 32-bit unsigned integer
+    assert sdist.gzip_mtime(2 ** 32 - 1) == 2 ** 32 - 1
+    assert sdist.gzip_mtime(2 ** 32) == 2 ** 32 - 1
+    assert sdist.gzip_mtime(EPOCH_YEAR_2200) == 2 ** 32 - 1
+    # Negative values are clamped up to the minimum
+    assert sdist.gzip_mtime(-5) == 0
+
+
+def test_sdist_above_gzip_range_epoch(tmp_path, monkeypatch):
+    # An epoch beyond the gzip header's range must be clamped for the gzip
+    # header, while the tar members keep the original (unclamped) epoch.
+    monkeypatch.setenv('SOURCE_DATE_EPOCH', str(EPOCH_YEAR_2200))
+    builder = sdist.SdistBuilder.from_ini_path(
+        samples_dir / 'pep621' / 'pyproject.toml'
+    )
+    path = builder.build(tmp_path)
+    assert_isfile(path)
+
+    # Gzip header mtime is a legal uint32, clamped to its maximum
+    gz_mtime = _gzip_header_mtime(path)
+    assert gz_mtime == 2 ** 32 - 1
+
+    # Tar members (the actual source files) still carry the requested epoch
+    with tarfile.open(path) as tf:
+        source_members = [
+            m for m in tf.getmembers()
+            if not m.name.endswith('PKG-INFO')
+        ]
+        assert source_members
+        assert all(m.mtime == EPOCH_YEAR_2200 for m in source_members)
 
 
 def test_clean_tarinfo():

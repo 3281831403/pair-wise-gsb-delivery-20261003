@@ -38,6 +38,15 @@ def _set_zinfo_mode(zinfo, mode):
     zinfo.external_attr = mode << 16
 
 
+# The DOS date/time fields used in zip files can only represent values between
+# 1980-01-01 00:00:00 and 2107-12-31 23:59:58. A SOURCE_DATE_EPOCH outside that
+# range is clamped to the nearest representable endpoint rather than raising,
+# so a reproducible build still succeeds and every wheel member carries a
+# valid, deterministic timestamp.
+ZIP_TIMESTAMP_MIN = (1980, 1, 1, 0, 0, 0)
+ZIP_TIMESTAMP_MAX = (2107, 12, 31, 23, 59, 58)
+
+
 def zip_timestamp_from_env() -> tuple[int, int, int, int, int, int] | None:
     """Prepare a timestamp from $SOURCE_DATE_EPOCH, if set"""
     try:
@@ -49,15 +58,28 @@ def zip_timestamp_from_env() -> tuple[int, int, int, int, int, int] | None:
         # Otherwise, we'll use the mtime of files, and generated files will
         # default to 2016-1-1 00:00:00
         return None
+    except (OverflowError, OSError):
+        # An epoch so extreme it can't even be converted to a datetime is far
+        # above the representable zip range; clamp it to the maximum.
+        log.info("SOURCE_DATE_EPOCH is above the maximum for zip file timestamps")
+        log.info("Zip timestamps will be 2107-12-31 23:59:58")
+        return ZIP_TIMESTAMP_MAX
 
-    if d.year >= 1980:
-        log.info("Zip timestamps will be from SOURCE_DATE_EPOCH: %s", d)
-        # zipfile expects a 6-tuple, not a datetime object
-        return d.year, d.month, d.day, d.hour, d.minute, d.second
-    else:
+    # zipfile expects a 6-tuple, not a datetime object
+    timestamp = (d.year, d.month, d.day, d.hour, d.minute, d.second)
+
+    if d.year < 1980:
         log.info("SOURCE_DATE_EPOCH is below the minimum for zip file timestamps")
         log.info("Zip timestamps will be 1980-01-01 00:00:00")
-        return 1980, 1, 1, 0, 0, 0
+        return ZIP_TIMESTAMP_MIN
+
+    if timestamp > ZIP_TIMESTAMP_MAX:
+        log.info("SOURCE_DATE_EPOCH is above the maximum for zip file timestamps")
+        log.info("Zip timestamps will be 2107-12-31 23:59:58")
+        return ZIP_TIMESTAMP_MAX
+
+    log.info("Zip timestamps will be from SOURCE_DATE_EPOCH: %s", d)
+    return timestamp
 
 
 class WheelBuilder:
