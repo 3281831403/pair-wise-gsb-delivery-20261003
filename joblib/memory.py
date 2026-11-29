@@ -148,15 +148,61 @@ def _store_backend_factory(backend, location, verbose=0, backend_options=None):
     return None
 
 
-def _build_func_identifier(func):
-    """Build a roughly unique identifier for the cached function."""
+def _sanitize_func_version(func_version):
+    """Validate and normalize an explicit, stable function version key.
+
+    The key is used as an extra directory segment of the function identifier,
+    so it must be a non-empty string (or integer) that is safe to use as a
+    single path component.
+    """
+    if not isinstance(func_version, (str, int)) or isinstance(func_version, bool):
+        raise ValueError(
+            "func_version needs to be a non-empty string or an integer. "
+            f"Got {func_version!r} (type {type(func_version).__name__})."
+        )
+    version = str(func_version)
+    if not version:
+        raise ValueError("func_version cannot be an empty string.")
+    if os.sep in version or (os.altsep is not None and os.altsep in version):
+        raise ValueError(
+            f"func_version must not contain path separators. Got {func_version!r}."
+        )
+    if version in (os.curdir, os.pardir) or version != version.strip() or version.endswith(
+        "."
+    ):
+        # `""`, `"."`, `".."`, surrounding whitespace and trailing dots are
+        # collapsed or special-cased by some file systems: two different keys
+        # could then end up sharing the same directory.
+        raise ValueError(
+            "func_version must not be '.', '..', have surrounding whitespace "
+            f"or end with a dot. Got {func_version!r}."
+        )
+    return version
+
+
+def _build_func_identifier(func, func_version=None):
+    """Build a roughly unique identifier for the cached function.
+
+    When ``func_version`` is provided, it is appended as an extra, stable
+    namespace segment. This gives distinct on-disk locations to callable
+    instances that would otherwise share the same introspected name (for
+    instance closures built by the same factory, each capturing a different
+    value), without changing how the function code is validated in each of
+    those namespaces.
+    """
     modules, funcname = get_func_name(func)
     # We reuse historical fs-like way of building a function identifier
-    return os.path.join(*modules, funcname)
+    identifier = [*modules, funcname]
+    if func_version is not None:
+        identifier.append(_sanitize_func_version(func_version))
+    return os.path.join(*identifier)
 
 
 # An in-memory store to avoid looking at the disk-based function
-# source code to check if a function definition has changed
+# source code to check if a function definition has changed. It maps a
+# function to a ``{func_id: hash}`` dictionary: the same callable object can
+# be cached under several version keys, and each namespace then needs its own
+# ``func_code.py`` to be registered on disk.
 _FUNCTION_HASHES = weakref.WeakKeyDictionary()
 
 
@@ -405,6 +451,16 @@ class MemorizedFunc(Logger):
         the callback is called with the cache entry's metadata as its sole
         argument. If it returns True, the cached result is returned, else the
         cache for these arguments is cleared and the result is recomputed.
+
+    func_version: str or int, optional
+        Explicit, stable version key for this function instance. It is
+        appended to the function identifier used to locate the cache on the
+        store, so distinct keys give distinct cache namespaces. This makes it
+        possible to cache several callable instances that share the same
+        introspected name (for instance closures built by the same factory and
+        capturing different values). The function code is still validated
+        independently inside each version namespace. When None (the default),
+        the historical identifier is used and caching behavior is unchanged.
     """
 
     # ------------------------------------------------------------------------
@@ -422,13 +478,17 @@ class MemorizedFunc(Logger):
         verbose=1,
         timestamp=None,
         cache_validation_callback=None,
+        func_version=None,
     ):
         Logger.__init__(self)
         self.mmap_mode = mmap_mode
         self.compress = compress
         self.func = func
         self.cache_validation_callback = cache_validation_callback
-        self.func_id = _build_func_identifier(func)
+        self.func_version = (
+            None if func_version is None else _sanitize_func_version(func_version)
+        )
+        self.func_id = _build_func_identifier(func, func_version=self.func_version)
         self.ignore = ignore if ignore is not None else []
         self._verbose = verbose
 
@@ -665,6 +725,26 @@ class MemorizedFunc(Logger):
         func_code_h = hash(getattr(self.func, "__code__", None))
         return id(self.func), hash(self.func), func_code_h
 
+    def _get_func_hashes(self, create=False):
+        """Return the in-memory ``{func_id: hash}`` registry of the function.
+
+        The same callable object can be cached under several version keys,
+        hence under several ``func_id`` values. Each namespace has to remember
+        its own recorded code hash so that one namespace is not mistaken for
+        an already validated sibling.
+
+        With ``create=False`` (the default) no entry is added when the function
+        is not registered yet. Returns None for callables that cannot be used
+        as keys of the weak registry.
+        """
+        try:
+            if create:
+                return _FUNCTION_HASHES.setdefault(self.func, {})
+            return _FUNCTION_HASHES.get(self.func)
+        except TypeError:
+            # Some callables are not hashable / weak-referenceable
+            return None
+
     def _write_func_code(self, func_code, first_line):
         """Write the function code and the filename to a file."""
         # We store the first line because the filename and the function
@@ -682,12 +762,9 @@ class MemorizedFunc(Logger):
         if is_named_callable:
             # Don't do this for lambda functions or strange callable
             # objects, as it ends up being too fragile
-            func_hash = self._hash_func()
-            try:
-                _FUNCTION_HASHES[self.func] = func_hash
-            except TypeError:
-                # Some callable are not hashable
-                pass
+            func_hashes = self._get_func_hashes(create=True)
+            if func_hashes is not None:
+                func_hashes[self.func_id] = self._hash_func()
 
     def _check_previous_func_code(self, stacklevel=2):
         """
@@ -698,16 +775,16 @@ class MemorizedFunc(Logger):
         # Using the in-memory store not only makes things faster, but it
         # also renders us robust to variations of the files when the
         # in-memory version of the code does not vary
-        try:
-            func_hash = _FUNCTION_HASHES.get(self.func)
+        func_hashes = self._get_func_hashes()
+        if func_hashes is not None:
             # We use as an identifier the id of the function and its
             # hash. This is more likely to falsely change than have hash
             # collisions, thus we are on the safe side.
+            # The hash is recorded per func_id: the same callable cached
+            # under another version key must not be considered as validated.
+            func_hash = func_hashes.get(self.func_id)
             if func_hash is not None and func_hash == self._hash_func():
                 return True
-        except TypeError:
-            # Some callables are not hashable
-            pass
 
         # Here, we go through some effort to be robust to dynamically
         # changing code and collision. We cannot inspect.getsource
@@ -1052,6 +1129,7 @@ class Memory(Logger):
         verbose=None,
         mmap_mode=False,
         cache_validation_callback=None,
+        func_version=None,
     ):
         """Decorates the given function func to only compute its return
         value for input arguments not cached on disk.
@@ -1076,6 +1154,16 @@ class Memory(Logger):
             result as its sole argument. If it returns True, then the
             cached result is returned, else the cache for these arguments
             is cleared and recomputed.
+        func_version: str or int, optional
+            Explicit, stable version key for this function instance. It is
+            appended to the function identifier that locates the cache on the
+            store, so each distinct key gives an independent cache namespace.
+            This is useful to cache several instances sharing the same
+            introspected name, for instance closures produced by the same
+            factory and capturing different values. Function code changes are
+            still detected separately inside each version namespace. When None
+            (the default), the historical identifier is used and caching
+            behavior is unchanged.
 
         Returns
         -------
@@ -1092,6 +1180,10 @@ class Memory(Logger):
                 "cache_validation_callback needs to be callable. "
                 f"Got {cache_validation_callback}."
             )
+        # Validate the version key eagerly, so that a bad key raises even when
+        # caching is disabled and no MemorizedFunc gets built.
+        if func_version is not None:
+            func_version = _sanitize_func_version(func_version)
         if func is None:
             # Partial application, to be able to specify extra keyword
             # arguments in decorators
@@ -1101,6 +1193,7 @@ class Memory(Logger):
                 mmap_mode=mmap_mode,
                 verbose=verbose,
                 cache_validation_callback=cache_validation_callback,
+                func_version=func_version,
             )
         if self.store_backend is None:
             cls = (
@@ -1114,6 +1207,10 @@ class Memory(Logger):
         if mmap_mode is False:
             mmap_mode = self.mmap_mode
         if isinstance(func, MemorizedFunc):
+            # Re-caching a MemorizedFunc unwraps the underlying function.
+            # Preserve its version namespace unless an explicit one is given.
+            if func_version is None:
+                func_version = func.func_version
             func = func.func
         cls = AsyncMemorizedFunc if inspect.iscoroutinefunction(func) else MemorizedFunc
 
@@ -1144,6 +1241,7 @@ class Memory(Logger):
             verbose=verbose,
             timestamp=self.timestamp,
             cache_validation_callback=cache_validation_callback,
+            func_version=func_version,
         )
 
     def clear(self, warn=True):

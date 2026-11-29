@@ -51,6 +51,45 @@ def f(x, y=1):
     return x**2 + y
 
 
+def mv_factory(multiplier):
+    """Factory of closures capturing ``multiplier``.
+
+    The closures share the same introspected name and source code: only their
+    closure differs. An explicit ``func_version`` is therefore needed to give
+    them distinct cache namespaces.
+    """
+
+    def mv_inner(x):
+        return x * multiplier
+
+    return mv_inner
+
+
+def ad_factory(addend):
+    """A second closure factory, used to check cross-factory isolation."""
+
+    def ad_inner(x):
+        return x + addend
+
+    return ad_inner
+
+
+# Mutable log shared by the closures built by ``counting_factory``. Counting
+# through a shared container lets us observe executions without reassigning a
+# MemorizedFunc's ``func`` (which would invalidate the cached function code).
+_FACTORY_CALLS = []
+
+
+def counting_factory(multiplier):
+    """Factory whose closures record each real execution in _FACTORY_CALLS."""
+
+    def counted_inner(x):
+        _FACTORY_CALLS.append(multiplier)
+        return x * multiplier
+
+    return counted_inner
+
+
 ###############################################################################
 # Helper function for the tests
 def check_identity_lazy(func, accumulator, location):
@@ -1902,3 +1941,203 @@ class TestAutoGitignore:
 
         assert gitignore_file.exists()
         assert gitignore_file.read_text() == existing_content
+
+
+###############################################################################
+# Tests for the explicit, stable function version key (``func_version``).
+#
+# A single factory can produce several closures that share the same
+# introspected name and source code while capturing different values. Without
+# an explicit version key they collide on the same cache namespace; with
+# distinct keys they must be cached and validated independently.
+def _output_pkl_dirs(location):
+    """Relative directories holding an ``output.pkl`` record below location."""
+    records = []
+    for dirpath, _, filenames in os.walk(location):
+        if "output.pkl" in filenames:
+            records.append(os.path.relpath(dirpath, location))
+    return records
+
+
+def test_func_version_identifier_is_a_namespace_segment(tmpdir):
+    """func_version appends a stable, distinct segment to the identifier."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+
+    f2 = memory.cache(mv_factory(2), func_version="mul2")
+    f3 = memory.cache(mv_factory(3), func_version="mul3")
+
+    assert f2.func_version == "mul2"
+    assert f3.func_version == "mul3"
+    assert f2.func_id != f3.func_id
+    assert f2.func_id == _build_func_identifier(mv_factory(2), "mul2")
+    assert f3.func_id == _build_func_identifier(mv_factory(3), "mul3")
+    assert f2.func_id.endswith(os.sep + "mul2")
+    assert f3.func_id.endswith(os.sep + "mul3")
+
+    # Default usage keeps the historical, version-less identifier unchanged.
+    plain = memory.cache(mv_factory(2))
+    assert plain.func_version is None
+    assert plain.func_id == _build_func_identifier(mv_factory(2))
+
+
+def test_func_version_separates_closure_instances(tmpdir_factory):
+    """Two instances of the same factory cache and hit independently."""
+    location = tmpdir_factory.mktemp("version_separation")
+    _FACTORY_CALLS.clear()
+    memory = Memory(location=location.strpath, verbose=0)
+    f2 = memory.cache(counting_factory(2), func_version="mul2")
+    f3 = memory.cache(counting_factory(3), func_version="mul3")
+
+    # Alternating cached calls with the same input must not cross over.
+    assert [f2(5), f3(5), f2(5), f3(5)] == [10, 15, 10, 15]
+    # Each instance is evaluated exactly once despite the interleaving.
+    assert sorted(_FACTORY_CALLS) == [2, 3]
+    assert f2.check_call_in_cache(5)
+    assert f3.check_call_in_cache(5)
+
+    # One output record per version namespace, never shared.
+    records = _output_pkl_dirs(memory.store_backend.location)
+    assert sum("mul2" in path for path in records) == 1
+    assert sum("mul3" in path for path in records) == 1
+
+
+def test_func_version_hits_across_cache_reopen(tmpdir_factory):
+    """Version namespaces survive reopening the cache from disk."""
+    location = tmpdir_factory.mktemp("version_reopen")
+    memory = Memory(location=location.strpath, verbose=0)
+    memory.cache(mv_factory(2), func_version="mul2")(5)
+    memory.cache(mv_factory(3), func_version="mul3")(5)
+
+    # A brand new Memory object over the same location.
+    reopened = Memory(location=location.strpath, verbose=0)
+    g2 = reopened.cache(mv_factory(2), func_version="mul2")
+    g3 = reopened.cache(mv_factory(3), func_version="mul3")
+
+    assert g2.check_call_in_cache(5)
+    assert g3.check_call_in_cache(5)
+    assert g2(5) == 10
+    assert g3(5) == 15
+
+
+def test_func_version_prevents_cross_record_collisions(tmpdir_factory):
+    """Swapping the multiplier or the version never reads another record."""
+    location = tmpdir_factory.mktemp("version_collisions")
+    memory = Memory(location=location.strpath, verbose=0)
+    memory.cache(mv_factory(2), func_version="mul2")(5)
+    memory.cache(mv_factory(3), func_version="mul3")(5)
+
+    # x*3 bound to the "mul2" key must not return mul3's stored value (15).
+    swapped = memory.cache(mv_factory(3), func_version="mul2")
+    assert swapped(5) == 10
+
+    # A new version key gives an empty namespace: no hit on either record.
+    fresh = memory.cache(mv_factory(3), func_version="other")
+    assert not fresh.check_call_in_cache(5)
+    assert fresh(5) == 15
+
+    # Different factories sharing a version key stay in their own function
+    # namespace and must not collide either.
+    adder = memory.cache(ad_factory(100), func_version="mul2")
+    assert not adder.check_call_in_cache(5)
+    assert adder(5) == 105
+
+
+def test_func_version_code_change_is_scoped(tmpdir_factory):
+    """A code change in one namespace does not clear the other."""
+    location = tmpdir_factory.mktemp("version_code_change")
+    memory = Memory(location=location.strpath, verbose=0)
+    f2 = memory.cache(mv_factory(2), func_version="mul2")
+    f3 = memory.cache(mv_factory(3), func_version="mul3")
+    assert (f2(5), f3(5)) == (10, 15)
+
+    # Corrupt the recorded code of the "mul2" namespace only, then forget the
+    # in-memory hashes to simulate a fresh interpreter.
+    func_code_path = os.path.join(
+        memory.store_backend.location, f2.func_id, "func_code.py"
+    )
+    with open(func_code_path, encoding="utf-8") as f:
+        recorded_code = f.read()
+    with open(func_code_path, "w", encoding="utf-8") as f:
+        f.write(recorded_code + "\n# edited\n")
+    _FUNCTION_HASHES.clear()
+
+    reopened = Memory(location=location.strpath, verbose=0)
+    g2 = reopened.cache(mv_factory(2), func_version="mul2")
+    g3 = reopened.cache(mv_factory(3), func_version="mul3")
+
+    # Only the edited namespace is invalidated and recomputed.
+    assert not g2.check_call_in_cache(5)
+    assert g3.check_call_in_cache(5)
+    assert (g2(5), g3(5)) == (10, 15)
+
+
+def test_func_version_clear_is_scoped(tmpdir_factory):
+    """Clearing one version namespace leaves the others untouched."""
+    location = tmpdir_factory.mktemp("version_clear")
+    memory = Memory(location=location.strpath, verbose=0)
+    f2 = memory.cache(mv_factory(2), func_version="mul2")
+    f3 = memory.cache(mv_factory(3), func_version="mul3")
+    f2(5)
+    f3(5)
+
+    f2.clear(warn=False)
+    assert not f2.check_call_in_cache(5)
+    assert f3.check_call_in_cache(5)
+
+    # The cleared namespace recomputes and recaches normally.
+    assert f2(5) == 10
+    assert f2.check_call_in_cache(5)
+    assert f3(5) == 15
+
+
+def test_func_version_accepts_int_and_decorator_form(tmpdir_factory):
+    """Integer keys work and the partial/decorator form forwards the key."""
+    location = tmpdir_factory.mktemp("version_decorator")
+    memory = Memory(location=location.strpath, verbose=0)
+
+    fi = memory.cache(mv_factory(2), func_version=7)
+    assert fi.func_version == "7"
+    assert fi.func_id.endswith(os.sep + "7")
+    assert fi(5) == 10
+
+    decorated = memory.cache(func_version="dec1")(mv_factory(3))
+    assert decorated.func_version == "dec1"
+    assert decorated.func_id.endswith(os.sep + "dec1")
+    assert decorated(5) == 15
+
+    # Re-caching a MemorizedFunc preserves its version unless overridden.
+    recached = memory.cache(fi)
+    assert recached.func_version == "7"
+    overridden = memory.cache(fi, func_version="explicit")
+    assert overridden.func_version == "explicit"
+
+
+@parametrize("func_version", ["", "a/b", "a\\b", ".", "..", " x", "x."])
+def test_func_version_rejects_unsafe_strings(tmpdir, func_version):
+    """Version keys that are not safe path components are rejected."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    with raises(ValueError):
+        memory.cache(mv_factory(2), func_version=func_version)
+
+
+@parametrize("func_version", [True, 1.5, ("v",), ["v"], object()])
+def test_func_version_rejects_unsupported_types(tmpdir, func_version):
+    """Only non-empty strings and non-bool integers are accepted."""
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    with raises(ValueError):
+        memory.cache(mv_factory(2), func_version=func_version)
+
+
+def test_func_version_rejected_without_cache_location():
+    """An invalid key is rejected even when caching is disabled."""
+    memory = Memory(location=None, verbose=0)
+    with raises(ValueError):
+        memory.cache(mv_factory(2), func_version="a/b")
+
+
+def test_func_version_without_cache_location():
+    """func_version is accepted (and inert) when caching is disabled."""
+    memory = Memory(location=None, verbose=0)
+    decorated = memory.cache(mv_factory(2), func_version="mul2")
+    assert isinstance(decorated, NotMemorizedFunc)
+    assert decorated(5) == 10

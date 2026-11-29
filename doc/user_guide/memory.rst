@@ -466,6 +466,38 @@ Gotchas
   To avoid this issue, a good practice is to use ``Memory.cache`` with
   functions that take simple input arguments when possible.
 
+* **closures built by the same factory share one cache entry**. Several
+  callables produced by the same factory have the same module, qualified
+  name and source code: whatever they capture (for example a multiplier) is
+  not visible to joblib. By default they therefore share the same cache
+  entry and repeatedly invalidate each other. Pass an explicit, stable
+  ``func_version`` key to give each instance its own namespace::
+
+    >>> def make_multiplier(multiplier):
+    ...     def multiply(x):
+    ...         print('Running multiply(%s)' % x)
+    ...         return x * multiplier
+    ...     return multiply
+
+    >>> times2 = memory.cache(make_multiplier(2), func_version='times2')
+    >>> times3 = memory.cache(make_multiplier(3), func_version='times3')
+
+    >>> print(times2(5))
+    Running multiply(5)
+    10
+    >>> print(times3(5))
+    Running multiply(5)
+    15
+    >>> print(times2(5), times3(5))  # both are read from the cache
+    10 15
+
+  Each key is an extra segment of the function identifier on the store, so
+  the code of each namespace is still validated separately: editing the code
+  of one instance does not clear the records of the others. The key can be a
+  string or an integer; it must not contain path separators. When
+  ``func_version`` is not given (the default), the historical identifier is
+  used and caching behavior is unchanged.
+
 
 Ignoring some arguments
 -----------------------

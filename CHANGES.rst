@@ -64,6 +64,14 @@ In Development
   mmap_mode and verbose instead of using the values used at Memory creation time.
   https://github.com/joblib/joblib/pull/1857
 
+- Add an explicit ``func_version`` key to :meth:`joblib.Memory.cache` (and
+  ``MemorizedFunc``). It is appended to the function identifier used to locate
+  the cache on the store, which gives distinct cache namespaces to callable
+  instances that share the same introspected name, such as closures built by
+  the same factory and capturing different values. Function code is still
+  validated independently inside each namespace, and the default behavior is
+  unchanged when no key is given.
+
 - Fix ``Memory`` to accept any ``os.PathLike`` object as ``location``, like
   ``pathlib.Path``. Other path-like objects previously disabled caching with a
   warning.
