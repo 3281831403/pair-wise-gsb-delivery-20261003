@@ -85,6 +85,45 @@ describe Delayed::MessageSending do
       end.to change { Delayed::Job.count }.by(1)
     end
 
+    context 'with keyword arguments' do
+      class KeywordFairyTail
+        cattr_accessor :receipt
+        self.receipt = []
+
+        def wave(label: nil)
+          self.class.receipt << [:keyword, label]
+        end
+
+        def wave_at(options)
+          self.class.receipt << [:positional, options]
+        end
+      end
+
+      before do
+        KeywordFairyTail.receipt = []
+      end
+
+      def perform_serialized(job)
+        Delayed::Job.new(:handler => job.handler).invoke_job
+      end
+
+      it 'runs the job with its keyword arguments' do
+        job = KeywordFairyTail.new.delay.wave(:label => 'x')
+        expect(job.payload_object.args).to eq([])
+
+        perform_serialized(job)
+        expect(KeywordFairyTail.receipt).to eq([[:keyword, 'x']])
+      end
+
+      it 'runs the job with a positional Hash positionally' do
+        options = {:label => 'x'}
+        job = KeywordFairyTail.new.delay.wave_at(options)
+
+        perform_serialized(job)
+        expect(KeywordFairyTail.receipt).to eq([[:positional, options]])
+      end
+    end
+
     it 'sets default priority' do
       Delayed::Worker.default_priority = 99
       job = FairyTail.delay.to_s

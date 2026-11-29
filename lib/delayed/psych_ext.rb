@@ -2,11 +2,16 @@ module Delayed
   class PerformableMethod
     # serialize to YAML
     def encode_with(coder)
-      coder.map = {
+      map = {
         'object' => object,
         'method_name' => method_name,
         'args' => args
       }
+      # Only write kwargs when there are some. Payloads written by older
+      # versions (and positional-only jobs) keep their original shape, and
+      # are read back with an empty kwargs hash.
+      map['kwargs'] = kwargs unless kwargs.empty?
+      coder.map = map
     end
   end
 end

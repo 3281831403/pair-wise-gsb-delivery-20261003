@@ -17,8 +17,9 @@ module Delayed
     end
 
     # rubocop:disable MethodMissing
-    def method_missing(method, *args)
-      Job.enqueue({:payload_object => @payload_class.new(@target, method.to_sym, args)}.merge(@options))
+    def method_missing(method, *args, **kwargs)
+      payload = @payload_class.new(@target, method.to_sym, args, kwargs)
+      Job.enqueue({:payload_object => payload}.merge(@options))
     end
     # rubocop:enable MethodMissing
   end
@@ -29,14 +30,14 @@ module Delayed
     end
     alias_method :__delay__, :delay
 
-    def send_later(method, *args)
+    def send_later(method, *args, **kwargs)
       warn '[DEPRECATION] `object.send_later(:method)` is deprecated. Use `object.delay.method'
-      __delay__.__send__(method, *args)
+      __delay__.__send__(method, *args, **kwargs)
     end
 
-    def send_at(time, method, *args)
+    def send_at(time, method, *args, **kwargs)
       warn '[DEPRECATION] `object.send_at(time, :method)` is deprecated. Use `object.delay(:run_at => time).method'
-      __delay__(:run_at => time).__send__(method, *args)
+      __delay__(:run_at => time).__send__(method, *args, **kwargs)
     end
   end
 
@@ -46,7 +47,7 @@ module Delayed
       punctuation = $1 # rubocop:disable PerlBackrefs
       with_method = "#{aliased_method}_with_delay#{punctuation}"
       without_method = "#{aliased_method}_without_delay#{punctuation}"
-      define_method(with_method) do |*args|
+      define_method(with_method) do |*args, **kwargs|
         curr_opts = opts.clone
         curr_opts.each_key do |key|
           next unless (val = curr_opts[key]).is_a?(Proc)
@@ -56,7 +57,12 @@ module Delayed
             val.call
           end
         end
-        delay(curr_opts).__send__(without_method, *args)
+        proxy = delay(curr_opts)
+        if kwargs.empty?
+          proxy.__send__(without_method, *args)
+        else
+          proxy.__send__(without_method, *args, **kwargs)
+        end
       end
 
       alias_method without_method, method
