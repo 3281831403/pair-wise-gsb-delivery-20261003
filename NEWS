@@ -1,5 +1,10 @@
 1.2.22	UNRELEASED
 
+ * Add ``IgnoreFilterManager.reload_path()`` to re-read a single
+   directory's ``.gitignore`` held by a long-lived manager. Only that
+   directory's cached filter is replaced; parent and sibling filters keep
+   their existing place and are not re-scanned.
+
  * Fix ``PanicException`` from the Rust ``sorted_tree_items`` on trees
    whose entry names contain '/'. (Jelmer Vernooĳ)
 

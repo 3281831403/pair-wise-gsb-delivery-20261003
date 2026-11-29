@@ -579,32 +579,64 @@ class IgnoreFilterManager:
         """Return string representation of IgnoreFilterManager."""
         return f"{type(self).__name__}({self._top_path}, {self._global_filters!r}, {self._ignorecase!r})"
 
+    def _read_path(self, path: str) -> IgnoreFilter | None:
+        """Read the .gitignore held in path, or None when there is none.
+
+        Unlike :meth:`_load_path`, this never consults the cache, so callers
+        can pick up a file that a generator has rewritten underneath a
+        long-lived manager.
+        """
+        p = os.path.join(self._top_path, path, ".gitignore")
+        try:
+            f = open_nofollow_read(p)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as e:
+            if e.errno in (errno.ELOOP, errno.EMLINK):
+                logger.warning("Ignoring %s: it is a symbolic link", p)
+                return None
+            # On Windows, opening a path that contains a symlink can fail with
+            # errno 22 (Invalid argument) when the symlink points outside the repo
+            elif e.errno == 22:
+                return None
+            else:
+                raise
+        else:
+            with f:
+                return IgnoreFilter(
+                    read_ignore_patterns(f), self._ignorecase, path=p
+                )
+
     def _load_path(self, path: str) -> IgnoreFilter | None:
         try:
             return self._path_filters[path]
         except KeyError:
             pass
 
-        p = os.path.join(self._top_path, path, ".gitignore")
-        try:
-            f = open_nofollow_read(p)
-        except (FileNotFoundError, NotADirectoryError):
-            self._path_filters[path] = None
-        except OSError as e:
-            if e.errno in (errno.ELOOP, errno.EMLINK):
-                logger.warning("Ignoring %s: it is a symbolic link", p)
-                self._path_filters[path] = None
-            # On Windows, opening a path that contains a symlink can fail with
-            # errno 22 (Invalid argument) when the symlink points outside the repo
-            elif e.errno == 22:
-                self._path_filters[path] = None
-            else:
-                raise
-        else:
-            with f:
-                self._path_filters[path] = IgnoreFilter(
-                    read_ignore_patterns(f), self._ignorecase, path=p
-                )
+        self._path_filters[path] = self._read_path(path)
+        return self._path_filters[path]
+
+    def reload_path(self, path: str = "") -> IgnoreFilter | None:
+        """Re-read the .gitignore in a single directory.
+
+        A long-lived manager caches each directory's .gitignore on first use.
+        When one is rewritten while the manager is still held, this drops only
+        that directory's cached filter and reads the file again. The global
+        filters and the filters for parent and sibling directories stay in
+        place, so they are not re-scanned, and rule ordering is unchanged: the
+        fresh filter for ``path`` still takes its existing place among the
+        parent filters when paths are decided.
+
+        Args:
+          path: Work-tree-relative directory whose .gitignore changed, using
+            forward slashes. Pass "" for the top-level directory.
+
+        Returns:
+          The new IgnoreFilter, or None if the directory has no readable
+          .gitignore (for example because it was deleted).
+        """
+        path = self._normalize(path).rstrip("/")
+        self._path_filters[path] = self._read_path(path)
         return self._path_filters[path]
 
     def find_matching(self, path: str) -> Iterable[Pattern]:

@@ -841,3 +841,89 @@ class IgnoreFilterManagerTests(TestCase):
         self.assertTrue(m.is_ignored("data/"))
         self.assertTrue(m.is_ignored("data/important/"))  # Cannot re-include
         self.assertTrue(m.is_ignored("data/important/file.txt"))
+
+    def test_reload_picks_up_rewritten_subdirectory_gitignore(self) -> None:
+        # A long-lived manager first sees child re-include keep.tmp. After the
+        # child .gitignore is rewritten to re-include new.tmp instead, reloading
+        # just that directory swaps the rule without a full re-scan.
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir)
+        repo = Repo.init(tmp_dir)
+
+        with open(os.path.join(repo.path, ".gitignore"), "wb") as f:
+            f.write(b"*.tmp\n")
+        os.mkdir(os.path.join(repo.path, "child"))
+        child_ignore = os.path.join(repo.path, "child", ".gitignore")
+        with open(child_ignore, "wb") as f:
+            f.write(b"!keep.tmp\n")
+        os.mkdir(os.path.join(repo.path, "sibling"))
+        with open(os.path.join(repo.path, "sibling", ".gitignore"), "wb") as f:
+            f.write(b"# no overrides here\n")
+
+        m = IgnoreFilterManager.from_repo(repo)
+
+        # Prime the caches for the root, child and sibling.
+        self.assertIs(False, m.is_ignored("child/keep.tmp"))
+        self.assertIs(True, m.is_ignored("child/new.tmp"))
+        self.assertIs(True, m.is_ignored("sibling/other.tmp"))
+
+        root_filter = m._path_filters[""]
+        child_filter = m._path_filters["child"]
+        sibling_filter = m._path_filters["sibling"]
+
+        # The generator rewrites only the child's .gitignore.
+        with open(child_ignore, "wb") as f:
+            f.write(b"!new.tmp\n")
+
+        # Without a reload the stale cached rule still decides.
+        self.assertIs(False, m.is_ignored("child/keep.tmp"))
+
+        new_child_filter = m.reload_path("child")
+
+        # The child filter was replaced; parent and sibling objects are reused.
+        self.assertIsNot(new_child_filter, child_filter)
+        self.assertIs(m._path_filters[""], root_filter)
+        self.assertIs(m._path_filters["sibling"], sibling_filter)
+
+        # keep.tmp is ignored again now that its negation is gone, new.tmp is
+        # re-included, and the sibling still only knows the root's *.tmp rule.
+        self.assertIs(True, m.is_ignored("child/keep.tmp"))
+        self.assertIs(False, m.is_ignored("child/new.tmp"))
+        self.assertIs(True, m.is_ignored("sibling/other.tmp"))
+
+    def test_reload_path_handles_deletion_and_creation(self) -> None:
+        # Reloading must cope with a .gitignore being deleted or newly added.
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir)
+        repo = Repo.init(tmp_dir)
+
+        with open(os.path.join(repo.path, ".gitignore"), "wb") as f:
+            f.write(b"*.tmp\n")
+        os.mkdir(os.path.join(repo.path, "child"))
+        child_ignore = os.path.join(repo.path, "child", ".gitignore")
+        with open(child_ignore, "wb") as f:
+            f.write(b"!keep.tmp\n")
+
+        m = IgnoreFilterManager.from_repo(repo)
+        self.assertIs(False, m.is_ignored("child/keep.tmp"))
+
+        # Delete the child rule: its negation disappears after a reload.
+        os.unlink(child_ignore)
+        self.assertIsNone(m.reload_path("child"))
+        self.assertIsNone(m._path_filters["child"])
+        self.assertIs(True, m.is_ignored("child/keep.tmp"))
+
+        # Recreate it with a different rule and reload again.
+        with open(child_ignore, "wb") as f:
+            f.write(b"!new.tmp\n")
+        new_filter = m.reload_path("child/")
+        self.assertIsNotNone(new_filter)
+        self.assertIs(False, m.is_ignored("child/new.tmp"))
+        self.assertIs(True, m.is_ignored("child/keep.tmp"))
+
+    def test_reload_path_rejects_absolute_path(self) -> None:
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir)
+        repo = Repo.init(tmp_dir)
+        m = IgnoreFilterManager.from_repo(repo)
+        self.assertRaises(ValueError, m.reload_path, os.path.abspath(repo.path))
