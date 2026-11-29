@@ -44,6 +44,10 @@ Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
 - Improved error messages for various cases, including hiding tracebacks in
   more cases where they are not informative (:ghpull:`832`, :ghpull:`833`,
   :ghpull:`832`, :ghpull:`840`, :ghpull:`841`)
+- ``flit build`` and ``flit publish`` now build the wheel and sdist into a
+  staging directory and only move them into ``dist/`` once both have been built
+  successfully. If writing one of them fails, a previously built pair in
+  ``dist/`` is left untouched rather than being partially replaced.
 
 Version 4.1
 -----------

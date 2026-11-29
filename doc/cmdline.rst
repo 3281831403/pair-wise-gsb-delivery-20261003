@@ -35,6 +35,13 @@ Common options
 
 Build a wheel and an sdist (tarball) from the package.
 
+When both formats are built, the wheel is built from the unpacked sdist, and
+the two files are only moved into ``dist/`` once both have been built
+successfully. If building either format fails, any files already in ``dist/``
+are left untouched, so a previously built wheel and sdist pair stays
+consistent. Files of a new version are named differently, so they are added
+alongside older versions rather than replacing them.
+
 .. option:: --format <format>
 
    Limit to building either ``wheel`` or ``sdist``.
