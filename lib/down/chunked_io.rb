@@ -40,6 +40,7 @@ module Down
     # @rbs @on_close: (^() -> void | (_Callable & Object))?
     # @rbs @rewindable: bool
     # @rbs @next_chunk: String?
+    # @rbs @error: StandardError?
     # @rbs @closed: bool
     # @rbs @store: (File | StringIO)?
     # @rbs @stored_bytes: Integer
@@ -55,12 +56,14 @@ module Down
       @encoding      = find_encoding(encoding || "binary")
       @rewindable    = rewindable
       @next_chunk    = nil
+      @error         = nil
       @closed        = false
       @store         = nil
       @stored_bytes  = 0 # number of bytes appended to the store
       @trimmed_bytes = 0 # number of read bytes discarded from the store
 
       retrieve_chunk # fetch first chunk so that we know whether the file is empty
+      raise @error if @error
     end
 
     # Sets the encoding that read content is returned in.
@@ -86,8 +89,12 @@ module Down
 
       until chunks_depleted?
         chunk = retrieve_chunk #: String
-        yield chunk
+        yield chunk unless chunk.nil?
       end
+
+      raise @error if @error
+
+      self
     end
 
     # Implements IO#read semantics. Without arguments it retrieves and returns
@@ -111,8 +118,11 @@ module Down
 
       if length
         fill_until(pos + length)
+        # A failed retrieval after buffered content was exhausted isn't EOF.
+        raise @error if @error && length > 0 && pos >= @stored_bytes
       else
         fill_all
+        raise @error if @error
       end
 
       encoding = outbuf&.encoding if length
@@ -175,6 +185,11 @@ module Down
 
       fill_chunk while maxlen > 0 && pos >= @stored_bytes && !chunks_depleted?
 
+      # Buffered bytes are returned even if the next retrieval failed; the
+      # failure surfaces only once reading moves past the buffered content.
+      # A failed retrieval isn't end of file, so it mustn't raise EOFError.
+      raise @error if @error && maxlen > 0 && pos >= @stored_bytes
+
       # Reading only stored content allocates a string of that size, instead
       # of maxlen bytes, which also avoids reallocating a reused buffer.
       maxlen = [maxlen, @stored_bytes - pos].min if pos < @stored_bytes
@@ -210,6 +225,8 @@ module Down
         fail ArgumentError, "invalid whence: #{whence.inspect}"
       end
 
+      raise @error if @error
+
       store.seek(amount, whence)
     end
 
@@ -225,10 +242,13 @@ module Down
 
     # Implements IO#eof? semantics. Returns whether we've reached end of file.
     # It returns true if the store is at the end and there is no more content
-    # to retrieve. Raises IOError if closed.
+    # to retrieve. A failed retrieval isn't end of file, so the original
+    # exception is raised instead. Raises IOError if closed.
     #: () -> bool
     def eof?
       fail IOError, "closed stream" if closed?
+
+      raise @error if @error && pos >= @stored_bytes
 
       pos >= @stored_bytes && chunks_depleted?
     end
@@ -335,9 +355,13 @@ module Down
         # start, so that lines spanning many chunks aren't re-read many times.
         # StringIO doesn't move to the end when only newlines are left in
         # paragraph mode, so we also retrieve more content when there's no line.
-        break if chunks_depleted?
+        # A complete buffered line, or a partial one left after the source
+        # failed, is returned; the failure surfaces only on the next read that
+        # needs content the store can't provide.
         break unless line.nil? || store.eof?
         break if line_complete?(line, separator, limit, start)
+        raise @error if @error && line.nil?
+        break if chunks_depleted?
 
         store.pos = start # keeps the line start in the store when retrieving content
         fill_until(@stored_bytes + [@stored_bytes - @trimmed_bytes - start, 1].max)
@@ -354,21 +378,33 @@ module Down
     # implement it on top of the double-newline separator, like IO does.
     #: (Integer? limit, boolish chomp) -> String?
     def read_paragraph(limit, chomp)
-      skip_newlines
+      if skip_newlines == :eof
+        # No buffered content means a failed retrieval (rather than a clean EOF)
+        # has to surface here; the trailing-newline skip below defers it.
+        raise @error if @error
+        return nil
+      end
 
       line = read_line("\n\n", limit, chomp)
 
-      skip_newlines if line # IO skips them even when the limit cut the line
+      # IO skips trailing newlines even when the limit cut the line. A failed
+      # retrieval reached here is deferred like in #read_line: the paragraph we
+      # already have is returned, and the failure surfaces on the next read.
+      skip_newlines if line
 
       line
     end
 
     # Moves the store position past any consecutive newlines, retrieving more
-    # content as needed.
-    #: () -> void
+    # content as needed. Returns :eof when the store holds no more content
+    # (whether from a clean EOF or a failed retrieval), otherwise nil once a
+    # non-newline byte is put back.
+    #: () -> (:eof | nil)
     def skip_newlines
       loop do
         fill_chunk while store.eof? && !chunks_depleted?
+
+        return :eof if store.eof?
 
         byte = store.getbyte
         next if byte == 10 # newline
@@ -428,11 +464,15 @@ module Down
 
     # Retrieves the next chunk and appends it to the store, without changing
     # the store position. Returns false if there are no more chunks.
+    # A retrieval failure doesn't append anything, so buffered content stays
+    # available to the reading methods; the failure is raised only once reads
+    # move beyond the buffered content.
     #: () -> bool
     def fill_chunk
       return false if chunks_depleted?
 
       chunk = retrieve_chunk #: String
+      return false if chunk.nil?
 
       case store
       when File
@@ -483,16 +523,16 @@ module Down
       fill_chunk until chunks_depleted?
     end
 
-    # Returns current chunk and retrieves the next chunk, skipping empty ones.
+    # Returns the prefetched chunk and prefetches the next one, skipping empty
+    # chunks. When prefetching fails the exception is remembered and nil is
+    # returned, so reading methods can still hand out the buffered content and
+    # only surface the failure once reads move past it.
     # If there are no more chunks, we know we've reached EOF.
     #: () -> String?
     def retrieve_chunk
       chunk = @next_chunk
 
-      loop do
-        @next_chunk = chunks_fiber.resume
-        break unless chunks_fiber.alive? && @next_chunk == ""
-      end
+      prefetch_chunk unless chunks_depleted?
 
       # work with raw bytes, as chunks in other encodings can't be combined
       chunk = chunk.b if chunk && chunk.encoding != Encoding::BINARY
@@ -500,7 +540,33 @@ module Down
       chunk
     end
 
-    # Returns whether there is any content left to retrieve.
+    # Pulls the next chunk into @next_chunk, skipping empty ones. A failure is
+    # stored in @error instead of being raised, which terminates retrieval and
+    # marks the chunks as depleted without discarding buffered content.
+    #: () -> void
+    def prefetch_chunk
+      return if @error
+
+      until chunks_depleted?
+        @next_chunk = resume_chunks_fiber
+        break if @error || @next_chunk != ""
+      end
+    end
+
+    # Resumes the chunks fiber, remembering any failure instead of letting it
+    # cross the fiber boundary. Rescuing at the resume call itself (rather than
+    # around an outer loop) is required for the exception to be captured.
+    #: () -> untyped
+    def resume_chunks_fiber
+      chunks_fiber.resume
+    rescue StandardError => error
+      @error      = error
+      @next_chunk = nil
+    end
+
+    # Returns whether there is any content left to retrieve. A failed retrieval
+    # leaves the fiber finished, so it counts as depleted; callers distinguish a
+    # genuine EOF from a failure by checking @error.
     #: () -> bool
     def chunks_depleted?
       !chunks_fiber.alive?

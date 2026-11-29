@@ -652,6 +652,46 @@ describe Down::ChunkedIO do
       assert_equal "b", io.readpartial(10)
       assert_raises(EOFError) { io.readpartial(10) }
     end
+
+    it "returns buffered bytes when the next retrieval fails" do
+      chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: chunks)
+
+      assert_equal "abc", io.readpartial(3)
+      assert_equal 3, io.pos
+    end
+
+    it "raises the original error once reading moves past buffered content" do
+      chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: chunks)
+
+      io.readpartial(3)
+      error = assert_raises(IOError) { io.readpartial(3) }
+      assert_equal "wire lost", error.message
+      # the failure keeps surfacing instead of turning into EOF
+      error = assert_raises(IOError) { io.readpartial(3) }
+      assert_equal "wire lost", error.message
+    end
+
+    it "surfaces a failed retrieval even when buffered content remains" do
+      chunks = Enumerator.new do |y|
+        y << "ab"
+        y << "c"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: chunks)
+
+      assert_equal "ab", io.readpartial(2)
+      assert_equal false, io.eof?
+      assert_equal "c", io.readpartial(3)
+      assert_raises(IOError) { io.readpartial(3) }
+    end
   end
 
   describe "reading" do
@@ -702,6 +742,52 @@ describe Down::ChunkedIO do
       exceptional_chunks = Enumerator.new { |y| y << "content"; raise Timeout::Error }
       io = chunked_io(chunks: exceptional_chunks)
       assert_raises(Timeout::Error) { io.read }
+    end
+
+    it "returns buffered bytes from #read before surfacing a failed retrieval" do
+      exceptional_chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: exceptional_chunks)
+
+      assert_equal "abc", io.read(5)
+      assert_raises(IOError) { io.read(1) }
+    end
+
+    it "raises the original error from #read instead of a clean EOF" do
+      exceptional_chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: exceptional_chunks)
+
+      error = assert_raises(IOError) { io.read }
+      assert_equal "wire lost", error.message
+    end
+
+    it "raises the original error from #gets after buffered content is exhausted" do
+      exceptional_chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: exceptional_chunks)
+
+      assert_equal "abc", io.gets
+      assert_raises(IOError) { io.gets }
+    end
+
+    it "yields buffered chunks from #each_chunk before surfacing the failure" do
+      exceptional_chunks = Enumerator.new do |y|
+        y << "ab"
+        y << "c"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: exceptional_chunks)
+      retrieved = []
+
+      assert_raises(IOError) { io.each_chunk { |chunk| retrieved << chunk } }
+      assert_equal ["ab", "c"], retrieved
     end
 
     it "calls enumerator's ensure block when chunk retrieval fails" do
@@ -938,6 +1024,30 @@ describe Down::ChunkedIO do
       io.read(2)
       assert_equal true, io.eof?
       assert_equal true, chunked_io(chunks: ["", ""].each).eof?
+    end
+
+    it "doesn't treat a failed retrieval as end of file" do
+      chunks = Enumerator.new do |y|
+        y << "abc"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: chunks)
+      io.readpartial(3)
+
+      error = assert_raises(IOError) { io.eof? }
+      assert_equal "wire lost", error.message
+    end
+
+    it "returns false while buffered content remains after a failed retrieval" do
+      chunks = Enumerator.new do |y|
+        y << "ab"
+        y << "c"
+        raise IOError, "wire lost"
+      end
+      io = chunked_io(chunks: chunks)
+      io.readpartial(2)
+
+      assert_equal false, io.eof?
     end
   end
 
