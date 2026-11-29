@@ -468,7 +468,10 @@ class MemorizedFunc(Logger):
         - Compare the function code with the one from the cached function,
         asserting if it has changed.
         - Check if the function call is present in the cache.
-        - Call `cache_validation_callback` for user define cache validation.
+        - When a `cache_validation_callback` is set, ensure the cache entry
+        has metadata (an entry without metadata is considered incomplete and
+        is recomputed) and call the callback for user defined cache
+        validation.
 
         Returns True if the function call is in cache and can be used, and
         returns False otherwise.
@@ -481,14 +484,25 @@ class MemorizedFunc(Logger):
         if not self.store_backend.contains_item(call_id):
             return False
 
-        # Call the user defined cache validation callback
-        metadata = self.store_backend.get_metadata(call_id)
-        if (
-            self.cache_validation_callback is not None
-            and not self.cache_validation_callback(metadata)
-        ):
-            self.store_backend.clear_item(call_id)
-            return False
+        # A `cache_validation_callback` relies on the cache entry's metadata.
+        # An entry missing its `metadata.json` file (for instance because a
+        # previous computation was interrupted before the metadata could be
+        # written) is therefore treated as an incomplete record: it is cleared
+        # and recomputed instead of being handed to the callback.
+        #
+        # When no callback is configured, the metadata is not needed and the
+        # legacy behavior of reusing a cache entry that only has an
+        # `output.pkl` file is preserved.
+        if self.cache_validation_callback is not None:
+            metadata = self.store_backend.get_metadata(call_id)
+            if not metadata:
+                self.store_backend.clear_item(call_id)
+                return False
+
+            # Call the user defined cache validation callback
+            if not self.cache_validation_callback(metadata):
+                self.store_backend.clear_item(call_id)
+                return False
 
         return True
 

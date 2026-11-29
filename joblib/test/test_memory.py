@@ -1769,6 +1769,79 @@ class TestCacheValidationCallback:
         assert not d2["run"]
         assert d3["run"]
 
+    def test_cache_validation_callback_missing_metadata(self, tmp_path):
+        """An entry with only an output.pkl and no metadata.json is incomplete.
+
+        When a `cache_validation_callback` is configured, such a leftover of an
+        interrupted computation must not be treated as a complete cache
+        record: the first call recomputes and writes the metadata, while the
+        next one hits the cache.
+        """
+        # First, populate a complete cache entry (output.pkl + metadata.json)
+        # using a memory without any validation callback.
+        memory = Memory(location=tmp_path, verbose=0)
+        f = memory.cache(self.foo, ignore=["d"])
+        d = {"run": False}
+        assert f(2, d) == 4
+        assert d["run"]
+
+        # Simulate an interrupted previous computation: only output.pkl was
+        # written, the metadata.json file is missing.
+        metadata_files = list(Path(tmp_path).rglob("metadata.json"))
+        assert len(metadata_files) == 1
+        metadata_files[0].unlink()
+        assert list(Path(tmp_path).rglob("metadata.json")) == []
+        assert len(list(Path(tmp_path).rglob("output.pkl"))) == 1
+
+        # A callback accepting any (non-empty) metadata dictionary. It also
+        # asserts that missing metadata is never handed over as a (falsy)
+        # complete record.
+        seen_metadata = []
+
+        def cache_validation_callback(metadata):
+            assert metadata  # missing metadata must not reach the callback
+            seen_metadata.append(metadata)
+            return True
+
+        validated_memory = Memory(location=tmp_path, verbose=0)
+        g = validated_memory.cache(
+            self.foo,
+            ignore=["d"],
+            cache_validation_callback=cache_validation_callback,
+        )
+
+        # First call: the incomplete entry is detected, cleared and recomputed,
+        # which writes a fresh metadata.json file.
+        d1, d2 = {"run": False}, {"run": False}
+        assert g(2, d1) == 4
+        assert d1["run"]
+        assert len(list(Path(tmp_path).rglob("metadata.json"))) == 1
+
+        # Second call: the entry is now complete and the cache is hit.
+        assert g(2, d2) == 4
+        assert not d2["run"]
+
+        # The callback was only invoked for the recomputed (complete) entry.
+        assert len(seen_metadata) == 1
+        assert isinstance(seen_metadata[0], dict)
+
+    def test_missing_metadata_without_validation_callback(self, tmp_path):
+        """Without a callback, legacy entries with only output.pkl still work."""
+        memory = Memory(location=tmp_path, verbose=0)
+        f = memory.cache(self.foo, ignore=["d"])
+        d = {"run": False}
+        assert f(2, d) == 4
+
+        # Remove the metadata while keeping the cached output.
+        metadata_files = list(Path(tmp_path).rglob("metadata.json"))
+        assert len(metadata_files) == 1
+        metadata_files[0].unlink()
+
+        # No callback configured: the cached output is reused as before.
+        d2 = {"run": False}
+        assert f(2, d2) == 4
+        assert not d2["run"]
+
 
 class TestMemorizedFunc:
     "Tests for the MemorizedFunc and NotMemorizedFunc classes"
