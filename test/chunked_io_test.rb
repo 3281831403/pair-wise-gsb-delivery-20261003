@@ -1010,6 +1010,31 @@ describe Down::ChunkedIO do
       io.close
       assert_equal 1, on_close_called
     end
+
+    it "closes the open store and re-raises when :on_close raises" do
+      io = chunked_io(chunks: ["ab", "cd", "ef"].each, on_close: -> { raise IOError, "on_close failed" })
+      io.read(1) # retrieve first chunk into an open store, leaving more chunks to retrieve
+      store = io.send(:store)
+      assert_equal false, store.closed?
+
+      error = assert_raises(IOError) { io.close }
+
+      assert_equal "on_close failed", error.message
+      assert_equal true, io.closed?
+      assert_equal true, store.closed?
+    end
+
+    it "doesn't call :on_close again when it raised during #close" do
+      on_close_called = 0
+      io = chunked_io(chunks: ["ab", "cd", "ef"].each, on_close: -> { on_close_called += 1; raise IOError })
+      io.read(1)
+
+      assert_raises(IOError) { io.close }
+      io.close # should be a no-op
+
+      assert_equal 1, on_close_called
+      assert_equal true, io.closed?
+    end
   end
 
   describe "#closed?" do

@@ -247,15 +247,28 @@ module Down
 
     # Implements IO#close semantics. Closes the Down::ChunkedIO by terminating
     # chunk retrieval and deleting the retrieved content.
+    #
+    # If the `:on_close` callback raises, the store is still released and the
+    # Down::ChunkedIO is still marked as closed, while the error is propagated
+    # to the caller. Calling #close again won't call the callback again.
     #: () -> void
     def close
       return if @closed
 
-      chunks_fiber.resume(:terminate) if chunks_fiber.alive?
-
-      @store&.close
-      @store  = nil
+      # mark as closed before terminating chunk retrieval, so that an error
+      # raised by the :on_close callback doesn't leave the Down::ChunkedIO in
+      # an open state, and a subsequent #close doesn't call the callback again
       @closed = true
+
+      begin
+        chunks_fiber.resume(:terminate) if chunks_fiber.alive?
+      ensure
+        # release the store even if terminating chunk retrieval raised, while
+        # letting the original error propagate to the caller
+        store  = @store
+        @store = nil
+        store&.close
+      end
     end
 
     # Returns whether the Down::ChunkedIO has been closed.
