@@ -55,6 +55,8 @@ class HeaderTest < Minitest::Test
 
   def test_has_key_is_case_insensitive
     assert @headers.key?('EXACT-case')
+    assert @headers.include?('EXACT-case')
+    assert @headers.member?('EXACT-case')
     refute @headers.key?('missing')
   end
 
@@ -64,6 +66,61 @@ class HeaderTest < Minitest::Test
 
   def test_values_at_returns_nil_for_missing_keys
     assert_equal ['expected', nil], @headers.values_at('exact-case', 'missing-header')
+  end
+
+  def test_merge_overrides_same_name_in_another_case
+    merged = @headers.merge('exact-CASE' => 'overridden')
+
+    assert_equal ['another', 'overridden'], merged.values_at('Another-Fixture', 'Exact-Case')
+    assert_equal %w[Another-Fixture exact-CASE], merged.keys
+  end
+
+  def test_merge_leaves_the_original_alone
+    @headers.merge('Exact-Case' => 'overridden', 'Extra' => 'yes')
+
+    assert_equal 'expected', @headers['Exact-Case']
+    refute @headers.key?('Extra')
+  end
+
+  def test_dup_does_not_write_back_to_the_original
+    copy = @headers.dup
+    copy['Extra'] = 'yes'
+    copy.delete('Exact-Case')
+
+    assert_equal 'expected', @headers['Exact-Case']
+    refute @headers.key?('Extra')
+  end
+
+  def test_delete_if_keeps_lookup_and_enumeration_consistent
+    @headers.delete_if { |key, _| key.casecmp?('exact-case') }
+
+    refute @headers.key?('Exact-Case')
+    assert_nil @headers['EXACT-CASE']
+    assert_equal ['Another-Fixture'], @headers.keys
+  end
+
+  def test_merge_bang_returns_the_headers
+    assert_same @headers, @headers.merge!('Extra' => 'yes')
+  end
+
+  # A wrapper derives two requests from one template: the original headers, and
+  # a copy that overrides a header, then drops it.
+  def test_derived_copy_overrides_and_deletes_without_touching_the_template
+    template = Excon::Headers.new
+    template['X-Mode'] = 'a'
+
+    derived = template.merge('x-mode' => 'b')
+    # the override replaces the template's casing, rather than sitting beside it
+    assert_equal [['x-mode', 'b']], derived.to_a
+    assert_equal 'b', derived['X-MODE']
+
+    derived.delete('X-MODE')
+    assert_nil derived['x-mode']
+    refute derived.key?('X-MODE')
+    assert_empty derived
+
+    assert_equal 'a', template['X-MODE']
+    assert_equal [['X-Mode', 'a']], template.to_a
   end
 end
 

@@ -1,6 +1,8 @@
 Unreleased
 ==========
 
+- fix Excon::Headers copies sharing their case-insensitive index with the original, so writing to a copy (for example a derived request's headers) no longer changes the template's lookups
+- fix Excon::Headers keeping two entries when a header was written in another casing, so a merge override replaces the earlier entry and lookups, deletes and enumeration agree
 - wait on sockets with IO#wait_readable and #wait_writable instead of IO.select, so a fiber scheduler handles the wait in its event loop (io_wait) instead of on a new thread (Async's io_select) or with a select that blocks every fiber
 - warn about an https:// request through a unix:// proxy, which excon sends to the socket in plain text with no TLS and no CONNECT (#996)
 
