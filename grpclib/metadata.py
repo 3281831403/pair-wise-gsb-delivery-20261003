@@ -4,6 +4,7 @@ import platform
 
 from base64 import b64encode, b64decode
 from typing import Union, Mapping, Tuple, NewType, Optional, cast, Collection
+from typing import List
 from urllib.parse import quote, unquote
 
 from multidict import MultiDict
@@ -125,7 +126,19 @@ _MetadataLike = Union[Mapping[str, _Value], Collection[Tuple[str, _Value]]]
 
 
 def decode_bin_value(value: bytes) -> bytes:
-    return b64decode(value + (b'=' * (len(value) % 4)))
+    return b64decode(value + (b'=' * (-len(value) % 4)))
+
+
+def decode_bin_values(value: bytes) -> List[bytes]:
+    """Decodes a ``-bin`` header value
+
+    Some proxies merge multiple values of the same ``-bin`` key into a single
+    comma-separated header, where each original value is encoded separately
+    (base64 padding is stripped) and values are joined by commas. Since a
+    comma is not a base64 character, this is unambiguous, and the original
+    order of values is preserved.
+    """
+    return [decode_bin_value(part) for part in value.split(b',')]
 
 
 def decode_metadata(headers: _Headers) -> _Metadata:
@@ -134,8 +147,10 @@ def decode_metadata(headers: _Headers) -> _Metadata:
         if key.startswith((':', 'grpc-')) or key in _SPECIAL:
             continue
         elif key.endswith('-bin'):
-            metadata.add(key, decode_bin_value(value.encode('ascii')))
+            for item in decode_bin_values(value.encode('ascii')):
+                metadata.add(key, item)
         else:
+            # regular values may legitimately contain commas, keep as is
             metadata.add(key, value)
     return metadata
 

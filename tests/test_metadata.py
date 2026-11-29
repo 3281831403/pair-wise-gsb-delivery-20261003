@@ -130,3 +130,27 @@ def test_decode_metadata_regular(key, value, expected):
     ])
     assert metadata == MultiDict({key: expected})
     assert type(metadata[key]) is type(expected)
+
+
+def test_decode_metadata_merged_bin_values():
+    # proxies may merge multiple values of the same -bin key into a single
+    # comma-separated header, where each value is encoded separately
+    metadata = decode_metadata([
+        (':method', 'POST'),
+        ('content-type', 'application/grpc'),
+        ('route-bin', 'YQ,Yg'),
+        ('route-bin', 'Yw'),
+        ('note', 'x,y'),
+    ])
+    assert metadata.getall('route-bin') == [b'a', b'b', b'c']
+    assert metadata.getall('note') == ['x,y']
+
+
+def test_decode_metadata_separate_bin_values():
+    # old per-value encoding should produce the same result
+    metadata = decode_metadata([
+        ('route-bin', 'YQ'),
+        ('route-bin', 'Yg'),
+        ('route-bin', 'Yw'),
+    ])
+    assert metadata.getall('route-bin') == [b'a', b'b', b'c']

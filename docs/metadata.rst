@@ -56,6 +56,12 @@ Binary metadata you will receive as ``bytes`` type:
 
     {"auth-token-bin": b"\r\x16\xad\x85l\xe4Gs\xa1\xbe\x9fb\xb2\xe8\x86\xa3"}
 
+Some proxies merge multiple values of the same ``-bin`` key into a single
+comma-separated header, where each original value is encoded separately. When
+decoding, such a header is split back into individual values, preserving their
+original order, so ``metadata.getall(...)`` returns them as separate ``bytes``
+objects. Commas in regular (non-``-bin``) values are preserved as is.
+
 Client-Side
 ~~~~~~~~~~~
 
