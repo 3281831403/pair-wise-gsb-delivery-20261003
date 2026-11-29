@@ -22,7 +22,7 @@ module Excon
 
       def request_call(datum)
         if datum.has_key?(:instrumentor)
-          if datum[:retries_remaining] < datum[:retry_limit]
+          if datum.key?(:retries_remaining) && datum[:retries_remaining] < datum[:retry_limit]
             event_name = "#{datum[:instrumentor_name]}.retry"
           else
             event_name = "#{datum[:instrumentor_name]}.request"

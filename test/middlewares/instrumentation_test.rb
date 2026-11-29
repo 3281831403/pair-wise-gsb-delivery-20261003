@@ -51,6 +51,25 @@ module InstrumentationTestHelpers
     connection.get(params)
   end
 
+  def make_request_without_idempotent(params = {})
+    connection = Excon.new(
+      'http://127.0.0.1:9292',
+      instrumentor: @instrumentor,
+      mock: true,
+      middlewares: Excon.defaults[:middlewares] - [Excon::Middleware::Idempotent]
+    )
+    connection.get(params)
+  end
+
+  # The suite raises on warnings, but omitting the Idempotent middleware while
+  # still passing retry keys warns by design, so allow those warnings here.
+  def without_raise_on_warnings
+    Excon.set_raise_on_warnings!(false)
+    yield
+  ensure
+    Excon.set_raise_on_warnings!(true)
+  end
+
   def stub_success
     instrumentor = @instrumentor
     @open_during_request = nil
@@ -157,6 +176,28 @@ class InstrumentationTest < Minitest::Test
     stub_failure
     assert_raises(Excon::Error::Socket) { make_request(instrumentor_name: 'gug') }
     assert_equal %w[gug.request gug.error], @instrumentor.names
+  end
+
+  def test_works_without_idempotent_middleware
+    stub_failure
+    error = nil
+    without_raise_on_warnings do
+      error = assert_raises(Excon::Error::Socket) { make_request_without_idempotent(retry_limit: 2) }
+    end
+    assert_equal %w[excon.request excon.error], @instrumentor.names
+    assert_same error, @instrumentor.events.last.params[:error]
+  end
+
+  def test_emits_retry_event_without_idempotent_middleware_when_retries_remaining
+    stub_failure
+    error = nil
+    without_raise_on_warnings do
+      error = assert_raises(Excon::Error::Socket) do
+        make_request_without_idempotent(retries_remaining: 1, retry_limit: 2)
+      end
+    end
+    assert_equal %w[excon.retry excon.error], @instrumentor.names
+    assert_same error, @instrumentor.events.last.params[:error]
   end
 end
 
