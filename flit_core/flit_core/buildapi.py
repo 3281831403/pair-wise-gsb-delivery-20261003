@@ -3,10 +3,11 @@ import logging
 import os
 import os.path as osp
 from pathlib import Path
+import shutil
 
 from .common import (
     Module, make_metadata, write_entry_points, dist_info_name,
-    get_docstring_and_version_via_ast,
+    get_docstring_and_version_via_ast, path_is_within_directory,
 )
 from .config import read_flit_config
 from .wheel import make_wheel_in, _write_wheel_file
@@ -63,6 +64,26 @@ def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
     if ini_info.entrypoints:
         with open(osp.join(dist_info, 'entry_points.txt'), 'w', encoding='utf-8') as f:
             write_entry_points(ini_info.entrypoints, f)
+
+    # The License-File fields in METADATA refer to files inside the dist-info
+    # directory, so copy them next to METADATA for anything inspecting the
+    # prepared metadata (e.g. reviewing licenses before installing). Keep
+    # each file's path relative to the project directory, so that files with
+    # the same name in different directories (e.g. legal/core/LICENSE and
+    # legal/extra/LICENSE) don't overwrite one another. This matches where
+    # they are placed in a built wheel.
+    for rel_path in metadata.license_files:
+        src = Path(rel_path)
+        # As when building a wheel, refuse to copy a file (e.g. a symlink)
+        # that resolves outside the source tree (CWE-22, CWE-59).
+        if not path_is_within_directory(src, Path.cwd()):
+            raise RuntimeError(
+                f"Refusing to copy license file {rel_path!r}: it resolves to "
+                f"a path outside the project directory (possible symlink escape)."
+            )
+        dst = osp.join(dist_info, 'licenses', rel_path)
+        os.makedirs(osp.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
 
     return osp.basename(dist_info)
 

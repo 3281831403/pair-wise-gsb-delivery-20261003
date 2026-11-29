@@ -115,6 +115,48 @@ def test_prepare_metadata_for_build_wheel():
         assert_isdir(osp.join(td, dirname))
         assert_isfile(osp.join(td, dirname, 'METADATA'))
 
+def test_prepare_metadata_license_files(tmp_path, monkeypatch):
+    # License files found via a glob, including same-named files in different
+    # directories, are copied into the prepared dist-info alongside METADATA,
+    # with their project-relative paths preserved.
+    (tmp_path / 'module1.py').write_text(
+        '"""Test module."""\n__version__ = "0.1"\n', encoding='utf-8'
+    )
+    core_license = b"CORE LICENSE TEXT\n"
+    extra_license = b"EXTRA LICENSE TEXT\n"
+    (tmp_path / 'legal' / 'core').mkdir(parents=True)
+    (tmp_path / 'legal' / 'extra').mkdir(parents=True)
+    (tmp_path / 'legal' / 'core' / 'LICENSE').write_bytes(core_license)
+    (tmp_path / 'legal' / 'extra' / 'LICENSE').write_bytes(extra_license)
+    (tmp_path / 'pyproject.toml').write_text(
+        "[build-system]\n"
+        "requires = ['flit_core >=3.2,<4']\n"
+        "build-backend = 'flit_core.buildapi'\n\n"
+        "[project]\n"
+        "name = 'module1'\n"
+        "license-files = ['legal/*/LICENSE']\n"
+        "dynamic = ['version', 'description']\n",
+        encoding='utf-8',
+    )
+    out = tmp_path / 'out'
+    out.mkdir()
+    monkeypatch.chdir(tmp_path)
+    dirname = buildapi.prepare_metadata_for_build_wheel(str(out))
+    dist_info = out / dirname
+
+    metadata = BytesParser().parsebytes((dist_info / 'METADATA').read_bytes())
+    # Each license file is named exactly once in a License-File header
+    assert metadata.get_all('License-File') == [
+        'legal/core/LICENSE', 'legal/extra/LICENSE',
+    ]
+
+    # The files themselves are in the dist-info, at their relative paths,
+    # with their original contents
+    core_path = dist_info / 'licenses' / 'legal' / 'core' / 'LICENSE'
+    extra_path = dist_info / 'licenses' / 'legal' / 'extra' / 'LICENSE'
+    assert core_path.read_bytes() == core_license
+    assert extra_path.read_bytes() == extra_license
+
 def test_prepare_metadata_for_build_editable():
     with TemporaryDirectory() as td, cwd(osp.join(samples_dir,'pep517')):
         dirname = buildapi.prepare_metadata_for_build_editable(td)

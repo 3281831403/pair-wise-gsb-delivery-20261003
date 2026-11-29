@@ -105,6 +105,30 @@ def test_license_files(tmp_path):
         assert 'module1-0.1.dist-info/licenses/module/vendor/LICENSE_VENDOR' in zf.namelist()
 
 
+def test_license_files_same_name(tmp_path):
+    # Two license files with the same name in different directories must both
+    # be included in the wheel, at their respective project-relative paths
+    # under the standard licenses/ directory.
+    proj = tmp_path / 'proj'
+    _write_pkg_project(proj)
+    core_license = b"CORE LICENSE TEXT\n"
+    extra_license = b"EXTRA LICENSE TEXT\n"
+    (proj / 'legal' / 'core').mkdir(parents=True)
+    (proj / 'legal' / 'extra').mkdir(parents=True)
+    (proj / 'legal' / 'core' / 'LICENSE').write_bytes(core_license)
+    (proj / 'legal' / 'extra' / 'LICENSE').write_bytes(extra_license)
+    with open(proj / 'pyproject.toml', 'a', encoding='utf-8') as f:
+        f.write("license-files = ['legal/*/LICENSE']\n")
+
+    info = make_wheel_in(proj / 'pyproject.toml', _mkdir(tmp_path / 'dist'))
+    assert_isfile(info.file)
+    with ZipFile(info.file, 'r') as zf:
+        core_path = 'mypkg-0.1.dist-info/licenses/legal/core/LICENSE'
+        extra_path = 'mypkg-0.1.dist-info/licenses/legal/extra/LICENSE'
+        assert zf.read(core_path) == core_license
+        assert zf.read(extra_path) == extra_license
+
+
 @pytest.mark.skipif(sys.platform == 'win32', reason='Windows does not have Unix file permissions')
 def test_wheel_file_permissions(tmp_path):
     # mkstemp(), which is used to create the wheel before it's renamed to
