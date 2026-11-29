@@ -9,6 +9,7 @@ from io import StringIO
 import logging
 import os
 import os.path as osp
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -60,11 +61,41 @@ def zip_timestamp_from_env() -> tuple[int, int, int, int, int, int] | None:
         return 1980, 1, 1, 0, 0, 0
 
 
+def _find_prepared_dist_info(metadata_directory):
+    """Locate the single ``*.dist-info`` directory prepared by the frontend.
+
+    PEP 517 frontends call ``prepare_metadata_for_build_wheel`` and then pass the
+    resulting directory back through ``build_wheel``'s ``metadata_directory``
+    argument. That directory is treated as a frozen build input: its name pins
+    the distribution name & version, and any extra files the frontend placed in
+    it must be carried into the finished wheel.
+
+    Either the directory containing the ``.dist-info`` folder (as PEP 517
+    specifies) or the ``.dist-info`` folder itself may be given.
+    """
+    metadata_directory = Path(metadata_directory)
+    if metadata_directory.name.endswith('.dist-info'):
+        return metadata_directory
+
+    candidates = sorted(metadata_directory.glob('*.dist-info'))
+    if len(candidates) != 1:
+        raise RuntimeError(
+            f"Expected a single .dist-info directory in {metadata_directory!s}, "
+            f"found: {[c.name for c in candidates]}"
+        )
+    return candidates[0]
+
+
 class WheelBuilder:
     def __init__(
-            self, directory, module, metadata, entrypoints, target_fp, data_directory
+            self, directory, module, metadata, entrypoints, target_fp,
+            data_directory, metadata_directory=None,
     ):
         """Build a wheel from a module/package
+
+        If *metadata_directory* is given, the ``.dist-info`` directory prepared
+        earlier by the PEP 517 frontend is used as a frozen build input instead
+        of regenerating the metadata from the current source tree.
         """
         self.directory = directory
         self.module = module
@@ -75,12 +106,21 @@ class WheelBuilder:
         self.records = []
         self.source_time_stamp = zip_timestamp_from_env()
 
+        if metadata_directory is not None:
+            self.prepared_dist_info = _find_prepared_dist_info(metadata_directory)
+            # The frozen dist-info name pins the name & version of the output,
+            # even if the source tree has changed since the metadata was prepared.
+            self._dist_info = self.prepared_dist_info.name
+        else:
+            self.prepared_dist_info = None
+            self._dist_info = None
+
         # Open the zip file ready to write
         self.wheel_zip = zipfile.ZipFile(target_fp, 'w',
                              compression=zipfile.ZIP_DEFLATED)
 
     @classmethod
-    def from_ini_path(cls, ini_path, target_fp):
+    def from_ini_path(cls, ini_path, target_fp, metadata_directory=None):
         from .config import read_flit_config
         directory = ini_path.parent
         ini_info = read_flit_config(ini_path)
@@ -88,30 +128,65 @@ class WheelBuilder:
         module = common.Module(ini_info.module, directory)
         metadata = common.make_metadata(module, ini_info)
         return cls(
-            directory, module, metadata, entrypoints, target_fp, ini_info.data_directory
+            directory, module, metadata, entrypoints, target_fp,
+            ini_info.data_directory, metadata_directory,
         )
 
     @property
     def dist_info(self):
+        if self._dist_info is not None:
+            return self._dist_info
         return common.dist_info_name(self.metadata.name, self.metadata.version)
 
     @property
+    def normalized_dist_name(self):
+        """Name & version joined, as used for the wheel and .data directory."""
+        if self._dist_info is not None:
+            # e.g. 'module1-1.0.dist-info' -> 'module1-1.0'
+            return self._dist_info[:-len('.dist-info')]
+        return common.normalize_dist_name(
+            self.metadata.name, self.metadata.version
+        )
+
+    @property
     def wheel_filename(self):
-        dist_name = common.normalize_dist_name(self.metadata.name, self.metadata.version)
-        tag = ('py2.' if self.metadata.supports_py2 else '') + 'py3-none-any'
+        dist_name = self.normalized_dist_name
+        tag = ('py2.' if self.supports_py2 else '') + 'py3-none-any'
         return f'{dist_name}-{tag}.whl'
 
-    def _add_file(self, full_path, rel_path):
+    @property
+    def supports_py2(self):
+        """Whether the (possibly frozen) metadata indicates Python 2 support."""
+        if self.prepared_dist_info is not None:
+            return self._supports_py2_from_prepared_metadata()
+        return self.metadata.supports_py2
+
+    def _supports_py2_from_prepared_metadata(self):
+        from email.parser import BytesParser
+        metadata_file = self.prepared_dist_info / 'METADATA'
+        with open(metadata_file, 'rb') as f:
+            msg = BytesParser().parse(f)
+        # Reuse the same rule as Metadata.supports_py2 so a frozen build yields
+        # the same wheel tag as a single-stage build of the prepared source.
+        requires_python = msg.get('Requires-Python')
+        for part in (requires_python or '').split(','):
+            if re.search(r"^\s*(>=?|~=|===?)?\s*[3-9]", part):
+                return False
+        return True
+
+    def _add_file(self, full_path, rel_path, containment_root=None):
         log.debug("Adding %s to zip file", full_path)
         full_path, rel_path = str(full_path), str(rel_path)
         # Refuse to follow a symlink (or any path) that resolves outside the
-        # project directory: otherwise a crafted source tree could copy the
-        # contents of an arbitrary host file (e.g. a secret) into the wheel
-        # (CWE-22, CWE-59).
-        if not common.path_is_within_directory(full_path, self.directory):
+        # directory the file is expected to live in: otherwise a crafted source
+        # tree (or a prepared .dist-info directory) could copy the contents of an
+        # arbitrary host file (e.g. a secret) into the wheel (CWE-22, CWE-59).
+        if containment_root is None:
+            containment_root = self.directory
+        if not common.path_is_within_directory(full_path, containment_root):
             raise RuntimeError(
                 f"Refusing to add {rel_path!r} to the wheel: it resolves to a "
-                f"path outside the project directory (possible symlink escape)."
+                f"path outside its source directory (possible symlink escape)."
             )
         if os.sep != '/':
             # We always want to have /-separated paths in the zip file and in
@@ -179,13 +254,17 @@ class WheelBuilder:
             f.write(str(self.module.source_dir.resolve()))
 
     def add_data_directory(self):
-        dist_name = common.normalize_dist_name(self.metadata.name, self.metadata.version)
+        dist_name = self.normalized_dist_name
         for full_path in common.walk_data_dir(self.data_directory):
             rel_path = os.path.relpath(full_path, self.data_directory)
             self._add_file(full_path, f'{dist_name}.data/data/{rel_path}')
 
     def write_metadata(self):
         log.info('Writing metadata files')
+
+        if self.prepared_dist_info is not None:
+            self._copy_prepared_metadata()
+            return
 
         if self.entrypoints:
             with self._write_to_zip(f'{self.dist_info}/entry_points.txt') as f:
@@ -199,6 +278,29 @@ class WheelBuilder:
 
         with self._write_to_zip(f'{self.dist_info}/METADATA') as f:
             self.metadata.write_metadata_file(f)
+
+    def _copy_prepared_metadata(self):
+        """Copy the frozen ``.dist-info`` directory into the wheel.
+
+        Everything the frontend put there is copied verbatim -- including files
+        Flit would not generate itself, such as an extra ``marker.txt``. A
+        pre-existing ``RECORD`` is skipped: it is regenerated afterwards so that
+        it stays a valid record of the files actually shipped in the wheel.
+        """
+        log.info('Copying prepared metadata from %s', self.prepared_dist_info)
+        for dirpath, dirnames, filenames in os.walk(self.prepared_dist_info):
+            dirnames[:] = sorted(d for d in dirnames if d != '__pycache__')
+            for filename in sorted(filenames):
+                if filename.endswith('.pyc'):
+                    continue
+                full_path = Path(dirpath) / filename
+                rel_path = full_path.relative_to(self.prepared_dist_info.parent)
+                if rel_path.as_posix() == f'{self.dist_info}/RECORD':
+                    continue
+                self._add_file(
+                    full_path, rel_path,
+                    containment_root=self.prepared_dist_info,
+                )
 
     def write_record(self):
         log.info('Writing the record of files')
@@ -222,13 +324,16 @@ class WheelBuilder:
         finally:
             self.wheel_zip.close()
 
-def make_wheel_in(ini_path, wheel_directory, editable=False):
+def make_wheel_in(ini_path, wheel_directory, editable=False,
+                  metadata_directory=None):
     # We don't know the final filename until metadata is loaded, so write to
     # a temporary_file, and rename it afterwards.
     (fd, temp_path) = tempfile.mkstemp(suffix='.whl', dir=str(wheel_directory))
     try:
         with open(fd, 'w+b') as fp:
-            wb = WheelBuilder.from_ini_path(ini_path, fp)
+            wb = WheelBuilder.from_ini_path(
+                ini_path, fp, metadata_directory=metadata_directory
+            )
             wb.build(editable)
 
         # mkstemp() creates the file with mode 0600, which is too strict

@@ -6,6 +6,16 @@ Version 4.2
 
 Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
 
+- ``build_wheel`` and ``build_editable`` now honour the PEP 517
+  ``metadata_directory`` argument. When a frontend prepares metadata with
+  ``prepare_metadata_for_build_wheel`` (or the editable equivalent) and then
+  passes the resulting ``.dist-info`` directory back, Flit treats it as a
+  frozen build input: the wheel keeps the prepared name, version and metadata
+  headers, and any extra files the frontend placed in the ``.dist-info``
+  directory are copied into the wheel. The ``RECORD`` file is regenerated so it
+  still verifies the wheel's contents. Building without ``metadata_directory``
+  is unchanged.
+
 - :ref:`Sdist include & exclude patterns <pyproject_toml_sdist>` are now matched
   regardless of Unicode normalisation form. This fixes a potential security
   issue, where a sensitive file may be published in an sdist even though it

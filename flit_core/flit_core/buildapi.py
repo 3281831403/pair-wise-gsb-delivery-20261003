@@ -71,12 +71,18 @@ prepare_metadata_for_build_editable = prepare_metadata_for_build_wheel
 
 def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     """Builds a wheel, places it in wheel_directory"""
-    info = make_wheel_in(pyproj_toml, Path(wheel_directory))
+    info = make_wheel_in(
+        pyproj_toml, Path(wheel_directory),
+        metadata_directory=metadata_directory,
+    )
     return info.file.name
 
 def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
     """Builds an "editable" wheel, places it in wheel_directory"""
-    info = make_wheel_in(pyproj_toml, Path(wheel_directory), editable=True)
+    info = make_wheel_in(
+        pyproj_toml, Path(wheel_directory), editable=True,
+        metadata_directory=metadata_directory,
+    )
     return info.file.name
 
 def build_sdist(sdist_directory, config_settings=None):

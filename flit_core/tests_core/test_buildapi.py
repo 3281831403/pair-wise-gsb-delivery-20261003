@@ -1,5 +1,9 @@
 from contextlib import contextmanager
+from base64 import urlsafe_b64encode
+import csv
 from email.parser import BytesParser
+import hashlib
+import io
 import os
 import os.path as osp
 import tarfile
@@ -12,6 +16,46 @@ import pytest
 from flit_core import buildapi
 
 samples_dir = osp.join(osp.dirname(__file__), 'samples')
+
+
+def _write_project(directory, version):
+    """Create a minimal flit-backed project reporting the given version."""
+    (directory / 'example.py').write_text(
+        '"""An example module."""\n', encoding='utf-8'
+    )
+    (directory / 'pyproject.toml').write_text(
+        "[build-system]\n"
+        "requires = ['flit_core']\n"
+        "build-backend = 'flit_core.buildapi'\n\n"
+        "[project]\n"
+        f'name = "example"\nversion = "{version}"\n'
+        'description = "Example"\n',
+        encoding='utf-8',
+    )
+
+
+def _record_matches_wheel(wheel_path, dist_info):
+    """Check that RECORD lists exactly the wheel contents with valid hashes."""
+    with zipfile.ZipFile(wheel_path) as zf:
+        names = set(zf.namelist())
+        with zf.open(f'{dist_info}/RECORD') as f:
+            rows = list(csv.reader(io.TextIOWrapper(f, encoding='utf-8')))
+
+    record_paths = {row[0] for row in rows if row}
+    # Every file in the wheel must be recorded, and nothing extra recorded.
+    assert record_paths == names
+
+    with zipfile.ZipFile(wheel_path) as zf:
+        for path, hash_field, size in rows:
+            if path == f'{dist_info}/RECORD':
+                # RECORD itself is recorded with an empty hash and size
+                assert hash_field == '' and size == ''
+                continue
+            data = zf.read(path)
+            digest = urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=')
+            assert hash_field == f'sha256={digest.decode("ascii")}'
+            assert int(size) == len(data)
+
 
 @contextmanager
 def cwd(directory):
@@ -121,3 +165,133 @@ def test_prepare_metadata_for_build_editable():
         assert dirname.endswith('.dist-info'), dirname
         assert_isdir(osp.join(td, dirname))
         assert_isfile(osp.join(td, dirname, 'METADATA'))
+
+
+def test_build_wheel_uses_frozen_metadata_directory(tmp_path, monkeypatch):
+    # 1. Start with a project at version 1.0 and prepare its dist-info.
+    project = tmp_path / 'project'
+    project.mkdir()
+    _write_project(project, '1.0')
+    monkeypatch.chdir(project)
+
+    prep_dir = tmp_path / 'prep'
+    prep_dir.mkdir()
+    dist_info_name = buildapi.prepare_metadata_for_build_wheel(str(prep_dir))
+    assert dist_info_name == 'example-1.0.dist-info'
+    dist_info = prep_dir / dist_info_name
+
+    # The frontend keeps an extra file alongside the generated metadata.
+    (dist_info / 'marker.txt').write_bytes(b'frozen\n')
+
+    # 2. The source tree then moves on to version 2.0.
+    _write_project(project, '2.0')
+
+    # 3. Build the wheel while handing back the 1.0 dist-info directory.
+    wheel_dir = tmp_path / 'wheel'
+    wheel_dir.mkdir()
+    wheel_name = buildapi.build_wheel(
+        str(wheel_dir), metadata_directory=str(prep_dir)
+    )
+
+    # The finished wheel keeps the prepared 1.0 name and headers.
+    assert wheel_name == 'example-1.0-py2.py3-none-any.whl'
+    wheel_path = wheel_dir / wheel_name
+    with zipfile.ZipFile(wheel_path) as zf:
+        names = zf.namelist()
+        assert 'example-1.0.dist-info/METADATA' in names
+        assert 'example-1.0.dist-info/WHEEL' in names
+        # The frontend's extra file is carried into the wheel.
+        assert 'example-1.0.dist-info/marker.txt' in names
+        assert zf.read('example-1.0.dist-info/marker.txt') == b'frozen\n'
+        # The module itself is still built from the current source tree.
+        assert 'example.py' in names
+        metadata = BytesParser().parsebytes(
+            zf.read('example-1.0.dist-info/METADATA')
+        )
+        assert metadata.get('Version') == '1.0'
+        assert metadata.get('Name') == 'example'
+
+    # RECORD is regenerated and verifies every file in the wheel.
+    _record_matches_wheel(wheel_path, 'example-1.0.dist-info')
+
+
+def test_build_wheel_without_metadata_directory_uses_current_source(
+        tmp_path, monkeypatch):
+    project = tmp_path / 'project'
+    project.mkdir()
+    _write_project(project, '2.0')
+    monkeypatch.chdir(project)
+
+    wheel_dir = tmp_path / 'wheel'
+    wheel_dir.mkdir()
+    wheel_name = buildapi.build_wheel(str(wheel_dir))
+
+    # With no frozen metadata directory, the wheel reflects the current source.
+    assert wheel_name == 'example-2.0-py2.py3-none-any.whl'
+    wheel_path = wheel_dir / wheel_name
+    with zipfile.ZipFile(wheel_path) as zf:
+        metadata = BytesParser().parsebytes(
+            zf.read('example-2.0.dist-info/METADATA')
+        )
+        assert metadata.get('Version') == '2.0'
+        assert 'example-2.0.dist-info/marker.txt' not in zf.namelist()
+    _record_matches_wheel(wheel_path, 'example-2.0.dist-info')
+
+
+def test_build_wheel_accepts_dist_info_directory_directly(tmp_path, monkeypatch):
+    # The frontend may hand back the .dist-info folder itself rather than its
+    # parent directory.
+    project = tmp_path / 'project'
+    project.mkdir()
+    _write_project(project, '1.0')
+    monkeypatch.chdir(project)
+
+    prep_dir = tmp_path / 'prep'
+    prep_dir.mkdir()
+    dist_info_name = buildapi.prepare_metadata_for_build_wheel(str(prep_dir))
+    dist_info = prep_dir / dist_info_name
+    (dist_info / 'marker.txt').write_bytes(b'x')
+
+    _write_project(project, '2.0')
+
+    wheel_dir = tmp_path / 'wheel'
+    wheel_dir.mkdir()
+    wheel_name = buildapi.build_wheel(
+        str(wheel_dir), metadata_directory=str(dist_info)
+    )
+    assert wheel_name == 'example-1.0-py2.py3-none-any.whl'
+    with zipfile.ZipFile(wheel_dir / wheel_name) as zf:
+        assert 'example-1.0.dist-info/marker.txt' in zf.namelist()
+    _record_matches_wheel(wheel_dir / wheel_name, 'example-1.0.dist-info')
+
+
+def test_build_editable_uses_frozen_metadata_directory(tmp_path, monkeypatch):
+    project = tmp_path / 'project'
+    project.mkdir()
+    _write_project(project, '1.0')
+    monkeypatch.chdir(project)
+
+    prep_dir = tmp_path / 'prep'
+    prep_dir.mkdir()
+    dist_info_name = buildapi.prepare_metadata_for_build_editable(str(prep_dir))
+    dist_info = prep_dir / dist_info_name
+    (dist_info / 'marker.txt').write_bytes(b'editable\n')
+
+    _write_project(project, '2.0')
+
+    wheel_dir = tmp_path / 'wheel'
+    wheel_dir.mkdir()
+    wheel_name = buildapi.build_editable(
+        str(wheel_dir), metadata_directory=str(prep_dir)
+    )
+    assert wheel_name == 'example-1.0-py2.py3-none-any.whl'
+    wheel_path = wheel_dir / wheel_name
+    with zipfile.ZipFile(wheel_path) as zf:
+        # Editable wheels ship a .pth rather than the module source.
+        assert 'example.pth' in zf.namelist()
+        assert 'example.py' not in zf.namelist()
+        assert 'example-1.0.dist-info/marker.txt' in zf.namelist()
+    _record_matches_wheel(wheel_path, 'example-1.0.dist-info')
+
+
+
