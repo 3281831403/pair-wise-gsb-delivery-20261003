@@ -89,16 +89,37 @@ class SemaphoreExtension:
 
     @log_errors
     def refresh_leases(self, name=None, lease_ids=None):
+        """Refresh the leases identified by ``lease_ids``.
+
+        A client only knows the rounds in which it acquired its leases (i.e. the
+        lease IDs it was granted). By the time a heartbeat reaches the scheduler,
+        a lease may already have timed out and its slot may have been handed to
+        another borrower. Such a *late* heartbeat must never resurrect the stale
+        lease, otherwise the semaphore would be overbooked and the actual holder
+        would be wrongfully displaced.
+
+        Only lease IDs that are currently registered are refreshed. The lease
+        IDs which are still alive are returned so that the client can learn that
+        its stale leases have ended and drop them locally.
+        """
         now = time()
         logger.debug("Refresh leases for %s with ids %s at %s", name, lease_ids, now)
+        known_leases = self.leases[name]
+        refreshed_lease_ids = []
         for id_ in lease_ids:
-            if id_ not in self.leases[name]:
+            if id_ not in known_leases:
+                # The lease timed out and may have been re-acquired by somebody
+                # else. Refusing to re-register it keeps the actual holder intact
+                # and avoids adding an extra slot.
                 logger.critical(
                     f"Refreshing an unknown lease ID {id_} for {name}. This might be due to leases "
                     f"timing out and may cause overbooking of the semaphore!"
                     f"This is often caused by long-running GIL-holding in the task which acquired the lease."
                 )
-            self.leases[name][id_] = now
+                continue
+            known_leases[id_] = now
+            refreshed_lease_ids.append(id_)
+        return refreshed_lease_ids
 
     def _get_lease(self, name, lease_id):
         result = True
@@ -427,18 +448,37 @@ class Semaphore(SyncMethodMixin):
 
     async def _refresh_leases(self):
         if self.refresh_leases and self._leases:
+            lease_ids = list(self._leases)
             logger.debug(
                 "%s refreshing leases for %s with IDs %s",
                 self.id,
                 self.name,
-                self._leases,
+                lease_ids,
             )
-            await retry_operation(
+            refreshed_lease_ids = await retry_operation(
                 self.scheduler.semaphore_refresh_leases,
-                lease_ids=list(self._leases),
+                lease_ids=lease_ids,
                 name=self.name,
-                operation=f"semaphore refresh leases: id={self.id}, lease_ids={list(self._leases)}, name={self.name}",
+                operation=f"semaphore refresh leases: id={self.id}, lease_ids={lease_ids}, name={self.name}",
             )
+            # The scheduler only reports back the leases which are still alive. Any
+            # lease missing from the response has timed out (and its slot may have
+            # been granted to another borrower), so we must stop tracking it. This
+            # prevents a late heartbeat from being mistaken for the current holder
+            # and from overbooking the semaphore on a subsequent release.
+            if refreshed_lease_ids is not None:
+                alive = set(refreshed_lease_ids)
+                stale = [lease_id for lease_id in lease_ids if lease_id not in alive]
+                for lease_id in stale:
+                    logger.warning(
+                        "%s lost lease %s for %s because it timed out before the "
+                        "refresh was processed; the slot may have been granted to "
+                        "another borrower.",
+                        self.id,
+                        lease_id,
+                        self.name,
+                    )
+                    self._leases.remove(lease_id)
 
     async def _acquire(self, timeout=None):
         await self

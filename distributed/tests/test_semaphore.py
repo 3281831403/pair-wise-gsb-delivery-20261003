@@ -5,7 +5,6 @@ import logging
 import pickle
 import signal
 from datetime import timedelta
-from time import sleep
 
 import pytest
 
@@ -20,7 +19,6 @@ from distributed.utils_test import (
     captured_logger,
     cluster,
     gen_cluster,
-    slowidentity,
 )
 
 
@@ -318,103 +316,129 @@ async def test_retry_acquire(c, s, a, b):
         "distributed.scheduler.locks.lease-validation-interval": "100ms",
     },
 )
-async def test_oversubscribing_leases(c, s, a, b):
+async def test_late_refresh_does_not_resurrect_timed_out_lease(
+    c, s, a, b, monkeypatch
+):
     """
-    This test ensures that we detect oversubscription scenarios and will not
-    accept new leases as long as the semaphore is oversubscribed.
+    A late heartbeat must never bring a timed-out lease back to life.
 
-    Oversubscription may occur if tasks hold the GIL for a longer time than the
-    lease-timeout is configured causing the lease refresh to go stale and timeout.
-
-    We cannot protect ourselves entirely from this but we can ensure that while
-    a task with a timed out lease is still running, we block further
-    acquisitions until we return to normal.
-
-    An example would be a task which continuously locks the GIL for a longer
-    time than the lease timeout but this continuous lock only makes up a
-    fraction of the tasks runtime.
+    If a task holds the GIL for longer than the lease-timeout, its refresh goes
+    stale and the scheduler reclaims the lease. When the refresh finally arrives
+    it must be rejected instead of re-registering the dead lease, otherwise the
+    semaphore would be overbooked. The client learns from the response that its
+    lease has ended and drops it locally.
     """
-    # GH3705
+    import distributed.semaphore as semaphore_module
 
-    from distributed.worker import Worker, get_client
+    clock = {"now": 0.0}
+    monkeypatch.setattr(semaphore_module, "time", lambda: clock["now"])
 
-    # Using the metadata as a crude "asyncio.Event" since the proper event
-    # implementation cannot be serialized. For the purpose of this test a
-    # metadata check with a sleep loop is not elegant but practical.
-    await c.set_metadata("release", False)
-    sem = await Semaphore()
-    sem.refresh_callback.stop()
+    extension = s.extensions["semaphores"]
+    # Drive lease validation manually through the fake clock instead of relying
+    # on the wall-clock based periodic callback firing during an await.
+    lease_cb = s.periodic_callbacks["semaphore-lease-timeout"]
+    lease_cb.stop()
+    monkeypatch.setattr(lease_cb, "start", lambda: None)
+    name = "x"
+    sem = await Semaphore(name=name, max_leases=1)
 
-    def guaranteed_lease_timeout(x, sem):
-        """
-        This function simulates a payload computation with some GIL
-        locking in the beginning.
+    assert await sem.acquire()
+    lease_id = sem._leases[0]
+    assert extension.leases[name] == {lease_id: 0.0}
 
-        To simulate this we will manually disable the refresh callback, i.e.
-        all leases will eventually timeout. The function will only
-        release/return once the "Event" is set, i.e. our observer is done.
-        """
-        sem.refresh_leases = False
-        client = get_client()
+    # The refresh gets stuck / delayed beyond the lease timeout. Advancing the
+    # clock and running the validation reclaims the lease.
+    clock["now"] = 0.2
+    extension._check_lease_timeout()
+    assert lease_id not in extension.leases[name]
 
-        with sem:
-            # This simulates a task which holds the GIL for longer than the
-            # lease-timeout. This is twice the lease timeout to ensure that the
-            # leases are actually timed out
-            slowidentity(delay=0.2)
+    # The late heartbeat for the dead lease is rejected and does not re-create it
+    with captured_logger("distributed.semaphore", level=logging.CRITICAL) as caplog:
+        refreshed = extension.refresh_leases(name=name, lease_ids=[lease_id])
+    assert refreshed == []
+    assert lease_id not in extension.leases[name]
+    assert "Refreshing an unknown lease ID" in caplog.getvalue()
 
-            assert sem._leases
-            # Now the GIL is free again, i.e. we enable the callback again
-            sem.refresh_leases = True
-            sleep(0.1)
 
-            # This is the poormans Event.wait()
-            while client.get_metadata("release") is not True:
-                sleep(0.05)
+@gen_cluster(
+    client=True,
+    config={
+        "distributed.scheduler.locks.lease-timeout": "100ms",
+        "distributed.scheduler.locks.lease-validation-interval": "100ms",
+    },
+)
+async def test_late_heartbeat_cannot_take_over_new_holder(c, s, a, b, monkeypatch):
+    """
+    The round of a lease must be verifiable so that a late heartbeat cannot be
+    mistaken for the current holder.
 
-            assert sem.get_value() >= 1
-            return x
+    Scenario:
+      * The first holder's heartbeat is locked down locally.
+      * The clock is advanced until the scheduler reclaims the permit and another
+        borrower acquires it.
+      * The first holder then sends its late heartbeat followed by a normal, new
+        refresh.
+    Only the actual borrower keeps the slot; no extra slot is created and the
+    first holder learns that its old lease has ended.
+    """
+    import distributed.semaphore as semaphore_module
 
-    def observe_state(sem):
-        """
-        This function is 100% artificial and acts as an observer to verify
-        our assumptions. The function will wait until both payload tasks are
-        executing, i.e. we're in an oversubscription scenario. It will then
-        try to acquire and hopefully fail showing that the semaphore is
-        protected if the oversubscription is recognized.
-        """
-        sem.refresh_callback.stop()
-        # We wait until we're in an oversubscribed state, i.e. both tasks
-        # are executed although there should only be one allowed
-        while not sem.get_value() > 1:
-            sleep(0.2)
+    clock = {"now": 0.0}
+    monkeypatch.setattr(semaphore_module, "time", lambda: clock["now"])
 
-        # Once we're in an oversubscribed state, we must not be able to
-        # acquire a lease.
-        assert not sem.acquire(timeout=0)
+    extension = s.extensions["semaphores"]
+    # Drive lease validation manually through the fake clock instead of relying
+    # on the wall-clock based periodic callback firing during an await.
+    lease_cb = s.periodic_callbacks["semaphore-lease-timeout"]
+    lease_cb.stop()
+    monkeypatch.setattr(lease_cb, "start", lambda: None)
+    name = "x"
+    first = await Semaphore(name=name, max_leases=1)
+    second = await Semaphore(name=name, max_leases=1)
 
-        client = get_client()
-        client.set_metadata("release", True)
+    # First holder acquires the single permit. Its heartbeat is frozen locally.
+    assert await first.acquire()
+    first_lease = first._leases[0]
+    first.refresh_callback.stop()
+    assert set(extension.leases[name]) == {first_lease}
 
-    async with Worker(s.address) as observer:
-        futures = c.map(
-            guaranteed_lease_timeout, range(2), sem=sem, workers=[a.address, b.address]
-        )
-        fut_observe = c.submit(observe_state, sem=sem, workers=[observer.address])
+    # Advance the clock past the lease timeout and let the scheduler reclaim it.
+    clock["now"] = 0.2
+    extension._check_lease_timeout()
+    assert first_lease not in extension.leases[name]
+    assert extension.get_value(name) == 0
 
-        with captured_logger("distributed.semaphore", level=logging.DEBUG) as caplog:
-            payload, _ = await c.gather([futures, fut_observe])
+    # A new, healthy borrower now takes over the permit (a fresh round / lease).
+    assert await second.acquire()
+    second_lease = second._leases[0]
+    assert second_lease != first_lease
+    assert set(extension.leases[name]) == {second_lease}
 
-    logs = caplog.getvalue().split("\n")
-    timeouts = [log for log in logs if "timed out" in log]
-    refresh_unknown = [log for log in logs if "Refreshing an unknown lease ID" in log]
-    assert len(timeouts) >= 2
-    assert len(refresh_unknown) >= 2
+    # The first holder's late heartbeat for the *old* round is rejected. It must
+    # neither displace the new holder nor add an additional slot.
+    with captured_logger("distributed.semaphore", level=logging.CRITICAL) as caplog:
+        refreshed = extension.refresh_leases(name=name, lease_ids=[first_lease])
+    assert refreshed == []
+    assert "Refreshing an unknown lease ID" in caplog.getvalue()
+    assert set(extension.leases[name]) == {second_lease}
+    assert extension.get_value(name) == 1
 
-    assert sorted(payload) == [0, 1]
-    # Back to normal
-    while await sem.get_value():
-        await asyncio.sleep(0.01)
+    # Going through the client path informs the first holder that its old lease
+    # has ended and prunes it locally.
+    assert list(first._leases) == [first_lease]
+    await first._refresh_leases()
+    assert first_lease not in first._leases
+
+    # The actual borrower's normal, new refresh keeps working and keeps the
+    # single slot intact.
+    await second._refresh_leases()
+    assert set(extension.leases[name]) == {second_lease}
+    assert extension.get_value(name) == 1
+
+    # No new acquisition is possible while the actual holder keeps the permit.
+    third = await Semaphore(name=name, max_leases=1)
+    assert not await third.acquire(timeout=0)
+    assert extension.get_value(name) == 1
 
 
 @gen_cluster(client=True)
