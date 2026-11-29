@@ -107,9 +107,21 @@ async def test_no_end():
 async def test_connection_error():
     class BrokenChannel:
         _calls_started = 0
+        _calls_succeeded = 0
+        _calls_failed = 0
+        _draining = False
+
+        def __init__(self):
+            self._active_streams = set()
 
         def __connect__(self):
             raise IOError('Intentionally broken connection')
+
+        def _stream_opened(self, stream):
+            self._active_streams.add(stream)
+
+        def _stream_closed(self, stream):
+            self._active_streams.discard(stream)
 
     stream = Stream(BrokenChannel(), '/foo/bar', MultiDict(),
                     Cardinality.UNARY_UNARY, DummyRequest, DummyReply,

@@ -7,8 +7,9 @@ import warnings
 import ipaddress
 
 from types import TracebackType
+from typing import ContextManager
 from typing import Generic, Optional, Union, Type, List, Sequence, Any, cast
-from typing import Dict, Tuple, TYPE_CHECKING
+from typing import Dict, Tuple, Set, TYPE_CHECKING
 
 try:
     import ssl as _ssl
@@ -107,7 +108,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
     _stream: _Stream
     _release_stream: 'IReleaseStream'
 
-    _wrapper_ctx = None
+    _wrapper_ctx: Optional[ContextManager[None]] = None
 
     #: This property contains initial metadata, received with headers from
     #: the server. It equals to ``None`` initially, and to a multi-dict object
@@ -502,6 +503,12 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
             self._cancel_done = True
 
     async def __aenter__(self) -> 'Stream[_SendType, _RecvType]':
+        if self._channel._draining:
+            raise GRPCError(
+                Status.UNAVAILABLE,
+                'Channel is shutting down and does not accept new RPCs',
+            )
+
         if self._deadline is None:
             self._wrapper = Wrapper()
         else:
@@ -511,6 +518,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
 
         self._channel._calls_started += 1
         self._channel._last_call_started = time.monotonic()
+        self._channel._stream_opened(self)
         return self
 
     async def _maybe_finish(self) -> None:
@@ -545,29 +553,32 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
         exc_val: Optional[BaseException],
         exc_tb: Optional[TracebackType],
     ) -> None:
-        if not self._send_request_done:
-            return
         try:
-            reraise = False
-            if exc_val is None:
-                try:
-                    await self._maybe_finish()
-                except Exception:
-                    exc_type, exc_val, exc_tb = sys.exc_info()
-                    reraise = True
+            if not self._send_request_done:
+                return
+            try:
+                reraise = False
+                if exc_val is None:
+                    try:
+                        await self._maybe_finish()
+                    except Exception:
+                        exc_type, exc_val, exc_tb = sys.exc_info()
+                        reraise = True
 
-            if isinstance(exc_val, StreamTerminatedError):
-                self._maybe_raise()
+                if isinstance(exc_val, StreamTerminatedError):
+                    self._maybe_raise()
 
-            if reraise:
-                assert exc_val is not None
-                raise exc_val
+                if reraise:
+                    assert exc_val is not None
+                    raise exc_val
+            finally:
+                if self._stream.closable:
+                    self._stream.reset_nowait()
+                self._release_stream()
+                if self._wrapper_ctx is not None:
+                    self._wrapper_ctx.__exit__(exc_type, exc_val, exc_tb)
         finally:
-            if self._stream.closable:
-                self._stream.reset_nowait()
-            self._release_stream()
-            if self._wrapper_ctx is not None:
-                self._wrapper_ctx.__exit__(exc_type, exc_val, exc_tb)
+            self._channel._stream_closed(self)
 
             if exc_val is None:
                 self._channel._calls_succeeded += 1
@@ -697,6 +708,12 @@ class Channel:
         self._connect_lock = asyncio.Lock()
         self._state = _ChannelState.IDLE
 
+        # graceful shutdown (drain) state
+        self._draining = False
+        self._active_streams: Set['Stream[Any, Any]'] = set()
+        self._no_active_streams = asyncio.Event()
+        self._no_active_streams.set()
+
         config = Configuration() if config is None else config
         self._config = config.__for_client__()
 
@@ -811,13 +828,61 @@ class Channel:
                       status_details_codec=self._status_details_codec,
                       dispatch=self.__dispatch__, deadline=deadline)
 
+    def _stream_opened(self, stream: 'Stream[Any, Any]') -> None:
+        self._active_streams.add(stream)
+        self._no_active_streams.clear()
+
+    def _stream_closed(self, stream: 'Stream[Any, Any]') -> None:
+        self._active_streams.discard(stream)
+        if not self._active_streams:
+            self._no_active_streams.set()
+
     def close(self) -> None:
         """Closes connection to the server.
+
+        This is an immediate, non-graceful shutdown: the underlying HTTP/2
+        connection is closed right away, terminating any in-flight RPCs. Use
+        the :py:meth:`drain` coroutine when you need to let already started
+        RPCs finish before releasing the connection.
         """
         if self._protocol is not None:
             self._protocol.processor.close()
             del self._protocol
         self._state = _ChannelState.IDLE
+
+    async def drain(self, timeout: Optional[float] = None) -> None:
+        """Coroutine to gracefully shut down the connection.
+
+        Once this coroutine is entered, the channel moves into the closing
+        phase and immediately rejects every new RPC with
+        :py:class:`~grpclib.exceptions.GRPCError` of the
+        :py:attr:`~grpclib.const.Status.UNAVAILABLE` status, so such requests
+        are never sent over the wire. RPCs that were started before the drain
+        are not affected and are allowed to finish reading their responses.
+
+        The coroutine waits up to ``timeout`` seconds for all in-flight RPCs to
+        complete. When they all finish - or when the waiting time elapses -
+        the underlying HTTP/2 connection is released, terminating any RPC that
+        is still running. After the drain the channel behaves exactly like
+        after :py:meth:`close`.
+
+        :param timeout: maximum time, in seconds, to wait for in-flight RPCs.
+            ``None`` (the default) means to wait indefinitely.
+        """
+        self._draining = True
+        try:
+            if timeout is None:
+                await self._no_active_streams.wait()
+            else:
+                try:
+                    await asyncio.wait_for(
+                        self._no_active_streams.wait(),
+                        timeout,
+                    )
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            self.close()
 
     def __del__(self) -> None:
         if self._protocol is not None:

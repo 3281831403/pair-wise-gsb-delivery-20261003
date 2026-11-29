@@ -47,6 +47,39 @@ There are two ways to call RPC methods:
 See reference docs for all method types and for the
 :py:class:`~grpclib.client.Stream` methods and attributes.
 
+Graceful shutdown
+~~~~~~~~~~~~~~~~~
+
+When a service is preparing to exit while it is still reusing a single gRPC
+channel, you can drain that channel instead of closing it abruptly.
+
+:py:meth:`~grpclib.client.Channel.drain` is a coroutine which, as soon as it is
+entered, moves the channel into the closing phase. From that moment on every
+new RPC fails immediately with an :py:class:`~grpclib.exceptions.GRPCError` of
+the :py:attr:`~grpclib.const.Status.UNAVAILABLE` status - such requests are
+never sent over the wire. RPCs that were started before the drain are not
+affected and keep reading their responses until they finish.
+
+The coroutine waits up to ``timeout`` seconds for these in-flight RPCs to
+complete. When they all finish - or when the waiting time elapses - the
+underlying HTTP/2 connection is released, terminating any RPC that is still
+running. After the drain the channel behaves exactly like after
+:py:meth:`~grpclib.client.Channel.close`.
+
+.. code-block:: python3
+
+  channel = Channel(host, port)
+  try:
+      ...  # serve RPCs through this channel
+  finally:
+      # reject new RPCs, let the started ones finish, but never wait longer
+      # than 5 seconds before releasing the connection
+      await channel.drain(timeout=5.0)
+
+Note that :py:meth:`~grpclib.client.Channel.close` keeps its original
+immediate-shutdown semantics: it closes the connection right away without
+waiting for any in-flight RPC.
+
 Secure Channels
 ~~~~~~~~~~~~~~~
 

@@ -63,6 +63,7 @@ class ChannelStub:
     _calls_started = 0
     _calls_succeeded = 0
     _calls_failed = 0
+    _draining = False
 
     def __init__(self, protocol, *, connect_time=None):
         self._scheme = 'http'
@@ -71,7 +72,15 @@ class ChannelStub:
         self.__protocol__ = protocol
         self.__connect_time = connect_time
 
+        self._active_streams = set()
+
     async def __connect__(self):
         if self.__connect_time is not None:
             await asyncio.sleep(self.__connect_time)
         return self.__protocol__
+
+    def _stream_opened(self, stream):
+        self._active_streams.add(stream)
+
+    def _stream_closed(self, stream):
+        self._active_streams.discard(stream)

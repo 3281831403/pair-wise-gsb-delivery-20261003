@@ -1,6 +1,15 @@
 Changelog
 =========
 
+0.4.10
+~~~~~~
+
+  - Added ``Channel.drain`` coroutine for graceful shutdown: once entered it
+    rejects new RPCs with the ``UNAVAILABLE`` status, lets already started RPCs
+    finish reading their responses, waits up to a caller-provided timeout and
+    then releases the underlying HTTP/2 connection; ``Channel.close`` keeps its
+    immediate-shutdown semantics
+
 0.4.9
 ~~~~~
 
