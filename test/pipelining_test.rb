@@ -103,3 +103,83 @@ class PipeliningTest < Minitest::Test
     connection.batch_requests(request_count_requests(4), limit).map(&:body)
   end
 end
+
+# Connection#requests writes its internal :pipeline/:persistent flags into
+# working copies of the caller's request hashes. With mock: true no socket is
+# opened, so a block stub can observe the flags each request actually carries.
+class PipeliningFrozenParamsTest < Minitest::Test
+  include WithoutProxyEnv
+
+  def setup
+    super
+    Excon.stubs.clear
+  end
+
+  def teardown
+    Excon.stubs.clear
+    super
+  end
+
+  # A stub that records each request's path and internal pipeline flags, and
+  # answers with the path so the response order can be checked.
+  def record_requests(seen)
+    Excon.stub({}) do |params|
+      seen << {
+        path: params[:path],
+        pipeline: params[:pipeline],
+        persistent: params[:persistent]
+      }
+      { body: params[:path], status: 200 }
+    end
+  end
+
+  def test_returns_responses_in_the_order_of_the_frozen_request_hashes
+    seen = []
+    record_requests(seen)
+    connection = Excon.new('http://127.0.0.1:9292', mock: true)
+    params = [{ path: '/x' }.freeze, { path: '/y' }.freeze]
+
+    responses = connection.requests(params)
+
+    assert_equal ['/x', '/y'], responses.map(&:body)
+    assert_equal(['/x', '/y'], seen.map { |request| request[:path] })
+  end
+
+  def test_keeps_the_connection_open_for_each_request_but_the_last
+    seen = []
+    record_requests(seen)
+    # the default connection is not persistent
+    connection = Excon.new('http://127.0.0.1:9292', mock: true)
+
+    connection.requests([{ path: '/x' }.freeze, { path: '/y' }.freeze])
+
+    assert(seen.all? { |request| request[:pipeline] == true })
+    assert_equal true, seen.first[:persistent]  # keep-alive marker
+    assert_equal false, seen.last[:persistent]  # closed by default
+  end
+
+  def test_does_not_mutate_the_frozen_request_hashes
+    seen = []
+    record_requests(seen)
+    connection = Excon.new('http://127.0.0.1:9292', mock: true)
+    params = [{ path: '/x' }.freeze, { path: '/y' }.freeze]
+
+    connection.requests(params)
+
+    # the caller's hashes still hold only the keys it provided
+    assert_equal [{ path: '/x' }, { path: '/y' }], params.map(&:to_h)
+  end
+
+  def test_reusing_a_template_hash_does_not_leak_pipeline_flags_into_it
+    seen = []
+    record_requests(seen)
+    connection = Excon.new('http://127.0.0.1:9292', mock: true)
+    template = { method: :get, path: '/x' }
+
+    2.times { connection.requests([template, { path: '/y' }]) }
+
+    assert_equal [:method, :path], template.keys
+    assert_equal 4, seen.size
+    assert_equal(['/x', '/y', '/x', '/y'], seen.map { |request| request[:path] })
+  end
+end

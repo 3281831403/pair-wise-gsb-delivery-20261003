@@ -366,11 +366,18 @@ module Excon
       # as in #request: reset unless every response was read
       socket_reusable = false
 
-      pipeline_params.each {|params| params.merge!(:pipeline => true, :persistent => true) }
-      pipeline_params.last[:persistent] = @data[:persistent]
+      # Work on per-request copies: callers may reuse, or freeze, the same
+      # request template across calls, so the pipeline's internal :pipeline
+      # and :persistent flags must not be written back into their hashes.
+      # Every request keeps the connection open for the next one, except the
+      # last, which follows the connection's own :persistent setting.
+      params = pipeline_params.map do |request_params|
+        request_params.merge(:pipeline => true, :persistent => true)
+      end
+      params.last[:persistent] = @data[:persistent] unless params.empty?
 
-      responses = pipeline_params.map do |params|
-        request(params)
+      responses = params.map do |request_params|
+        request(request_params)
       end.map do |datum|
         Excon::Response.new(response(datum)[:response])
       end
