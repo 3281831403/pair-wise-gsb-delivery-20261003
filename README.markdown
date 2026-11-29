@@ -441,7 +441,9 @@ Book.import books, validate_uniqueness: true
 
 ### Return Info
 
-The `import` method returns a `Result` object that responds to `failed_instances` and `num_inserts`. Additionally, for users of Postgres and MariaDB 10.5+, there will be two arrays `ids` and `results` that can be accessed. These are populated with `INSERT ... RETURNING`, which also sets the ids of imported models. On MariaDB this means `affected_rows` isn't available, since MariaDB doesn't report it for `INSERT ... RETURNING`; pass `no_returning: true` to get `affected_rows` instead of `ids`.
+The `import` method returns a `Result` object that responds to `failed_instances` and `num_inserts`. Additionally, for users of Postgres, MariaDB 10.5+ and SQLite 3.35+, there will be two arrays `ids` and `results` that can be accessed. These are populated with `INSERT ... RETURNING`, which also sets the ids of imported models. On MariaDB this means `affected_rows` isn't available, since MariaDB doesn't report it for `INSERT ... RETURNING`; pass `no_returning: true` to get `affected_rows` instead of `ids`. SQLite only reads the inserted rows back when `returning` is given, and leaves the ids of imported models alone, as it can't set them the way Postgres does.
+
+On SQLite, `ids` and `results` only hold the rows the database actually inserted. Rows skipped by `on_duplicate_key_ignore` aren't returned, so the keys that come back stay matched to the rows that were inserted rather than shifting onto the rows after them. Each returned row carries its own id next to the requested columns, but SQLite doesn't promise the returned rows come back in the order they were inserted, so pair the two arrays up rather than relying on their position.
 
 ```ruby
 articles = [
@@ -460,10 +462,11 @@ demo.num_inserts
 
 demo.ids
 => ["1", "2"] # for Postgres and MariaDB 10.5+
+=> [1, 2] # for SQLite 3.35+ when :returning is given
 => [] # for other DBs
 
 demo.results
-=> ["First Article", "Second Article"] # for Postgres and MariaDB 10.5+
+=> ["First Article", "Second Article"] # for Postgres, MariaDB 10.5+ and SQLite 3.35+
 => [] # for other DBs
 ```
 
@@ -542,7 +545,7 @@ The following database adapters are currently supported:
 * MySQL2 - supports core import functionality plus on duplicate key update support (included in activerecord-import 0.2.0 and higher)
 * MariaDB - supported through the MySQL2 and Trilogy adapters, with the same functionality as MySQL. MariaDB 10.5+ also supports `ids`, `returning` and recursive imports.
 * PostgreSQL - supports core import functionality (included in activerecord-import 0.1.0 and higher)
-* SQLite3 - supports core import functionality (included in activerecord-import 0.1.0 and higher)
+* SQLite3 - supports core import functionality (included in activerecord-import 0.1.0 and higher). SQLite 3.35+ also supports `returning`.
 * Oracle - supports core import functionality through DML trigger (available as an external gem: [activerecord-import-oracle_enhanced](https://github.com/keeguon/activerecord-import-oracle_enhanced))
 * SQL Server - supports core import functionality (available as an external gem: [activerecord-import-sqlserver](https://github.com/keeguon/activerecord-import-sqlserver))
 

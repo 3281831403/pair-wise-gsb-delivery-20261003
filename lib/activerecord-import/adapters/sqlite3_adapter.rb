@@ -6,6 +6,7 @@ module ActiveRecord::Import::SQLite3Adapter
 
   MIN_VERSION_FOR_IMPORT = "3.7.11"
   MIN_VERSION_FOR_UPSERT = "3.24.0"
+  MIN_VERSION_FOR_RETURNING = "3.35.0"
   SQLITE_LIMIT_COMPOUND_SELECT = 500
 
   # Override our conformance to ActiveRecord::Import::ImportSupport interface
@@ -19,14 +20,22 @@ module ActiveRecord::Import::SQLite3Adapter
     database_version >= MIN_VERSION_FOR_UPSERT
   end
 
+  # INSERT statements return the inserted rows with RETURNING as of SQLite 3.35.0
+  def supports_import_returning?
+    database_version >= MIN_VERSION_FOR_RETURNING
+  end
+
   def supports_default_keyword_in_values?
     false
   end
 
   # +sql+ can be a single string or an array. If it is an array all
   # elements that are in position >= 1 will be appended to the final SQL.
-  def insert_many( sql, values, _options = {}, *args ) # :nodoc:
+  def insert_many( sql, values, options = {}, *args ) # :nodoc:
     number_of_inserts = 0
+    returning = import_returning?( options )
+    returned_columns = []
+    returned_rows = []
 
     base_sql, post_sql = case sql
                          when String
@@ -42,11 +51,38 @@ module ActiveRecord::Import::SQLite3Adapter
       value_sets.each do |value_set|
         number_of_inserts += 1
         sql2insert = base_sql + value_set.join( ',' ) + post_sql
-        insert( sql2insert, *args )
+
+        if returning
+          # Don't use #insert here: ActiveRecord appends its own
+          # RETURNING <primary key> clause to statements run through it.
+          result = exec_query( sql2insert, *args )
+          returned_columns = result.columns
+          returned_rows.concat( result.rows )
+        else
+          insert( sql2insert, *args )
+        end
       end
     end
 
-    ActiveRecord::Import::Result.new([], number_of_inserts, [], [])
+    ids = []
+    results = []
+
+    if returning
+      clear_query_cache if query_cache_enabled
+
+      # Each returned row carries its own id alongside the requested columns,
+      # and rows skipped by on_duplicate_key_ignore are never returned at all.
+      # So the ids and results describe the rows the database accepted, and the
+      # id of an existing row can't end up against a different input row.
+      returned_values = if returned_columns.size > 1
+        { values: returned_rows, columns: returned_columns }
+      else
+        { values: returned_rows.map( &:first ) }
+      end
+      ids, results = ids_and_results_from_returned_values( returned_values, options )
+    end
+
+    ActiveRecord::Import::Result.new([], number_of_inserts, ids, results)
   end
 
   def pre_sql_statements( options )
@@ -66,7 +102,31 @@ module ActiveRecord::Import::SQLite3Adapter
       sql << sql_for_on_duplicate_key_ignore( options[:on_duplicate_key_ignore] )
     end
 
-    sql + super
+    sql += super
+
+    # RETURNING has to come last, after any ON CONFLICT clause. Without the
+    # :returning option the import doesn't read anything back, as it always has.
+    if import_returning?( options )
+      sql << "RETURNING #{returning_selections( options ).join(', ')}"
+    elsif returning_requested?( options ) && !supports_import_returning?
+      logger&.warn "Ignoring the :returning option because reading inserted rows back requires " \
+        "SQLite #{MIN_VERSION_FOR_RETURNING} or later, but this database is #{database_version}."
+    end
+
+    sql
+  end
+
+  # Returns true if the import should use INSERT ... RETURNING to read back the
+  # imported rows. This is opt-in: only imports given the :returning option read
+  # anything back, so importing without it behaves as it did before.
+  def import_returning?( options ) # :nodoc:
+    supports_import_returning? && returning_requested?( options )
+  end
+
+  # Returns true if the import asked to read rows back and didn't opt out with
+  # :no_returning, which :recursive imports always need.
+  def returning_requested?( options ) # :nodoc:
+    options[:returning].present? && !(options[:no_returning] && !options[:recursive])
   end
 
   def next_value_for_sequence(sequence_name)

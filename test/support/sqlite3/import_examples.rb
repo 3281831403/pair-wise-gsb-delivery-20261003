@@ -5,6 +5,10 @@ def should_support_sqlite3_import_functionality
     should_support_sqlite_upsert_functionality
   end
 
+  if ActiveRecord::Base.connection_pool.with_connection(&:supports_import_returning?)
+    should_support_sqlite_returning_functionality
+  end
+
   describe "#supports_imports?" do
     it "should support import" do
       assert ActiveRecord::Base.supports_import?
@@ -249,6 +253,113 @@ def should_support_sqlite_upsert_functionality
           should_update_updated_at_on_timestamp_columns
         end
       end
+    end
+  end
+end
+
+# SQLite 3.35+ can read the inserted rows back with INSERT ... RETURNING, opt-in
+# with the :returning option.
+def should_support_sqlite_returning_functionality
+  describe "#import with :returning" do
+    let(:columns) { %i(tenant name) }
+
+    it "returns only the rows it inserted, with their real ids, when ignoring duplicates" do
+      Tenant.create!(tenant: 1, name: "b")
+
+      result = Tenant.import columns, [[1, "a"], [1, "b"], [1, "c"]],
+        on_duplicate_key_ignore: true, returning: %w(id name), batch_size: 1, validate: false
+
+      inserted = Tenant.where(name: %w(a c)).order(:id).pluck(:id, :name)
+      existing = Tenant.find_by!(tenant: 1, name: "b")
+
+      # Each returned pair is the row the database actually inserted, so the
+      # existing row's id can't be reported against one of the new rows.
+      assert_equal inserted, result.results.sort
+      assert_equal inserted.map(&:first), result.ids.sort
+      assert_equal %w(a c), result.results.map(&:last).sort
+      refute_includes result.ids, existing.id
+    end
+
+    it "doesn't apply the id of a skipped row to a later one" do
+      Tenant.create!(tenant: 1, name: "b")
+
+      result = Tenant.import columns, [[1, "a"], [1, "b"], [1, "c"]],
+        on_duplicate_key_ignore: true, returning: %w(name), batch_size: 1, validate: false
+
+      assert_equal %w(a c), result.results.sort
+      assert_equal 2, result.ids.size
+
+      result.results.zip(result.ids).each do |name, id|
+        assert_equal Tenant.where(name: name).pick(:id), id
+      end
+    end
+
+    it "returns nothing when every row conflicts" do
+      Tenant.create!(tenant: 1, name: "b")
+
+      result = Tenant.import columns, [[1, "b"]],
+        on_duplicate_key_ignore: true, returning: %w(id name), batch_size: 1, validate: false
+
+      assert_equal [], result.ids
+      assert_equal [], result.results
+    end
+
+    it "returns the given business columns along with the ids" do
+      result = Tenant.import columns, [[1, "a"], [1, "c"]], returning: %w(name), validate: false
+
+      tenants = Tenant.order(:id).pluck(:id, :name)
+      assert_equal tenants.map(&:first).sort, result.ids.sort
+      assert_equal tenants.map(&:last).sort, result.results.sort
+    end
+
+    it "returns the rows of an import it splits into several statements" do
+      result = Tenant.import columns, [[1, "a"], [1, "b"], [1, "c"]],
+        returning: %w(id name), batch_size: 2, validate: false
+
+      assert_equal 2, result.num_inserts
+      assert_equal Tenant.order(:id).pluck(:id, :name), result.results.sort
+    end
+
+    it "returns the rows for imported models without marking them persisted" do
+      tenants = [Tenant.new(tenant: 1, name: "a"), Tenant.new(tenant: 1, name: "b")]
+      result = Tenant.import tenants, returning: %w(id name)
+
+      assert_equal Tenant.order(:id).pluck(:id, :name), result.results.sort
+      assert tenants.all?(&:new_record?)
+    end
+
+    it "returns columns given as raw SQL" do
+      result = Tenant.import columns, [[1, "a"]], returning: ["name", "upper(name) AS upname"], validate: false
+
+      assert_equal [%w(a A)], result.results
+    end
+
+    it "leaves the ids and results empty without the :returning option" do
+      result = Tenant.import columns, [[1, "a"]], validate: false
+
+      assert_equal [], result.ids
+      assert_equal [], result.results
+    end
+
+    it "leaves the ids and results empty with :no_returning" do
+      result = Tenant.import columns, [[1, "a"]], returning: %w(id name), no_returning: true, validate: false
+
+      assert_equal [], result.ids
+      assert_equal [], result.results
+    end
+
+    it "warns and returns nothing when the SQLite version can't return rows" do
+      Tenant.connection_pool.with_connection do |conn|
+        conn.stubs(:supports_import_returning?).returns(false)
+        logger = stub(warn: nil)
+        conn.stubs(:logger).returns(logger)
+        logger.expects(:warn).with(regexp_matches(/requires SQLite 3\.35\.0/))
+
+        result = Tenant.import columns, [[1, "a"]], returning: %w(id name), validate: false
+        assert_equal [], result.ids
+        assert_equal [], result.results
+      end
+      assert_equal 1, Tenant.count
     end
   end
 end

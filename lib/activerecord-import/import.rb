@@ -350,6 +350,14 @@ class ActiveRecord::Base
     # * +recursive+ - true|false, tells import to import all has_many/has_one
     #   associations if the adapter supports setting the primary keys of the
     #   newly imported objects. PostgreSQL and MariaDB 10.5+ only.
+    # * +returning+ - an Array of column names, or a String of raw SQL, telling
+    #   import to read the inserted rows back with INSERT ... RETURNING, which
+    #   also sets the ids of imported objects on PostgreSQL and MariaDB 10.5+.
+    #   The returned values are on the Result's +ids+ and +results+. SQLite 3.35+
+    #   supports it too, returning only the rows it inserted, which keeps the
+    #   returned keys matched to those rows when duplicates are ignored.
+    # * +no_returning+ - true|false, tells import not to use INSERT ... RETURNING,
+    #   leaving +ids+ and +results+ empty.
     # * +batch_size+ - an integer value to specify the max number of records to
     #   include per insert. Defaults to the total number of records to import.
     #

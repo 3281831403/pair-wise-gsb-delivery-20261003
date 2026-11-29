@@ -1,3 +1,12 @@
+## Unreleased
+
+### New Features
+
+* SQLite 3.35+ supports the `:returning` option, reading the inserted rows back with
+  `INSERT ... RETURNING`. `Result#ids` and `Result#results` hold the rows the database actually
+  inserted, so rows skipped by `on_duplicate_key_ignore` leave no gap that shifts later keys onto
+  the wrong input rows. Imports without `:returning` are unchanged and still return no ids.
+
 ## Changes in 3.0.1
 
 ### Fixes

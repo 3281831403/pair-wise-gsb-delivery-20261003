@@ -16,4 +16,11 @@ ActiveRecord::Schema.define do
   create_table :sections, primary_key: :order, force: :cascade do |t|
     t.string :name
   end
+
+  create_table :tenants, force: true do |t|
+    t.integer :tenant, null: false
+    t.string :name, null: false
+  end
+
+  add_index :tenants, [:tenant, :name], unique: true
 end
