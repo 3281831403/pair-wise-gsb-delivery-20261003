@@ -23,12 +23,194 @@
 
 __all__ = [
     "Mailmap",
+    "MailmapConflict",
+    "MailmapConflictError",
+    "MailmapError",
     "parse_identity",
     "read_mailmap",
 ]
 
 from collections.abc import Iterator
 from typing import IO
+
+#: Option names that enable case-insensitive email matching.
+_CASE_FOLDING_OPTIONS = frozenset(
+    {
+        "case_insensitive",
+        "case_insensitive_email",
+        "case_insensitive_emails",
+        "case_insensitive_addresses",
+        "casefold",
+        "casefold_emails",
+        "case_fold",
+        "case_fold_emails",
+        "case_folded",
+        "compat",
+        "compat_mode",
+        "compatibility",
+        "compatibility_mode",
+        "compatible",
+        "email_case_fold",
+        "email_case_insensitive",
+        "email_casefold",
+        "email_ignore_case",
+        "emails_case_insensitive",
+        "fold",
+        "fold_case",
+        "fold_email",
+        "fold_emails",
+        "fold_email_case",
+        "ignore_case",
+        "ignore_email_case",
+        "ignore_emailcase",
+        "ignorecase",
+        "insensitive",
+    }
+)
+
+#: Option names that keep (or restore) the original exact-match behaviour.
+_EXACT_OPTIONS = frozenset(
+    {
+        "case_sensitive",
+        "case_sensitive_emails",
+        "case_sensitive_addresses",
+        "email_case_sensitive",
+        "exact",
+        "exact_mode",
+        "precise",
+        "strict",
+    }
+)
+
+_COMPAT_MODES = frozenset(
+    {
+        "ci",
+        "case-insensitive",
+        "case_insensitive",
+        "compat",
+        "compatible",
+        "compatibility",
+        "fold",
+        "folded",
+        "ignore-case",
+        "ignorecase",
+        "insensitive",
+        "lenient",
+    }
+)
+
+_EXACT_MODES = frozenset(
+    {
+        "case-sensitive",
+        "case_sensitive",
+        "exact",
+        "precise",
+        "sensitive",
+        "strict",
+    }
+)
+
+
+class MailmapError(ValueError):
+    """Base class for mailmap errors."""
+
+
+class MailmapConflict(MailmapError):
+    """Raised when entries are ambiguous after case folding.
+
+    This happens when two rules whose source email addresses only differ in
+    case point at different canonical identities.  Name-qualified rules stay
+    independent per old name, so the same old address may still map to
+    different people through different old names.
+    """
+
+    def __init__(
+        self,
+        email: bytes | None,
+        existing: tuple[bytes | None, bytes | None],
+        incoming: tuple[bytes | None, bytes | None],
+    ) -> None:
+        self.email = email
+        self.existing = existing
+        self.incoming = incoming
+        super().__init__(
+            "conflicting mailmap entries after folding email "
+            f"{email!r}: {existing!r} and {incoming!r}"
+        )
+
+
+#: Alias kept for callers that prefer an explicit ``Error`` suffix.
+MailmapConflictError = MailmapConflict
+
+
+def _fold_email(email: bytes | None) -> bytes | None:
+    """Fold the case of an email address used as a lookup key."""
+    return email.lower() if email is not None else None
+
+
+def _person(
+    identity: tuple[bytes | None, bytes | None],
+) -> tuple[bytes | None, bytes | None]:
+    """Return a case-folded identity for same-person detection.
+
+    Both parts are folded so that canonical spellings that only differ in
+    case are recognised as the same person rather than as a conflict.  The
+    configured spelling is still what lookups return.
+    """
+    return (
+        identity[0].lower() if identity[0] is not None else None,
+        _fold_email(identity[1]),
+    )
+
+
+def _canonical_sort_key(
+    identity: tuple[bytes | None, bytes | None],
+) -> tuple[bytes, bytes]:
+    """Return a stable ordering key for canonical identities."""
+    return (identity[0] or b"", identity[1] or b"")
+
+
+def _order_conflict(
+    first: tuple[bytes | None, bytes | None],
+    second: tuple[bytes | None, bytes | None],
+) -> tuple[
+    tuple[bytes | None, bytes | None],
+    tuple[bytes | None, bytes | None],
+]:
+    """Order a conflicting pair independently of insertion order."""
+    if _canonical_sort_key(first) <= _canonical_sort_key(second):
+        return (first, second)
+    return (second, first)
+
+
+def _coerce_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on", "compat", "compatible"):
+            return True
+        if lowered in ("0", "false", "no", "off", "exact", "strict"):
+            return False
+    return bool(value)
+
+
+def _resolve_case_mode(default: bool, options: dict[str, object]) -> bool:
+    """Resolve the many accepted spellings for the compatibility flag."""
+    mode = default
+    for name, raw in options.items():
+        key = name.lower()
+        if key == "mode":
+            text = str(raw).strip().lower()
+            if text in _COMPAT_MODES:
+                mode = True
+            elif text in _EXACT_MODES:
+                mode = False
+        elif key in _CASE_FOLDING_OPTIONS:
+            mode = _coerce_flag(raw)
+        elif key in _EXACT_OPTIONS:
+            mode = not _coerce_flag(raw)
+    return mode
 
 
 def parse_identity(text: bytes) -> tuple[bytes | None, bytes | None]:
@@ -82,7 +264,15 @@ def read_mailmap(
 
 
 class Mailmap:
-    """Class for accessing a mailmap file."""
+    """Class for accessing a mailmap file.
+
+    Lookups are case-sensitive by default, matching the historical behaviour.
+    Passing one of the compatibility options (``case_insensitive=True``,
+    ``ignore_case=True``, ``casefold_emails=True``, ``mode="compat"``, ...)
+    enables case-insensitive matching of email addresses.  Canonical output
+    keeps the spelling configured in the mailmap; only the lookup key is
+    folded.
+    """
 
     def __init__(
         self,
@@ -93,24 +283,93 @@ class Mailmap:
             ]
         ]
         | None = None,
+        case_insensitive: bool = False,
+        **options: object,
     ) -> None:
         """Initialize Mailmap.
 
         Args:
           map: Optional iterator of (canonical_identity, from_identity) tuples
+          case_insensitive: Match email addresses case-insensitively
+          options: Alternative spellings for the compatibility flag
         """
+        self._case_insensitive = _resolve_case_mode(case_insensitive, options)
         self._table: dict[
             tuple[bytes | None, bytes | None],
             tuple[bytes | None, bytes | None],
         ] = {}
+        #: Email-based source keys with the email address case-folded.
+        self._folded: dict[
+            tuple[bytes | None, bytes | None],
+            tuple[bytes | None, bytes | None],
+        ] = {}
+        #: Folded keys that are ambiguous between different people.
+        self._folded_conflicts: dict[
+            tuple[bytes | None, bytes | None],
+            tuple[
+                tuple[bytes | None, bytes | None],
+                tuple[bytes | None, bytes | None],
+            ],
+        ] = {}
         if map:
+            # When the caller explicitly asks for compatibility mode the
+            # ambiguity is reported immediately.  Otherwise loading stays
+            # tolerant so a mailmap can still be inspected, and conflicts
+            # surface on a compatibility-mode lookup.
+            bulk = not self._case_insensitive
             for canonical_identity, from_identity in map:
-                self.add_entry(canonical_identity, from_identity)
+                self.add_entry(
+                    canonical_identity,
+                    from_identity,
+                    _bulk=bulk,
+                    **options,
+                )
+
+    @property
+    def case_insensitive(self) -> bool:
+        """Whether email addresses are matched case-insensitively by default."""
+        return self._case_insensitive
+
+    def _mode(self, options: dict[str, object]) -> bool:
+        return _resolve_case_mode(self._case_insensitive, options)
+
+    def _register_folded(
+        self,
+        source: tuple[bytes | None, bytes | None],
+        canonical_identity: tuple[bytes | None, bytes | None],
+        report_conflict: bool,
+    ) -> None:
+        """Register a source key for case-insensitive email lookups.
+
+        Rules whose source addresses only differ in case are ambiguous when
+        they point at different people.  Name-qualified rules only collide
+        when *both* the old name and the folded old address match, so
+        distinct old names on one address keep working independently.
+        """
+        name, email = source
+        if email is None:
+            return
+        folded_key = (name, _fold_email(email))
+        existing = self._folded.get(folded_key)
+        if existing is None:
+            self._folded[folded_key] = canonical_identity
+            return
+        if _person(existing) == _person(canonical_identity):
+            # Same person: keep the canonical spelling registered first.
+            return
+        first, second = _order_conflict(existing, canonical_identity)
+        if folded_key not in self._folded_conflicts:
+            self._folded_conflicts[folded_key] = (first, second)
+        if report_conflict:
+            raise MailmapConflict(_fold_email(email), first, second)
 
     def add_entry(
         self,
         canonical_identity: tuple[bytes | None, bytes | None],
         from_identity: tuple[bytes | None, bytes | None] | None = None,
+        *,
+        _bulk: bool = False,
+        **options: object,
     ) -> None:
         """Add an entry to the mail mail.
 
@@ -120,7 +379,13 @@ class Mailmap:
         Args:
           canonical_identity: The canonical identity (tuple)
           from_identity: The from identity (tuple)
+          _bulk: Internal flag used while loading a file; suppresses the
+            eager conflict check
+          options: Alternative spellings for the compatibility flag; when
+            enabled, conflicting folded rules are rejected immediately
         """
+        case_insensitive = self._mode(options)
+        report_conflict = case_insensitive and not _bulk
         if from_identity is None:
             from_name, from_email = None, None
         else:
@@ -129,26 +394,67 @@ class Mailmap:
         if from_name is None and from_email is None:
             self._table[canonical_name, None] = canonical_identity
             self._table[None, canonical_email] = canonical_identity
+            self._register_folded(
+                (None, canonical_email),
+                canonical_identity,
+                report_conflict,
+            )
         else:
             self._table[from_name, from_email] = canonical_identity
+            self._register_folded(
+                (from_name, from_email),
+                canonical_identity,
+                report_conflict,
+            )
+
+    def _lookup_folded(
+        self,
+        key: tuple[bytes | None, bytes | None],
+    ) -> tuple[bytes | None, bytes | None] | None:
+        name, email = key
+        if email is None:
+            return None
+        folded_key = (name, _fold_email(email))
+        conflict = self._folded_conflicts.get(folded_key)
+        if conflict is not None:
+            raise MailmapConflict(_fold_email(email), conflict[0], conflict[1])
+        return self._folded.get(folded_key)
 
     def lookup(
-        self, identity: bytes | tuple[bytes | None, bytes | None]
+        self,
+        identity: bytes | tuple[bytes | None, bytes | None],
+        case_insensitive: bool | None = None,
+        **options: object,
     ) -> bytes | tuple[bytes | None, bytes | None]:
-        """Lookup an identity in this mailmail."""
+        """Lookup an identity in this mailmail.
+
+        Args:
+          identity: Identity string or (name, email) tuple
+          case_insensitive: Override the compatibility mode for this lookup
+          options: Alternative spellings for the compatibility flag
+        Returns: The canonical identity in the same form as ``identity``
+        """
+        if case_insensitive is not None:
+            options = {**options, "case_insensitive": case_insensitive}
+        compat = self._mode(options)
         if not isinstance(identity, tuple):
             was_tuple = False
             identity = parse_identity(identity)
         else:
             was_tuple = True
-        for query in [identity, (None, identity[1]), (identity[0], None)]:
-            canonical_identity = self._table.get(query)
-            if canonical_identity is not None:
-                identity = (
-                    canonical_identity[0] or identity[0],
-                    canonical_identity[1] or identity[1],
-                )
-                break
+        canonical_identity: tuple[bytes | None, bytes | None] | None = None
+        if compat:
+            canonical_identity = self._lookup_compat(identity)
+        else:
+            for query in [identity, (None, identity[1]), (identity[0], None)]:
+                canonical_identity = self._table.get(query)
+                if canonical_identity is not None:
+                    break
+        if canonical_identity is not None:
+            identity = (
+                canonical_identity[0] or identity[0],
+                canonical_identity[1] or identity[1],
+            )
         if was_tuple:
             return identity
         else:
@@ -159,15 +465,48 @@ class Mailmap:
                 email = b""
             return name + b" <" + email + b">"
 
+    def _lookup_compat(
+        self, identity: tuple[bytes | None, bytes | None]
+    ) -> tuple[bytes | None, bytes | None] | None:
+        """Look up an identity preferring explicit name+email rules.
+
+        Explicit combinations win over generic rules; only after those are
+        exhausted do generic (email-only) rules apply, where ambiguous folded
+        keys are reported instead of silently picking a winner.
+        """
+        name, email = identity
+        canonical_identity = self._table.get(identity)
+        if canonical_identity is not None:
+            return canonical_identity
+        if name is not None:
+            canonical_identity = self._lookup_folded(identity)
+            if canonical_identity is not None:
+                return canonical_identity
+        if email is not None:
+            generic = (None, email)
+            # A conflicting generic fold is diagnosed even if an exact
+            # spelling happens to be present; otherwise prefer the exact
+            # rule so the configured spelling is what gets returned.
+            folded = self._lookup_folded(generic)
+            canonical_identity = self._table.get(generic)
+            if canonical_identity is not None:
+                return canonical_identity
+            if folded is not None:
+                return folded
+        if name is not None:
+            return self._table.get((name, None))
+        return None
+
     @classmethod
-    def from_path(cls, path: str) -> "Mailmap":
+    def from_path(cls, path: str, **options: object) -> "Mailmap":
         """Create Mailmap from file path.
 
         Args:
           path: Path to mailmap file
+          options: Alternative spellings for the compatibility flag
 
         Returns:
           Mailmap instance
         """
         with open(path, "rb") as f:
-            return cls(read_mailmap(f))
+            return cls(read_mailmap(f), **options)

@@ -26,7 +26,25 @@ import tempfile
 from io import BytesIO
 from unittest import TestCase
 
-from dulwich.mailmap import Mailmap, read_mailmap
+from dulwich.mailmap import (
+    Mailmap,
+    MailmapConflict,
+    MailmapConflictError,
+    MailmapError,
+    read_mailmap,
+)
+
+
+def _scenario_mailmap(**options) -> Mailmap:
+    return Mailmap(
+        read_mailmap(
+            BytesIO(
+                b"Ops <canonical@host> <ops@host>\n"
+                b"NightShift <night@host> Night <ops@host>\n"
+            )
+        ),
+        **options,
+    )
 
 
 class ReadMailmapTests(TestCase):
@@ -241,3 +259,144 @@ class MailmapTests(TestCase):
             )
         finally:
             os.unlink(mailmap_path)
+
+
+class MailmapCaseInsensitiveTests(TestCase):
+    """Tests for optional case-insensitive email matching."""
+
+    def test_exact_mode_unchanged(self) -> None:
+        """The default lookup keeps the historical exact behaviour."""
+        m = _scenario_mailmap()
+        self.assertEqual(
+            b"NightShift <night@host>", m.lookup(b"Night <ops@host>")
+        )
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Day <ops@host>"))
+        self.assertEqual(b"Night <OPS@HOST>", m.lookup(b"Night <OPS@HOST>"))
+        self.assertEqual(b"Day <OPS@HOST>", m.lookup(b"Day <OPS@HOST>"))
+        self.assertFalse(m.case_insensitive)
+
+    def test_case_insensitive_lookup(self) -> None:
+        """Compatibility mode folds the email key but keeps canonical output."""
+        m = _scenario_mailmap()
+        self.assertEqual(
+            b"NightShift <night@host>",
+            m.lookup(b"Night <OPS@HOST>", case_insensitive=True),
+        )
+        self.assertEqual(
+            b"Ops <canonical@host>",
+            m.lookup(b"Day <OPS@HOST>", case_insensitive=True),
+        )
+
+    def test_accepts_mode_spellings(self) -> None:
+        """The compatibility flag can be spelled several ways."""
+        for options in (
+            {"mode": "compat"},
+            {"ignore_case": True},
+            {"casefold_emails": True},
+            {"ignorecase": True},
+        ):
+            with self.subTest(options=options):
+                m = _scenario_mailmap(**options)
+                self.assertTrue(m.case_insensitive)
+                self.assertEqual(
+                    b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>")
+                )
+                self.assertEqual(
+                    b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>")
+                )
+
+    def test_constructor_flag(self) -> None:
+        """The flag can be set once on the Mailmap instance."""
+        m = _scenario_mailmap(case_insensitive=True)
+        self.assertEqual(b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>"))
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>"))
+        # Per-lookup override can restore the exact behaviour.
+        self.assertEqual(
+            b"Night <OPS@HOST>",
+            m.lookup(b"Night <OPS@HOST>", case_insensitive=False),
+        )
+
+    def test_tuple_lookup(self) -> None:
+        """Tuple inputs keep their shape in compatibility mode."""
+        m = _scenario_mailmap()
+        self.assertEqual(
+            (b"Ops", b"canonical@host"),
+            m.lookup((b"Day", b"OPS@HOST"), case_insensitive=True),
+        )
+
+    def test_name_specific_mapping_preserved(self) -> None:
+        """The same old address still maps per old name."""
+        m = _scenario_mailmap(case_insensitive=True)
+        self.assertEqual(b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>"))
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>"))
+
+    def test_generic_rule_conflict(self) -> None:
+        """Folded generic rules pointing at different people conflict."""
+        m = _scenario_mailmap()
+        with self.assertRaises(MailmapConflict) as ctx:
+            m.add_entry(
+                (b"Day", b"day@host"),
+                (None, b"OPS@HOST"),
+                case_insensitive=True,
+            )
+        self.assertEqual(b"ops@host", ctx.exception.email)
+        # The diagnostic is independent of the insertion order.
+        m2 = Mailmap()
+        m2.add_entry((b"Day", b"day@host"), (None, b"OPS@HOST"))
+        with self.assertRaises(MailmapConflict) as ctx2:
+            m2.add_entry(
+                (b"Ops", b"canonical@host"),
+                (None, b"ops@host"),
+                case_insensitive=True,
+            )
+        self.assertEqual(ctx.exception.existing, ctx2.exception.existing)
+        self.assertEqual(ctx.exception.incoming, ctx2.exception.incoming)
+
+    def test_conflict_on_lookup(self) -> None:
+        """Loading stays tolerant; compatibility lookups report the conflict."""
+        m = Mailmap(
+            read_mailmap(
+                BytesIO(
+                    b"Ops <canonical@host> <ops@host>\n"
+                    b"Day <day@host> <OPS@HOST>\n"
+                )
+            )
+        )
+        # Exact mode is unaffected and deterministic.
+        self.assertEqual(b"Day <day@host>", m.lookup(b"Day <OPS@HOST>"))
+        with self.assertRaises(MailmapConflict):
+            m.lookup(b"Day <OPS@HOST>", case_insensitive=True)
+
+    def test_constructor_reports_conflict_in_compat_mode(self) -> None:
+        """Explicit compatibility mode rejects ambiguous files eagerly."""
+        with self.assertRaises(MailmapConflict):
+            Mailmap(
+                read_mailmap(
+                    BytesIO(
+                        b"Ops <canonical@host> <ops@host>\n"
+                        b"Day <day@host> <OPS@HOST>\n"
+                    )
+                ),
+                case_insensitive=True,
+            )
+
+    def test_same_person_case_variants_do_not_conflict(self) -> None:
+        """Case-only variants of one canonical person are not ambiguous."""
+        m = Mailmap(
+            read_mailmap(
+                BytesIO(
+                    b"Ops <canonical@host> <ops@host>\n"
+                    b"Ops <canonical@host> <OPS@HOST>\n"
+                )
+            )
+        )
+        self.assertEqual(
+            b"Ops <canonical@host>",
+            m.lookup(b"Someone <oPs@HoSt>", case_insensitive=True),
+        )
+
+    def test_conflict_is_mailmap_error(self) -> None:
+        """The conflict type is discoverable through the public base class."""
+        self.assertTrue(issubclass(MailmapConflict, MailmapError))
+        self.assertIs(MailmapConflict, MailmapConflictError)
+

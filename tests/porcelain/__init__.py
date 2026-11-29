@@ -10639,6 +10639,32 @@ Jelmer Vernooij <jelmer@debian.org>
             porcelain.check_mailmap(self.repo, b"Jelmer Vernooij <jelmer@samba.org>"),
         )
 
+    def test_mailmap_case_insensitive(self) -> None:
+        with open(os.path.join(self.repo.path, ".mailmap"), "wb") as f:
+            f.write(
+                b"""\
+Ops <canonical@host> <ops@host>
+NightShift <night@host> Night <ops@host>
+"""
+            )
+        # Exact behaviour is unchanged when the option is not requested.
+        self.assertEqual(
+            b"Night <OPS@HOST>",
+            porcelain.check_mailmap(self.repo, b"Night <OPS@HOST>"),
+        )
+        self.assertEqual(
+            b"NightShift <night@host>",
+            porcelain.check_mailmap(
+                self.repo, b"Night <OPS@HOST>", case_insensitive=True
+            ),
+        )
+        self.assertEqual(
+            b"Ops <canonical@host>",
+            porcelain.check_mailmap(
+                self.repo, b"Day <OPS@HOST>", case_insensitive=True
+            ),
+        )
+
 
 class FsckTests(PorcelainTestCase):
     def test_none(self) -> None:

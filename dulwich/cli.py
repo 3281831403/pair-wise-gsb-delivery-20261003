@@ -3683,12 +3683,20 @@ class cmd_shortlog(Command):
         parser.add_argument(
             "--sort", action="store_true", help="Sort authors by commit count"
         )
+        parser.add_argument(
+            "--case-insensitive",
+            "--ignore-case",
+            dest="case_insensitive",
+            action="store_true",
+            help="Match email addresses case-insensitively via the mailmap",
+        )
         parsed_args = parser.parse_args(args)
 
         shortlog_items: list[dict[str, str]] = porcelain.shortlog(
             repo=parsed_args.gitdir,
             summary_only=parsed_args.summary,
             sort_by_commits=parsed_args.sort,
+            case_insensitive=parsed_args.case_insensitive,
         )
 
         for item in shortlog_items:
@@ -4559,9 +4567,18 @@ class cmd_check_mailmap(Command):
         """
         parser = argparse.ArgumentParser()
         parser.add_argument("identities", nargs="+", help="Identities to check")
+        parser.add_argument(
+            "--case-insensitive",
+            "--ignore-case",
+            dest="case_insensitive",
+            action="store_true",
+            help="Match email addresses case-insensitively",
+        )
         parsed_args = parser.parse_args(args)
         for identity in parsed_args.identities:
-            canonical_identity = porcelain.check_mailmap(None, identity)
+            canonical_identity = porcelain.check_mailmap(
+                None, identity, case_insensitive=parsed_args.case_insensitive
+            )
             logger.info(canonical_identity)
 
 
