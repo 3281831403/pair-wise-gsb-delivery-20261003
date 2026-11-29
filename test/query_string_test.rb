@@ -56,6 +56,30 @@ class QueryStringTest < Minitest::Test
     assert_equal 'foo%00%0D%0A=bar%00%0D%0A', query_sent("foo\0\r\n" => "bar\0\r\n")
   end
 
+  # An Array of [key, value] pairs keeps the given order and allows repeated
+  # keys, for callers that sign the raw query string. A nil value emits a
+  # bare key, an empty string emits 'key='.
+  def test_ordered_pairs_keep_order_and_repeat_keys
+    query = [['tag', 'A'], ['mode', nil], ['tag', 'B'], ['q', '']]
+
+    assert_equal 'tag=A&mode&tag=B&q=', query_sent(query)
+  end
+
+  def test_ordered_pairs_escape_key_and_value
+    assert_equal 'foo%25%3D%23=bar%25%3D%23', query_sent([['foo%=#', 'bar%=#']])
+  end
+
+  def test_ordered_pairs_with_array_value_repeat_key
+    assert_equal 'foo=bar&foo=baz', query_sent([['foo', %w[bar baz]]])
+  end
+
+  # The same parameters as a Hash are still sorted by key, and as a String
+  # are sent byte-for-byte.
+  def test_hash_still_sorted_and_string_still_verbatim
+    assert_equal 'mode&q=&tag=A&tag=B', query_sent('mode' => nil, 'q' => '', 'tag' => %w[A B])
+    assert_equal 'tag=A&mode&tag=B&q=', query_sent('tag=A&mode&tag=B&q=')
+  end
+
   private
 
   def query_sent(query)

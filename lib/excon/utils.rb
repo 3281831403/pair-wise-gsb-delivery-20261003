@@ -87,6 +87,23 @@ module Excon
           end
         end
         str.chop! # remove trailing '&'
+      when Array
+        # ordered [key, value] pairs; keys may repeat and order is kept as
+        # given, so callers (e.g. gateways signing the raw query) control the
+        # exact parameter sequence. A nil value emits a bare key, an empty
+        # string emits 'key='.
+        str << '?'
+        datum[:query].each do |key, values|
+          key = CGI.escape(key.to_s)
+          if values.nil?
+            str << key << '&'
+          else
+            [values].flatten.each do |value|
+              str << key << '=' << CGI.escape(value.to_s) << '&'
+            end
+          end
+        end
+        str.chop! # remove trailing '&'
       end
       str
     end

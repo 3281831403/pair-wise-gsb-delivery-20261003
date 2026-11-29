@@ -57,6 +57,12 @@ class UtilsTest < Minitest::Test
     assert_equal 'http://foo.com/some/path?bar=that&foo=this', Excon::Utils.request_uri(connection.data.merge(params))
   end
 
+  def test_request_uri_http_with_ordered_query_pairs
+    connection = Excon.new('http://foo.com')
+    params = { path: '/some/path', query: [['tag', 'A'], ['mode', nil], ['tag', 'B'], ['q', '']] }
+    assert_equal 'http://foo.com/some/path?tag=A&mode&tag=B&q=', Excon::Utils.request_uri(connection.data.merge(params))
+  end
+
   # default_port?
 
   def test_default_port_http_default

@@ -51,7 +51,7 @@ module Excon
     # @option params [String] :hostname Same as host, but usable for socket connections. IPv6 addresses must not be wrapped (e.g. ::1).  See URI#hostname.
     # @option params [String] :path Default path; appears after 'scheme://host:port/'. Only used if params[:path] is not supplied to Connection#request
     # @option params [Fixnum] :port The port on which to connect, to the destination host
-    # @option params [Hash]   :query Default query; appended to the 'scheme://host:port/path/' in the form of '?key=value'. Will only be used if params[:query] is not supplied to Connection#request
+    # @option params [Hash, String, Array] :query Default query; appended to the 'scheme://host:port/path/' in the form of '?key=value'. A Hash is sorted by key, a String is used as-is, and an Array of [key, value] pairs keeps the given order and allows repeated keys. Will only be used if params[:query] is not supplied to Connection#request
     # @option params [String] :scheme The protocol; 'https' causes OpenSSL to be used
     # @option params [String] :socket The path to the unix socket (required for 'unix://' connections)
     # @option params [String] :ciphers Only use the specified SSL/TLS cipher suites; use OpenSSL cipher spec format e.g. 'HIGH:!aNULL:!3DES' or 'AES256-SHA:DES-CBC3-SHA'
@@ -247,7 +247,7 @@ module Excon
     # @option params [String] :body text to be sent over a socket
     # @option params [Hash<Symbol, String>] :headers The default headers to supply in a request
     # @option params [String] :path appears after 'scheme://host:port/'
-    # @option params [Hash]   :query appended to the 'scheme://host:port/path/' in the form of '?key=value'
+    # @option params [Hash, String, Array] :query appended to the 'scheme://host:port/path/' in the form of '?key=value'. A Hash is sorted by key, a String is used as-is, and an Array of [key, value] pairs keeps the given order and allows repeated keys.
     def request(params={}, &block)
       # Set once the socket is left fit for the next request. Leaving early
       # without passing through the rescue below (Timeout.timeout,
