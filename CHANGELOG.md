@@ -1,3 +1,7 @@
+Unreleased
+=======================
+* Add `teardown` lifecycle callbacks. Registered via `Delayed::Worker.lifecycle.teardown(:perform)`, they run after the wrapped block whether it succeeded or failed (unlike `after`, which keeps its success-only contract), so plugins can release timers or leases on failure. Every teardown is attempted; a failing teardown is logged but never masks the job's original error, so retry decisions still come from that error.
+
 4.2.0 - 2025-12-29
 =======================
 * Add dependencies for benchmark and logger which are moving out of stdlib.
