@@ -9,6 +9,7 @@ is called with the same input arguments.
 # License: BSD Style, 3 clauses.
 
 import asyncio
+import copy
 import datetime
 import functools
 import inspect
@@ -153,6 +154,96 @@ def _build_func_identifier(func):
     modules, funcname = get_func_name(func)
     # We reuse historical fs-like way of building a function identifier
     return os.path.join(*modules, funcname)
+
+
+def _validate_key_projection(key_projection):
+    """Validate a key projection and return a normalized copy of it.
+
+    A key projection is a mapping from argument names to callables. Each
+    callable receives the value of the corresponding argument and returns the
+    value that should participate in the cache key in its place.
+
+    Parameters
+    ----------
+    key_projection: dict or None
+        The user-provided projection.
+
+    Returns
+    -------
+    key_projection: dict
+        A new dictionary with the same entries, or an empty dictionary when
+        nothing was provided.
+    """
+    if key_projection is None:
+        return {}
+    if not isinstance(key_projection, dict):
+        raise ValueError(
+            "key_projection must be a mapping of argument names to callables. "
+            f"Got {key_projection!r} (type {type(key_projection).__name__})."
+        )
+    normalized = {}
+    for arg_name, projector in key_projection.items():
+        if not isinstance(arg_name, str):
+            raise ValueError(
+                "key_projection keys must be argument name strings. "
+                f"Got {arg_name!r} (type {type(arg_name).__name__})."
+            )
+        if not callable(projector):
+            raise ValueError(
+                "key_projection values must be callables taking the argument "
+                "value and returning its cache key projection. Got "
+                f"{projector!r} for argument {arg_name!r}."
+            )
+        normalized[arg_name] = projector
+    return normalized
+
+
+def _isolate_projection_input(value):
+    """Return a cheap copy of simple containers before projecting them.
+
+    Projections are expected to be pure functions. Copying (shallowly) the
+    most common containers makes sure that an accidental in-place update in a
+    projection can never leak into the arguments handed to the wrapped
+    function, which must always receive the original values.
+    """
+    if isinstance(value, (dict, list, set, tuple)):
+        try:
+            return copy.copy(value)
+        except Exception:  # pragma: no cover - defensive, exotic containers
+            return value
+    return value
+
+
+def _apply_key_projection(argument_dict, key_projection):
+    """Project the argument values that participate in the cache key.
+
+    A new dictionary is returned: the original argument values, and hence the
+    arguments handed to the wrapped function, are never modified.
+
+    Parameters
+    ----------
+    argument_dict: dict
+        Arguments as returned by :func:`joblib.func_inspect.filter_args`,
+        i.e. after the ``ignore`` filtering.
+    key_projection: dict
+        Mapping from argument name to the callable deriving its key value.
+
+    Returns
+    -------
+    projected: dict
+        A dictionary suitable for hashing.
+    """
+    if not key_projection:
+        return argument_dict
+    projected = dict(argument_dict)
+    for arg_name, projector in key_projection.items():
+        if arg_name not in projected:
+            raise ValueError(
+                f"key_projection: argument {arg_name!r} is not defined for the "
+                "cached function or was removed by 'ignore'."
+            )
+        projected[arg_name] = projector(_isolate_projection_input(projected[arg_name]))
+    return projected
 
 
 # An in-memory store to avoid looking at the disk-based function
@@ -380,6 +471,16 @@ class MemorizedFunc(Logger):
         List of variable names to ignore when choosing whether to
         recompute.
 
+    key_projection: dict or None
+        Mapping from argument names to callables deriving the value that
+        participates in the cache key. The projected value replaces the
+        original argument only while computing the input hash; the wrapped
+        function is still called with the original, unmodified arguments.
+        Arguments absent from the mapping keep contributing their full value
+        to the key. This is complementary to ``ignore``: ignored arguments
+        are removed first, then the projection is applied to the remaining
+        arguments.
+
     mmap_mode: {None, 'r+', 'r', 'w+', 'c'}
         The memmapping mode used when loading from cache
         numpy arrays. See numpy.load for the meaning of the different
@@ -417,6 +518,7 @@ class MemorizedFunc(Logger):
         location,
         backend="local",
         ignore=None,
+        key_projection=None,
         mmap_mode=None,
         compress=False,
         verbose=1,
@@ -430,6 +532,7 @@ class MemorizedFunc(Logger):
         self.cache_validation_callback = cache_validation_callback
         self.func_id = _build_func_identifier(func)
         self.ignore = ignore if ignore is not None else []
+        self.key_projection = _validate_key_projection(key_projection)
         self._verbose = verbose
 
         # retrieve store object from backend type and location.
@@ -655,8 +758,14 @@ class MemorizedFunc(Logger):
 
     def _get_args_id(self, *args, **kwargs):
         """Return the input parameter hash of a result."""
+        # The historical 'ignore' filtering is applied first, so its semantics
+        # are unchanged. The key projection is then applied to the remaining
+        # arguments, and only for hashing: the wrapped function is always
+        # called with the original arguments (see ``_call``).
+        argument_dict = filter_args(self.func, self.ignore, args, kwargs)
+        argument_dict = _apply_key_projection(argument_dict, self.key_projection)
         return hashing.hash(
-            filter_args(self.func, self.ignore, args, kwargs),
+            argument_dict,
             coerce_mmap=self.mmap_mode is not None,
         )
 
@@ -1049,6 +1158,7 @@ class Memory(Logger):
         self,
         func=None,
         ignore=None,
+        key_projection=None,
         verbose=None,
         mmap_mode=False,
         cache_validation_callback=None,
@@ -1062,6 +1172,14 @@ class Memory(Logger):
             The function to be decorated
         ignore: list of strings
             A list of arguments name to ignore in the hashing
+        key_projection: dict, optional
+            A mapping of argument names to callables. Each callable receives
+            the value of the corresponding argument and returns the value used
+            to compute the cache key for that argument. The wrapped function is
+            always called with the original argument value, so the projection
+            only controls which calls share a cache entry. This is
+            complementary to ``ignore``: ignored arguments are removed before
+            the projection is applied to the remaining arguments.
         verbose: integer, optional
             The verbosity mode of the function. By default that
             of the memory object is used.
@@ -1092,12 +1210,16 @@ class Memory(Logger):
                 "cache_validation_callback needs to be callable. "
                 f"Got {cache_validation_callback}."
             )
+        # Fail early on an invalid projection, even when caching is disabled
+        # or when this is a partial application.
+        _validate_key_projection(key_projection)
         if func is None:
             # Partial application, to be able to specify extra keyword
             # arguments in decorators
             return functools.partial(
                 self.cache,
                 ignore=ignore,
+                key_projection=key_projection,
                 mmap_mode=mmap_mode,
                 verbose=verbose,
                 cache_validation_callback=cache_validation_callback,
@@ -1139,6 +1261,7 @@ class Memory(Logger):
             func,
             location=store_backend,
             ignore=ignore,
+            key_projection=key_projection,
             mmap_mode=mmap_mode,
             compress=self.compress,
             verbose=verbose,

@@ -484,6 +484,44 @@ list::
     >>> # my_func was not reevaluated
 
 
+Projecting arguments in the cache key
+-------------------------------------
+
+Sometimes an argument carries information that should not, on its own,
+trigger a recomputation, and yet cannot simply be ignored because part of it
+does matter. A typical example is a configuration dictionary combining a
+``revision`` (which changes the output) with bookkeeping fields such as a
+``trace`` identifier (which only needs to be recorded on the first execution).
+
+The ``key_projection`` argument maps argument names to callables deriving the
+value used when computing the cache key. The wrapped function itself is always
+called with the original, unmodified arguments; the projection only decides
+which calls share a cache entry::
+
+    >>> @memory.cache(
+    ...     key_projection={
+    ...         "config": lambda config: {"revision": config["revision"]}
+    ...     }
+    ... )
+    ... def process(config):
+    ...     print(f"Computing revision {config['revision']}")
+    ...     return config["revision"]
+    >>> process({"revision": 1, "trace": "a"})
+    Computing revision 1
+    1
+    >>> # 'trace' differs but the projected key is unchanged: cache hit
+    >>> process({"revision": 1, "trace": "b"})
+    1
+    >>> process({"revision": 2, "trace": "c"})
+    Computing revision 2
+    2
+
+The first two calls result in a single computation, and the function is handed
+the original dictionaries, including their ``trace`` field.
+``key_projection`` is complementary to ``ignore``: ignored arguments are
+removed first, and the projection is then applied to the remaining ones.
+
+
 Custom cache validation
 -----------------------
 

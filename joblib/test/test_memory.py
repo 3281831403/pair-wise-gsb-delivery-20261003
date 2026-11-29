@@ -618,6 +618,158 @@ def test_memory_ignore_decorated(tmpdir):
     assert len(accumulator) == 1
 
 
+def test_memory_key_projection(tmpdir):
+    "Test the key_projection feature of memory"
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    accumulator = list()
+    received = list()
+
+    def process(config):
+        accumulator.append(1)
+        # The wrapped function always sees the original, unmodified dict.
+        received.append(dict(config))
+        return config["revision"] * 10
+
+    # Only 'revision' participates in the cache key; 'trace' is recorded on
+    # the first execution but does not influence cache hits.
+    cached = memory.cache(
+        process,
+        key_projection={"config": lambda config: {"revision": config["revision"]}},
+    )
+    assert callable(list(cached.key_projection.values())[0])
+
+    values = [
+        cached({"revision": 1, "trace": "a"}),
+        cached({"revision": 1, "trace": "b"}),
+        cached({"revision": 2, "trace": "c"}),
+    ]
+
+    # Only two computations: the two revision=1 calls share one cache entry.
+    assert len(accumulator) == 2
+    # The function is handed the original dicts, including the trace field.
+    assert received == [
+        {"revision": 1, "trace": "a"},
+        {"revision": 2, "trace": "c"},
+    ]
+    assert values == [10, 10, 20]
+
+    # Cache lookups use the projected key, whatever the traced value.
+    assert cached.check_call_in_cache({"revision": 1, "trace": "whatever"})
+    assert not cached.check_call_in_cache({"revision": 3, "trace": "d"})
+
+
+def test_memory_key_projection_does_not_mutate_arguments(tmpdir):
+    "The projection is only used for the key, never for the actual call"
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    seen = list()
+
+    def mutating_projection(config):
+        # A badly behaved projection must not corrupt the caller's dict.
+        config["revision"] = "corrupted"
+        return config
+
+    @memory.cache(key_projection={"config": mutating_projection})
+    def process(config):
+        seen.append(dict(config))
+        return config["revision"]
+
+    config = {"revision": 1, "trace": "a"}
+    assert process(config) == 1
+    assert config == {"revision": 1, "trace": "a"}
+    assert seen == [{"revision": 1, "trace": "a"}]
+
+
+def test_memory_key_projection_disk_persistence(tmpdir):
+    "The projected key, not the full argument, is what is stored on disk"
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    accumulator = list()
+
+    def process(config):
+        accumulator.append(1)
+        return config["revision"]
+
+    projection = {"config": lambda config: {"revision": config["revision"]}}
+    cached = memory.cache(process, key_projection=projection)
+    cached({"revision": 1, "trace": "a"})
+
+    # A brand new Memory/wrapper reusing the same cache directory hits the
+    # existing entry even though 'trace' differs, because the on-disk key is
+    # derived from the projection only.
+    other = Memory(location=tmpdir.strpath, verbose=0).cache(
+        process, key_projection=projection
+    )
+    assert other({"revision": 1, "trace": "b"}) == 1
+    assert len(accumulator) == 1
+
+
+def test_memory_key_projection_composes_with_ignore(tmpdir):
+    "key_projection is applied after ignore, whose semantics are unchanged"
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    accumulator = list()
+
+    @memory.cache(
+        ignore=["verbose"],
+        key_projection={"config": lambda config: {"revision": config["revision"]}},
+    )
+    def process(config, verbose=False):
+        accumulator.append((dict(config), verbose))
+        return config["revision"]
+
+    process({"revision": 1, "trace": "a"}, verbose=True)
+    # Same projected revision and 'verbose' is ignored: cache hit, no recompute.
+    process({"revision": 1, "trace": "b"}, verbose=False)
+    assert len(accumulator) == 1
+    # The original argument is still passed to the function untouched.
+    assert accumulator == [({"revision": 1, "trace": "a"}, True)]
+
+    # Ignoring still works with projects that are not decorated with partials.
+    cached = memory.cache(
+        process,
+        ignore=["verbose"],
+        key_projection={"config": lambda config: config["revision"]},
+    )
+    assert cached({"revision": 2, "trace": "z"}, verbose=False) == 2
+    assert len(accumulator) == 2
+
+
+def test_memory_key_projection_validation(tmpdir):
+    "Invalid key_projection definitions raise early or when used"
+    from joblib.memory import _validate_key_projection
+
+    for invalid in (42, "not-a-mapping", [("x", lambda value: value)]):
+        with pytest.raises(ValueError, match="key_projection"):
+            _validate_key_projection(invalid)
+    with pytest.raises(ValueError, match="key_projection"):
+        _validate_key_projection({42: lambda value: value})
+    with pytest.raises(ValueError, match="key_projection"):
+        _validate_key_projection({"config": 123})
+
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+
+    @memory.cache(key_projection={"unknown": lambda value: value})
+    def process(config):
+        return config
+
+    with pytest.raises(ValueError, match="key_projection"):
+        process({"revision": 1})
+
+
+def test_memory_key_projection_without_ignore(tmpdir):
+    "An empty or absent key_projection keeps the full argument hash"
+    memory = Memory(location=tmpdir.strpath, verbose=0)
+    accumulator = list()
+
+    @memory.cache
+    def process(config):
+        accumulator.append(1)
+        return config["revision"]
+
+    process({"revision": 1, "trace": "a"})
+    process({"revision": 1, "trace": "b"})
+    # Without projection, 'trace' still distinguishes the calls.
+    assert len(accumulator) == 2
+
+
 def test_memory_args_as_kwargs(tmpdir):
     """Non-regression test against 0.12.0 changes.
 
