@@ -172,8 +172,7 @@ module MQTT
       end
 
       # Initialise private instance variables
-      @last_ping_request = current_time
-      @last_ping_response = current_time
+      reset_keep_alive
       @socket = nil
       @read_queue = Queue.new
       @pubacks = {}
@@ -280,6 +279,10 @@ module MQTT
 
         # Receive response
         receive_connack
+
+        # Reset the keep-alive state, so that ping requests, responses
+        # and timers from a previous connection can't affect this one
+        reset_keep_alive
 
         # Start packet reading thread
         @read_thread = Thread.new(Thread.current) do |parent|
@@ -500,6 +503,7 @@ module MQTT
         @read_queue.push(packet)
       elsif packet.class == MQTT::Packet::Pingresp
         @last_ping_response = current_time
+        @ping_outstanding = false
       elsif packet.class == MQTT::Packet::Puback
         @pubacks_semaphore.synchronize do
           @pubacks[packet.id] << packet if @pubacks[packet.id]
@@ -535,14 +539,29 @@ module MQTT
     def keep_alive!
       return unless @keep_alive > 0 && connected?
 
-      response_timeout = (@keep_alive * 1.5).ceil
-      if current_time >= @last_ping_request + @keep_alive
+      now = current_time
+      if @ping_outstanding
+        # A PINGREQ has been written but no PINGRESP has been seen yet.
+        # Keep this round's deadline: a paused read loop or other packets
+        # being written must not reschedule it with a new ping.
+        response_timeout = (@keep_alive * 1.5).ceil
+        if now > @last_ping_request + response_timeout
+          raise MQTT::ProtocolException, "No Ping Response received for #{response_timeout} seconds"
+        end
+      elsif now >= @last_ping_request + @keep_alive
         packet = MQTT::Packet::Pingreq.new
         send_packet(packet)
-        @last_ping_request = current_time
-      elsif current_time > @last_ping_response + response_timeout
-        raise MQTT::ProtocolException, "No Ping Response received for #{response_timeout} seconds"
+        @last_ping_request = now
+        @ping_outstanding = true
       end
+    end
+
+    # Reset the keep-alive state to its initial values,
+    # using the current monotonic time as the starting point
+    def reset_keep_alive
+      @last_ping_request = current_time
+      @last_ping_response = current_time
+      @ping_outstanding = false
     end
 
     def puback_packet(packet)

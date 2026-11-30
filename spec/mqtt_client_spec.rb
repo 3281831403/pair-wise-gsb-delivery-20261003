@@ -1051,8 +1051,9 @@ describe MQTT::Client do
     end
 
     it "should raise an exception if no ping response has been received" do
-      client.instance_variable_set('@last_ping_request', now)
+      client.instance_variable_set('@last_ping_request', now - 30)
       client.instance_variable_set('@last_ping_response', 0.0)
+      client.instance_variable_set('@ping_outstanding', true)
       expect {
         client.send('keep_alive!')
       }.to raise_error(
@@ -1066,6 +1067,143 @@ describe MQTT::Client do
       client.instance_variable_set('@last_ping_response', Time.at(0))
       client.disconnect(false)
       client.send('keep_alive!')
+    end
+  end
+
+  describe "keep-alive scheduling with a controllable clock" do
+    let(:client) { MQTT::Client.new(:host => 'localhost', :keep_alive => 10) }
+
+    before(:each) do
+      # Fake monotonic clock: time only advances when the test says so
+      @now = 0.0
+      allow(client).to receive(:current_time) { @now }
+
+      client.instance_variable_set('@socket', socket)
+      client.instance_variable_set('@last_ping_request', 0.0)
+      client.instance_variable_set('@last_ping_response', 0.0)
+      client.instance_variable_set('@ping_outstanding', false)
+
+      # Count the PINGREQ frames written to the socket
+      @pingreqs = 0
+      allow(client).to receive(:send_packet).and_wrap_original do |m, packet|
+        @pingreqs += 1 if packet.is_a?(MQTT::Packet::Pingreq)
+        m.call(packet)
+      end
+
+      # The read loop sees no inbound data unless a test says otherwise
+      allow(IO).to receive(:select).and_return(nil)
+
+      # Capture exceptions passed up to the parent thread
+      @raised = nil
+      @parent_thread = Thread.current[:parent] = double('Parent Thread')
+      allow(@parent_thread).to receive(:raise) { |error| @raised = error }
+    end
+
+    it "keeps an outstanding round's deadline when the read loop is paused and other packets are sent" do
+      # t=10: the read loop writes the first PINGREQ
+      @now = 10.0
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(1)
+
+      # t=18: a business packet is written successfully, no PINGRESP arrives
+      @now = 18.0
+      client.publish('a/b', 'payload')
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(1)
+
+      # t=26: the read loop wakes up late; the first round (deadline t=25)
+      # must be reported as timed out instead of being rescheduled
+      @now = 26.0
+      client.send(:receive_packet)
+      expect(@raised).to be_a(MQTT::ProtocolException)
+      expect(@raised.message).to eq('No Ping Response received for 15 seconds')
+
+      # Only one heartbeat frame was ever sent
+      expect(@pingreqs).to eq(1)
+      expect(socket.string.scan("\xC0\x00").length).to eq(1)
+      expect(client.connected?).to be_falsey
+    end
+
+    it "schedules the next round normally after a valid response" do
+      # t=10: the read loop writes the first PINGREQ
+      @now = 10.0
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(1)
+
+      # t=12: the read end parses a valid PINGRESP
+      @now = 12.0
+      client.send(:handle_packet, MQTT::Packet::Pingresp.new)
+      expect(client.last_ping_response).to eq(12.0)
+
+      # The next check keeps the existing convention:
+      # one keep-alive interval after the previous request
+      @now = 19.9
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(1)
+      expect(@raised).to be_nil
+
+      @now = 20.0
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(2)
+      expect(client.instance_variable_get('@last_ping_request')).to eq(20.0)
+      expect(@raised).to be_nil
+    end
+
+    it "resolves a response parsed in the same iteration as a due ping in a defined order" do
+      # t=10: the read loop writes the first PINGREQ
+      @now = 10.0
+      client.send(:receive_packet)
+      expect(@pingreqs).to eq(1)
+
+      # Queue an inbound PINGRESP for the read loop to parse
+      socket.truncate(0)
+      socket.rewind
+      socket.write(MQTT::Packet::Pingresp.new.to_s)
+      socket.rewind
+      allow(IO).to receive(:select).and_return([[socket], [], []])
+
+      # t=26: the response is parsed and the next ping is due in the same
+      # iteration. The packet is handled first, so the response belongs to
+      # the first round and no timeout is raised for it.
+      @now = 26.0
+      client.send(:receive_packet)
+      expect(@raised).to be_nil
+      expect(client.last_ping_response).to eq(26.0)
+
+      # A new frame is then sent, starting a new outstanding round;
+      # the previous round's response must not be credited to it
+      expect(@pingreqs).to eq(2)
+      expect(client.instance_variable_get('@last_ping_request')).to eq(26.0)
+      expect(client.instance_variable_get('@ping_outstanding')).to eq(true)
+
+      # With no further response, the new round times out on its own
+      # deadline (t=41) instead of sending a third frame
+      allow(IO).to receive(:select).and_return(nil)
+      @now = 41.1
+      client.send(:receive_packet)
+      expect(@raised).to be_a(MQTT::ProtocolException)
+      expect(@raised.message).to eq('No Ping Response received for 15 seconds')
+      expect(@pingreqs).to eq(2)
+    end
+
+    it "resets the keep-alive state when a new connection is opened" do
+      # State left over from a previous connection
+      client.instance_variable_set('@socket', nil)
+      client.instance_variable_set('@last_ping_request', 5.0)
+      client.instance_variable_set('@last_ping_response', 6.0)
+      client.instance_variable_set('@ping_outstanding', true)
+
+      read_thread = double('Read Thread')
+      allow(client).to receive(:open_tcp_socket).and_return(socket)
+      allow(client).to receive(:receive_connack)
+      allow(Thread).to receive(:new).and_return(read_thread)
+
+      @now = 50.0
+      client.connect
+
+      expect(client.instance_variable_get('@last_ping_request')).to eq(50.0)
+      expect(client.instance_variable_get('@last_ping_response')).to eq(50.0)
+      expect(client.instance_variable_get('@ping_outstanding')).to eq(false)
     end
   end
 

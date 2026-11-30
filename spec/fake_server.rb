@@ -57,7 +57,12 @@ class MQTT::FakeServer
       logger.info "Started a fake MQTT server on #{@address}:#{@port}"
       loop do
         # Wait for a client to connect
-        client = @socket.accept
+        begin
+          client = @socket.accept
+        rescue IOError, SystemCallError
+          # The listening socket was closed by stop
+          break
+        end
         @pings_received = 0
         handle_client(client)
         break if just_one_connection
@@ -129,7 +134,11 @@ class MQTT::FakeServer
 
     rescue MQTT::ProtocolException => e
       logger.warn "Protocol error, closing connection: #{e}"
-      client.close
+      client.close unless client.closed?
+    rescue IOError, SystemCallError => e
+      # The client went away (e.g. connection reset or aborted)
+      logger.debug "Connection error, closing connection: #{e}"
+      client.close unless client.closed?
   end
 
 end

@@ -159,7 +159,10 @@ describe "a client talking to a server" do
       @server.respond_to_pings = false
       @client.keep_alive = keep_alive
       @client.connect
-      sleep(keep_alive * 3)
+      # The response deadline is anchored to the time the PINGREQ is sent
+      # (up to one keep-alive interval after connecting), so wait long
+      # enough for the ping to be sent and its deadline to pass
+      sleep(keep_alive * 5)
     end
 
     context "when keep-alive=1" do
@@ -171,6 +174,103 @@ describe "a client talking to a server" do
           'No Ping Response received for 2 seconds'
         )
       end
+    end
+  end
+
+  context "keep-alive scheduling over a real socket with a controllable clock" do
+    before(:each) do
+      # Fake monotonic clock: time only advances when the test says so
+      @now = 0.0
+      @client = MQTT::Client.new(@server.address, @server.port, :keep_alive => 10)
+      allow(@client).to receive(:current_time) { @now }
+    end
+
+    # Wait (in real time) until the read loop and server have reacted
+    def wait_for
+      Timeout.timeout(5) do
+        sleep 0.02 until yield
+      end
+    end
+
+    it "sends a single PINGREQ and raises in the connecting thread when no response arrives" do
+      @server.respond_to_pings = false
+      @client.connect
+
+      # t=10: the read loop writes the first PINGREQ
+      @now = 10.0
+      wait_for { @server.pings_received == 1 }
+
+      # t=18: a business packet is written, still no PINGRESP
+      @now = 18.0
+      @client.publish('a/b', 'payload')
+
+      # t=26: the read loop wakes up late; the first round (deadline t=25)
+      # is reported as timed out in the thread that called connect
+      @now = 26.0
+      expect {
+        wait_for { !@client.connected? }
+        sleep 0.5
+      }.to raise_error(
+        MQTT::ProtocolException,
+        'No Ping Response received for 15 seconds'
+      )
+
+      # Only one heartbeat frame was ever sent
+      expect(@server.pings_received).to eq(1)
+    end
+
+    it "schedules the next round normally when responses arrive" do
+      @client.connect
+
+      # t=10: first PINGREQ, the server responds immediately
+      @now = 10.0
+      wait_for { @server.pings_received == 1 }
+
+      # t=20: the next round is sent one keep-alive interval later
+      @now = 20.0
+      wait_for { @server.pings_received == 2 }
+
+      # t=30: and the round after that
+      @now = 30.0
+      wait_for { @server.pings_received == 3 }
+
+      expect(@client.connected?).to be_truthy
+    end
+
+    it "starts a fresh keep-alive round after reconnecting" do
+      @server.just_one_connection = false
+      @server.respond_to_pings = false
+      @client.connect
+
+      # The first connection's round times out without a response
+      @now = 10.0
+      wait_for { @server.pings_received == 1 }
+      @now = 26.0
+      expect {
+        wait_for { !@client.connected? }
+        sleep 0.5
+      }.to raise_error(MQTT::ProtocolException)
+
+      # Reconnect: the old read loop's responses and timers must not
+      # affect the new connection's heartbeat state
+      @server.respond_to_pings = true
+      @now = 100.0
+      @client.connect
+      expect(@client.connected?).to be_truthy
+
+      # No stale timeout and no immediate ping on the new connection
+      # (pings_received is reset by the server for each connection)
+      @now = 109.9
+      sleep 1.2
+      expect(@server.pings_received).to eq(0)
+      expect(@client.connected?).to be_truthy
+
+      # The next round is sent on the new connection's own schedule
+      @now = 110.0
+      wait_for { @server.pings_received == 1 }
+      @now = 120.0
+      wait_for { @server.pings_received == 2 }
+      expect(@client.connected?).to be_truthy
     end
   end
 
