@@ -634,18 +634,19 @@ describe MQTT::Client do
     class ClientWithPubackInjection < MQTT::Client
       def initialize
         super(:host => 'localhost')
-        @injected_pubacks = {}
+        @injected_pubacks = Hash.new { |hash, key| hash[key] = [] }
       end
 
+      # Inject one (or more) acknowledgement packets to return for a packet id
       def inject_puback(packet)
-        @injected_pubacks[packet.id] = packet
+        @injected_pubacks[packet.id] << packet
       end
 
-      def wait_for_puback(id)
-        packet = @injected_pubacks.fetch(id) {
-          return super
-        }
-        Queue.new << packet
+      def wait_for_puback(id, qos)
+        packets = @injected_pubacks.fetch(id) { return super(id, qos) }
+        queue = Queue.new
+        packets.each { |packet| queue << packet }
+        queue
       end
     end
 
@@ -716,9 +717,109 @@ describe MQTT::Client do
     end
 
     it "should write a valid PUBLISH packet to the socket with the QoS set to 2" do
-      inject_puback(1)
+      inject_response(MQTT::Packet::Pubrec.new(:id => 1))
+      inject_response(MQTT::Packet::Pubcomp.new(:id => 1))
       client.publish('topic','payload', false, 2)
-      expect(socket.string).to eq("\x34\x10\x00\x05topic\x00\x01payload")
+      expect(socket.string).to eq(
+        "\x34\x10\x00\x05topic\x00\x01payload" +
+        "\x62\x02\x00\x01"
+      )
+    end
+
+    it "only reports success for QoS 2 once PUBCOMP has been received" do
+      inject_response(MQTT::Packet::Pubrec.new(:id => 1))
+      inject_response(MQTT::Packet::Pubcomp.new(:id => 1))
+      expect(client.publish('topic','payload', false, 2)).not_to eq(-1)
+    end
+
+    it "keeps the same packet id for PUBLISH, PUBREL and the acknowledgements" do
+      inject_response(MQTT::Packet::Pubrec.new(:id => 1))
+      inject_response(MQTT::Packet::Pubcomp.new(:id => 1))
+      client.publish('topic','payload', false, 2)
+
+      packets = read_packets(socket.string)
+      expect(packets.map(&:class)).to eq([
+        MQTT::Packet::Publish,
+        MQTT::Packet::Pubrel
+      ])
+      expect(packets.map(&:id)).to eq([1, 1])
+    end
+
+    it "resends PUBREL when a duplicate PUBREC is received" do
+      client.send(:wait_for_puback, 7, 2)
+      client.send(:handle_packet, MQTT::Packet::Pubrec.new(:id => 7))
+      client.send(:handle_packet, MQTT::Packet::Pubrec.new(:id => 7))
+
+      # The duplicate PUBREC triggers another PUBREL with the same id
+      expect(socket.string).to eq("\x62\x02\x00\x07")
+      # The publish is still waiting for its PUBCOMP
+      expect(client.instance_variable_get(:@pubacks)).to have_key(7)
+    end
+
+    it "does not complete a QoS 1 publish when a PUBREC is received" do
+      client.send(:wait_for_puback, 42, 1)
+      client.send(:handle_packet, MQTT::Packet::Pubrec.new(:id => 42))
+
+      expect(socket.string).to be_empty
+      expect(client.instance_variable_get(:@pubacks)[42]).to be_truthy
+    end
+
+    it "does not complete a QoS 2 publish when a PUBACK is received" do
+      client.send(:wait_for_puback, 43, 2)
+      client.send(:handle_packet, MQTT::Packet::Puback.new(:id => 43))
+
+      expect(socket.string).to be_empty
+      expect(client.instance_variable_get(:@pubacks)[43]).to be_truthy
+    end
+
+    it "ignores a PUBCOMP that arrives before the PUBREL phase" do
+      client.send(:wait_for_puback, 44, 2)
+      client.send(:handle_packet, MQTT::Packet::Pubcomp.new(:id => 44))
+
+      expect(client.instance_variable_get(:@pubacks)[44]).to be_truthy
+    end
+
+    it "does not let a PUBCOMP complete a different waiting publish" do
+      client.send(:wait_for_puback, 1, 2)
+      client.send(:wait_for_puback, 2, 2)
+      client.send(:handle_packet, MQTT::Packet::Pubcomp.new(:id => 1))
+
+      expect(client.instance_variable_get(:@pubacks)[1]).to be_truthy
+      expect(client.instance_variable_get(:@pubacks)[2]).to be_truthy
+    end
+
+    it "does not crash on acknowledgement packets with an unknown packet id" do
+      expect {
+        client.send(:handle_packet, MQTT::Packet::Pubrec.new(:id => 666))
+        client.send(:handle_packet, MQTT::Packet::Pubcomp.new(:id => 666))
+      }.not_to raise_error
+    end
+
+    it "fails the QoS 2 publish when sending PUBREL raises a transport error" do
+      error_socket = double('error socket', :closed? => false)
+      allow(error_socket).to receive(:write) do |data|
+        # 0x62 is the fixed header of a PUBREL packet
+        raise Errno::ECONNRESET if data.getbyte(0) == 0x62
+
+        data.bytesize
+      end
+      client.instance_variable_set('@socket', error_socket)
+
+      result = nil
+      thread = Thread.new do
+        result = client.publish('topic', 'payload', false, 2)
+      end
+      wait_until { client.instance_variable_get(:@pubacks).key?(1) }
+      client.send(:handle_packet, MQTT::Packet::Pubrec.new(:id => 1))
+      thread.join(2)
+
+      expect(result).to eq(-1)
+      expect(client.instance_variable_get(:@publish_states)).not_to have_key(1)
+
+      # A PUBCOMP arriving late cannot resurrect the failed transaction
+      expect {
+        client.send(:handle_packet, MQTT::Packet::Pubcomp.new(:id => 1))
+      }.not_to change { client.instance_variable_get(:@pubacks) }
     end
 
     it "should write a valid PUBLISH packet with no payload" do
@@ -1113,6 +1214,30 @@ describe MQTT::Client do
   def inject_puback(packet_id)
     packet = MQTT::Packet::Puback.new(:id => packet_id)
     client.inject_puback packet
+  end
+
+  def inject_response(packet)
+    client.inject_puback packet
+  end
+
+  # Parse every MQTT packet contained in a binary string
+  def read_packets(data)
+    io = StringIO.new(data)
+    io.set_encoding('binary') if io.respond_to?(:set_encoding)
+    packets = []
+    packets << MQTT::Packet.read(io) until io.eof?
+    packets
+  end
+
+  # Block until a condition becomes true (with a timeout to avoid hangs)
+  def wait_until(timeout = 2)
+    deadline = now + timeout
+    loop do
+      break if yield
+      raise 'wait_until timed out' if now > deadline
+
+      sleep 0.01
+    end
   end
 
 end

@@ -176,7 +176,11 @@ module MQTT
       @last_ping_response = current_time
       @socket = nil
       @read_queue = Queue.new
+      # Map of packet id => queue for acknowledgement packets (PUBACK/PUBREC/...)
       @pubacks = {}
+      # State of in-flight acknowledged publishes, keyed by packet id:
+      # { :qos => 1 or 2, :phase => :waiting, :waiting_pubcomp or :failed }
+      @publish_states = {}
       @read_thread = nil
       @write_semaphore = Mutex.new
       @pubacks_semaphore = Mutex.new
@@ -323,6 +327,13 @@ module MQTT
     end
 
     # Publish a message on a particular topic to the MQTT server.
+    #
+    # For QoS 0 the message is sent and the method returns immediately.
+    # For QoS 1 the method blocks until a PUBACK is received.
+    # For QoS 2 the method blocks until the whole four-part handshake
+    # (PUBLISH, PUBREC, PUBREL, PUBCOMP) has completed: the same packet
+    # identifier is reused for the entire transaction and the application
+    # only gets a success once PUBCOMP arrives.
     def publish(topic, payload = '', retain = false, qos = 0)
       raise ArgumentError, 'Topic name cannot be nil' if topic.nil?
       raise ArgumentError, 'Topic name cannot be empty' if topic.empty?
@@ -335,11 +346,11 @@ module MQTT
         :payload => payload
       )
 
-      queue = qos.zero? ? nil : wait_for_puback(packet.id)
+      queue = qos.zero? ? nil : wait_for_puback(packet.id, qos)
 
       res = send_packet(packet)
-
-      return unless queue
+      return res if qos.zero?
+      return -1 unless queue
 
       deadline = current_time + @ack_timeout
 
@@ -348,13 +359,31 @@ module MQTT
         case response
         when :read_timeout
           return -1 if current_time > deadline
-        when :close
+        when :close, :failure
+          # Socket went away, or a transport error happened mid-transaction
+          abandon_publish(packet.id)
           return -1
         else
-          @pubacks_semaphore.synchronize do
-            @pubacks.delete packet.id
+          if qos == 2
+            case response
+            when MQTT::Packet::Pubrec
+              # First PUBREC: reply with PUBREL and keep waiting for PUBCOMP.
+              # Duplicate PUBREC packets are answered with another PUBREL by
+              # the reader thread and never reach this queue.
+              send_pubrel(packet.id)
+              next
+            when MQTT::Packet::Pubcomp
+              cleanup_publish(packet.id)
+              break
+            else
+              # Unexpected acknowledgement (e.g. a PUBACK for a QoS 2 id):
+              # leave the waiter untouched and keep waiting.
+              next
+            end
+          else
+            cleanup_publish(packet.id)
+            break
           end
-          break
         end
       end
 
@@ -488,9 +517,11 @@ module MQTT
       Thread.current[:parent].raise(exp)
     end
 
-    def wait_for_puback(id)
+    def wait_for_puback(id, qos)
       @pubacks_semaphore.synchronize do
         @pubacks[id] = Queue.new
+        @publish_states[id] = { :qos => qos, :phase => :waiting }
+        @pubacks[id]
       end
     end
 
@@ -501,12 +532,110 @@ module MQTT
       elsif packet.class == MQTT::Packet::Pingresp
         @last_ping_response = current_time
       elsif packet.class == MQTT::Packet::Puback
-        @pubacks_semaphore.synchronize do
-          @pubacks[packet.id] << packet if @pubacks[packet.id]
-        end
+        # PUBACK completes a QoS 1 publish; anything else ignores it
+        state = state_for(packet.id)
+        deliver_ack(packet.id, packet) if state && state[:qos] == 1
+      elsif packet.class == MQTT::Packet::Pubrec
+        handle_pubrec(packet)
+      elsif packet.class == MQTT::Packet::Pubcomp
+        handle_pubcomp(packet)
       end
       # Ignore all other packets
-      # FIXME: implement responses for QoS  2
+    end
+
+    # Handle a PUBREC received in response to a QoS 2 PUBLISH.
+    # The first PUBREC moves the transaction into the PUBREL/PUBCOMP phase.
+    # Any further PUBREC with the same id is a retransmission: per the MQTT
+    # specification another PUBREL must be sent again while the publish keeps
+    # waiting for its PUBCOMP.
+    def handle_pubrec(packet)
+      first = @pubacks_semaphore.synchronize do
+        state = @publish_states[packet.id]
+        break false if state.nil? || state[:qos] != 2 || state[:phase] == :failed
+
+        if state[:phase] == :waiting
+          state[:phase] = :waiting_pubcomp
+          true
+        else
+          # Duplicate PUBREC while already waiting for PUBCOMP
+          false
+        end
+      end
+
+      if first
+        deliver_ack(packet.id, packet)
+      elsif phase_for(packet.id) == :waiting_pubcomp
+        send_pubrel(packet.id)
+      end
+    end
+
+    # Handle a PUBCOMP: the final acknowledgement of a QoS 2 transaction.
+    # Packets with an unknown id or that arrive in the wrong phase are ignored,
+    # so they can never complete a different waiter.
+    def handle_pubcomp(packet)
+      state = state_for(packet.id)
+      return unless state && state[:qos] == 2 && state[:phase] == :waiting_pubcomp
+
+      deliver_ack(packet.id, packet)
+    end
+
+    def state_for(id)
+      @pubacks_semaphore.synchronize { @publish_states[id] }
+    end
+
+    def phase_for(id)
+      state = state_for(id)
+      state.nil? ? nil : state[:phase]
+    end
+
+    # Send a PUBREL for a QoS 2 transaction, reusing the original packet id.
+    # If the transport write fails the waiting publish is signalled as failed.
+    def send_pubrel(id)
+      send_packet(MQTT::Packet::Pubrel.new(:id => id))
+    rescue MQTT::Exception, IOError, SystemCallError
+      fail_publish(id)
+    end
+
+    # Remove all bookkeeping for a completed publish
+    def cleanup_publish(id)
+      @pubacks_semaphore.synchronize do
+        @pubacks.delete(id)
+        @publish_states.delete(id)
+      end
+    end
+
+    # Remove bookkeeping for a publish that gave up (timeout/close/failure).
+    # Any acknowledgement packets arriving afterwards are then ignored, so a
+    # late PUBCOMP can never make another publish look successful.
+    def abandon_publish(id)
+      @pubacks_semaphore.synchronize do
+        @pubacks.delete(id)
+        @publish_states.delete(id)
+      end
+    end
+
+    # Signal a transport failure to the thread blocked in #publish
+    def fail_publish(id)
+      queue = @pubacks_semaphore.synchronize do
+        state = @publish_states[id]
+        break nil if state.nil?
+
+        state[:phase] = :failed
+        @pubacks[id]
+      end
+      queue << :failure unless queue.nil?
+    end
+
+    # Push an acknowledgement packet onto the waiter's queue, but only if the
+    # publish is still in flight and has not already failed.
+    def deliver_ack(id, packet)
+      queue = @pubacks_semaphore.synchronize do
+        state = @publish_states[id]
+        break nil if state.nil? || state[:phase] == :failed
+
+        @pubacks[id]
+      end
+      queue << packet unless queue.nil?
     end
 
     def handle_timeouts
@@ -517,6 +646,9 @@ module MQTT
 
     def handle_close
       @pubacks_semaphore.synchronize do
+        # Mark every in-flight publish as failed before waking the waiters:
+        # acknowledgement packets that arrive later must not be accepted.
+        @publish_states.each_value { |state| state[:phase] = :failed }
         @pubacks.each_value { |q| q << :close }
       end
     end
