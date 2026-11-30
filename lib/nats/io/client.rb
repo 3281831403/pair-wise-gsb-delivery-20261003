@@ -631,6 +631,11 @@ module NATS
     end
 
     # request_msg makes a NATS request using a NATS::Msg that may include headers.
+    #
+    # The given NATS::Msg is treated as a reusable template: it is never mutated.
+    # Each request gets its own copy carrying a per-request reply inbox, so the
+    # same Msg can be handed to several requests, including overlapping ones, and
+    # its original reply, data (including a nil payload) and header are preserved.
     def request_msg(msg, **opts)
       raise TypeError, "nats: expected NATS::Msg, got #{msg.class.name}" unless msg.is_a?(Msg)
       raise NATS::IO::BadSubject if !msg.subject || msg.subject.empty?
@@ -652,19 +657,26 @@ module NATS
         future = @resp_sub.new_cond
         @resp_map[token][:future] = future
       end
-      msg.reply = inbox
-      msg.data ||= ""
-      msg.data.bytesize
 
-      # Publish request and wait for reply.
-      publish_msg(msg)
+      # Publish a private copy so that the caller's Msg keeps its
+      # original reply, data and header across concurrent requests.
+      req = msg.dup
+      req.reply = inbox
+      req.data ||= ""
+
       begin
+        # Publish request and wait for reply.
+        publish_msg(req)
         MonotonicTime.with_nats_timeout(timeout) do
           @resp_sub.synchronize do
             future.wait(timeout)
           end
         end
-      rescue NATS::Timeout => e
+      rescue StandardError => e
+        # A timeout, or a publish that itself failed (for example a closed
+        # socket): drop only this request's waiter so its token cannot collect
+        # a late response or leak in the response map, without touching the
+        # waiters registered by other in-flight requests.
         synchronize { @resp_map.delete(token) }
         raise e
       end
@@ -1774,8 +1786,16 @@ module NATS
         token = msg.subject.split(".").last
         future = nil
         synchronize do
-          future = @resp_map[token][:future]
-          @resp_map[token][:response] = msg
+          # The request may have timed out and been removed already; in that
+          # case this is a late response that no waiter is interested in, so
+          # do not re-create an entry for it via the default proc.
+          next unless @resp_map.key?(token)
+
+          entry = @resp_map[token]
+          next if entry.nil? || entry.empty?
+
+          future = entry[:future]
+          entry[:response] = msg
         end
 
         # Signal back that the response has arrived

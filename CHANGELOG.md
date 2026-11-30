@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- `request_msg` no longer mutates the `NATS::Msg` it is given. It used to overwrite the message's `reply` with the per-request inbox and replace a `nil` `data` with `""`, so handing the same message to more than one request made every later request answer on an inbox it did not own and left the caller's message changed. Each request now publishes a private copy that carries its own inbox; the original message keeps its `reply`, `data` (including a `nil` payload, still encoded as an empty one on the wire) and `header`, so it can be reused by overlapping and parallel requests. A request whose publish fails, or that times out, removes only its own response waiter: it does not touch the waiters of other in-flight requests, and a reply that arrives afterwards for its inbox is neither stored nor delivered to another request.
+
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
 
 ## v2.7.0
