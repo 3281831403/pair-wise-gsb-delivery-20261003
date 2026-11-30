@@ -64,9 +64,13 @@ module Delayed
               (j.locked_at.nil? || j.locked_at < db_time_now - max_run_time || j.locked_by == worker_name) &&
               !j.failed?
           end
-          jobs.select! { |j| j.priority <= Worker.max_priority } if Worker.max_priority
-          jobs.select! { |j| j.priority >= Worker.min_priority } if Worker.min_priority
-          jobs.select! { |j| Worker.queues.include?(j.queue) } if Worker.queues.any?
+          if (reservation = Worker.current_reservation)
+            jobs.select! { |j| reservation.match?(j) }
+          else
+            jobs.select! { |j| j.priority <= Worker.max_priority } if Worker.max_priority
+            jobs.select! { |j| j.priority >= Worker.min_priority } if Worker.min_priority
+            jobs.select! { |j| Worker.queues.include?(j.queue) } if Worker.queues.any?
+          end
           jobs.sort_by! { |j| [j.priority, j.run_at] }[0..limit - 1]
         end
 

@@ -20,10 +20,69 @@ module Delayed
     DEFAULT_QUEUE_ATTRIBUTES = HashWithIndifferentAccess.new.freeze
     DEFAULT_READ_AHEAD       = 5
 
+    # Options that describe how a single worker finds and reserves jobs. When
+    # one of these is passed to Worker.new it belongs to that worker instance;
+    # when it is omitted the class-level default is used. Keeping these on the
+    # instance lets several workers with different scopes share a process.
+    INSTANCE_OPTIONS = [:min_priority, :max_priority, :sleep_delay, :read_ahead, :queues, :exit_on_complete].freeze
+
     cattr_accessor :min_priority, :max_priority, :max_attempts, :max_run_time,
                    :default_priority, :sleep_delay, :logger, :delay_jobs, :queues,
                    :read_ahead, :plugins, :destroy_failed_jobs, :exit_on_complete,
                    :default_log_level
+
+    # A snapshot of the conditions a single reservation attempt may use. The
+    # worker builds one for every call to the backend so that the filters and
+    # read-ahead settings cannot drift while a worker is running, and so that
+    # backends have a supported way to ask "which jobs is this worker allowed
+    # to pick up right now?".
+    class ReservationOptions
+      attr_reader :worker, :min_priority, :max_priority, :queues, :read_ahead, :max_run_time
+
+      def initialize(worker, max_run_time)
+        @worker       = worker
+        @min_priority = worker.min_priority
+        @max_priority = worker.max_priority
+        @queues       = Array(worker.queues).dup.freeze
+        @read_ahead   = worker.read_ahead
+        @max_run_time = max_run_time
+        freeze
+      end
+
+      # Does the job satisfy this worker's priority and queue filters?
+      def match?(job)
+        priority_allowed?(job.priority) && queue_allowed?(job.queue)
+      end
+
+      def priority_allowed?(priority)
+        (min_priority.nil? || priority >= min_priority) &&
+          (max_priority.nil? || priority <= max_priority)
+      end
+
+      def queue_allowed?(queue)
+        queues.empty? || queues.include?(queue)
+      end
+    end
+
+    class << self
+      # Options for the reservation currently being performed on this thread,
+      # if any. Backends may consult this while selecting candidate jobs.
+      def current_reservation
+        Thread.current[:delayed_job_reservation_options]
+      end
+
+      # Run the block with +options+ exposed as the current reservation.
+      # Reservation options are scoped to the thread rather than written to
+      # class-level configuration so concurrent workers cannot observe each
+      # other's scopes.
+      def with_reservation(options)
+        previous = Thread.current[:delayed_job_reservation_options]
+        Thread.current[:delayed_job_reservation_options] = options
+        yield
+      ensure
+        Thread.current[:delayed_job_reservation_options] = previous
+      end
+    end
 
     # Named queue into which jobs are enqueued by default
     cattr_accessor :default_queue_name
@@ -131,14 +190,63 @@ module Delayed
     def initialize(options = {})
       @quiet = options.key?(:quiet) ? options[:quiet] : true
       @failed_reserve_count = 0
+      @options = {}
 
-      [:min_priority, :max_priority, :sleep_delay, :read_ahead, :queues, :exit_on_complete].each do |option|
-        self.class.send("#{option}=", options[option]) if options.key?(option)
+      INSTANCE_OPTIONS.each do |option|
+        # A nil value means "use the global default". This matters for the
+        # rake task and command-line runner, which always pass a key for
+        # priorities even when the environment variable was not set. An empty
+        # queue list and a priority of 0 are real values and are kept.
+        @options[option] = options[option] if options.key?(option) && !options[option].nil?
       end
 
       # Reset lifecycle on the offhand chance that something lazily
       # triggered its creation before all plugins had been registered.
       self.class.setup_lifecycle
+    end
+
+    # Values explicitly given to Worker.new live on this worker; everything
+    # else falls back to the class-level default at read time. This keeps two
+    # workers in one process from overwriting each other's scopes, and lets a
+    # later change to Delayed::Worker.* still reach workers that never
+    # overrode that setting.
+    def min_priority
+      option(:min_priority)
+    end
+
+    def max_priority
+      option(:max_priority)
+    end
+
+    def queues
+      option(:queues)
+    end
+
+    def read_ahead
+      option(:read_ahead)
+    end
+
+    def sleep_delay
+      option(:sleep_delay)
+    end
+
+    def exit_on_complete
+      option(:exit_on_complete)
+    end
+
+    # Setting one of these on a worker only affects that worker. The class
+    # level `Delayed::Worker.x = ...` still supplies the default for workers
+    # that never set the option themselves.
+    INSTANCE_OPTIONS.each do |option_name|
+      define_method("#{option_name}=") do |value|
+        @options[option_name] = value
+      end
+    end
+
+    # Build the option set used for a single reservation. +max_run_time+ is
+    # resolved once here so the reservation attempt and the backend share it.
+    def reservation_options(max_run_time = self.class.max_run_time)
+      ReservationOptions.new(self, max_run_time)
     end
 
     # Every worker has a unique name which by default is the pid of the process. There are some
@@ -180,11 +288,11 @@ module Delayed
           count = @result[0] + @result[1]
 
           if count.zero?
-            if self.class.exit_on_complete
+            if exit_on_complete
               say 'No more jobs available. Exiting'
               break
             elsif !stop?
-              sleep(self.class.sleep_delay)
+              sleep(sleep_delay)
               reload!
             end
           else
@@ -296,6 +404,13 @@ module Delayed
 
   protected
 
+    # An explicitly configured value wins; otherwise read through to the
+    # class-level default each time so global reconfiguration still applies to
+    # workers that did not override the option.
+    def option(name)
+      @options.key?(name) ? @options[name] : self.class.send(name)
+    end
+
     def say_queue(queue)
       " (queue=#{queue})" if queue
     end
@@ -314,7 +429,10 @@ module Delayed
     end
 
     def reserve_job
-      job = Delayed::Job.reserve(self)
+      reservation = reservation_options
+      job = Worker.with_reservation(reservation) do
+        Delayed::Job.reserve(self, reservation.max_run_time)
+      end
       @failed_reserve_count = 0
       job
     rescue ::Exception => error # rubocop:disable RescueException

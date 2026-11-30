@@ -1,3 +1,13 @@
+Unreleased
+=======================
+* Keep per-worker reservation options (`queues`, `min_priority`, `max_priority`,
+  `read_ahead`, `sleep_delay`, `exit_on_complete`) on the worker instance instead
+  of writing them to class-level configuration. Multiple workers with different
+  scopes can now run in one process without changing each other.
+* Expose the effective conditions of a reservation to backends through
+  `Delayed::Worker.current_reservation` and `Delayed::Worker::ReservationOptions`,
+  while preserving the `reserve(worker, max_run_time)` signature.
+
 4.2.0 - 2025-12-29
 =======================
 * Add dependencies for benchmark and logger which are moving out of stdlib.

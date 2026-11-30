@@ -13,6 +13,29 @@ class SimpleJob
   end
 end
 
+# Records every execution by label so tests can assert exactly which jobs a
+# worker picked up, without caring about the order across queues.
+class ScopedReservationJob
+  class << self
+    attr_accessor :executed
+  end
+  self.executed = []
+
+  attr_accessor :label
+
+  def initialize(label = nil)
+    @label = label
+  end
+
+  def display_name
+    label
+  end
+
+  def perform
+    self.class.executed << label
+  end
+end
+
 class NamedQueueJob < SimpleJob
   def queue_name
     'job_tracking'

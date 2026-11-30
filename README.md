@@ -227,6 +227,32 @@ from **any** queue. To effectively have a process that runs jobs where a queue i
 specified, set a default queue name with `Delayed::Worker.default_queue_name` and
 have the processes run that queue.
 
+Per-worker selection options
+----------------------------
+`queues`, `min_priority`, `max_priority`, `read_ahead`, `sleep_delay` and
+`exit_on_complete` may be passed to `Delayed::Worker.new`. When they are, they
+belong to that worker instance for its whole life; they are no longer written
+back to the class-level settings, so several workers with different scopes can
+run in one process:
+
+```ruby
+io_worker  = Delayed::Worker.new(:queues => ['io'],  :max_priority => 2)
+cpu_worker = Delayed::Worker.new(:queues => ['cpu'], :min_priority => 5)
+default_worker = Delayed::Worker.new # uses Delayed::Worker.* settings
+```
+
+Options that are not passed fall back to the class-level default, which is read
+when the option is used, so later changes to `Delayed::Worker.*` still reach
+workers that did not set that option. Passing `:queues => []` means "any queue",
+and an explicit `:min_priority => 0` is honoured rather than treated as unset.
+
+Each reservation attempt builds a `Delayed::Worker::ReservationOptions` snapshot
+(priority bounds, queue list, read-ahead and `max_run_time`) and exposes it to
+the backend through `Delayed::Worker.current_reservation` for the duration of
+`reserve`. Custom backends can use that, or `worker.reservation_options`, to
+apply the same filters the worker used rather than reading global settings.
+The `reserve(worker, max_run_time)` signature is unchanged.
+
 Running Jobs
 ============
 `script/delayed_job` can be used to manage a background process which will

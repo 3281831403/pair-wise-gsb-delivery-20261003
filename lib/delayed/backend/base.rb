@@ -22,10 +22,20 @@ module Delayed
         end
 
         def reserve(worker, max_run_time = Worker.max_run_time)
-          # We get up to 5 jobs from the db. In case we cannot get exclusive access to a job we try the next.
-          # this leads to a more even distribution of jobs across the worker processes
-          find_available(worker.name, worker.read_ahead, max_run_time).detect do |job|
-            job.lock_exclusively!(max_run_time, worker.name)
+          # Bind the conditions for this one reservation. Worker#reserve_job
+          # already established them; a direct call (the backend used on its
+          # own) gets an equivalent snapshot built from the worker.
+          reservation = Delayed::Worker.current_reservation
+          unless reservation && reservation.worker.equal?(worker)
+            reservation = worker.reservation_options(max_run_time)
+          end
+
+          Delayed::Worker.with_reservation(reservation) do
+            # We get up to 5 jobs from the db. In case we cannot get exclusive access to a job we try the next.
+            # this leads to a more even distribution of jobs across the worker processes
+            find_available(worker.name, reservation.read_ahead, reservation.max_run_time).detect do |job|
+              job.lock_exclusively!(reservation.max_run_time, worker.name)
+            end
           end
         end
 
