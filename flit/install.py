@@ -16,6 +16,7 @@ from subprocess import check_call, check_output
 import sysconfig
 
 from flit_core import common
+from flit_core.common import normalise_core_metadata_name
 from .config import read_flit_config
 from ._get_dirs import get_dirs
 
@@ -225,7 +226,13 @@ class Installer:
                 self.installed_files.append(osp.join(dirpath, f))
 
     def _extras_to_install(self):
-        extras_to_install = set(self.extras)
+        # Names of extras in the published metadata are normalised (PEP 685),
+        # so normalise the names requested on the command line in the same way.
+        # A set also means repeating equivalent spellings (e.g. 'Build_Tools'
+        # and 'build-tools') only selects the group once.
+        extras_to_install = {
+            normalise_core_metadata_name(extra) for extra in self.extras
+        }
         if self.deps == 'all' or 'all' in extras_to_install:
             extras_to_install |= set(self.ini_info.reqs_by_extra.keys())
             # We don’t remove 'all' from the set because there might be an extra called “all”.
@@ -250,16 +257,22 @@ class Installer:
             return
 
         for extra in self._extras_to_install():
+            # Only take requirements of groups which are actually selected
+            # and defined; unknown extra names are silently ignored, as before.
             requirements.extend(self.ini_info.reqs_by_extra.get(extra, []))
 
         # there aren't any requirements, so return
         if len(requirements) == 0:
             return
 
-        requirements = [
+        # Deduplicate identical requirement lines. Compare the whole
+        # requirement, including any environment markers: two requirements for
+        # the same package with different markers must both be kept, so we must
+        # not merge entries based on the package name alone.
+        requirements = list(dict.fromkeys(
             _requires_dist_to_pip_requirement(req_d)
             for req_d in requirements
-        ]
+        ))
 
         # install the requirements with pip
         cmd = [self.python, '-m', 'pip', 'install']

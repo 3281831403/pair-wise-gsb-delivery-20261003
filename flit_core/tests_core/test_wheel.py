@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import pytest
 from testpath import assert_isfile
 
+from flit_core.config import ConfigError
 from flit_core.wheel import make_wheel_in, main
 
 samples_dir = Path(__file__).parent / 'samples'
@@ -15,6 +16,20 @@ samples_dir = Path(__file__).parent / 'samples'
 def _mkdir(p):
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def test_wheel_rejects_clashing_extra_names_before_artifact(tmp_path):
+    # Optional-dependency groups whose names normalise to the same value must
+    # stop the build before a wheel is written; both spellings are reported.
+    with pytest.raises(ConfigError) as exc_info:
+        make_wheel_in(
+            samples_dir / 'clashing-extras' / 'pyproject.toml',
+            _mkdir(tmp_path / 'dist'),
+        )
+    message = str(exc_info.value)
+    assert 'build.tools' in message
+    assert 'build-tools' in message
+    assert list((tmp_path / 'dist').glob('*.whl')) == []
 
 
 def _write_pkg_project(proj):

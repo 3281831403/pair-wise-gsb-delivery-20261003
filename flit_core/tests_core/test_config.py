@@ -99,6 +99,16 @@ def test_requires_extra_env_marker():
     info = config.read_flit_config(samples_dir / 'requires-extra-envmark.toml')
     assert info.metadata['requires_dist'][0].startswith('pathlib2 ;')
 
+def test_clashing_extra_group_names():
+    # Two groups whose names normalise to the same value cannot be silently
+    # merged: the error must name both original spellings.
+    with pytest.raises(config.ConfigError) as exc_info:
+        config.read_flit_config(samples_dir / 'clashing-extras' / 'pyproject.toml')
+    message = str(exc_info.value)
+    assert 'build.tools' in message
+    assert 'build-tools' in message
+    assert 'clash' in message
+
 @pytest.mark.parametrize(('erroneous', 'match'), [
     ({'optional-dependencies': None}, r'optional-dependencies.*dict'),
     ({'optional-dependencies': dict(dev=None)}, r'Expected a dict of lists in optional-dependencies'),

@@ -2,6 +2,7 @@ import configparser
 import csv
 import io
 import os
+import shutil
 import stat
 from pathlib import Path
 import tempfile
@@ -15,6 +16,7 @@ from flit.wheel import WheelBuilder, make_wheel_in
 from flit.config import ConfigError
 
 samples_dir = Path(__file__).parent / 'samples'
+core_samples_dir = Path(__file__).parent.parent / 'flit_core' / 'tests_core' / 'samples'
 
 
 def unpack(path):
@@ -252,3 +254,60 @@ def test_record_csv_escaping(copy_sample):
                 row = next(r for r in reader if r[0] == 'package1/a,b,c.bin')
                 assert row[1] == 'sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU'
                 assert row[2] == '0'
+
+
+def test_wheel_normalised_extra_metadata(copy_sample):
+    # The wheel must publish the normalised extra name (PEP 685) and keep the
+    # environment markers of its conditional Requires-Dist entries.
+    td = copy_sample('extras-aliases')
+    info = make_wheel_in(td / 'pyproject.toml', td)
+
+    with zipfile.ZipFile(info.file) as zf:
+        metadata = zf.read('module1-0.1.dist-info/METADATA').decode('utf-8')
+
+    assert 'Provides-Extra: build-tools' in metadata
+    assert 'Provides-Extra: test' in metadata
+    # No trace of the original dotted spelling in the published extra name
+    assert 'Provides-Extra: build.tools' not in metadata
+
+    # Normalise whitespace so the check is about names and markers, not the
+    # exact spacing flit uses around ';', 'and' and the marker parentheses
+    def normalise_ws(s):
+        return ' '.join(s.replace('(', ' ').replace(')', ' ').split())
+
+    requires_dist = {
+        normalise_ws(line[len('Requires-Dist: '):])
+        for line in metadata.splitlines()
+        if line.startswith('Requires-Dist: ')
+    }
+    assert 'wheel ; extra == "build-tools"' in requires_dist
+    assert (
+        "setuptools ; extra == \"build-tools\" and python_version >= '3.8'"
+        in requires_dist
+    )
+    assert (
+        "setuptools ; extra == \"build-tools\" and sys_platform == 'win32'"
+        in requires_dist
+    )
+    # Base dependencies remain unconditional
+    assert 'toml' in requires_dist
+    assert "docutils ; python_version >= '3.7'" in requires_dist
+
+
+def test_wheel_clashing_extra_names_rejected_before_artifact(tmp_path):
+    # Two groups which normalise to the same name must not silently collapse
+    # into one. The build fails before any wheel is written, and the error
+    # reports both original spellings.
+    if not core_samples_dir.is_dir():
+        pytest.skip("Missing flit_core samples")
+    proj = tmp_path / 'clashing-extras'
+    shutil.copytree(core_samples_dir / 'clashing-extras', proj)
+
+    with pytest.raises(ConfigError) as exc_info:
+        make_wheel_in(proj / 'pyproject.toml', tmp_path)
+
+    message = str(exc_info.value)
+    assert 'build.tools' in message
+    assert 'build-tools' in message
+    # No wheel artifact should have been produced
+    assert list(tmp_path.glob('*.whl')) == []

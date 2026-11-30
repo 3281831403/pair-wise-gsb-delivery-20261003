@@ -356,6 +356,194 @@ def test_install_requires_extra(deps, extras, installed):
     finally:
         it.tearDown()
 
+
+# A project with base dependencies, a dotted 'build.tools' extra group
+# (published with the normalised name 'build-tools') and another group.
+extras_aliases_dir = samples_dir / 'extras-aliases'
+
+# Requirements of each group, in the pip requirements-file form produced by
+# _requires_dist_to_pip_requirement(). A requirement with an environment marker
+# keeps a double space before the ';' (the source spacing plus the space added
+# by the requirements-file conversion).
+base_reqs = {
+    'toml ;',
+    "docutils  ; python_version >= '3.7'",
+}
+build_tools_reqs = {
+    'wheel ;',
+    "setuptools  ; python_version >= '3.8'",
+    "setuptools  ; sys_platform == 'win32'",
+}
+test_reqs = {'pytest ;'}
+
+
+def _capture_pip_requirements(installer):
+    """Run install_requirements() without network access.
+
+    The mock Python command copies the temporary requirements file which flit
+    passes to 'pip install -r' into the recording file, so its contents can be
+    inspected afterwards.
+    """
+    cmd = MockCommand('mock_python')
+    cmd.content = (
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"with open({cmd.recording_file!r}, 'wb') as w, open(sys.argv[-1], 'rb') as r:\n"
+        "    w.write(r.read())"
+    )
+    with cmd as mock_py:
+        installer.install_requirements()
+    with open(mock_py.recording_file) as f:
+        contents = f.read()
+    return contents.split('\n') if contents else []
+
+
+@pytest.mark.parametrize(('extras', 'expected_extra_reqs'), [
+    # Every equivalent spelling of the group selects the configured 'build.tools'
+    (('Build_Tools',), build_tools_reqs),
+    (('build-tools',), build_tools_reqs),
+    (('build.tools',), build_tools_reqs),
+    # Several equivalent spellings in one command expand the group only once
+    (('Build_Tools', 'build.tools', 'BUILD-TOOLS'), build_tools_reqs),
+    (('test', 'TEST', 'Test'), test_reqs),
+    # An equivalent spelling alongside a different, separately configured group
+    (('BUILD-TOOLS', 'test'), build_tools_reqs | test_reqs),
+])
+def test_install_extra_name_normalisation(extras, expected_extra_reqs):
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production', extras=extras,
+        )
+        reqs = _capture_pip_requirements(ins)
+
+        # Base dependencies are always kept with the production install config
+        assert set(reqs) == base_reqs | expected_extra_reqs
+        # The group is expanded exactly once, even with repeated aliases
+        assert len(reqs) == len(set(reqs))
+        for req in expected_extra_reqs:
+            assert reqs.count(req) == 1
+    finally:
+        it.tearDown()
+
+
+def test_install_extra_all_includes_every_group():
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production', extras=('all',),
+        )
+        reqs = _capture_pip_requirements(ins)
+        assert set(reqs) == base_reqs | build_tools_reqs | test_reqs
+    finally:
+        it.tearDown()
+
+
+def test_install_extra_deps_all_default():
+    # The default --deps=all selects every optional dependency group
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='all',
+        )
+        reqs = _capture_pip_requirements(ins)
+        assert set(reqs) == base_reqs | build_tools_reqs | test_reqs
+    finally:
+        it.tearDown()
+
+
+def test_install_no_extras_keeps_only_base_dependencies():
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production',
+        )
+        reqs = _capture_pip_requirements(ins)
+        assert set(reqs) == base_reqs
+    finally:
+        it.tearDown()
+
+
+def test_install_deps_none_writes_no_requirements_file():
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='none',
+        )
+        with MockCommand('mock_python') as mock_py:
+            ins.install_requirements()
+        # pip must not have been called at all with deps=none
+        assert mock_py.get_calls() == []
+    finally:
+        it.tearDown()
+
+
+def test_install_dependency_markers_not_merged_by_package_name():
+    # The two setuptools requirements differ only by environment marker. They
+    # must both survive: merging on the package name alone would lose a marker.
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production', extras=('build-tools',),
+        )
+        reqs = _capture_pip_requirements(ins)
+        assert "setuptools  ; python_version >= '3.8'" in reqs
+        assert "setuptools  ; sys_platform == 'win32'" in reqs
+    finally:
+        it.tearDown()
+
+
+def test_install_unknown_extra_does_not_add_requirements():
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            extras_aliases_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production', extras=('nonexistent',),
+        )
+        reqs = _capture_pip_requirements(ins)
+        # Only the base requirements remain; the unknown extra is ignored
+        assert set(reqs) == base_reqs
+    finally:
+        it.tearDown()
+
+
+def test_install_all_group_dependencies_kept_with_everything():
+    # A project which happens to define a group called 'all': its requirements
+    # must be kept when all optional dependencies are selected.
+    all_group_dir = samples_dir / 'extras-all-group'
+    it = InstallTests()
+    try:
+        it.setUp()
+        ins = Installer.from_ini_path(
+            all_group_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='all',
+        )
+        reqs = _capture_pip_requirements(ins)
+        assert set(reqs) == {'toml ;', 'requests ;', 'pytest ;'}
+
+        # And when the group is requested explicitly by name
+        ins2 = Installer.from_ini_path(
+            all_group_dir / 'pyproject.toml', python='mock_python',
+            user=False, deps='production', extras=('all',),
+        )
+        reqs2 = _capture_pip_requirements(ins2)
+        assert set(reqs2) == {'toml ;', 'requests ;', 'pytest ;'}
+    finally:
+        it.tearDown()
+
 def test_requires_dist_to_pip_requirement():
     rd = 'pathlib2 (>=2.3); python_version == "2.7"'
     assert _requires_dist_to_pip_requirement(rd) == \

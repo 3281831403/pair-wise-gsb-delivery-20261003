@@ -1,0 +1,26 @@
+[build-system]
+requires = ["flit_core >=3.2,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "module1"
+authors = [
+    {name = "Sir Robin", email = "robin@camelot.uk"}
+]
+# Normal (base) dependencies, always installed unless deps are turned off
+dependencies = [
+    "toml",
+    "docutils ; python_version >= '3.7'",
+]
+dynamic = ["version", "description"]
+
+# Group name with a dot: published metadata normalises it to 'build-tools'
+# (PEP 685). Includes two requirements on the same package with different
+# environment markers, which must not be merged together.
+[project.optional-dependencies]
+"build.tools" = [
+    "wheel",
+    "setuptools ; python_version >= '3.8'",
+    "setuptools ; sys_platform == 'win32'",
+]
+test = ["pytest"]

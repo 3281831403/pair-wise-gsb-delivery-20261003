@@ -37,6 +37,12 @@ Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
 - Allow environment markers to start with a parenthesised clause (:ghpull:`836`).
 - Text in ``[]`` brackets in requirements should only be name normalised if it
   is the name of an extra group (:ghpull:`834`).
+- ``flit install`` now normalises the names of optional dependency groups
+  requested with ``--extras`` using the same rule as the published metadata
+  (PEP 685), so an extra configured as ``build.tools`` is selected by
+  ``--extras=Build_Tools`` or ``--extras=build-tools``. Repeating equivalent
+  spellings in one command installs the group only once, and requirements
+  differing only by environment marker are no longer merged together.
 - Allow uploading to PyPI with a configured URL missing the trailing slash
   (:ghpull:`829`).
 - Fix ``flit install --symlink`` installing into a directory with spaces in the

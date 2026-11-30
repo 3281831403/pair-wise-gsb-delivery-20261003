@@ -1,0 +1,15 @@
+[build-system]
+requires = ["flit_core >=3.8,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "module1"
+version = "0.1"
+description = "Two extra group names which normalise to the same name"
+authors = [
+    {name = "Sir Robin", email = "robin@camelot.uk"}
+]
+
+[project.optional-dependencies]
+"build.tools" = ["wheel"]
+"build-tools" = ["setuptools"]
