@@ -14,23 +14,33 @@ module Protocol
 			# See https://tools.ietf.org/html/rfc7230#section-4.1 for more details on the chunked transfer encoding.
 			class Chunked < HTTP::Body::Readable
 				CRLF = "\r\n"
-				
+				SEMICOLON = ";"
+				EQUALS = "="
+				QUOTE = '"'
+
 				# The maximum amount of body data returned by a single read.
 				BLOCK_SIZE = 1024 * 64
-				
+
 				# Initialize the chunked body.
 				#
 				# @parameter connection [Protocol::HTTP1::Connection] the connection to read the body from.
 				# @parameter headers [Protocol::HTTP::Headers] the headers to read the trailer into, if any.
-				def initialize(connection, headers)
+				# @parameter on_extensions [Proc | Nil] an optional observer called once for every chunk that is read successfully. It receives the zero-based chunk index and the ordered chunk extensions as an array of `[name, value]` pairs. Extensions are only reported after the whole chunk (including its terminator) has been consumed, so a chunk that is interrupted by EOF or {#close} is never reported and its extensions are never replayed. A block given to the constructor is used as the observer when `on_extensions` is not provided.
+				def initialize(connection, headers, on_extensions: nil, &block)
 					@connection = connection
 					@finished = false
-					
+
 					@headers = headers
-					
+
 					@length = 0
 					@count = 0
 					@remaining = nil
+
+					# The observer notified of chunk extensions, if any:
+					@on_extensions = on_extensions || block
+
+					# The extensions attached to the chunk whose data is currently being read. They are held back until the chunk terminator is read, so an interrupted chunk is never observed:
+					@pending_extensions = nil
 				end
 				
 				# @attribute [Integer] the number of chunks read so far.
@@ -83,43 +93,48 @@ module Protocol
 								chunk = @connection.readpartial([@remaining, BLOCK_SIZE].min)
 								@remaining -= chunk.bytesize
 								@length += chunk.bytesize
-								
+
 								return chunk
 							end
-							
+
 							terminator = @connection.read(CRLF.bytesize)
-							
+
 							unless terminator&.bytesize == CRLF.bytesize
 								raise EOFError, "Connection closed before expected length was read!"
 							end
-							
+
 							unless terminator == CRLF
 								raise BadRequest, "Invalid chunk terminator: #{terminator.inspect}"
 							end
-							
+
+							# The whole chunk, including its terminator, has been read successfully, so its extensions can be observed exactly once:
+							self.emit_extensions
 							@remaining = nil
 							@count += 1
 						else
-							length, _extensions = @connection.read_line.split(";", 2)
-							
+							line = @connection.read_line
+							length, raw_extensions = self.parse_chunk_line(line)
+
 							unless length =~ VALID_CHUNK_LENGTH
 								raise BadRequest, "Invalid chunk length: #{length.inspect}"
 							end
-							
+
 							length = Integer(length, 16)
-							
+
 							if length == 0
 								read_trailer
-								
+
 								# The final chunk has been read and the connection is now closed:
 								@connection.receive_end_stream!
 								@connection = nil
 								@finished = true
-								
+
 								return nil
 							end
-							
+
 							@remaining = length
+							# Hold the extensions back until every byte of the chunk and its terminator have been read:
+							@pending_extensions = self.parse_extensions(raw_extensions)
 						end
 					end
 				rescue EOFError
@@ -146,7 +161,69 @@ module Protocol
 				end
 				
 				private
-				
+
+				# Split a chunk line into its length and the raw extension strings.
+				#
+				# Semicolons inside a quoted string do not separate extensions, so a quoted value such as `src="a;b"` is kept whole.
+				#
+				# @parameter line [String] the chunk line without its trailing CRLF.
+				# @returns [Tuple(String, Array(String))] the length and the raw extensions without their leading semicolons.
+				def parse_chunk_line(line)
+					parts = []
+					current = String.new.b
+					quoted = false
+
+					line.each_char do |character|
+						case character
+						when QUOTE
+							quoted = !quoted
+							current << character
+						when SEMICOLON
+							if quoted
+								current << character
+							else
+								parts << current
+								current = String.new.b
+							end
+						else
+							current << character
+						end
+					end
+
+					parts << current
+
+					return parts.first, parts.drop(1)
+				end
+
+				# Parse the raw chunk extensions into an ordered list of `[name, value]` pairs.
+				#
+				# The order of extensions is preserved, including repeated extensions with the same name. A value is only present when an equals sign is given: an empty value (`name=`) is reported as an empty string, while a bare extension without an equals sign is reported with a `nil` value. Quoting separators inside quoted values are kept as part of the value.
+				#
+				# @parameter extensions [Array(String)] the raw extension strings, without their leading semicolons.
+				# @returns [Array(Array(String, String | Nil))] the ordered, frozen extension pairs.
+				def parse_extensions(extensions)
+					extensions.map do |extension|
+						name, value = extension.split(EQUALS, 2)
+
+						if extension.include?(EQUALS)
+							[name, value || "".b].freeze
+						else
+							[name, nil].freeze
+						end
+					end.freeze
+				end
+
+				# Report the extensions of the chunk that was just read in full.
+				#
+				# This is only invoked once the chunk data and its terminator have been consumed, so interrupted chunks are never observed. The pending extensions are cleared afterwards and are therefore never replayed.
+				def emit_extensions
+					if @on_extensions
+						@on_extensions.call(@count, @pending_extensions)
+					end
+				ensure
+					@pending_extensions = nil
+				end
+
 				# Read the trailer from the connection, and add any headers to the trailer.
 				def read_trailer
 					while line = @connection.read_line
