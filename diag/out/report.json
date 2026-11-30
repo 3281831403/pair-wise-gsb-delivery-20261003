@@ -1,0 +1,4205 @@
+{
+  "python": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+  "joblib": "1.7.dev0",
+  "pid": 17508,
+  "backend": "threading",
+  "fault": null,
+  "schedule": {
+    "n_jobs": 2,
+    "batch_size": 1,
+    "pre_dispatch": "all",
+    "blocked": [
+      "doc0",
+      "doc2"
+    ]
+  },
+  "results": [
+    {
+      "mode": "generator",
+      "close_site": "dispatch",
+      "first_result": {
+        "returned_before_doc0_release": false,
+        "doc0_end_at_return": true,
+        "marker": "doc0",
+        "worker": "Thread-1 (worker)",
+        "consumer_thread": "consumer",
+        "doc1_end_at_return": true
+      },
+      "completed_first": {
+        "doc1_end_seen": true,
+        "doc1_registered": true,
+        "first_finished_in_worker": {
+          "marker": "doc1",
+          "thread": "Thread-2 (worker)"
+        },
+        "first_registered": {
+          "thread": "Thread-5 (_handle_results)",
+          "status": "Done",
+          "batch_tracker": 2037937092272,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        "doc0_still_blocked": true,
+        "result_branch_after_doc1_registration": {
+          "ordered_queue": [
+            "Pending",
+            "Done",
+            "Pending"
+          ],
+          "unordered_pending_set": 0,
+          "head_status": "Pending",
+          "return_ordered": true,
+          "completed": 0,
+          "consumed": 0
+        },
+        "first_registration_event": {
+          "markers": [
+            "doc1"
+          ],
+          "branch": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        }
+      },
+      "submit_while_open": {
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "state_at_reject": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037937336016,
+          "call_id": "959face0",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 2,
+          "jobs_set_len": 0
+        }
+      },
+      "close": {
+        "returned": true,
+        "return_seconds": 5.01231,
+        "thread": "owner-dispatch",
+        "returned_before_cleanup_end": false
+      },
+      "cleanup": {
+        "pool_at_start": {
+          "id": 2037937336016,
+          "workers": [
+            "Thread-1 (worker)",
+            "Thread-2 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-3 (_handle_workers)",
+            "_task_handler": "Thread-4 (_handle_tasks)",
+            "_result_handler": "Thread-5 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "doc2_at_control_point": true,
+        "window_state": {
+          "running": true,
+          "calling": true,
+          "aborting": true,
+          "aborted": false,
+          "pool_id": 2037937336016,
+          "call_id": "959face0",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 2,
+          "jobs_set_len": 0
+        },
+        "window_threads": [
+          "MainThread",
+          "owner-dispatch",
+          "Thread-1 (worker)",
+          "Thread-2 (worker)",
+          "Thread-3 (_handle_workers)",
+          "Thread-4 (_handle_tasks)",
+          "Thread-5 (_handle_results)"
+        ],
+        "window_pool": {
+          "id": 2037937336016,
+          "workers": [
+            "Thread-1 (worker)",
+            "Thread-2 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-3 (_handle_workers)",
+            "_task_handler": "Thread-4 (_handle_tasks)",
+            "_result_handler": "Thread-5 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "end_while_doc2_blocked": true,
+        "end_state_while_doc2_blocked": {
+          "running": false,
+          "calling": false,
+          "aborting": true,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "959face0",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_alive_while_doc2_blocked": null,
+        "end_seen": true,
+        "end_state": {
+          "running": false,
+          "calling": false,
+          "aborting": true,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "959face0",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_still_alive_at_cleanup_end": [
+          "Thread-2 (worker)"
+        ],
+        "old_workers_alive_now": [],
+        "cancel_thread": "owner-dispatch",
+        "teardown_thread": "owner-dispatch",
+        "teardown_begin_count": 1,
+        "teardown_threads": [
+          "owner-dispatch"
+        ],
+        "detached_to_generator_exit_thread": false
+      },
+      "pre_signal_submit": {
+        "cleanup_end_seen_at_accept": null,
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "submit_seconds": null,
+        "pre_task_started": false,
+        "state_after_accept": null,
+        "first_result": null,
+        "first_error": null,
+        "next_seconds": null,
+        "cleanup_end_seen_at_next": null,
+        "ran_on_old_pool_worker": false,
+        "old_pool_workers": [
+          "Thread-1 (worker)",
+          "Thread-2 (worker)"
+        ]
+      },
+      "post_signal_submit": {
+        "value": [
+          {
+            "marker": "POST",
+            "worker": "Thread-6 (worker)"
+          }
+        ],
+        "accepted": true,
+        "ok": true,
+        "worker": "Thread-6 (worker)",
+        "new_pool_created_for_post": true
+      },
+      "remaining_next": {
+        "terminated": true,
+        "event": "StopIteration"
+      },
+      "errors": [],
+      "warnings": [
+        {
+          "category": "UserWarning",
+          "message": "1 tasks have been successfully executed  but not used. Additionally, 1 tasks which were still being processed by the workers have been cancelled. You could benefit from adjusting the input task iterator to limit unnecessary computation time."
+        }
+      ],
+      "residual_threads": [],
+      "ledger": [
+        {
+          "t": 0.000766,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "owner:create"
+        },
+        {
+          "t": 0.004665,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037937336016,
+            "workers": [
+              "Thread-1 (worker)",
+              "Thread-2 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-3 (_handle_workers)",
+              "_task_handler": "Thread-4 (_handle_tasks)",
+              "_result_handler": "Thread-5 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.004757,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "owner:generator_ready",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 3,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.004863,
+          "thread": "Thread-1 (worker)",
+          "tid": 28540,
+          "event": "task:start",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.004874,
+          "thread": "Thread-1 (worker)",
+          "tid": 28540,
+          "event": "task:blocked",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.004941,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:start",
+          "marker": "doc1"
+        },
+        {
+          "t": 0.00495,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:end",
+          "marker": "doc1",
+          "duration": 8e-06
+        },
+        {
+          "t": 0.004968,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:start",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.004972,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:blocked",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.005025,
+          "thread": "Thread-5 (_handle_results)",
+          "tid": 18496,
+          "event": "result:register",
+          "markers": [
+            "doc1"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037937092272,
+          "branch": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.005049,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc1_done",
+          "doc0_end": false,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.005054,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:ordered_wait",
+          "head": "doc0",
+          "returned": false
+        },
+        {
+          "t": 0.005061,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.00507,
+          "thread": "Thread-1 (worker)",
+          "tid": 28540,
+          "event": "task:release",
+          "marker": "doc0",
+          "released": true
+        },
+        {
+          "t": 0.005079,
+          "thread": "Thread-1 (worker)",
+          "tid": 28540,
+          "event": "task:end",
+          "marker": "doc0",
+          "duration": 0.000216
+        },
+        {
+          "t": 0.005119,
+          "thread": "Thread-5 (_handle_results)",
+          "tid": 18496,
+          "event": "result:register",
+          "markers": [
+            "doc0"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938257600,
+          "branch": {
+            "ordered_queue": [
+              "Done",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Done",
+            "return_ordered": true,
+            "completed": 1,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.015457,
+          "thread": "consumer",
+          "tid": 27720,
+          "event": "next:return",
+          "marker": "doc0",
+          "doc0_end": true
+        },
+        {
+          "t": 0.015532,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc2_start",
+          "blocked": true
+        },
+        {
+          "t": 0.015565,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "submit:while_open_rejected",
+          "error": "RuntimeError"
+        },
+        {
+          "t": 0.01561,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "close:call",
+          "site": "dispatch",
+          "recovery": false
+        },
+        {
+          "t": 0.01564,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "abort:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.01566,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "cleanup:begin",
+          "pool": 2037937336016,
+          "pool_info": {
+            "id": 2037937336016,
+            "workers": [
+              "Thread-1 (worker)",
+              "Thread-2 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-3 (_handle_workers)",
+              "_task_handler": "Thread-4 (_handle_tasks)",
+              "_result_handler": "Thread-5 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.015711,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:open",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.026519,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "cleanup:resume",
+          "pool": 2037937336016,
+          "gate_opened": false,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037937336016,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.027843,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "cleanup:end",
+          "pool": 2037937336016,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-1 (worker)",
+            "Thread-2 (worker)"
+          ],
+          "workers_still_alive_at_end": [
+            "Thread-2 (worker)"
+          ],
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.027865,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "abort:exit",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.027872,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "warn:exit_early",
+          "ready": 1,
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1
+        },
+        {
+          "t": 5.027912,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.027919,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "cleanup:noop",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.027922,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.02793,
+          "thread": "owner-dispatch",
+          "tid": 18136,
+          "event": "close:return",
+          "site": "dispatch"
+        },
+        {
+          "t": 15.005325,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:release",
+          "marker": "doc2",
+          "released": false
+        },
+        {
+          "t": 15.005356,
+          "thread": "Thread-2 (worker)",
+          "tid": 18660,
+          "event": "task:end",
+          "marker": "doc2",
+          "duration": 15.000384
+        },
+        {
+          "t": 15.021061,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:pre_accepted_seen",
+          "accepted": false,
+          "started": false,
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.221319,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc2",
+          "cleanup_end_before_release": true
+        },
+        {
+          "t": 15.221363,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:cleanup_end",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "959face0",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.22472,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938427120,
+            "workers": [
+              "Thread-6 (worker)",
+              "Thread-7 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-8 (_handle_workers)",
+              "_task_handler": "Thread-9 (_handle_tasks)",
+              "_result_handler": "Thread-10 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427120,
+            "call_id": "aa42824f",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.224808,
+          "thread": "Thread-6 (worker)",
+          "tid": 22956,
+          "event": "task:start",
+          "marker": "POST"
+        },
+        {
+          "t": 15.224816,
+          "thread": "Thread-6 (worker)",
+          "tid": 22956,
+          "event": "task:end",
+          "marker": "POST",
+          "duration": 7e-06
+        },
+        {
+          "t": 15.224857,
+          "thread": "Thread-10 (_handle_results)",
+          "tid": 22056,
+          "event": "result:register",
+          "markers": [
+            "POST"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037937092272,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Done",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 15.235376,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427120,
+            "call_id": "aa42824f",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.235438,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:begin",
+          "pool": 2037938427120,
+          "pool_info": {
+            "id": 2037938427120,
+            "workers": [
+              "Thread-6 (worker)",
+              "Thread-7 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-8 (_handle_workers)",
+              "_task_handler": "Thread-9 (_handle_tasks)",
+              "_result_handler": "Thread-10 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427120,
+            "call_id": "aa42824f",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.236369,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:end",
+          "pool": 2037938427120,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-6 (worker)",
+            "Thread-7 (worker)"
+          ],
+          "workers_still_alive_at_end": [],
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "aa42824f",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.236472,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "aa42824f",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        }
+      ],
+      "fault_recovery": {
+        "fault": null,
+        "blocked_released": {
+          "doc0": true,
+          "doc2": true
+        },
+        "tasks_that_ended": [
+          "POST",
+          "doc0",
+          "doc1",
+          "doc2"
+        ],
+        "tasks_still_blocked": []
+      },
+      "fault": null
+    },
+    {
+      "mode": "generator",
+      "close_site": "foreign",
+      "first_result": {
+        "returned_before_doc0_release": false,
+        "doc0_end_at_return": true,
+        "marker": "doc0",
+        "worker": "Thread-11 (worker)",
+        "consumer_thread": "consumer",
+        "doc1_end_at_return": true
+      },
+      "completed_first": {
+        "doc1_end_seen": true,
+        "doc1_registered": true,
+        "first_finished_in_worker": {
+          "marker": "doc1",
+          "thread": "Thread-12 (worker)"
+        },
+        "first_registered": {
+          "thread": "Thread-15 (_handle_results)",
+          "status": "Done",
+          "batch_tracker": 2037938431488,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        "doc0_still_blocked": true,
+        "result_branch_after_doc1_registration": {
+          "ordered_queue": [
+            "Pending",
+            "Done",
+            "Pending"
+          ],
+          "unordered_pending_set": 0,
+          "head_status": "Pending",
+          "return_ordered": true,
+          "completed": 0,
+          "consumed": 0
+        },
+        "first_registration_event": {
+          "markers": [
+            "doc1"
+          ],
+          "branch": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        }
+      },
+      "submit_while_open": {
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "state_at_reject": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037938429904,
+          "call_id": "74590828",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 2,
+          "jobs_set_len": 0
+        }
+      },
+      "close": {
+        "returned": true,
+        "return_seconds": 0.000498,
+        "thread": "closer-foreign",
+        "returned_before_cleanup_end": true
+      },
+      "cleanup": {
+        "pool_at_start": {
+          "id": 2037938429904,
+          "workers": [
+            "Thread-11 (worker)",
+            "Thread-12 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-13 (_handle_workers)",
+            "_task_handler": "Thread-14 (_handle_tasks)",
+            "_result_handler": "Thread-15 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "doc2_at_control_point": true,
+        "window_state": {
+          "running": true,
+          "calling": true,
+          "aborting": true,
+          "aborted": false,
+          "pool_id": 2037938429904,
+          "call_id": "74590828",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 2,
+          "jobs_set_len": 0
+        },
+        "window_threads": [
+          "MainThread",
+          "Thread-11 (worker)",
+          "Thread-12 (worker)",
+          "Thread-13 (_handle_workers)",
+          "Thread-14 (_handle_tasks)",
+          "Thread-15 (_handle_results)",
+          "closer-foreign",
+          "GeneratorExitThread"
+        ],
+        "window_pool": {
+          "id": 2037938429904,
+          "workers": [
+            "Thread-11 (worker)",
+            "Thread-12 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-13 (_handle_workers)",
+            "_task_handler": "Thread-14 (_handle_tasks)",
+            "_result_handler": "Thread-15 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "end_while_doc2_blocked": true,
+        "end_state_while_doc2_blocked": {
+          "running": false,
+          "calling": false,
+          "aborting": false,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "07b892b3",
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_alive_while_doc2_blocked": null,
+        "end_seen": true,
+        "end_state": {
+          "running": false,
+          "calling": false,
+          "aborting": false,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "07b892b3",
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_still_alive_at_cleanup_end": [
+          "Thread-12 (worker)"
+        ],
+        "old_workers_alive_now": [],
+        "cancel_thread": "GeneratorExitThread",
+        "teardown_thread": "GeneratorExitThread",
+        "teardown_begin_count": 1,
+        "teardown_threads": [
+          "GeneratorExitThread"
+        ],
+        "detached_to_generator_exit_thread": true
+      },
+      "pre_signal_submit": {
+        "cleanup_end_seen_at_accept": false,
+        "accepted": true,
+        "exception": null,
+        "submit_seconds": 0.000106,
+        "pre_task_started": true,
+        "state_after_accept": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037938429904,
+          "call_id": "07b892b3",
+          "dispatched": 1,
+          "completed": 0,
+          "consumed": 0,
+          "jobs_len": 1,
+          "jobs_set_len": 0
+        },
+        "first_result": {
+          "marker": "PRE",
+          "worker": "Thread-11 (worker)"
+        },
+        "first_error": null,
+        "next_seconds": 0.010197,
+        "cleanup_end_seen_at_next": true,
+        "ran_on_old_pool_worker": true,
+        "old_pool_workers": [
+          "Thread-11 (worker)",
+          "Thread-12 (worker)"
+        ]
+      },
+      "post_signal_submit": {
+        "value": [
+          {
+            "marker": "POST",
+            "worker": "Thread-16 (worker)"
+          }
+        ],
+        "accepted": true,
+        "ok": true,
+        "worker": "Thread-16 (worker)",
+        "new_pool_created_for_post": true
+      },
+      "remaining_next": {
+        "terminated": true,
+        "event": "StopIteration"
+      },
+      "errors": [],
+      "warnings": [
+        {
+          "category": "UserWarning",
+          "message": "A generator produced by joblib.Parallel has been gc'ed in an unexpected thread. This behavior should not cause major -issues but to make sure, please report this warning and your use case at https://github.com/joblib/joblib/issues so it can be investigated."
+        },
+        {
+          "category": "UserWarning",
+          "message": "1 tasks have been successfully executed  but not used. You could benefit from adjusting the input task iterator to limit unnecessary computation time."
+        }
+      ],
+      "residual_threads": [],
+      "ledger": [
+        {
+          "t": 0.000604,
+          "thread": "owner-dispatch",
+          "tid": 12528,
+          "event": "owner:create"
+        },
+        {
+          "t": 0.003008,
+          "thread": "owner-dispatch",
+          "tid": 12528,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938429904,
+            "workers": [
+              "Thread-11 (worker)",
+              "Thread-12 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-13 (_handle_workers)",
+              "_task_handler": "Thread-14 (_handle_tasks)",
+              "_result_handler": "Thread-15 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "74590828",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.003087,
+          "thread": "owner-dispatch",
+          "tid": 12528,
+          "event": "owner:generator_ready",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "74590828",
+            "dispatched": 3,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 3,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.003181,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:start",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.003189,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:blocked",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.003206,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:start",
+          "marker": "doc1"
+        },
+        {
+          "t": 0.00321,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:end",
+          "marker": "doc1",
+          "duration": 4e-06
+        },
+        {
+          "t": 0.003226,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:start",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.003229,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:blocked",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.003303,
+          "thread": "Thread-15 (_handle_results)",
+          "tid": 6488,
+          "event": "result:register",
+          "markers": [
+            "doc1"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938431488,
+          "branch": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.003337,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc1_done",
+          "doc0_end": false,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Pending",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Pending",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.003343,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:ordered_wait",
+          "head": "doc0",
+          "returned": false
+        },
+        {
+          "t": 0.003351,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.003365,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:release",
+          "marker": "doc0",
+          "released": true
+        },
+        {
+          "t": 0.003368,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:end",
+          "marker": "doc0",
+          "duration": 0.000187
+        },
+        {
+          "t": 0.003391,
+          "thread": "Thread-15 (_handle_results)",
+          "tid": 6488,
+          "event": "result:register",
+          "markers": [
+            "doc0"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938430336,
+          "branch": {
+            "ordered_queue": [
+              "Done",
+              "Done",
+              "Pending"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Done",
+            "return_ordered": true,
+            "completed": 1,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.013487,
+          "thread": "consumer",
+          "tid": 19212,
+          "event": "next:return",
+          "marker": "doc0",
+          "doc0_end": true
+        },
+        {
+          "t": 0.013624,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc2_start",
+          "blocked": true
+        },
+        {
+          "t": 0.013662,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "submit:while_open_rejected",
+          "error": "RuntimeError"
+        },
+        {
+          "t": 0.014009,
+          "thread": "closer-foreign",
+          "tid": 17812,
+          "event": "close:call",
+          "site": "foreign"
+        },
+        {
+          "t": 0.014186,
+          "thread": "owner-dispatch",
+          "tid": 12528,
+          "event": "owner:leave_close_to_foreign"
+        },
+        {
+          "t": 0.014327,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "abort:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "74590828",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.014358,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "cleanup:begin",
+          "pool": 2037938429904,
+          "pool_info": {
+            "id": 2037938429904,
+            "workers": [
+              "Thread-11 (worker)",
+              "Thread-12 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-13 (_handle_workers)",
+              "_task_handler": "Thread-14 (_handle_tasks)",
+              "_result_handler": "Thread-15 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "74590828",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.014421,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:open",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "74590828",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 2,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.014522,
+          "thread": "closer-foreign",
+          "tid": 17812,
+          "event": "close:return",
+          "site": "foreign"
+        },
+        {
+          "t": 0.014719,
+          "thread": "submit-pre",
+          "tid": 20108,
+          "event": "window:pre_accepted",
+          "accepted": true
+        },
+        {
+          "t": 0.014811,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:start",
+          "marker": "PRE"
+        },
+        {
+          "t": 0.014825,
+          "thread": "Thread-11 (worker)",
+          "tid": 14944,
+          "event": "task:end",
+          "marker": "PRE",
+          "duration": 1.2e-05
+        },
+        {
+          "t": 0.014875,
+          "thread": "Thread-15 (_handle_results)",
+          "tid": 6488,
+          "event": "result:register",
+          "markers": [
+            "PRE"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938433696,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Done",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.014905,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:pre_accepted_seen",
+          "accepted": true,
+          "started": true,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.014929,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "cleanup:resume",
+          "pool": 2037938429904,
+          "gate_opened": true,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938429904,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.01526,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "cleanup:end",
+          "pool": 2037938429904,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-11 (worker)",
+            "Thread-12 (worker)"
+          ],
+          "workers_still_alive_at_end": [
+            "Thread-12 (worker)"
+          ],
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.01527,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "abort:exit",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.015273,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "warn:exit_early",
+          "ready": 1,
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0
+        },
+        {
+          "t": 0.015287,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "call:reset:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.01529,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "cleanup:noop",
+          "state": {
+            "running": true,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.015292,
+          "thread": "GeneratorExitThread",
+          "tid": 25624,
+          "event": "call:reset:exit",
+          "state": {
+            "running": true,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.024878,
+          "thread": "submit-pre",
+          "tid": 20108,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.024903,
+          "thread": "submit-pre",
+          "tid": 20108,
+          "event": "cleanup:noop",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.024909,
+          "thread": "submit-pre",
+          "tid": 20108,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.024935,
+          "thread": "submit-pre",
+          "tid": 20108,
+          "event": "window:pre_next",
+          "marker": "PRE",
+          "error": null,
+          "cleanup_end": true
+        },
+        {
+          "t": 0.215484,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc2",
+          "cleanup_end_before_release": true
+        },
+        {
+          "t": 0.215549,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:cleanup_end",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "07b892b3",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.215622,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:release",
+          "marker": "doc2",
+          "released": true
+        },
+        {
+          "t": 0.215659,
+          "thread": "Thread-12 (worker)",
+          "tid": 1332,
+          "event": "task:end",
+          "marker": "doc2",
+          "duration": 0.21243
+        },
+        {
+          "t": 0.22006,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938433696,
+            "workers": [
+              "Thread-16 (worker)",
+              "Thread-17 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-18 (_handle_workers)",
+              "_task_handler": "Thread-19 (_handle_tasks)",
+              "_result_handler": "Thread-20 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433696,
+            "call_id": "3a92b35a",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.220352,
+          "thread": "Thread-16 (worker)",
+          "tid": 19192,
+          "event": "task:start",
+          "marker": "POST"
+        },
+        {
+          "t": 0.22037,
+          "thread": "Thread-16 (worker)",
+          "tid": 19192,
+          "event": "task:end",
+          "marker": "POST",
+          "duration": 1.7e-05
+        },
+        {
+          "t": 0.22045,
+          "thread": "Thread-20 (_handle_results)",
+          "tid": 24536,
+          "event": "result:register",
+          "markers": [
+            "POST"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938431536,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 0,
+            "head_status": "Done",
+            "return_ordered": true,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.230248,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433696,
+            "call_id": "3a92b35a",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.230301,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:begin",
+          "pool": 2037938433696,
+          "pool_info": {
+            "id": 2037938433696,
+            "workers": [
+              "Thread-16 (worker)",
+              "Thread-17 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-18 (_handle_workers)",
+              "_task_handler": "Thread-19 (_handle_tasks)",
+              "_result_handler": "Thread-20 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433696,
+            "call_id": "3a92b35a",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.231043,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:end",
+          "pool": 2037938433696,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-16 (worker)",
+            "Thread-17 (worker)"
+          ],
+          "workers_still_alive_at_end": [],
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "3a92b35a",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.231124,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "3a92b35a",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        }
+      ],
+      "fault_recovery": {
+        "fault": null,
+        "blocked_released": {
+          "doc0": true,
+          "doc2": true
+        },
+        "tasks_that_ended": [
+          "POST",
+          "PRE",
+          "doc0",
+          "doc1",
+          "doc2"
+        ],
+        "tasks_still_blocked": []
+      },
+      "fault": null
+    },
+    {
+      "mode": "generator_unordered",
+      "close_site": "dispatch",
+      "first_result": {
+        "marker": "doc1",
+        "worker": "Thread-22 (worker)",
+        "consumer_thread": "consumer",
+        "doc0_end_at_return": false,
+        "doc1_end_at_return": true,
+        "returned_before_doc0_release": true
+      },
+      "completed_first": {
+        "doc1_end_seen": true,
+        "doc1_registered": true,
+        "first_finished_in_worker": {
+          "marker": "doc1",
+          "thread": "Thread-22 (worker)"
+        },
+        "first_registered": {
+          "thread": "Thread-25 (_handle_results)",
+          "status": "Done",
+          "batch_tracker": 2037938433936,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        "doc0_still_blocked": true,
+        "result_branch_after_doc1_registration": {
+          "ordered_queue": [
+            "Done"
+          ],
+          "unordered_pending_set": 3,
+          "head_status": "Done",
+          "return_ordered": false,
+          "completed": 0,
+          "consumed": 0
+        },
+        "first_registration_event": {
+          "markers": [
+            "doc1"
+          ],
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        }
+      },
+      "submit_while_open": {
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "state_at_reject": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037938427552,
+          "call_id": "c9f14879",
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 2
+        }
+      },
+      "close": {
+        "returned": true,
+        "return_seconds": 5.003358,
+        "thread": "owner-dispatch",
+        "returned_before_cleanup_end": false
+      },
+      "cleanup": {
+        "pool_at_start": {
+          "id": 2037938427552,
+          "workers": [
+            "Thread-21 (worker)",
+            "Thread-22 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-23 (_handle_workers)",
+            "_task_handler": "Thread-24 (_handle_tasks)",
+            "_result_handler": "Thread-25 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "doc2_at_control_point": true,
+        "window_state": {
+          "running": true,
+          "calling": true,
+          "aborting": true,
+          "aborted": false,
+          "pool_id": 2037938427552,
+          "call_id": "c9f14879",
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 2
+        },
+        "window_threads": [
+          "MainThread",
+          "owner-dispatch",
+          "Thread-21 (worker)",
+          "Thread-22 (worker)",
+          "Thread-23 (_handle_workers)",
+          "Thread-24 (_handle_tasks)",
+          "Thread-25 (_handle_results)"
+        ],
+        "window_pool": {
+          "id": 2037938427552,
+          "workers": [
+            "Thread-21 (worker)",
+            "Thread-22 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-23 (_handle_workers)",
+            "_task_handler": "Thread-24 (_handle_tasks)",
+            "_result_handler": "Thread-25 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "end_while_doc2_blocked": true,
+        "end_state_while_doc2_blocked": {
+          "running": false,
+          "calling": false,
+          "aborting": true,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "c9f14879",
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_alive_while_doc2_blocked": null,
+        "end_seen": true,
+        "end_state": {
+          "running": false,
+          "calling": false,
+          "aborting": true,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "c9f14879",
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_still_alive_at_cleanup_end": [
+          "Thread-22 (worker)"
+        ],
+        "old_workers_alive_now": [],
+        "cancel_thread": "owner-dispatch",
+        "teardown_thread": "owner-dispatch",
+        "teardown_begin_count": 1,
+        "teardown_threads": [
+          "owner-dispatch"
+        ],
+        "detached_to_generator_exit_thread": false
+      },
+      "pre_signal_submit": {
+        "cleanup_end_seen_at_accept": null,
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "submit_seconds": null,
+        "pre_task_started": false,
+        "state_after_accept": null,
+        "first_result": null,
+        "first_error": null,
+        "next_seconds": null,
+        "cleanup_end_seen_at_next": null,
+        "ran_on_old_pool_worker": false,
+        "old_pool_workers": [
+          "Thread-21 (worker)",
+          "Thread-22 (worker)"
+        ]
+      },
+      "post_signal_submit": {
+        "value": [
+          {
+            "marker": "POST",
+            "worker": "Thread-26 (worker)"
+          }
+        ],
+        "accepted": true,
+        "ok": true,
+        "worker": "Thread-26 (worker)",
+        "new_pool_created_for_post": true
+      },
+      "remaining_next": {
+        "terminated": true,
+        "event": "StopIteration"
+      },
+      "errors": [],
+      "warnings": [
+        {
+          "category": "UserWarning",
+          "message": "2 tasks which were still being processed by the workers have been cancelled. You could benefit from adjusting the input task iterator to limit unnecessary computation time."
+        }
+      ],
+      "residual_threads": [],
+      "ledger": [
+        {
+          "t": 0.000659,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "owner:create"
+        },
+        {
+          "t": 0.002578,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938427552,
+            "workers": [
+              "Thread-21 (worker)",
+              "Thread-22 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-23 (_handle_workers)",
+              "_task_handler": "Thread-24 (_handle_tasks)",
+              "_result_handler": "Thread-25 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.002703,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "owner:generator_ready",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 3
+          }
+        },
+        {
+          "t": 0.002864,
+          "thread": "Thread-21 (worker)",
+          "tid": 5032,
+          "event": "task:start",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.002877,
+          "thread": "Thread-21 (worker)",
+          "tid": 5032,
+          "event": "task:blocked",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.002908,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:start",
+          "marker": "doc1"
+        },
+        {
+          "t": 0.002916,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:end",
+          "marker": "doc1",
+          "duration": 7e-06
+        },
+        {
+          "t": 0.002946,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:start",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.002952,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:blocked",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.003074,
+          "thread": "Thread-25 (_handle_results)",
+          "tid": 18748,
+          "event": "result:register",
+          "markers": [
+            "doc1"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938433936,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.003111,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc1_done",
+          "doc0_end": false,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.013084,
+          "thread": "consumer",
+          "tid": 28096,
+          "event": "next:return",
+          "marker": "doc1",
+          "doc0_end": false
+        },
+        {
+          "t": 0.013154,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:unordered_first",
+          "returned": true
+        },
+        {
+          "t": 0.013172,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.013188,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc2_start",
+          "blocked": true
+        },
+        {
+          "t": 0.013215,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "submit:while_open_rejected",
+          "error": "RuntimeError"
+        },
+        {
+          "t": 0.013248,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "close:call",
+          "site": "dispatch",
+          "recovery": false
+        },
+        {
+          "t": 0.013274,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "abort:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 0.013292,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "cleanup:begin",
+          "pool": 2037938427552,
+          "pool_info": {
+            "id": 2037938427552,
+            "workers": [
+              "Thread-21 (worker)",
+              "Thread-22 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-23 (_handle_workers)",
+              "_task_handler": "Thread-24 (_handle_tasks)",
+              "_result_handler": "Thread-25 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 0.013318,
+          "thread": "Thread-21 (worker)",
+          "tid": 5032,
+          "event": "task:release",
+          "marker": "doc0",
+          "released": true
+        },
+        {
+          "t": 0.013321,
+          "thread": "Thread-21 (worker)",
+          "tid": 5032,
+          "event": "task:end",
+          "marker": "doc0",
+          "duration": 0.010458
+        },
+        {
+          "t": 0.013395,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:open",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 5.015786,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "cleanup:resume",
+          "pool": 2037938427552,
+          "gate_opened": false,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938427552,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 5.016548,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "cleanup:end",
+          "pool": 2037938427552,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-21 (worker)",
+            "Thread-22 (worker)"
+          ],
+          "workers_still_alive_at_end": [
+            "Thread-22 (worker)"
+          ],
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 5.016564,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "abort:exit",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 5.016568,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "warn:exit_early",
+          "ready": 0,
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1
+        },
+        {
+          "t": 5.016598,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.016603,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "cleanup:noop",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.016606,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 5.016615,
+          "thread": "owner-dispatch",
+          "tid": 6524,
+          "event": "close:return",
+          "site": "dispatch"
+        },
+        {
+          "t": 15.00755,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:release",
+          "marker": "doc2",
+          "released": false
+        },
+        {
+          "t": 15.007581,
+          "thread": "Thread-22 (worker)",
+          "tid": 10152,
+          "event": "task:end",
+          "marker": "doc2",
+          "duration": 15.004632
+        },
+        {
+          "t": 15.023081,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:pre_accepted_seen",
+          "accepted": false,
+          "started": false,
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.22353,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc2",
+          "cleanup_end_before_release": true
+        },
+        {
+          "t": 15.223616,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:cleanup_end",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": true,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "c9f14879",
+            "dispatched": 3,
+            "completed": 1,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.227873,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938430192,
+            "workers": [
+              "Thread-26 (worker)",
+              "Thread-27 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-28 (_handle_workers)",
+              "_task_handler": "Thread-29 (_handle_tasks)",
+              "_result_handler": "Thread-30 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938430192,
+            "call_id": "9f965b7e",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 15.228331,
+          "thread": "Thread-26 (worker)",
+          "tid": 27428,
+          "event": "task:start",
+          "marker": "POST"
+        },
+        {
+          "t": 15.228363,
+          "thread": "Thread-26 (worker)",
+          "tid": 27428,
+          "event": "task:end",
+          "marker": "POST",
+          "duration": 3.5e-05
+        },
+        {
+          "t": 15.228478,
+          "thread": "Thread-30 (_handle_results)",
+          "tid": 21616,
+          "event": "result:register",
+          "markers": [
+            "POST"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938432976,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 1,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 15.238309,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938430192,
+            "call_id": "9f965b7e",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.23834,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:begin",
+          "pool": 2037938430192,
+          "pool_info": {
+            "id": 2037938430192,
+            "workers": [
+              "Thread-26 (worker)",
+              "Thread-27 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-28 (_handle_workers)",
+              "_task_handler": "Thread-29 (_handle_tasks)",
+              "_result_handler": "Thread-30 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938430192,
+            "call_id": "9f965b7e",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.238851,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:end",
+          "pool": 2037938430192,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-26 (worker)",
+            "Thread-27 (worker)"
+          ],
+          "workers_still_alive_at_end": [],
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "9f965b7e",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 15.23891,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "9f965b7e",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        }
+      ],
+      "fault_recovery": {
+        "fault": null,
+        "blocked_released": {
+          "doc0": true,
+          "doc2": true
+        },
+        "tasks_that_ended": [
+          "POST",
+          "doc0",
+          "doc1",
+          "doc2"
+        ],
+        "tasks_still_blocked": []
+      },
+      "fault": null
+    },
+    {
+      "mode": "generator_unordered",
+      "close_site": "foreign",
+      "first_result": {
+        "marker": "doc1",
+        "worker": "Thread-32 (worker)",
+        "consumer_thread": "consumer",
+        "doc0_end_at_return": false,
+        "doc1_end_at_return": true,
+        "returned_before_doc0_release": true
+      },
+      "completed_first": {
+        "doc1_end_seen": true,
+        "doc1_registered": true,
+        "first_finished_in_worker": {
+          "marker": "doc1",
+          "thread": "Thread-32 (worker)"
+        },
+        "first_registered": {
+          "thread": "Thread-35 (_handle_results)",
+          "status": "Done",
+          "batch_tracker": 2037938434032,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        "doc0_still_blocked": true,
+        "result_branch_after_doc1_registration": {
+          "ordered_queue": [
+            "Done"
+          ],
+          "unordered_pending_set": 3,
+          "head_status": "Done",
+          "return_ordered": false,
+          "completed": 0,
+          "consumed": 0
+        },
+        "first_registration_event": {
+          "markers": [
+            "doc1"
+          ],
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        }
+      },
+      "submit_while_open": {
+        "accepted": false,
+        "exception": {
+          "type": "RuntimeError",
+          "message": "This Parallel instance is already running ! Before submitting new tasks, you must wait for the completion of all the previous tasks, or clean all references to the output generator."
+        },
+        "state_at_reject": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037938433744,
+          "call_id": "92a08c2e",
+          "dispatched": 3,
+          "completed": 1,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 2
+        }
+      },
+      "close": {
+        "returned": true,
+        "return_seconds": 0.000216,
+        "thread": "closer-foreign",
+        "returned_before_cleanup_end": true
+      },
+      "cleanup": {
+        "pool_at_start": {
+          "id": 2037938433744,
+          "workers": [
+            "Thread-31 (worker)",
+            "Thread-32 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-33 (_handle_workers)",
+            "_task_handler": "Thread-34 (_handle_tasks)",
+            "_result_handler": "Thread-35 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "doc2_at_control_point": true,
+        "window_state": {
+          "running": false,
+          "calling": true,
+          "aborting": true,
+          "aborted": false,
+          "pool_id": 2037938433744,
+          "call_id": "92a08c2e",
+          "dispatched": 3,
+          "completed": 2,
+          "consumed": 1,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "window_threads": [
+          "MainThread",
+          "Thread-31 (worker)",
+          "Thread-32 (worker)",
+          "Thread-33 (_handle_workers)",
+          "Thread-34 (_handle_tasks)",
+          "Thread-35 (_handle_results)",
+          "GeneratorExitThread"
+        ],
+        "window_pool": {
+          "id": 2037938433744,
+          "workers": [
+            "Thread-31 (worker)",
+            "Thread-32 (worker)"
+          ],
+          "workers_alive": [
+            true,
+            true
+          ],
+          "handlers": {
+            "_worker_handler": "Thread-33 (_handle_workers)",
+            "_task_handler": "Thread-34 (_handle_tasks)",
+            "_result_handler": "Thread-35 (_handle_results)"
+          },
+          "handlers_alive": {
+            "_worker_handler": true,
+            "_task_handler": true,
+            "_result_handler": true
+          }
+        },
+        "end_while_doc2_blocked": true,
+        "end_state_while_doc2_blocked": {
+          "running": false,
+          "calling": false,
+          "aborting": false,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "243520ff",
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_alive_while_doc2_blocked": null,
+        "end_seen": true,
+        "end_state": {
+          "running": false,
+          "calling": false,
+          "aborting": false,
+          "aborted": true,
+          "pool_id": null,
+          "call_id": "243520ff",
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0,
+          "jobs_len": 0,
+          "jobs_set_len": 0
+        },
+        "workers_still_alive_at_cleanup_end": [
+          "Thread-32 (worker)"
+        ],
+        "old_workers_alive_now": [],
+        "cancel_thread": "GeneratorExitThread",
+        "teardown_thread": "GeneratorExitThread",
+        "teardown_begin_count": 1,
+        "teardown_threads": [
+          "GeneratorExitThread"
+        ],
+        "detached_to_generator_exit_thread": true
+      },
+      "pre_signal_submit": {
+        "cleanup_end_seen_at_accept": false,
+        "accepted": true,
+        "exception": null,
+        "submit_seconds": 8.1e-05,
+        "pre_task_started": true,
+        "state_after_accept": {
+          "running": true,
+          "calling": true,
+          "aborting": false,
+          "aborted": false,
+          "pool_id": 2037938433744,
+          "call_id": "243520ff",
+          "dispatched": 1,
+          "completed": 0,
+          "consumed": 0,
+          "jobs_len": 0,
+          "jobs_set_len": 1
+        },
+        "first_result": {
+          "marker": "PRE",
+          "worker": "Thread-31 (worker)"
+        },
+        "first_error": null,
+        "next_seconds": 0.010365,
+        "cleanup_end_seen_at_next": true,
+        "ran_on_old_pool_worker": true,
+        "old_pool_workers": [
+          "Thread-31 (worker)",
+          "Thread-32 (worker)"
+        ]
+      },
+      "post_signal_submit": {
+        "value": [
+          {
+            "marker": "POST",
+            "worker": "Thread-36 (worker)"
+          }
+        ],
+        "accepted": true,
+        "ok": true,
+        "worker": "Thread-36 (worker)",
+        "new_pool_created_for_post": true
+      },
+      "remaining_next": {
+        "terminated": true,
+        "event": "StopIteration"
+      },
+      "errors": [],
+      "warnings": [
+        {
+          "category": "UserWarning",
+          "message": "A generator produced by joblib.Parallel has been gc'ed in an unexpected thread. This behavior should not cause major -issues but to make sure, please report this warning and your use case at https://github.com/joblib/joblib/issues so it can be investigated."
+        },
+        {
+          "category": "UserWarning",
+          "message": "1 tasks have been successfully executed  but not used. You could benefit from adjusting the input task iterator to limit unnecessary computation time."
+        }
+      ],
+      "residual_threads": [],
+      "ledger": [
+        {
+          "t": 0.000335,
+          "thread": "owner-dispatch",
+          "tid": 12580,
+          "event": "owner:create"
+        },
+        {
+          "t": 0.00154,
+          "thread": "owner-dispatch",
+          "tid": 12580,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938433744,
+            "workers": [
+              "Thread-31 (worker)",
+              "Thread-32 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-33 (_handle_workers)",
+              "_task_handler": "Thread-34 (_handle_tasks)",
+              "_result_handler": "Thread-35 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "92a08c2e",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.001693,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:start",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.001699,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:blocked",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.001816,
+          "thread": "owner-dispatch",
+          "tid": 12580,
+          "event": "owner:generator_ready",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "92a08c2e",
+            "dispatched": 3,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 3
+          }
+        },
+        {
+          "t": 0.001868,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:start",
+          "marker": "doc1"
+        },
+        {
+          "t": 0.001875,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:end",
+          "marker": "doc1",
+          "duration": 6e-06
+        },
+        {
+          "t": 0.001893,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:start",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.001896,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:blocked",
+          "marker": "doc2"
+        },
+        {
+          "t": 0.001982,
+          "thread": "Thread-35 (_handle_results)",
+          "tid": 5224,
+          "event": "result:register",
+          "markers": [
+            "doc1"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938434032,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.002069,
+          "thread": "consumer",
+          "tid": 28592,
+          "event": "next:return",
+          "marker": "doc1",
+          "doc0_end": false
+        },
+        {
+          "t": 0.002098,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc1_done",
+          "doc0_end": false,
+          "branch_after_registration": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 3,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.002106,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:unordered_first",
+          "returned": true
+        },
+        {
+          "t": 0.002114,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc0"
+        },
+        {
+          "t": 0.002129,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:doc2_start",
+          "blocked": true
+        },
+        {
+          "t": 0.002145,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "submit:while_open_rejected",
+          "error": "RuntimeError"
+        },
+        {
+          "t": 0.002192,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:release",
+          "marker": "doc0",
+          "released": true
+        },
+        {
+          "t": 0.002196,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:end",
+          "marker": "doc0",
+          "duration": 0.000503
+        },
+        {
+          "t": 0.002232,
+          "thread": "Thread-35 (_handle_results)",
+          "tid": 5224,
+          "event": "result:register",
+          "markers": [
+            "doc0"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938434176,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 2,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 1,
+            "consumed": 1
+          }
+        },
+        {
+          "t": 0.002308,
+          "thread": "owner-dispatch",
+          "tid": 12580,
+          "event": "owner:leave_close_to_foreign"
+        },
+        {
+          "t": 0.002334,
+          "thread": "closer-foreign",
+          "tid": 20284,
+          "event": "close:call",
+          "site": "foreign"
+        },
+        {
+          "t": 0.002509,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "abort:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "92a08c2e",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 1,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 0.002527,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "cleanup:begin",
+          "pool": 2037938433744,
+          "pool_info": {
+            "id": 2037938433744,
+            "workers": [
+              "Thread-31 (worker)",
+              "Thread-32 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-33 (_handle_workers)",
+              "_task_handler": "Thread-34 (_handle_tasks)",
+              "_result_handler": "Thread-35 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "92a08c2e",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 1,
+            "jobs_set_len": 2
+          }
+        },
+        {
+          "t": 0.002561,
+          "thread": "closer-foreign",
+          "tid": 20284,
+          "event": "close:return",
+          "site": "foreign"
+        },
+        {
+          "t": 0.002609,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:open",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": true,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "92a08c2e",
+            "dispatched": 3,
+            "completed": 2,
+            "consumed": 1,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.002844,
+          "thread": "submit-pre",
+          "tid": 26100,
+          "event": "window:pre_accepted",
+          "accepted": true
+        },
+        {
+          "t": 0.002911,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:start",
+          "marker": "PRE"
+        },
+        {
+          "t": 0.00292,
+          "thread": "Thread-31 (worker)",
+          "tid": 20808,
+          "event": "task:end",
+          "marker": "PRE",
+          "duration": 9e-06
+        },
+        {
+          "t": 0.002955,
+          "thread": "Thread-35 (_handle_results)",
+          "tid": 5224,
+          "event": "result:register",
+          "markers": [
+            "PRE"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938427408,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 1,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.002982,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:pre_accepted_seen",
+          "accepted": true,
+          "started": true,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003009,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "cleanup:resume",
+          "pool": 2037938433744,
+          "gate_opened": true,
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938433744,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003344,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "cleanup:end",
+          "pool": 2037938433744,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-31 (worker)",
+            "Thread-32 (worker)"
+          ],
+          "workers_still_alive_at_end": [
+            "Thread-32 (worker)"
+          ],
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003361,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "abort:exit",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003366,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "warn:exit_early",
+          "ready": 1,
+          "dispatched": 1,
+          "completed": 1,
+          "consumed": 0
+        },
+        {
+          "t": 0.003383,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "call:reset:enter",
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003387,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "cleanup:noop",
+          "state": {
+            "running": true,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.003389,
+          "thread": "GeneratorExitThread",
+          "tid": 8968,
+          "event": "call:reset:exit",
+          "state": {
+            "running": true,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 1,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.013186,
+          "thread": "submit-pre",
+          "tid": 26100,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.013203,
+          "thread": "submit-pre",
+          "tid": 26100,
+          "event": "cleanup:noop",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.013206,
+          "thread": "submit-pre",
+          "tid": 26100,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.013222,
+          "thread": "submit-pre",
+          "tid": 26100,
+          "event": "window:pre_next",
+          "marker": "PRE",
+          "error": null,
+          "cleanup_end": true
+        },
+        {
+          "t": 0.203097,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "schedule:release",
+          "marker": "doc2",
+          "cleanup_end_before_release": true
+        },
+        {
+          "t": 0.203161,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "window:cleanup_end",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": true,
+            "pool_id": null,
+            "call_id": "243520ff",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.203232,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:release",
+          "marker": "doc2",
+          "released": true
+        },
+        {
+          "t": 0.20326,
+          "thread": "Thread-32 (worker)",
+          "tid": 27516,
+          "event": "task:end",
+          "marker": "doc2",
+          "duration": 0.201364
+        },
+        {
+          "t": 0.20761,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "pool:created",
+          "pool_info": {
+            "id": 2037938432496,
+            "workers": [
+              "Thread-36 (worker)",
+              "Thread-37 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-38 (_handle_workers)",
+              "_task_handler": "Thread-39 (_handle_tasks)",
+              "_result_handler": "Thread-40 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": true,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938432496,
+            "call_id": "178bc35b",
+            "dispatched": 1,
+            "completed": 0,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 1
+          }
+        },
+        {
+          "t": 0.208004,
+          "thread": "Thread-36 (worker)",
+          "tid": 24068,
+          "event": "task:start",
+          "marker": "POST"
+        },
+        {
+          "t": 0.208015,
+          "thread": "Thread-36 (worker)",
+          "tid": 24068,
+          "event": "task:end",
+          "marker": "POST",
+          "duration": 1.2e-05
+        },
+        {
+          "t": 0.208058,
+          "thread": "Thread-40 (_handle_results)",
+          "tid": 23700,
+          "event": "result:register",
+          "markers": [
+            "POST"
+          ],
+          "status": "Done",
+          "batch_tracker": 2037938256352,
+          "branch": {
+            "ordered_queue": [
+              "Done"
+            ],
+            "unordered_pending_set": 1,
+            "head_status": "Done",
+            "return_ordered": false,
+            "completed": 0,
+            "consumed": 0
+          }
+        },
+        {
+          "t": 0.218303,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:enter",
+          "state": {
+            "running": false,
+            "calling": true,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938432496,
+            "call_id": "178bc35b",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.218373,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:begin",
+          "pool": 2037938432496,
+          "pool_info": {
+            "id": 2037938432496,
+            "workers": [
+              "Thread-36 (worker)",
+              "Thread-37 (worker)"
+            ],
+            "workers_alive": [
+              true,
+              true
+            ],
+            "handlers": {
+              "_worker_handler": "Thread-38 (_handle_workers)",
+              "_task_handler": "Thread-39 (_handle_tasks)",
+              "_result_handler": "Thread-40 (_handle_results)"
+            },
+            "handlers_alive": {
+              "_worker_handler": true,
+              "_task_handler": true,
+              "_result_handler": true
+            }
+          },
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": 2037938432496,
+            "call_id": "178bc35b",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.219734,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "cleanup:end",
+          "pool": 2037938432496,
+          "pool_is_none": true,
+          "workers": [
+            "Thread-36 (worker)",
+            "Thread-37 (worker)"
+          ],
+          "workers_still_alive_at_end": [],
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "178bc35b",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        },
+        {
+          "t": 0.219854,
+          "thread": "MainThread",
+          "tid": 22960,
+          "event": "call:reset:exit",
+          "state": {
+            "running": false,
+            "calling": false,
+            "aborting": false,
+            "aborted": false,
+            "pool_id": null,
+            "call_id": "178bc35b",
+            "dispatched": 1,
+            "completed": 1,
+            "consumed": 0,
+            "jobs_len": 0,
+            "jobs_set_len": 0
+          }
+        }
+      ],
+      "fault_recovery": {
+        "fault": null,
+        "blocked_released": {
+          "doc0": true,
+          "doc2": true
+        },
+        "tasks_that_ended": [
+          "POST",
+          "PRE",
+          "doc0",
+          "doc1",
+          "doc2"
+        ],
+        "tasks_still_blocked": []
+      },
+      "fault": null
+    }
+  ],
+  "summary": [
+    {
+      "scenario": "generator/dispatch",
+      "first_worker_end": "doc1",
+      "first_registered": "Done",
+      "first_next_marker": "doc0",
+      "first_next_before_doc0_release": false,
+      "close_thread": "owner-dispatch",
+      "close_returned": true,
+      "close_before_cleanup_end": false,
+      "cancel_thread": "owner-dispatch",
+      "teardown_thread": "owner-dispatch",
+      "n_teardown": 1,
+      "detached": false,
+      "cleanup_end_seen": true,
+      "cleanup_end_while_doc2_blocked": true,
+      "workers_alive_at_cleanup_end": [
+        "Thread-2 (worker)"
+      ],
+      "submit_while_open": "rejected:RuntimeError",
+      "pre_accepted": false,
+      "pre_exception": "RuntimeError",
+      "pre_started": false,
+      "pre_on_old_pool": false,
+      "pre_next_ok": false,
+      "post_ok": true,
+      "post_worker": "Thread-6 (worker)",
+      "remaining_next": "StopIteration",
+      "errors": []
+    },
+    {
+      "scenario": "generator/foreign",
+      "first_worker_end": "doc1",
+      "first_registered": "Done",
+      "first_next_marker": "doc0",
+      "first_next_before_doc0_release": false,
+      "close_thread": "closer-foreign",
+      "close_returned": true,
+      "close_before_cleanup_end": true,
+      "cancel_thread": "GeneratorExitThread",
+      "teardown_thread": "GeneratorExitThread",
+      "n_teardown": 1,
+      "detached": true,
+      "cleanup_end_seen": true,
+      "cleanup_end_while_doc2_blocked": true,
+      "workers_alive_at_cleanup_end": [
+        "Thread-12 (worker)"
+      ],
+      "submit_while_open": "rejected:RuntimeError",
+      "pre_accepted": true,
+      "pre_exception": null,
+      "pre_started": true,
+      "pre_on_old_pool": true,
+      "pre_next_ok": true,
+      "post_ok": true,
+      "post_worker": "Thread-16 (worker)",
+      "remaining_next": "StopIteration",
+      "errors": []
+    },
+    {
+      "scenario": "generator_unordered/dispatch",
+      "first_worker_end": "doc1",
+      "first_registered": "Done",
+      "first_next_marker": "doc1",
+      "first_next_before_doc0_release": true,
+      "close_thread": "owner-dispatch",
+      "close_returned": true,
+      "close_before_cleanup_end": false,
+      "cancel_thread": "owner-dispatch",
+      "teardown_thread": "owner-dispatch",
+      "n_teardown": 1,
+      "detached": false,
+      "cleanup_end_seen": true,
+      "cleanup_end_while_doc2_blocked": true,
+      "workers_alive_at_cleanup_end": [
+        "Thread-22 (worker)"
+      ],
+      "submit_while_open": "rejected:RuntimeError",
+      "pre_accepted": false,
+      "pre_exception": "RuntimeError",
+      "pre_started": false,
+      "pre_on_old_pool": false,
+      "pre_next_ok": false,
+      "post_ok": true,
+      "post_worker": "Thread-26 (worker)",
+      "remaining_next": "StopIteration",
+      "errors": []
+    },
+    {
+      "scenario": "generator_unordered/foreign",
+      "first_worker_end": "doc1",
+      "first_registered": "Done",
+      "first_next_marker": "doc1",
+      "first_next_before_doc0_release": true,
+      "close_thread": "closer-foreign",
+      "close_returned": true,
+      "close_before_cleanup_end": true,
+      "cancel_thread": "GeneratorExitThread",
+      "teardown_thread": "GeneratorExitThread",
+      "n_teardown": 1,
+      "detached": true,
+      "cleanup_end_seen": true,
+      "cleanup_end_while_doc2_blocked": true,
+      "workers_alive_at_cleanup_end": [
+        "Thread-32 (worker)"
+      ],
+      "submit_while_open": "rejected:RuntimeError",
+      "pre_accepted": true,
+      "pre_exception": null,
+      "pre_started": true,
+      "pre_on_old_pool": true,
+      "pre_next_ok": true,
+      "post_ok": true,
+      "post_worker": "Thread-36 (worker)",
+      "remaining_next": "StopIteration",
+      "errors": []
+    }
+  ],
+  "invariant_failures": [],
+  "reuse_conditions": [
+    "``close()`` returning only means the caller stopped consuming. It is NOT a signal that the backend may be reused.",
+    "Closed in the dispatching thread: joblib runs ``_abort()`` (cancel + ``terminate``) inline, so ``close()`` returns after teardown. But ``Parallel._running`` / ``_calling`` stay set until the generator is finalized, so an immediate resubmit is rejected with ``RuntimeError``.",
+    "Closed in any other thread: joblib detects the thread mismatch, warns, and detaches ``_abort()`` + ``_warn_exit_early()`` + ``_terminate_and_reset()`` to ``GeneratorExitThread``. ``close()`` returns while teardown is in flight, and a resubmit in that window is *accepted*.",
+    "``cleanup:end`` is emitted when the pool's ``terminate()`` returns. With the threading backend ``ThreadPool`` does not join its workers, so ``cleanup:end`` can fire while a blocked task's worker thread is still alive -- ``cleanup:end`` alone is weaker than 'all tasks done'.",
+    "Submitting while the previous call's generator is still open is rejected: ``RuntimeError('This Parallel instance is already running ! \u2026')``.",
+    "Caller-side reuse condition: only submit the next batch after teardown has finished for the previous call -- ``cleanup:end`` observed, ``Parallel._running`` False / ``_calling`` False, ``backend._pool is None``, and no old worker thread still alive. In ordinary code use one ``Parallel`` instance per batch, or consume the generator fully before reusing it."
+  ]
+}
