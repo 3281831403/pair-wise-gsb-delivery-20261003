@@ -73,7 +73,19 @@ class Selectable(Node):
     def __getitem__(self, name: str) -> Field:
         return self.field(name)
 
-    def get_table_name(self) -> str:
+    def get_alias(self, **kwargs: Any) -> str | None:
+        """
+        The name this selectable is rendered under in the current scope.
+
+        An explicitly assigned alias always wins. Otherwise the name is looked up in the
+        alias table of the query scope being rendered, which lets one unaliased subquery
+        template be used by several outer queries, each rendering it under its own name.
+        """
+        if self.alias is not None:
+            return self.alias
+        return (kwargs.get("subquery_aliases") or {}).get(id(self))
+
+    def get_table_name(self) -> str | None:
         return self.alias
 
 
@@ -713,7 +725,7 @@ class _SetOperation(Selectable, Term):
             querystring = "({query})".format(query=querystring, **kwargs)
 
         if with_alias:
-            return format_alias_sql(querystring, self.alias or self._table_name, **kwargs)
+            return format_alias_sql(querystring, self.get_alias(**kwargs), **kwargs)
 
         return querystring
 
@@ -809,6 +821,7 @@ class QueryBuilder(Selectable, Term):
         self._select_into = False
 
         self._subquery_count = 0
+        self._subquery_aliases = {}
         self._foreign_table = False
 
         self.dialect = dialect
@@ -835,6 +848,7 @@ class QueryBuilder(Selectable, Term):
         newone._updates = copy(self._updates)
         newone._force_indexes = copy(self._force_indexes)
         newone._use_indexes = copy(self._use_indexes)
+        newone._subquery_aliases = copy(self._subquery_aliases)
         return newone
 
     @builder
@@ -855,14 +869,54 @@ class QueryBuilder(Selectable, Term):
         self._from.append(Table(selectable) if isinstance(selectable, str) else selectable)
 
         if isinstance(selectable, (QueryBuilder, _SetOperation)) and selectable.alias is None:
-            if isinstance(selectable, QueryBuilder):
-                sub_query_count = selectable._subquery_count
-            else:
-                sub_query_count = 0
+            self._register_subquery(selectable)
 
-            sub_query_count = max(self._subquery_count, sub_query_count)
-            selectable.alias = "sq%d" % sub_query_count
-            self._subquery_count = sub_query_count + 1
+    def _register_subquery(self, selectable: Selectable) -> None:
+        """
+        Assigns the automatic name under which ``selectable`` is rendered in this query's scope.
+
+        The name is stored on the query doing the rendering, never on the subquery template itself.
+        A template may therefore be used by several outer queries, each with independent names.
+        """
+        key = id(selectable)
+        if key in self._subquery_aliases:
+            return
+
+        if isinstance(selectable, QueryBuilder):
+            sub_query_count = selectable._subquery_count
+        else:
+            sub_query_count = 0
+
+        sub_query_count = max(self._subquery_count, sub_query_count)
+        self._subquery_aliases[key] = "sq%d" % sub_query_count
+        self._subquery_count = sub_query_count + 1
+
+    def _explicit_aliases(self) -> set[str]:
+        selectables = [*self._from, *(join.item for join in self._joins)]
+        return {selectable.alias for selectable in selectables if selectable.alias is not None}
+
+    def _scope_alias_map(self, outer_names: set[str] | None = None) -> dict[int, str]:
+        """
+        The final names of this query's subqueries, as rendered in its own scope.
+
+        Caller-chosen aliases always keep their name. An automatic name that would collide with
+        one of them, with an earlier automatic name, or with a name already visible from an outer
+        scope is moved to the next free ``sqN``. Avoiding outer names keeps correlated references
+        bound to the layer that owns them instead of being shadowed by an inner subquery.
+        """
+        scope: dict[int, str] = {}
+        claimed = self._explicit_aliases()
+        unavailable = set(outer_names or ())
+        for key, automatic in self._subquery_aliases.items():
+            name = automatic
+            if name in claimed or name in unavailable:
+                index = int(name[len("sq") :]) if name.startswith("sq") and name[2:].isdigit() else 0
+                while "sq%d" % index in claimed or "sq%d" % index in unavailable:
+                    index += 1
+                name = "sq%d" % index
+            scope[key] = name
+            claimed.add(name)
+        return scope
 
     @builder
     def replace_table(self, current_table: Table | None, new_table: Table | None) -> None:
@@ -1093,11 +1147,16 @@ class QueryBuilder(Selectable, Term):
 
         elif isinstance(item, QueryBuilder):
             if item.alias is None:
-                self._tag_subquery(item)
+                self._register_subquery(item)
             return Joiner(self, item, how, type_label="subquery")
 
         elif isinstance(item, AliasedQuery):
             return Joiner(self, item, how, type_label="table")
+
+        elif isinstance(item, _SetOperation):
+            if item.alias is None:
+                self._register_subquery(item)
+            return Joiner(self, item, how, type_label="subquery")
 
         elif isinstance(item, Selectable):
             return Joiner(self, item, how, type_label="subquery")
@@ -1200,20 +1259,35 @@ class QueryBuilder(Selectable, Term):
 
         self._select_field(Field(term, table=self._from[0]))
 
+    @staticmethod
+    def _selectable_key(selectable: Selectable | None) -> Any:
+        """
+        Key identifying a selectable inside one query scope.
+
+        Subqueries are identified by instance: two unaliased templates are different sources even
+        though neither carries a name of its own. Tables may still be deduplicated by equality.
+        """
+        if isinstance(selectable, (QueryBuilder, _SetOperation)):
+            return id(selectable)
+        return selectable
+
     def _select_field(self, term: Field) -> None:
         if self._select_star:
             # Do not add select terms after a star is selected
             return
 
-        if term.table in self._select_star_tables:
+        if self._selectable_key(term.table) in self._select_star_tables:
             # Do not add select terms for table after a table star is selected
             return
 
         if isinstance(term, Star):
+            term_key = self._selectable_key(term.table)
             self._selects = [
-                select for select in self._selects if not hasattr(select, "table") or term.table != select.table
+                select
+                for select in self._selects
+                if not hasattr(select, "table") or term_key != self._selectable_key(select.table)
             ]
-            self._select_star_tables.add(term.table)
+            self._select_star_tables.add(term_key)
 
         self._selects.append(term)
 
@@ -1261,8 +1335,7 @@ class QueryBuilder(Selectable, Term):
         return True
 
     def _tag_subquery(self, subquery: QueryBuilder) -> None:
-        subquery.alias = "sq%d" % self._subquery_count
-        self._subquery_count += 1
+        self._register_subquery(subquery)
 
     def _apply_terms(self, *terms: Any) -> None:
         """
@@ -1291,15 +1364,29 @@ class QueryBuilder(Selectable, Term):
         if not isinstance(other, QueryBuilder):
             return False
 
-        if not self.alias == other.alias:
+        if self is other:
+            return True
+
+        if self.alias != other.alias:
             return False
 
-        return True
+        if self.alias is not None:
+            return True
+
+        # Without an explicit name the query itself has to identify it, otherwise two different
+        # unnamed subquery templates would look like the same source.
+        try:
+            return str(self) == str(other)
+        except Exception:
+            return False
 
     def __ne__(self, other: QueryBuilder) -> bool:
         return not self.__eq__(other)
 
     def __hash__(self) -> int:
+        if self.alias is None:
+            # Must agree with __eq__, which falls back to the rendered query for unnamed queries.
+            return hash(str(self))
         return hash(self.alias) + sum(hash(clause) for clause in self._from)
 
     def _set_kwargs_defaults(self, kwargs: dict) -> None:
@@ -1317,6 +1404,16 @@ class QueryBuilder(Selectable, Term):
             return ""
         if self._update_table and not self._updates:
             return ""
+
+        # The names of the subqueries rendered by this query are only visible inside this scope.
+        # Outer scopes keep their own mapping, so one template can be rendered under a different
+        # name by each query that uses it.
+        if self._subquery_aliases:
+            visible_names = kwargs.get("scope_visible_names") or set()
+            outer_scope = kwargs.get("subquery_aliases") or {}
+            scope_aliases = self._scope_alias_map(visible_names)
+            kwargs["subquery_aliases"] = {**outer_scope, **scope_aliases}
+            kwargs["scope_visible_names"] = visible_names | self._explicit_aliases() | set(scope_aliases.values())
 
         has_joins = bool(self._joins)
         has_multiple_from_clauses = 1 < len(self._from)
@@ -1432,7 +1529,7 @@ class QueryBuilder(Selectable, Term):
             kwargs['alias_quote_char'] = (
                 self.ALIAS_QUOTE_CHAR if self.QUERY_ALIAS_QUOTE_CHAR is None else self.QUERY_ALIAS_QUOTE_CHAR
             )
-            return format_alias_sql(querystring, self.alias, **kwargs)
+            return format_alias_sql(querystring, self.get_alias(**kwargs), **kwargs)
 
         return querystring
 

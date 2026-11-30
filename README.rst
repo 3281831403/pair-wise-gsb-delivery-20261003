@@ -576,6 +576,45 @@ Example of a correlated subquery in the `SELECT`
     FROM "customers"
 
 
+Reusing an unnamed subquery
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A subquery without an explicit alias gets its automatic name (``sq0``, ``sq1``, ...) from the query that renders it,
+not from the subquery object itself. The same subquery can therefore take part in several outer queries and be named
+independently in each of them.
+
+.. code-block:: python
+
+    orders, regions = Tables('orders', 'regions')
+
+    totals = Query.from_(orders).select(orders.customer_id, fn.Sum(orders.amount).as_('total'))
+    by_region = Query.from_(orders).select(orders.customer_id, orders.region_id)
+
+    # `totals` is the only subquery here, so it is rendered as "sq0"
+    alone = Query.from_(totals).select(totals.customer_id)
+
+    # here `by_region` already occupies "sq0", so the same template becomes "sq1"
+    joined = Query \
+        .from_(by_region) \
+        .select(by_region.region_id) \
+        .join(totals).on(by_region.customer_id == totals.customer_id) \
+        .select(totals.total)
+
+.. code-block:: sql
+
+    SELECT "sq0"."customer_id" FROM (SELECT "customer_id",SUM("amount") "total" FROM "orders") "sq0"
+
+    SELECT "sq0"."region_id","sq1"."total" FROM (SELECT "customer_id","region_id" FROM "orders") "sq0" JOIN (SELECT "customer_id",SUM("amount") "total" FROM "orders") "sq1" ON "sq0"."customer_id"="sq1"."customer_id"
+
+Rendering order does not matter: each outer query resolves the names of its own scope when its SQL is produced, and
+neither rendering writes an alias back to the template. Related queries keep working as before, and a derived query
+(``joined.where(...)``) can be embedded in a further outer query without disturbing the field bindings of the layer
+that owns them.
+
+An alias chosen with ``.as_()`` is always preserved. That also holds when the same template is given different
+explicit aliases for different uses, and when the same explicit name appears at several nesting levels.
+
+
 Unions
 """"""
 

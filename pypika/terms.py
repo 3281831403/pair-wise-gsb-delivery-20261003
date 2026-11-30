@@ -773,13 +773,15 @@ class Field(Criterion, JSON):
 
         field_sql = format_quotes(self.name, quote_char)
 
-        # Need to add namespace if the table has an alias
-        if self.table and (with_namespace or self.table.alias):
-            table_name = self.table.get_table_name()
-            field_sql = "{namespace}.{name}".format(
-                namespace=format_quotes(table_name, quote_char),
-                name=field_sql,
-            )
+        # Need to add namespace if the table has an alias, or if the current scope gave it one
+        table_alias = self.table.get_alias(**kwargs) if self.table is not None else None
+        if self.table and (with_namespace or table_alias):
+            table_name = table_alias or self.table.get_table_name()
+            if table_name is not None:
+                field_sql = "{namespace}.{name}".format(
+                    namespace=format_quotes(table_name, quote_char),
+                    name=field_sql,
+                )
 
         if with_alias:
             field_alias = getattr(self, "alias", None)
@@ -835,9 +837,11 @@ class Star(Field):
     def get_sql(
         self, with_alias: bool = False, with_namespace: bool = False, quote_char: str | None = None, **kwargs: Any
     ) -> str:
-        if self.table and (with_namespace or self.table.alias):
-            namespace = self.table.alias or getattr(self.table, "_table_name")
-            return "{}.*".format(format_quotes(namespace, quote_char))
+        table_alias = self.table.get_alias(**kwargs) if self.table is not None else None
+        if self.table and (with_namespace or table_alias):
+            namespace = table_alias or getattr(self.table, "_table_name", None)
+            if namespace is not None:
+                return "{}.*".format(format_quotes(namespace, quote_char))
 
         return "*"
 
@@ -1628,7 +1632,13 @@ class Function(Criterion):
         dialect = kwargs.pop("dialect", None)
 
         # FIXME escape
-        function_sql = self.get_function_sql(with_namespace=with_namespace, quote_char=quote_char, dialect=dialect)
+        function_sql = self.get_function_sql(
+            with_namespace=with_namespace,
+            quote_char=quote_char,
+            dialect=dialect,
+            subquery_aliases=kwargs.get("subquery_aliases"),
+            scope_visible_names=kwargs.get("scope_visible_names"),
+        )
 
         if self.schema is not None:
             function_sql = "{schema}.{function}".format(
