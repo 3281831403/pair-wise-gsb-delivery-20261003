@@ -12,16 +12,9 @@ module Excon
 
       def request_call(datum)
         if datum[:mock]
-          # convert File/Tempfile body to string before matching:
-          if datum[:body].respond_to?(:read)
-           if datum[:body].respond_to?(:binmode)
-             datum[:body].binmode
-           end
-           if datum[:body].respond_to?(:rewind)
-             datum[:body].rewind
-           end
-           datum[:body] = datum[:body].read
-          elsif !datum[:body].nil? && !datum[:body].is_a?(String)
+          # A matching body IO is read by Excon.stub_for, which leaves it open
+          # and where it was, so don't convert or rewind it here.
+          if !datum[:body].nil? && !datum[:body].is_a?(String) && !datum[:body].respond_to?(:read)
             raise Excon::Errors::InvalidStub.new("Request body should be a string or an IO object. #{datum[:body].class} provided")
           end
 

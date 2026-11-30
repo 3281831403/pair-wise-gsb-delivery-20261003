@@ -369,6 +369,8 @@ Excon.get('https://example.com/examples/123', mock: true)
 
 You can add whatever stubs you might like this way and they will be checked against in the order they were added, if none of them match then excon will raise an `Excon::Errors::StubNotFound` error to let you know.
 
+A stub's `:body` matches a String or Regexp against the request body's contents, so a request body given as an IO (e.g. a File, Tempfile or StringIO) matches by what it contains. The IO is only read when a stub that matches the request's other params also has a `:body` to match, at most once per request, and it is left open at the position it was at. An IO that can't be rewound (such as a pipe) can't be read for matching without consuming it, so such a request raises `Excon::Errors::InvalidStub` if a stub's `:body` is needed; a stub that matches on other params alone works with it.
+
 If you want to allow unstubbed requests without raising `StubNotFound`, set the `allow_unstubbed_requests` option either globally or per request.
 
 ```ruby

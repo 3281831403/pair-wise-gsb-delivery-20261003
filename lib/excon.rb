@@ -194,42 +194,22 @@ module Excon
         request_params[:method] = method.to_s.downcase.to_sym
       end
       request_params[:query] = Utils.query_string(request_params)[1...] if request_params.key?(:query)
+
+      # A request body IO is only read once, and only when a candidate stub
+      # matches on its other params and on :body, so candidates share one read
+      # and a request decided by other params doesn't consume the body at all.
+      body = nil
+      body_read = false
+      request_body = lambda do
+        body = matchable_body(request_params[:body]) unless body_read
+        body_read = true
+        body
+      end
+
       Excon.stubs.each do |entry|
         stub, = entry
         captures = { headers: {} }
-        headers_match = !stub.key?(:headers) || stub[:headers].keys.all? do |key|
-          case value = stub[:headers][key]
-          when Regexp
-            case request_params[:headers][key]
-            when String
-              if (match = value.match(request_params[:headers][key]))
-                captures[:headers][key] = match.captures
-              end
-            when Regexp # for unstub on regex params
-              match = (value == request_params[:headers][key])
-            end
-            match
-          else
-            value == request_params[:headers][key]
-          end
-        end
-        non_headers_match = (stub.keys - [:headers]).all? do |key|
-          case value = stub[key]
-          when Regexp
-            case request_params[key]
-            when String
-              if (match = value.match(request_params[key]))
-                captures[key] = match.captures
-              end
-            when Regexp # for unstub on regex params
-              match = (value == request_params[key])
-            end
-            match
-          else
-            value == request_params[key]
-          end
-        end
-        if headers_match && non_headers_match
+        if stub_matches?(stub, request_params, captures, request_body)
           request_params[:captures] = captures
           return entry
         end
@@ -303,6 +283,92 @@ module Excon
     end
 
     private
+
+    # whether a stub's request params match a request's, adding any Regexp
+    # captures to +captures+; +request_body+ is called for the body IO's
+    # contents only once a stub's other params have matched and its :body
+    # is a String or Regexp
+    def stub_matches?(stub, request_params, captures, request_body)
+      headers_match = !stub.key?(:headers) ||
+                      headers_match?(stub[:headers], request_params[:headers], captures)
+      return false unless headers_match
+
+      other_params_match = (stub.keys - [:headers, :body]).all? do |key|
+        stub_param_matches?(stub[key], request_params[key], captures, key)
+      end
+      return false unless other_params_match
+      return true unless stub.key?(:body)
+
+      stub_body = stub[:body]
+      request_body_value = request_params[:body]
+      # compare contents, not the IO itself, when the stub body has any
+      if request_body_value.respond_to?(:read) && (stub_body.is_a?(String) || stub_body.is_a?(Regexp))
+        request_body_value = request_body.call
+      end
+      stub_param_matches?(stub_body, request_body_value, captures, :body)
+    end
+
+    # whether a stub's :headers all match a request's headers
+    def headers_match?(stub_headers, request_headers, captures)
+      stub_headers.keys.all? do |key|
+        stub_param_matches?(stub_headers[key], request_headers[key], captures[:headers], key)
+      end
+    end
+
+    # whether a stub's +value+ for a request param matches the request's
+    # +param+, adding any Regexp captures under +key+
+    def stub_param_matches?(value, param, captures, key)
+      case value
+      when Regexp
+        case param
+        when String
+          if (match = value.match(param))
+            captures[key] = match.captures
+          end
+        when Regexp # for unstub on regex params
+          match = (value == param)
+        end
+        match
+      else
+        value == param
+      end
+    end
+
+    # The request body's contents, for matching a stub :body. The IO is read
+    # from its start and left at the position it was at, and open. An IO that
+    # can't report and seek to a position (e.g. a pipe) can't be read for
+    # matching without consuming it, so say so rather than leave it part-read.
+    def matchable_body(body)
+      return body unless body.respond_to?(:read)
+
+      position = start_position(body)
+      unless position && body.respond_to?(:seek)
+        raise Excon::Errors::InvalidStub.new(
+          "Request body IO #{body.class} can not be rewound, so it can not be read to match a stub body"
+        )
+      end
+
+      begin
+        body.seek(0)
+      rescue StandardError
+        raise Excon::Errors::InvalidStub.new(
+          "Request body IO #{body.class} can not be rewound, so it can not be read to match a stub body"
+        )
+      end
+
+      begin
+        body.read
+      ensure
+        body.seek(position)
+      end
+    end
+
+    # where +body+ is positioned, or nil if it can't report one (e.g. a pipe)
+    def start_position(body)
+      body.pos
+    rescue StandardError
+      nil
+    end
 
     # call counts for stubs, keyed by the stub object itself (not by equality,
     # so two identical stubs are counted apart); kept alongside Excon.stubs

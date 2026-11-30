@@ -7,6 +7,8 @@ require_relative '../test_helper'
 # the network, so none of these hosts need to exist. A stub's response is
 # either a hash or a block called with the request params. A request with no
 # matching stub raises StubNotFound, unless allow_unstubbed_requests is set.
+# A stub :body matches a request body IO's contents, which are read only if a
+# stub actually needs them, and left open and at the position they were at.
 module MockTestHelpers
   def teardown
     Excon.stubs.clear
@@ -136,6 +138,170 @@ class MockStubTest < Minitest::Test
         expects: 200, method: :get, path: '/', response_block: proc { flunk 'response_block was called' }
       )
     end
+  end
+end
+
+# A stub that matches on :body compares the request body IO's contents. The
+# IO belongs to the caller, may be part-read already, and may be used again
+# after the request, so matching leaves it open at the position it was at.
+# Reading it is done only when a stub's match actually needs the whole body
+# (its other params matched, and its :body is a String or Regexp), once
+# between candidates, and not at all for a request decided by other params.
+class MockStubBodyIOTest < Minitest::Test
+  include WithoutProxyEnv
+  include MockTestHelpers
+
+  # raised by a stub block, to check it reaches the caller unchanged
+  class StubResponseError < StandardError; end
+
+  # a StringIO that counts reads, to show how often a body is read
+  class CountingStringIO < StringIO
+    attr_reader :reads
+
+    def read(*args)
+      @reads = (@reads || 0) + 1
+      super
+    end
+  end
+
+  # 'abcdef', read partway, as a caller borrowing the IO may have left it
+  def body_io
+    io = CountingStringIO.new('abcdef')
+    io.pos = 2
+    io
+  end
+
+  def assert_left_as_found(io)
+    refute_predicate io, :closed?, 'request body IO should stay open'
+    assert_equal 2, io.pos, 'request body IO should be left where it was'
+  end
+
+  def test_candidates_share_one_read_of_the_body
+    body = body_io
+    # the newest stub is checked first and its :body does not match; the older
+    # one does, so both candidates need the whole body
+    Excon.stub({ body: 'abcdef', method: :post, path: '/upload' }, { status: 200 })
+    Excon.stub({ body: 'something else', method: :post, path: '/upload' }, { status: 500 })
+
+    response = connection.request(body: body, method: :post, path: '/upload')
+
+    assert_equal 200, response.status
+    assert_equal 1, body.reads
+    assert_left_as_found(body)
+  end
+
+  def test_no_matching_stub_leaves_body_where_it_was
+    body = body_io
+    Excon.stub({ body: 'something else', method: :post, path: '/upload' }, { status: 200 })
+
+    assert_raises(Excon::Errors::StubNotFound) do
+      connection.request(body: body, method: :post, path: '/upload')
+    end
+
+    assert_equal 1, body.reads
+    assert_left_as_found(body)
+  end
+
+  def test_stub_block_that_raises_leaves_body_where_it_was
+    body = body_io
+    Excon.stub({ body: 'abcdef', method: :post, path: '/upload' }) do
+      raise StubResponseError, 'from stub'
+    end
+
+    error = assert_raises(StubResponseError) do
+      connection.request(body: body, method: :post, path: '/upload')
+    end
+
+    # the exception is reported as the stub raised it
+    assert_equal 'from stub', error.message
+    assert_equal 1, body.reads
+    assert_left_as_found(body)
+  end
+
+  def test_matching_does_not_replace_the_callers_body_io
+    body = body_io
+    received = nil
+    Excon.stub({ body: 'abcdef', method: :post, path: '/upload' }) do |params|
+      received = params[:body]
+      { status: 200 }
+    end
+
+    response = connection.request(body: body, method: :post, path: '/upload')
+
+    assert_equal 200, response.status
+    assert_same body, received
+    assert_left_as_found(body)
+  end
+
+  def test_stub_for_leaves_request_body_io_in_place
+    body = body_io
+    stub = Excon.stub({ body: 'abcdef' }, {})
+
+    request_params = { body: body, method: :post }
+    assert_same stub, Excon.stub_for(request_params)
+
+    assert_same body, request_params[:body]
+    assert_left_as_found(body)
+  end
+
+  def test_request_decided_by_method_and_path_does_not_read_body
+    body = body_io
+    Excon.stub({ method: :post, path: '/upload' }, { status: 200 })
+
+    response = connection.request(body: body, method: :post, path: '/upload')
+
+    assert_equal 200, response.status
+    assert_nil body.reads, 'body was read for a stub that matches without it'
+    assert_left_as_found(body)
+  end
+
+  def test_candidate_with_other_params_unmatched_does_not_read_body
+    body = body_io
+    # the newest stub's :body would match, but its path does not, so its body
+    # match is never reached; the older stub matches without a :body
+    Excon.stub({ body: 'abcdef', method: :post, path: '/other' }, { status: 500 })
+    Excon.stub({ method: :post, path: '/upload' }, { status: 200 })
+
+    response = connection.request(body: body, method: :post, path: '/upload')
+
+    assert_equal 200, response.status
+    assert_nil body.reads, 'body was read for a candidate that other params ruled out'
+    assert_left_as_found(body)
+  end
+
+  # A pipe can't report or seek to a position, so its contents can't be read
+  # for matching without consuming them.
+
+  def test_unseekable_body_is_untouched_by_a_stub_matching_without_body
+    reader, writer = IO.pipe
+    writer.write('abcdef')
+    Excon.stub({ method: :post, path: '/upload' }, { status: 200 })
+
+    response = connection.request(body: reader, method: :post, path: '/upload')
+
+    assert_equal 200, response.status
+    assert_equal 'abcdef', reader.read(6), 'unseekable body should not have been read'
+    refute_predicate reader, :closed?
+  ensure
+    reader&.close
+    writer&.close
+  end
+
+  def test_unseekable_body_needed_for_matching_raises_without_reading
+    reader, writer = IO.pipe
+    writer.write('abcdef')
+    Excon.stub({ body: 'abcdef', method: :post, path: '/upload' }, { status: 200 })
+
+    error = assert_raises(Excon::Errors::InvalidStub) do
+      connection.request(body: reader, method: :post, path: '/upload')
+    end
+
+    assert_match(/can not be rewound/, error.message)
+    assert_equal 'abcdef', reader.read(6), 'failing to match should not have read the body'
+    refute_predicate reader, :closed?
+  ensure
+    reader&.close
+    writer&.close
   end
 end
 
