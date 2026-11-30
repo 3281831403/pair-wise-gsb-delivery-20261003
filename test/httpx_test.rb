@@ -167,9 +167,37 @@ describe Down::Httpx do
 
     it "accepts download destination" do
       tempfile = Tempfile.new("destination")
+      tempfile.close # Windows can't replace a file that's still open
       result = Down::Httpx.download("#{$httpbin}/bytes/#{20*1024}?seed=0", destination: tempfile.path)
       assert_equal HTTPX.get("#{$httpbin}/bytes/#{20*1024}?seed=0").to_s, File.binread(tempfile.path)
       assert_nil result
+    end
+
+    it "keeps the downloaded file accessible when moving to the destination fails" do
+      Dir.mktmpdir do |dir|
+        destination = File.join(dir, "destination.bin")
+        File.binwrite(destination, "previous")
+
+        with_replay_server("abc") do |url, requests|
+          error = with_failing_move(destination) do
+            assert_raises(Down::DestinationError) do
+              Down::Httpx.download(url, destination: destination)
+            end
+          end
+
+          assert_equal destination,     error.destination
+          assert_kind_of Errno::EACCES, error.system_error
+          assert_equal "previous",      File.binread(destination)
+
+          refute error.tempfile.closed?
+          assert_equal "abc", error.downloaded_file.read
+
+          assert_nil error.retry
+          assert_equal "abc",      File.binread(destination)
+          refute File.exist?(error.tempfile.path)
+          assert_equal 1, requests.call
+        end
+      end
     end
 
     it "accepts request method" do

@@ -277,9 +277,143 @@ describe Down do
 
     it "accepts download destination" do
       tempfile = Tempfile.new("destination")
+      tempfile.close # Windows can't replace a file that's still open
       result = Down::NetHttp.download("#{$httpbin}/bytes/#{20*1024}?seed=0", destination: tempfile.path)
       assert_equal HTTP.get("#{$httpbin}/bytes/#{20*1024}?seed=0").to_s, File.binread(tempfile.path)
       assert_nil result
+    end
+
+    describe "when moving to the destination fails" do
+      it "hands over the downloaded file, the destination path and the system error" do
+        Dir.mktmpdir do |dir|
+          destination = File.join(dir, "destination.bin")
+          File.binwrite(destination, "previous")
+
+          with_replay_server("abc") do |url, requests|
+            error = with_failing_move(destination) do
+              assert_raises(Down::DestinationError) do
+                Down::NetHttp.download(url, destination: destination)
+              end
+            end
+
+            assert_equal destination,        error.destination
+            assert_kind_of Errno::EACCES,    error.system_error
+            assert_same error.system_error,  error.cause
+
+            # the original destination wasn't touched
+            assert_equal "previous", File.binread(destination)
+
+            # the downloaded bytes can be read back from the re-opened
+            # tempfile, which stays on disk until the caller releases it
+            refute error.tempfile.closed?
+            assert File.exist?(error.tempfile.path)
+            assert_equal "abc", error.downloaded_file.read
+
+            error.tempfile.rewind
+            assert_equal "abc", error.tempfile.read
+
+            assert_equal 1, requests.call, "the file must not be downloaded again"
+
+            error.close!
+          end
+        end
+      end
+
+      it "reuses the same downloaded file when retrying the move" do
+        Dir.mktmpdir do |dir|
+          blocked  = File.join(dir, "blocked.bin")
+          writable = File.join(dir, "writable.bin")
+          File.binwrite(blocked, "previous")
+
+          with_replay_server("abc") do |url, requests|
+            error = with_failing_move(blocked) do
+              assert_raises(Down::DestinationError) do
+                Down::NetHttp.download(url, destination: blocked)
+              end
+            end
+
+            # a retry that fails again keeps the same downloaded result
+            second = with_failing_move(blocked) do
+              assert_raises(Down::DestinationError) { error.retry }
+            end
+
+            assert_same error.tempfile, second.tempfile
+            assert_equal blocked,       second.destination
+            assert_kind_of Errno::EACCES, second.system_error
+
+            second.downloaded_file.rewind
+            assert_equal "abc", second.downloaded_file.read
+            assert_equal "previous", File.binread(blocked)
+
+            # retrying to a writable destination uses the same download again
+            assert_nil error.retry(writable)
+
+            assert_equal "abc",      File.binread(writable)
+            assert_equal "previous", File.binread(blocked)
+            refute File.exist?(error.tempfile.path)
+
+            # releasing afterwards doesn't remove the persisted file
+            error.release
+            assert_equal "abc", File.binread(writable)
+            assert_equal "previous", File.binread(blocked)
+
+            assert_equal 1, requests.call, "retries must not download the file again"
+          end
+        end
+      end
+
+      it "lets the caller release the downloaded file when abandoning the retry" do
+        Dir.mktmpdir do |dir|
+          destination = File.join(dir, "destination.bin")
+          File.binwrite(destination, "previous")
+
+          with_replay_server("abc") do |url, requests|
+            error = with_failing_move(destination) do
+              assert_raises(Down::DestinationError) do
+                Down::NetHttp.download(url, destination: destination)
+              end
+            end
+
+            tempfile_path = error.tempfile.path
+            assert File.exist?(tempfile_path)
+
+            error.close!
+
+            refute File.exist?(tempfile_path)
+            assert_equal "previous", File.binread(destination)
+            assert_equal 1, requests.call
+          end
+        end
+      end
+    end
+
+    it "only leaves the destination when the move succeeds" do
+      Dir.mktmpdir do |dir|
+        destination = File.join(dir, "destination.bin")
+
+        with_replay_server("abc") do |url, requests|
+          with_move_state do |state|
+            assert_nil Down::NetHttp.download(url, destination: destination)
+
+            assert_equal "abc", File.binread(destination)
+            assert_equal 1, state[:moves].size
+            refute File.exist?(state[:moves].first.first)
+            assert_equal 1, requests.call
+          end
+        end
+      end
+    end
+
+    it "returns the downloaded Tempfile when no destination is given" do
+      with_replay_server("abc") do |url, _requests|
+        tempfile = Down::NetHttp.download(url)
+
+        assert_instance_of Tempfile, tempfile
+        refute tempfile.closed?
+        assert_equal "abc", tempfile.read
+
+        tempfile.close!
+      end
     end
 
     it "raises on HTTP error responses" do

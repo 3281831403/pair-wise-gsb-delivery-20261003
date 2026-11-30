@@ -29,12 +29,17 @@ module Down
 
     # If destination path is defined, move tempfile to the destination,
     # otherwise return the tempfile unchanged.
+    #
+    # If the move fails, a Down::DestinationError is raised which carries the
+    # re-opened tempfile and the destination path, transferring ownership of
+    # the tempfile to the caller, so the move can be retried without
+    # downloading again. In that case the caller is responsible for releasing
+    # the tempfile (with #close!) or persisting it (with #retry).
     #: (Tempfile tempfile, String? destination) -> Tempfile?
     def download_result(tempfile, destination)
       return tempfile unless destination
 
-      tempfile.close # required for Windows
-      FileUtils.mv tempfile.path.to_s, destination
+      DestinationError.move(tempfile, destination)
 
       nil
     end

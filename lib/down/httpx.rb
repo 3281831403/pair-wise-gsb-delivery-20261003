@@ -77,6 +77,10 @@ module Down
       tempfile.charset = response.body.encoding
 
       download_result(tempfile, destination) #: downloaded_file?
+    rescue Down::DestinationError
+      # the tempfile now belongs to the exception, which hands it to the
+      # caller so the move can be retried without downloading again
+      raise
     rescue
       tempfile&.close!
       raise

@@ -185,9 +185,65 @@ describe Down::Http do
 
     it "accepts download destination" do
       tempfile = Tempfile.new("destination")
+      tempfile.close # Windows can't replace a file that's still open
       result = Down::Http.download("#{$httpbin}/bytes/#{20*1024}?seed=0", destination: tempfile.path)
       assert_equal HTTP.get("#{$httpbin}/bytes/#{20*1024}?seed=0").to_s, File.binread(tempfile.path)
       assert_nil result
+    end
+
+    it "keeps the downloaded file accessible when moving to the destination fails" do
+      Dir.mktmpdir do |dir|
+        destination = File.join(dir, "destination.bin")
+        File.binwrite(destination, "previous")
+
+        with_replay_server("abc") do |url, requests|
+          error = with_failing_move(destination) do
+            assert_raises(Down::DestinationError) do
+              Down::Http.download(url, destination: destination)
+            end
+          end
+
+          assert_equal destination,     error.destination
+          assert_kind_of Errno::EACCES, error.system_error
+          assert_equal "previous",      File.binread(destination)
+
+          refute error.tempfile.closed?
+          assert_equal "abc", error.downloaded_file.read
+
+          assert_nil error.retry
+          assert_equal "abc",      File.binread(destination)
+          refute File.exist?(error.tempfile.path)
+          assert_equal 1, requests.call
+
+          error.release
+          assert_equal "abc", File.binread(destination)
+        end
+      end
+    end
+
+    it "removes the partial download when the transfer fails" do
+      tempfile_name = "down-http-partial-#{Process.pid}-#{rand(1_000_000)}"
+
+      # the server advertises more bytes than it sends
+      server = TCPServer.new("127.0.0.1", 0)
+      thread = Thread.new do
+        socket = server.accept
+        nil until [nil, "\r\n"].include?(socket.gets)
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc")
+        socket.close
+      end
+
+      begin
+        assert_raises(Down::ConnectionError) do
+          Down::Http.download("http://127.0.0.1:#{server.addr[1]}/", tempfile_name: tempfile_name)
+        end
+      ensure
+        thread&.kill
+        thread&.join(2)
+        server&.close
+      end
+
+      assert_empty Dir.glob(File.join(Dir.tmpdir, "#{tempfile_name}*"))
     end
 
     it "accepts request method" do

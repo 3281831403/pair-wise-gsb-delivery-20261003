@@ -63,6 +63,31 @@ Down.download("http://example.com/image.jpg", destination: "/path/to/destination
 In this case `Down.download` won't have any return value, so if you need a File
 object you'll have to create it manually.
 
+If moving the downloaded file to the destination fails (for example, another
+process is holding a file at that path on Windows), a `Down::DestinationError`
+is raised. It carries the complete downloaded content in a re-opened `Tempfile`
+together with the destination path and the underlying system error, so you can
+persist the file without downloading it again:
+
+```rb
+begin
+  Down.download("http://example.com/image.jpg", destination: "/path/to/destination")
+rescue Down::DestinationError => error
+  error.destination  #=> "/path/to/destination"
+  error.system_error #=> #<Errno::EACCES ...>
+  error.tempfile     #=> Tempfile holding the downloaded content (re-opened for reading)
+
+  error.retry                       # retries moving to the original destination
+  error.retry("/path/to/other")     # or moves the same download elsewhere
+  error.close!                      # or releases the tempfile without persisting it
+end
+```
+
+The error's tempfile stays on disk until you either retry the move successfully
+or release it explicitly, so remember to call `#close!` if you abandon the
+retry. After a successful retry, releasing the error won't remove the persisted
+file. The same behaviour applies to every backend's `download` method.
+
 You can also keep the tempfile, but override the extension:
 
 ```rb
