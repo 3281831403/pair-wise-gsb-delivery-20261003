@@ -12,8 +12,8 @@ from pypika import (
 from pypika import Field as F
 from pypika import functions as fn
 from pypika.functions import Avg, Cast
-from pypika.terms import Values
-from pypika.utils import QueryException
+from pypika.terms import QmarkParameter, Values
+from pypika.utils import QueryException, format_quotes
 
 __author__ = "Timothy Heys"
 __email__ = "theys@kayak.com"
@@ -463,6 +463,190 @@ class PostgresInsertIntoOnConflictTests(unittest.TestCase):
             'DO UPDATE SET "field"=\'val\' WHERE "abc"."id"=2 AND "abc"."sub_id"=3',
             str(qs),
         )
+
+
+class PostgresInsertIntoOnConflictAssignmentTests(unittest.TestCase):
+    """The conflict action's SET list can mix all three assignment sources.
+
+    * ``do_update(column)`` (legacy form) reads the candidate row via EXCLUDED.
+    * ``do_update(column, None)`` clears the column with a literal SQL NULL.
+    * ``do_update(column, term)`` assigns an arbitrary term, preserving that term's
+      own table references and parameter bindings.
+    """
+
+    class ExcludedField(F):
+        """Reference to PostgreSQL's EXCLUDED pseudo-table, rendered as EXCLUDED."name"."""
+
+        def get_sql(self, **kwargs):
+            kwargs.pop("with_alias", None)
+            kwargs.pop("with_namespace", None)
+            quote_char = kwargs.pop("quote_char", None)
+            return "EXCLUDED.{name}".format(name=format_quotes(self.name, quote_char))
+
+    @classmethod
+    def _build_state_upsert(cls, state: Table):
+        # Arbitrate on k against a partial index, then request, in order:
+        #   rev       <- candidate row (EXCLUDED.rev)
+        #   last_error<- explicit SQL NULL
+        #   next_rev  <- current target row's rev plus a bound parameter
+        return (
+            PostgreSQLQuery.into(state)
+            .insert("a", 2, 1)
+            .on_conflict(state.k)
+            .where(state.rev > 0)
+            .do_update("rev")
+            .do_update("last_error", None)
+            .do_update("next_rev", state.rev + 1)
+            .where(cls.ExcludedField("rev") > state.rev)
+        )
+
+    def test_three_assignment_kinds_keep_request_order_and_positions(self):
+        state = Table("state").as_("s")
+        query = self._build_state_upsert(state)
+
+        self.assertEqual(
+            'INSERT INTO "state" "s" VALUES (\'a\',2,1) '
+            'ON CONFLICT ("k") WHERE "s"."rev">0 '
+            'DO UPDATE SET "rev"=EXCLUDED."rev","last_error"=null,"next_rev"="s"."rev"+1 '
+            'WHERE EXCLUDED."rev">"s"."rev"',
+            str(query),
+        )
+        # The index predicate stays on the arbitration target; the row filter stays after SET.
+        conflict_clause, action_clause = str(query).split("DO UPDATE SET ")
+        self.assertIn('ON CONFLICT ("k") WHERE "s"."rev">0 ', conflict_clause)
+        self.assertNotIn("EXCLUDED", conflict_clause)
+        self.assertTrue(
+            action_clause.startswith('"rev"=EXCLUDED."rev","last_error"=null,"next_rev"="s"."rev"+1 WHERE ')
+        )
+        # The assignment target never inherits the alias; the assigned term keeps it.
+        self.assertIn('"next_rev"="s"."rev"+1', action_clause)
+        self.assertNotIn('"s"."next_rev"', action_clause)
+
+    def test_parameter_sequence_is_consumed_in_render_order(self):
+        state = Table("state").as_("s")
+        parameter = QmarkParameter()
+        sql = self._build_state_upsert(state).get_sql(parameter=parameter)
+
+        self.assertEqual(
+            'INSERT INTO "state" "s" VALUES (?,?,?) '
+            'ON CONFLICT ("k") WHERE "s"."rev">? '
+            'DO UPDATE SET "rev"=EXCLUDED."rev","last_error"=null,"next_rev"="s"."rev"+? '
+            'WHERE EXCLUDED."rev">"s"."rev"',
+            sql,
+        )
+        # Insert values, then the index predicate, then the SET parameter. The explicit
+        # NULL and the EXCLUDED reference each bind nothing at all.
+        self.assertEqual(["a", 2, 1, 0, 1], parameter.get_parameters())
+
+    def test_legacy_column_only_form_still_reads_excluded(self):
+        # Both the aliased and the unaliased template keep the "lone column name" contract.
+        aliased_state = Table("state").as_("s")
+        unaliased_state = Table("state")
+
+        cases = (
+            (
+                aliased_state,
+                'INSERT INTO "state" "s" VALUES (\'a\',2) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev"',
+                'INSERT INTO "state" "s" VALUES (?,?) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev"',
+            ),
+            (
+                unaliased_state,
+                'INSERT INTO "state" VALUES (\'a\',2) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev"',
+                'INSERT INTO "state" VALUES (?,?) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev"',
+            ),
+        )
+        for state, rendered, parameterized in cases:
+            with self.subTest(aliased=state.alias is not None):
+                plain = PostgreSQLQuery.into(state).insert("a", 2).on_conflict(state.k).do_update("rev")
+                self.assertEqual(rendered, str(plain))
+
+                parameter = QmarkParameter()
+                self.assertEqual(parameterized, plain.get_sql(parameter=parameter))
+                # The EXCLUDED read binds no value of its own.
+                self.assertEqual(["a", 2], parameter.get_parameters())
+
+    def test_conditional_expression_keeps_row_source_and_parameters(self):
+        state = Table("state").as_("s")
+        conditional = Case().when(state.rev > 0, state.rev + 1).else_(0)
+        query = PostgreSQLQuery.into(state).insert("a", 2).on_conflict("k").do_update("next_rev", conditional)
+
+        parameter = QmarkParameter()
+        sql = query.get_sql(parameter=parameter)
+        self.assertEqual(
+            'INSERT INTO "state" "s" VALUES (?,?) ON CONFLICT ("k") DO UPDATE SET '
+            '"next_rev"=CASE WHEN "s"."rev">? THEN "s"."rev"+? ELSE ? END',
+            sql,
+        )
+        # Insert values, then the condition, the arithmetic operand and the ELSE branch,
+        # in the order the renderer consumes them.
+        self.assertEqual(["a", 2, 0, 1, 0], parameter.get_parameters())
+
+        # Rendering again with a fresh parameter collector yields the same order.
+        again = QmarkParameter()
+        self.assertEqual(sql, query.get_sql(parameter=again))
+        self.assertEqual(["a", 2, 0, 1, 0], again.get_parameters())
+
+    def test_copied_expression_on_unaliased_template_keeps_target_and_candidate_apart(self):
+        state = Table("state").as_("s")
+        aliased = self._build_state_upsert(state)
+        aliased_sql = str(aliased)
+
+        # Copy the same arithmetic expression onto a template without an alias.
+        plain_state = Table("state")
+        copied = (state.rev + 1).replace_table(state, plain_state)
+        plain = (
+            PostgreSQLQuery.into(plain_state)
+            .insert("a", 2, 1)
+            .on_conflict(plain_state.k)
+            .where(plain_state.rev > 0)
+            .do_update("rev")
+            .do_update("last_error", None)
+            .do_update("next_rev", copied)
+            .where(self.ExcludedField("rev") > plain_state.rev)
+        )
+        self.assertEqual(
+            'INSERT INTO "state" VALUES (\'a\',2,1) '
+            'ON CONFLICT ("k") WHERE "rev">0 '
+            'DO UPDATE SET "rev"=EXCLUDED."rev","last_error"=null,"next_rev"="state"."rev"+1 '
+            'WHERE EXCLUDED."rev">"state"."rev"',
+            str(plain),
+        )
+
+        # Re-rendering the aliased template is unaffected by copying from it.
+        self.assertEqual(aliased_sql, str(aliased))
+        self.assertIn('"next_rev"="s"."rev"+1', aliased_sql)
+
+        parameter = QmarkParameter()
+        sql = plain.get_sql(parameter=parameter)
+        self.assertEqual(
+            'INSERT INTO "state" VALUES (?,?,?) '
+            'ON CONFLICT ("k") WHERE "rev">? '
+            'DO UPDATE SET "rev"=EXCLUDED."rev","last_error"=null,"next_rev"="state"."rev"+? '
+            'WHERE EXCLUDED."rev">"state"."rev"',
+            sql,
+        )
+        self.assertEqual(["a", 2, 1, 0, 1], parameter.get_parameters())
+
+    def test_falsy_and_null_values_do_not_collide(self):
+        table = Table("state")
+
+        zero = PostgreSQLQuery.into(table).insert(1).on_conflict("k").do_update("rev", 0)
+        false = PostgreSQLQuery.into(table).insert(1).on_conflict("k").do_update("active", False)
+        null = PostgreSQLQuery.into(table).insert(1).on_conflict("k").do_update("last_error", None)
+        excluded = PostgreSQLQuery.into(table).insert(1).on_conflict("k").do_update("rev")
+
+        self.assertEqual('INSERT INTO "state" VALUES (1) ON CONFLICT ("k") DO UPDATE SET "rev"=0', str(zero))
+        self.assertEqual('INSERT INTO "state" VALUES (1) ON CONFLICT ("k") DO UPDATE SET "active"=false', str(false))
+        self.assertEqual('INSERT INTO "state" VALUES (1) ON CONFLICT ("k") DO UPDATE SET "last_error"=null', str(null))
+        self.assertEqual(
+            'INSERT INTO "state" VALUES (1) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev"',
+            str(excluded),
+        )
+
+        parameter = QmarkParameter()
+        null.get_sql(parameter=parameter)
+        # A plain None adds no unexpected binding.
+        self.assertEqual([1], parameter.get_parameters())
 
 
 class PostgresInsertIntoReturningTests(unittest.TestCase):

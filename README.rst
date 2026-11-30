@@ -1014,6 +1014,31 @@ PostgreSQL
 
     INSERT INTO "customers" VALUES (1,'Jane','Doe','jane@example.com') ON CONFLICT ("email") DO UPDATE SET "email"='bob@example.com'
 
+``.do_update`` can also express three different assignment sources in the same
+``SET`` list:
+
+* ``do_update(column)`` (a lone column name) keeps the legacy behaviour and reads
+  the incoming row through ``EXCLUDED``.
+* ``do_update(column, None)`` clears the column with a literal SQL ``NULL``.
+* ``do_update(column, term)`` assigns any term; the term keeps its own table
+  references and parameter bindings, so a reference to the current row stays
+  distinct from a same-named candidate column.
+
+.. code-block:: python
+
+    state = Table('state').as_('s')
+
+    q = PostgreSQLQuery.into(state) \
+        .insert('a', 2) \
+        .on_conflict(state.k) \
+        .do_update('rev') \
+        .do_update('last_error', None) \
+        .do_update('next_rev', state.rev + 1)
+
+.. code-block:: sql
+
+    INSERT INTO "state" "s" VALUES ('a',2) ON CONFLICT ("k") DO UPDATE SET "rev"=EXCLUDED."rev","last_error"=null,"next_rev"="s"."rev"+1
+
 
 Insert from a SELECT Sub-query
 """"""""""""""""""""""""""""""

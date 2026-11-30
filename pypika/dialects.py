@@ -22,11 +22,22 @@ from pypika.terms import (
     Field,
     Function,
     NullCriterion,
+    NullValue,
     Star,
     Term,
     ValueWrapper,
 )
 from pypika.utils import QueryException, builder, format_alias_sql, format_quotes
+
+
+class _OmittedValue:
+    """Sentinel distinguishing an omitted ``do_update`` value from an explicit ``None``."""
+
+    def __repr__(self) -> str:
+        return "OMITTED"
+
+
+_OMITTED = _OmittedValue()
 
 
 class SnowflakeQuery(Query):
@@ -478,7 +489,7 @@ class PostgreSQLQueryBuilder(QueryBuilder):
         self._on_conflict_do_nothing = True
 
     @builder
-    def do_update(self, update_field: str | Field, update_value: Any | None = None) -> None:
+    def do_update(self, update_field: str | Field, update_value: Any = _OMITTED) -> None:
         if self._on_conflict_do_nothing:
             raise QueryException("Can not have two conflict handlers")
 
@@ -489,10 +500,19 @@ class PostgreSQLQueryBuilder(QueryBuilder):
         else:
             raise QueryException("Unsupported update_field")
 
-        if update_value is not None:
-            self._on_conflict_do_updates.append((field, ValueWrapper(update_value)))
-        else:
+        if update_value is _OMITTED:
+            # Legacy behaviour: a lone column name reads the incoming row via EXCLUDED.
             self._on_conflict_do_updates.append((field, None))
+        elif update_value is None:
+            # An explicit None must clear the column. It is a literal SQL NULL, not an
+            # EXCLUDED read and not a bindable value, so it never consumes a parameter.
+            self._on_conflict_do_updates.append((field, NullValue()))
+        elif isinstance(update_value, Term):
+            # Keep the term intact: wrapping it in a ValueWrapper would bind the rendered
+            # expression text as a single parameter and lose the per-field parameter order.
+            self._on_conflict_do_updates.append((field, update_value))
+        else:
+            self._on_conflict_do_updates.append((field, ValueWrapper(update_value)))
 
     @builder
     def where(self, criterion: Criterion) -> None:
@@ -576,18 +596,23 @@ class PostgreSQLQueryBuilder(QueryBuilder):
             updates = []
             for field, value in self._on_conflict_do_updates:
                 field_sql = field.replace_table(field.table, None).get_sql(**kwargs)
-                if value:
-                    updates.append(
-                        "{field}={value}".format(
-                            field=field_sql,
-                            value=value.get_sql(with_namespace=True, **kwargs),
-                        )
-                    )
-                else:
+                if value is None:
+                    # Only the legacy single-argument form reads the candidate row.
                     updates.append(
                         "{field}=EXCLUDED.{value}".format(
                             field=field_sql,
                             value=field_sql,
+                        )
+                    )
+                else:
+                    # The assigned term is rendered in place so that its own field source
+                    # (target row, EXCLUDED, another table) and parameter bindings survive;
+                    # a target-row reference stays qualified and stays distinct from the
+                    # same-named candidate column.
+                    updates.append(
+                        "{field}={value}".format(
+                            field=field_sql,
+                            value=value.get_sql(**dict(kwargs, with_namespace=True)),
                         )
                     )
             action_sql = " DO UPDATE SET {updates}".format(updates=",".join(updates))
