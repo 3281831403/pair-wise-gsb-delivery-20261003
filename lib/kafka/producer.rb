@@ -171,7 +171,9 @@ module Kafka
     #
     # The simplest option is to not specify a message key, partition key, or
     # partition number, in which case the message will be assigned a partition at
-    # random.
+    # random. If the producer was configured with a sticky partitioner (see
+    # {Kafka::Partitioner}), keyless messages are instead assigned to a single
+    # partition per topic until the current batch has been delivered.
     #
     # You can also specify the `partition` parameter yourself. This requires you to
     # know which partitions are available, however. Oftentimes the best option is
@@ -408,6 +410,10 @@ module Kafka
         end
 
         assign_partitions!
+
+        # The set of topics that have buffered messages going into this round.
+        buffered_topics = @buffer.to_h.keys
+
         operation.execute
 
         if @required_acks.zero?
@@ -416,6 +422,8 @@ module Kafka
           # have.
           @buffer.clear
         end
+
+        notify_partitioner_of_deliveries(buffered_topics)
 
         if buffer_size.zero?
           break
@@ -442,6 +450,21 @@ module Kafka
 
     def pretty_partitions
       @buffer.map {|topic, partition, _| "#{topic}/#{partition}" }.join(", ")
+    end
+
+    # Tells the partitioner which of the previously buffered topics no longer
+    # have any messages in the buffer, i.e. whose batches were acknowledged in
+    # the last delivery round. Partitioners that keep per-topic state (such as
+    # the sticky partitioner) use this to rotate their selection only after
+    # the batch built on it has been confirmed delivered. Topics with failed
+    # messages remaining in the buffer are not reported, so their selection
+    # survives retries.
+    def notify_partitioner_of_deliveries(buffered_topics)
+      return unless @partitioner.respond_to?(:on_delivery)
+
+      delivered_topics = buffered_topics - @buffer.to_h.keys
+
+      @partitioner.on_delivery(delivered_topics) unless delivered_topics.empty?
     end
 
     def assign_partitions!

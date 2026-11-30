@@ -339,6 +339,23 @@ producer.produce(msg2, topic: "messages", partition_key: partition_key)
 
 You can also base the partition key on some property of the producer, for example the host name.
 
+##### Sticky Partitioning
+
+If your messages don't have keys, randomly scattering them across partitions prevents effective batching, since batches are built per partition. Sticky partitioning assigns all keyless messages for a topic to a single, randomly chosen partition until the current batch has been delivered and acknowledged, at which point a new partition is selected. Each topic maintains its own selection, and if metadata shows that the selected partition is no longer available, a new one is chosen for messages that haven't been assigned yet — messages already assigned to a partition keep their assignment and follow the normal retry/error handling. Messages with a partition key or message key are still assigned by hashing the key, and messages with an explicit partition are unaffected.
+
+Enable it by configuring the client with a sticky partitioner:
+
+```ruby
+kafka = Kafka.new(["kafka1:9092"], partitioner: Kafka::Partitioner.new(sticky: true))
+producer = kafka.producer
+
+# Keyless messages produced between deliveries stick to one partition per topic.
+producer.produce("hello", topic: "greetings")
+producer.deliver_messages
+```
+
+Without `sticky: true`, the partitioner keeps the default behavior of picking a random partition for every keyless message.
+
 ##### Semantic Partitioning
 
 By assigning messages to a partition based on some property of the message, e.g. making sure all events tracked in a user session are assigned to the same partition, downstream consumers can make simplifying assumptions about data locality. In this example, a consumer can keep process local state pertaining to a user session knowing that all events for the session will be read from a single partition. This is also called _semantic partitioning_, since the partition assignment is part of the application behavior.

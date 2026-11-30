@@ -28,6 +28,93 @@ describe Kafka::Partitioner, "#call" do
 
       expect(partitions.uniq).to contain_exactly(0, 1, 2)
     end
+
+    it "does not stick keyless messages to a partition by default" do
+      allow(message).to receive(:key) { nil }
+      allow(message).to receive(:partition_key) { nil }
+      allow(message).to receive(:topic) { "greetings" }
+
+      expect(partitioner).to receive(:rand).with(3).twice.and_return(1, 2)
+
+      expect(partitioner.call(3, message)).to eq 1
+      expect(partitioner.call(3, message)).to eq 2
+    end
+  end
+
+  describe "sticky partitioner" do
+    let(:partitioner) { Kafka::Partitioner.new(sticky: true) }
+    let(:message) { double(:message, key: nil, partition_key: nil, topic: "topicA") }
+
+    it "assigns all keyless messages for a topic to the same partition" do
+      allow(partitioner).to receive(:rand).with(3).once.and_return(2)
+
+      partitions = 10.times.map { partitioner.call(3, message) }
+
+      expect(partitions.uniq).to eq [2]
+    end
+
+    it "maintains an independent selection for each topic" do
+      other_message = double(:message, key: nil, partition_key: nil, topic: "topicB")
+
+      allow(partitioner).to receive(:rand).with(3).and_return(2, 0)
+
+      expect(partitioner.call(3, message)).to eq 2
+      expect(partitioner.call(3, other_message)).to eq 0
+      expect(partitioner.call(3, message)).to eq 2
+      expect(partitioner.call(3, other_message)).to eq 0
+    end
+
+    it "re-selects a partition only after the current selection has been delivered" do
+      allow(partitioner).to receive(:rand).with(3).and_return(2, 1)
+
+      expect(partitioner.call(3, message)).to eq 2
+      expect(partitioner.call(3, message)).to eq 2
+
+      partitioner.on_delivery(["topicA"])
+
+      expect(partitioner.call(3, message)).to eq 1
+    end
+
+    it "keeps the selection for topics that were not delivered" do
+      other_message = double(:message, key: nil, partition_key: nil, topic: "topicB")
+
+      allow(partitioner).to receive(:rand).with(3).and_return(2, 0, 1)
+
+      expect(partitioner.call(3, message)).to eq 2
+      expect(partitioner.call(3, other_message)).to eq 0
+
+      # Only topicB's batch was acknowledged.
+      partitioner.on_delivery(["topicB"])
+
+      expect(partitioner.call(3, message)).to eq 2
+      expect(partitioner.call(3, other_message)).to eq 1
+    end
+
+    it "re-selects when the current partition is no longer available" do
+      allow(partitioner).to receive(:rand).and_return(2, 1)
+
+      expect(partitioner.call(3, message)).to eq 2
+
+      # Metadata now reports only two partitions, so 2 is no longer valid.
+      expect(partitioner.call(2, message)).to eq 1
+    end
+
+    it "still assigns keyed messages by hashing the key" do
+      allow(message).to receive(:partition_key) { "yolo" }
+
+      expect(partitioner).not_to receive(:rand)
+
+      expect(partitioner.call(3, message)).to eq 0
+      expect(partitioner.call(3, message)).to eq 0
+    end
+
+    it "supports combining sticky partitioning with a custom hash function" do
+      partitioner = Kafka::Partitioner.new(hash_function: :murmur2, sticky: true)
+
+      allow(message).to receive(:partition_key) { "yolo" }
+
+      expect(partitioner.call(3, message)).to eq 0
+    end
   end
 
   describe "murmur2 partitioner" do

@@ -20,9 +20,16 @@ class FakeBroker
     messages
   end
 
+  def messages_for(topic:, partition:)
+    @messages.fetch(topic, {}).fetch(partition, [])
+  end
+
   def produce(messages_for_topics:, required_acks:, timeout:, transactional_id: nil, compressor: nil)
     messages_for_topics.each do |topic, messages_for_topic|
       messages_for_topic.each do |partition, record_batch|
+        # A real broker does not store messages for partitions it rejects.
+        next unless error_code_for_partition(topic, partition) == 0
+
         @messages[topic] ||= {}
         @messages[topic][partition] ||= []
         @messages[topic][partition].concat(record_batch.records)

@@ -67,6 +67,8 @@ module Kafka
     #   system's default certificate store.
     #
     # @param partitioner [Partitioner, nil] the partitioner that should be used by the client.
+    #   Pass `Kafka::Partitioner.new(sticky: true)` to have keyless messages stick to a
+    #   single, per-topic partition until the current batch has been delivered.
     #
     # @param sasl_oauth_token_provider [Object, nil] OAuthBearer Token Provider instance that
     #   implements method token. See {Sasl::OAuth#initialize}
@@ -226,6 +228,10 @@ module Kafka
         unless buffer.empty?
           raise DeliveryFailed.new(nil, [message])
         end
+
+        # The message was delivered; let the partitioner rotate any per-topic
+        # state it keeps for this topic.
+        @partitioner.on_delivery([topic]) if @partitioner.respond_to?(:on_delivery)
       rescue Kafka::Error => e
         @cluster.mark_as_stale!
 

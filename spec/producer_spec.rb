@@ -328,6 +328,133 @@ describe Kafka::Producer do
     end
   end
 
+  describe "sticky partitioning" do
+    let(:partitioner) { Kafka::Partitioner.new(sticky: true) }
+    let(:broker3) { FakeBroker.new }
+
+    before do
+      allow(cluster).to receive(:partitions_for).with("topicA") { [0, 1, 2] }
+      allow(cluster).to receive(:partitions_for).with("topicB") { [0, 1, 2] }
+
+      allow(cluster).to receive(:get_leader).with("topicA", 0) { broker1 }
+      allow(cluster).to receive(:get_leader).with("topicA", 1) { broker2 }
+      allow(cluster).to receive(:get_leader).with("topicA", 2) { broker3 }
+      allow(cluster).to receive(:get_leader).with("topicB", 0) { broker1 }
+      allow(cluster).to receive(:get_leader).with("topicB", 1) { broker2 }
+      allow(cluster).to receive(:get_leader).with("topicB", 2) { broker3 }
+    end
+
+    it "keeps keyless batches on the sticky partition through failure and retry, " \
+       "and only re-selects after the batch has been acknowledged" do
+      producer = initialize_producer(max_retries: 0)
+
+      # topicA's first keyless batch sticks to partition 2; topicB gets its own
+      # independent selection.
+      allow(partitioner).to receive(:rand).and_return(2, 1)
+
+      producer.produce("a1", topic: "topicA")
+      producer.produce("b1", topic: "topicB")
+      producer.produce("a2", topic: "topicA")
+      producer.produce("b2", topic: "topicB")
+      producer.produce("a-explicit", topic: "topicA", partition: 0)
+      # crc32("yolo") % 3 == 0, so the keyed message hashes to partition 0.
+      producer.produce("a-keyed", topic: "topicA", partition_key: "yolo")
+
+      # The broker rejects writes to topicA/2 for one round.
+      broker3.mark_partition_with_error(topic: "topicA", partition: 2, error_code: 3)
+
+      expect { producer.deliver_messages }.to raise_error(Kafka::DeliveryFailed) {|exception|
+        expect(exception.failed_messages.map(&:value)).to contain_exactly("a1", "a2")
+        expect(exception.failed_messages.map(&:partition)).to eq [2, 2]
+      }
+
+      # Partition 0 was acknowledged in the first round: the explicit message
+      # and the keyed message, which still hashes to its own partition.
+      expect(broker1.messages_for(topic: "topicA", partition: 0).map(&:value)).to eq %w[a-explicit a-keyed]
+
+      # topicB's batch was delivered on its own sticky partition.
+      expect(broker2.messages_for(topic: "topicB", partition: 1).map(&:value)).to eq %w[b1 b2]
+
+      # Nothing made it to topicA/2 yet.
+      expect(broker3.messages).to be_empty
+
+      # While the selection is still valid, new keyless messages keep joining it.
+      producer.produce("a3", topic: "topicA")
+
+      # topicA/2 recovers; the old messages bound to it are redelivered there.
+      broker3.mark_partition_with_error(topic: "topicA", partition: 2, error_code: 0)
+
+      producer.deliver_messages
+
+      expect(broker3.messages_for(topic: "topicA", partition: 2).map(&:value)).to eq %w[a1 a2 a3]
+      expect(producer.buffer_size).to eq 0
+
+      # The batch built on the previous selection has been acknowledged, so
+      # the next keyless message selects a new partition.
+      allow(partitioner).to receive(:rand).and_return(1)
+
+      producer.produce("a4", topic: "topicA")
+      producer.deliver_messages
+
+      expect(broker2.messages_for(topic: "topicA", partition: 1).map(&:value)).to eq ["a4"]
+
+      # Keyed messages are unaffected by the rotation.
+      producer.produce("a-keyed-2", topic: "topicA", partition_key: "yolo")
+      producer.deliver_messages
+
+      expect(broker1.messages_for(topic: "topicA", partition: 0).map(&:value)).to eq %w[a-explicit a-keyed a-keyed-2]
+    end
+
+    it "routes new keyless messages to an available partition when metadata drops the sticky one, " \
+       "while records already bound to it keep their original assignment" do
+      producer = initialize_producer(max_retries: 0)
+
+      allow(partitioner).to receive(:rand).and_return(2)
+
+      producer.produce("a1", topic: "topicA")
+
+      # Bind a1 to partition 2 by failing a delivery round.
+      broker3.mark_partition_with_error(topic: "topicA", partition: 2, error_code: 3)
+
+      expect { producer.deliver_messages }.to raise_error(Kafka::DeliveryFailed) {|exception|
+        expect(exception.failed_messages.map(&:partition)).to eq [2]
+      }
+
+      # Metadata now reports partition 2 as unavailable.
+      allow(cluster).to receive(:partitions_for).with("topicA") { [0, 1] }
+      allow(partitioner).to receive(:rand).and_return(1)
+
+      # This message is not yet assigned, so it must go to an available partition.
+      producer.produce("a2", topic: "topicA")
+      # crc32("yolo") % 2 == 1, so the keyed message hashes to partition 1
+      # against the updated partition count.
+      producer.produce("a-keyed", topic: "topicA", partition_key: "yolo")
+
+      broker3.mark_partition_with_error(topic: "topicA", partition: 2, error_code: 0)
+
+      producer.deliver_messages
+
+      # The record already bound to partition 2 kept its original assignment
+      # and was delivered with the usual retry/error handling.
+      expect(broker3.messages_for(topic: "topicA", partition: 2).map(&:value)).to eq ["a1"]
+      # The new keyless message and the keyed message went to an available partition.
+      expect(broker2.messages_for(topic: "topicA", partition: 1).map(&:value)).to eq %w[a2 a-keyed]
+      expect(producer.buffer_size).to eq 0
+    end
+
+    it "does not notify custom partitioners that do not implement on_delivery" do
+      custom_partitioner = double(:partitioner)
+      producer = initialize_producer(partitioner: custom_partitioner)
+
+      allow(custom_partitioner).to receive(:call).with(3, anything).and_return(0)
+
+      producer.produce("a1", topic: "topicA")
+
+      expect { producer.deliver_messages }.not_to raise_error
+      expect(broker1.messages_for(topic: "topicA", partition: 0).map(&:value)).to eq ["a1"]
+    end
+  end
+
   describe "#clear_buffer" do
     it "clears all pending messages" do
       producer.produce("hello1", topic: "greetings", partition: 0)
