@@ -1010,6 +1010,73 @@ describe Down::ChunkedIO do
       io.close
       assert_equal 1, on_close_called
     end
+
+    it "is safe to reenter from :on_close while still closing the store" do
+      cleanup_error = Class.new(StandardError)
+      io = nil
+      exit_called    = 0
+      on_close_called = 0
+
+      # The source stays suspended (fiber alive) after a small read, with the
+      # anonymous tempfile already opened. Its cleanup records that iteration
+      # was terminated, and the callback reenters #close before raising.
+      chunks = Enumerator.new do |y|
+        begin
+          y << "ab"
+          y << "cd"
+          y << "ef"
+        ensure
+          exit_called += 1
+        end
+      end
+
+      io = chunked_io(
+        chunks: chunks,
+        on_close: -> {
+          on_close_called += 1
+          io.close # reentrant close, as an outer wrapper might trigger
+          raise cleanup_error, "cleanup failed"
+        }
+      )
+
+      store = io.send(:store)
+      io.read(1) # keep the source suspended and the tempfile open
+
+      error = assert_raises(cleanup_error) { io.close }
+      assert_equal "cleanup failed", error.message
+
+      assert io.closed?
+      assert store.closed?
+      assert_raises(IOError) { io.read(1) }
+
+      io.close
+      io.close
+      assert_equal 1, exit_called
+      assert_equal 1, on_close_called
+    end
+
+    it "keeps the natural-exit notification timing when read to completion" do
+      on_close_called = 0
+      io = chunked_io(chunks: ["ab", "c"].each, on_close: -> { on_close_called += 1 })
+
+      refute io.closed?
+      io.read
+      assert_equal 1, on_close_called # fired when the source was exhausted
+
+      io.close
+      io.close
+      assert io.closed?
+      assert_equal 1, on_close_called # closing doesn't notify again
+    end
+
+    it "closes even when the lazily created store was never opened" do
+      io = chunked_io(chunks: ["ab", "c"].each, rewindable: false)
+
+      assert_nil io.instance_variable_get(:@store) # no local storage created yet
+      io.close
+      assert io.closed?
+      assert_nil io.instance_variable_get(:@store)
+    end
   end
 
   describe "#closed?" do
