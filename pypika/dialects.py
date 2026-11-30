@@ -440,7 +440,16 @@ class PostgreSQLQueryBuilder(QueryBuilder):
     def __copy__(self) -> PostgreSQLQueryBuilder:
         newone = super().__copy__()
         newone._returns = copy(self._returns)
+
+        # Each derived builder must own its conflict configuration so that branching off a shared
+        # template never leaks ON CONFLICT targets, predicates or handlers into a sibling branch.
+        newone._on_conflict_fields = copy(self._on_conflict_fields)
         newone._on_conflict_do_updates = copy(self._on_conflict_do_updates)
+        newone._on_conflict_wheres = copy(self._on_conflict_wheres)
+        newone._on_conflict_do_update_wheres = copy(self._on_conflict_do_update_wheres)
+
+        newone._distinct_on = copy(self._distinct_on)
+        newone._for_update_of = copy(self._for_update_of)
         return newone
 
     @builder

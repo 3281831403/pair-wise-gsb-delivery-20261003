@@ -13,7 +13,7 @@ from pypika import Field as F
 from pypika import functions as fn
 from pypika.functions import Avg, Cast
 from pypika.terms import Values
-from pypika.utils import QueryException
+from pypika.utils import QueryException, format_quotes
 
 __author__ = "Timothy Heys"
 __email__ = "theys@kayak.com"
@@ -866,6 +866,200 @@ class SelectIntoTests(unittest.TestCase):
             'JOIN "hij" ON "abc"."id"="hij"."abc_id"',
             str(query),
         )
+
+
+class PostgresInsertIntoOnConflictBranchingTests(unittest.TestCase):
+    class ExcludedField(F):
+        """Reference to the PostgreSQL EXCLUDED pseudo-table, rendered as EXCLUDED."name"."""
+
+        def get_sql(self, **kwargs):
+            kwargs.pop("with_alias", None)
+            kwargs.pop("with_namespace", None)
+            quote_char = kwargs.pop("quote_char", None)
+            return "EXCLUDED.{name}".format(name=format_quotes(self.name, quote_char))
+
+    table = Table("widget")
+    base_insert = 'INSERT INTO "widget" VALUES (1,\'t\',\'ext\',\'n\',true)'
+
+    def _build_branches(self):
+        # A plain insert template with values already specified, carrying no conflict clause.
+        template = PostgreSQLQuery.into(self.table).insert(1, "t", "ext", "n", True)
+
+        # First branch: simple single-column arbitration with DO NOTHING.
+        do_nothing_branch = template.on_conflict(self.table.id).do_nothing()
+
+        # Second branch: arbitration against a partial unique index on (tenant, external_id).
+        # The index-inference predicate is attached before the handler; the DO UPDATE row
+        # eligibility filter compares both the target row and the incoming EXCLUDED values.
+        update_base = (
+            template.on_conflict(self.table.tenant, self.table.external_id)
+            .where(self.table.active.isnull())
+            .do_update(self.table.name)
+        )
+        do_update_branch = update_base.where(self.table.name != self.ExcludedField("name"))
+
+        # Third branch: derived from the second one, changing only the update filter while
+        # keeping the same arbitration target and its partial-index predicate.
+        re_filtered_branch = update_base.where(self.table.updated_at < self.ExcludedField("updated_at"))
+
+        return template, do_nothing_branch, do_update_branch, re_filtered_branch
+
+    def test_branches_render_independently_in_build_order_and_reverse(self):
+        template, do_nothing_branch, do_update_branch, re_filtered_branch = self._build_branches()
+
+        forward = [re_filtered_branch, template, do_nothing_branch, do_update_branch]
+        expected_forward = [
+            self.base_insert
+            + ' ON CONFLICT ("tenant", "external_id") WHERE "active" IS NULL '
+            + 'DO UPDATE SET "name"=EXCLUDED."name" WHERE EXCLUDED."updated_at">"widget"."updated_at"',
+            self.base_insert,
+            self.base_insert + ' ON CONFLICT ("id") DO NOTHING',
+            self.base_insert
+            + ' ON CONFLICT ("tenant", "external_id") WHERE "active" IS NULL '
+            + 'DO UPDATE SET "name"=EXCLUDED."name" WHERE EXCLUDED."name"<>"widget"."name"',
+        ]
+        self.assertEqual(expected_forward, [str(query) for query in forward])
+
+        reverse = list(reversed(forward))
+        self.assertEqual(list(reversed(expected_forward)), [str(query) for query in reverse])
+        # Re-rendering must be stable regardless of the order the branches were touched.
+        self.assertEqual(expected_forward, [str(query) for query in forward])
+
+    def test_template_keeps_no_conflict_clause(self):
+        template, _, _, _ = self._build_branches()
+
+        self.assertFalse(template._on_conflict)
+        self.assertEqual([], template._on_conflict_fields)
+        self.assertFalse(template._on_conflict_do_nothing)
+        self.assertEqual([], template._on_conflict_do_updates)
+        self.assertIsNone(template._on_conflict_wheres)
+        self.assertIsNone(template._on_conflict_do_update_wheres)
+        self.assertEqual(self.base_insert, str(template))
+        self.assertNotIn("ON CONFLICT", str(template))
+
+    def test_do_nothing_branch_does_not_receive_do_update_columns(self):
+        _, do_nothing_branch, do_update_branch, re_filtered_branch = self._build_branches()
+
+        arbitration = [field.name for field in do_nothing_branch._on_conflict_fields]
+        self.assertEqual(["id"], arbitration)
+        self.assertTrue(do_nothing_branch._on_conflict_do_nothing)
+        self.assertEqual([], do_nothing_branch._on_conflict_do_updates)
+        # The partial-index predicate belongs to the DO UPDATE branches only.
+        self.assertIsNone(do_nothing_branch._on_conflict_wheres)
+        self.assertIsNone(do_nothing_branch._on_conflict_do_update_wheres)
+
+        for branch in (do_update_branch, re_filtered_branch):
+            self.assertEqual(
+                ["tenant", "external_id"], [field.name for field in branch._on_conflict_fields]
+            )
+            self.assertFalse(branch._on_conflict_do_nothing)
+            self.assertEqual(1, len(branch._on_conflict_do_updates))
+
+    def test_index_predicate_follows_arbitration_target_and_row_filter_belongs_to_update(self):
+        _, _, do_update_branch, re_filtered_branch = self._build_branches()
+
+        update_sql = str(do_update_branch)
+        target_tail = 'ON CONFLICT ("tenant", "external_id") WHERE "active" IS NULL DO UPDATE SET '
+        self.assertIn(target_tail, update_sql)
+        conflict_clause, action_clause = update_sql.split("DO UPDATE SET ")
+        self.assertIn('WHERE "active" IS NULL', conflict_clause)
+        self.assertNotIn("EXCLUDED", conflict_clause)
+        self.assertTrue(action_clause.startswith('"name"=EXCLUDED."name" WHERE '))
+        self.assertIn('EXCLUDED."name"<>"widget"."name"', action_clause)
+
+        re_filtered_sql = str(re_filtered_branch)
+        self.assertIn(target_tail, re_filtered_sql)
+        self.assertIn('WHERE EXCLUDED."updated_at">"widget"."updated_at"', re_filtered_sql.split("DO UPDATE SET ")[1])
+        # The original branch's update filter must not leak into the re-filtered variant.
+        self.assertNotIn('EXCLUDED."name"<>', re_filtered_sql)
+
+    def test_branches_own_distinct_conflict_state(self):
+        template, do_nothing_branch, do_update_branch, re_filtered_branch = self._build_branches()
+        branches = [template, do_nothing_branch, do_update_branch, re_filtered_branch]
+
+        for attr in (
+            "_on_conflict_fields",
+            "_on_conflict_do_updates",
+        ):
+            containers = [getattr(branch, attr) for branch in branches]
+            self.assertEqual(len(containers), len({id(container) for container in containers}))
+        self.assertIsNot(
+            do_update_branch._on_conflict_wheres,
+            re_filtered_branch._on_conflict_wheres,
+        )
+        self.assertIsNot(
+            do_update_branch._on_conflict_do_update_wheres,
+            re_filtered_branch._on_conflict_do_update_wheres,
+        )
+
+    def test_repeated_construction_isolates_conflict_configuration(self):
+        for _ in range(5):
+            (
+                template,
+                do_nothing_branch,
+                do_update_branch,
+                re_filtered_branch,
+            ) = self._build_branches()
+
+            self.assertEqual(self.base_insert, str(template))
+            self.assertEqual(
+                self.base_insert + ' ON CONFLICT ("id") DO NOTHING',
+                str(do_nothing_branch),
+            )
+            self.assertIn('ON CONFLICT ("tenant", "external_id") WHERE "active" IS NULL', str(do_update_branch))
+            self.assertIn('ON CONFLICT ("tenant", "external_id") WHERE "active" IS NULL', str(re_filtered_branch))
+            self.assertNotIn('"id"', str(do_update_branch).split("DO UPDATE")[0])
+            self.assertNotIn("tenant", str(do_nothing_branch))
+
+    def test_legacy_conflict_usage_without_predicates_still_renders(self):
+        # Old usage: neither an index-inference predicate nor a DO UPDATE filter is specified.
+        simple_do_nothing = (
+            PostgreSQLQuery.into(self.table).insert(1).on_conflict(self.table.id).do_nothing()
+        )
+        simple_do_update = (
+            PostgreSQLQuery.into(self.table)
+            .insert(1, "m")
+            .on_conflict(self.table.id)
+            .do_update(self.table.name, "m")
+        )
+        excluded_update = (
+            PostgreSQLQuery.into(self.table).insert(1, "m").on_conflict("id").do_update("name")
+        )
+
+        self.assertEqual(
+            'INSERT INTO "widget" VALUES (1) ON CONFLICT ("id") DO NOTHING',
+            str(simple_do_nothing),
+        )
+        self.assertEqual(
+            'INSERT INTO "widget" VALUES (1,\'m\') ON CONFLICT ("id") DO UPDATE SET "name"=\'m\'',
+            str(simple_do_update),
+        )
+        self.assertEqual(
+            'INSERT INTO "widget" VALUES (1,\'m\') ON CONFLICT ("id") DO UPDATE SET "name"=EXCLUDED."name"',
+            str(excluded_update),
+        )
+
+        # The same legacy pattern rebuilt repeatedly and in alternating order stays isolated.
+        for index in range(3):
+            nothing = PostgreSQLQuery.into(self.table).insert(index).on_conflict("id").do_nothing()
+            update = (
+                PostgreSQLQuery.into(self.table)
+                .insert(index, "m")
+                .on_conflict("id")
+                .do_update("name", "m")
+            )
+            self.assertEqual(
+                f'INSERT INTO "widget" VALUES ({index}) ON CONFLICT ("id") DO NOTHING',
+                str(nothing),
+            )
+            self.assertEqual(
+                f'INSERT INTO "widget" VALUES ({index},\'m\') ON CONFLICT ("id") DO UPDATE SET "name"=\'m\'',
+                str(update),
+            )
+            self.assertIsNot(
+                nothing._on_conflict_fields,
+                update._on_conflict_fields,
+            )
 
 
 class ReplaceTests(unittest.TestCase):
