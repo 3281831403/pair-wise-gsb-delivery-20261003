@@ -3,6 +3,7 @@
 ## Unreleased
 
   - `Protocol::HTTP1::Connection#write_body` accepts a trailing `request` argument. When true, an HTTP/1.0 body of unknown length raises `ProtocolError` instead of being written close-delimited, which the server would read as the next request. Clients should pass it when writing request bodies.
+  - Add `Protocol::HTTP1::WriteStatistics`, an optional per-message observer for the write path. Pass it as the trailing `statistics` argument to `write_response`, `write_body`, `write_fixed_length_body`, `write_chunked_body`, and friends to track the encoded payload and framing bytes separately. Counters are per-message, so fixed-length and chunked responses sharing one connection are measured independently. When no statistics are supplied, the same bytes are written as before.
 
 ## v0.41.0
 

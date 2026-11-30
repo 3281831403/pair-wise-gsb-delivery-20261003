@@ -30,6 +30,10 @@ Please see the [project documentation](https://socketry.github.io/protocol-http1
 
 Please see the [project releases](https://socketry.github.io/protocol-http1/releases/index) for all releases.
 
+### Unreleased
+
+  - Add `Protocol::HTTP1::WriteStatistics`, an optional per-message observer for the write path. Pass it as the trailing `statistics` argument to `write_response`, `write_body`, `write_fixed_length_body`, `write_chunked_body`, and friends to track the encoded payload and framing bytes separately. Counters are per-message and can be reported as complete once every encoded byte has been acknowledged by the transport (a final flush failure does not prevent this). When no statistics are supplied, the same bytes are written as before.
+
 ### v0.41.0
 
   - Map remote socket failures to `Protocol::HTTP::RemoteError` and prevent connection reuse.

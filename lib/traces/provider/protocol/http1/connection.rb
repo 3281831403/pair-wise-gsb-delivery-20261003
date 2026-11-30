@@ -20,32 +20,32 @@ Traces::Provider(Protocol::HTTP1::Connection) do
 		end
 	end
 	
-	def write_response(version, status, headers, reason = nil)
+	def write_response(version, status, headers, reason = nil, statistics = nil)
 		attributes = {
 			version: version,
 			status: status,
 			headers: headers&.to_h,
 		}
-		
+
 		Traces.trace("protocol.http1.connection.write_response", attributes: attributes) do
 			super
 		end
 	end
-	
-	def write_interim_response(version, status, headers, reason = nil)
+
+	def write_interim_response(version, status, headers, reason = nil, statistics = nil)
 		attributes = {
 			version: version,
 			status: status,
 			headers: headers&.to_h,
 			reason: reason,
 		}
-		
+
 		Traces.trace("protocol.http1.connection.write_interim_response", attributes: attributes) do
 			super
 		end
 	end
-	
-	def write_body(version, body, head = false, trailer = nil, request = false)
+
+	def write_body(version, body, head = false, trailer = nil, request = false, statistics = nil)
 		attributes = {
 			version: version,
 			head: head,

@@ -115,3 +115,20 @@ The {ruby Protocol::HTTP1::Connection} handles:
 - **Persistent Connections**: Supports HTTP/1.1 keep-alive for multiple requests over one connection.
 - **Body Handling**: Integrates with `Protocol::HTTP::Body` classes for streaming and buffered content.
 - **Header Management**: Properly handles HTTP headers as arrays of key-value pairs.
+
+### Write Statistics
+
+If you want to know how many bytes a response actually puts on the wire, pass a {ruby Protocol::HTTP1::WriteStatistics} instance as the trailing argument to the write methods. It separates the bytes belonging to the application body (`payload_size`) from the bytes that only exist to delimit the message (`framing_size`), using the encoded lengths that are actually handed to the stream.
+
+```ruby
+statistics = Protocol::HTTP1::WriteStatistics.new
+
+connection.write_response(version, 200, {}, nil, statistics)
+connection.write_body(version, body, false, nil, false, statistics)
+
+statistics.payload_size # The application body bytes.
+statistics.framing_size # The transfer encoding bytes.
+statistics.complete?    # Whether every encoded byte has been acknowledged.
+```
+
+Statistics are per-message: create a fresh instance for each response, even when several responses share a single connection. When no statistics are supplied, the connection writes exactly the same bytes as before.

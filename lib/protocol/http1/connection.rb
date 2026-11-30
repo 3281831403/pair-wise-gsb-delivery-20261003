@@ -11,6 +11,7 @@ require "protocol/http/headers"
 require "protocol/http/status"
 
 require_relative "error"
+require_relative "write_statistics"
 require_relative "body"
 
 require "protocol/http/body/head"
@@ -176,11 +177,11 @@ module Protocol
 			end
 			
 			# Write the appropriate header for connection persistence.
-			def write_connection_header(version)
+			def write_connection_header(version, statistics = nil)
 				if version == HTTP10
-					write_stream("connection: keep-alive\r\n") if @persistent
+					write_data("connection: keep-alive\r\n", statistics, :framing) if @persistent
 				else
-					write_stream("connection: close\r\n") unless @persistent
+					write_data("connection: close\r\n", statistics, :framing) unless @persistent
 				end
 			end
 			
@@ -297,7 +298,8 @@ module Protocol
 			# @parameter status [Integer] the HTTP status code.
 			# @parameter headers [Hash] the HTTP headers.
 			# @parameter reason [String] the reason phrase, defaults to the standard reason phrase for the status code.
-			def write_response(version, status, headers, reason = nil)
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
+			def write_response(version, status, headers, reason = nil, statistics = nil)
 				reason ||= Protocol::HTTP::Status.description(status)
 				
 				unless @state == :open or @state == :half_closed_remote
@@ -305,9 +307,9 @@ module Protocol
 				end
 				
 				# Safari WebSockets break if no reason is given:
-				write_stream("#{version} #{status} #{reason}\r\n")
+				write_data("#{version} #{status} #{reason}\r\n", statistics, :framing)
 				
-				write_headers(headers)
+				write_headers(headers, statistics)
 			end
 			
 			# Write an interim response to the connection. It is expected you will eventually write the final response after this method.
@@ -316,19 +318,20 @@ module Protocol
 			# @parameter status [Integer] the HTTP status code.
 			# @parameter headers [Hash] the HTTP headers.
 			# @parameter reason [String] the reason phrase, defaults to the standard reason phrase for the status code.
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
 			# @raises [ProtocolError] if the connection is not in the open or half-closed remote state.
-			def write_interim_response(version, status, headers, reason = nil)
+			def write_interim_response(version, status, headers, reason = nil, statistics = nil)
 				reason ||= Protocol::HTTP::Status.description(status)
 				
 				unless @state == :open or @state == :half_closed_remote
 					raise ProtocolError, "Cannot write interim response in state: #{@state}!"
 				end
 				
-				write_stream("#{version} #{status} #{reason}\r\n")
+				write_data("#{version} #{status} #{reason}\r\n", statistics, :framing)
 				
-				write_headers(headers)
+				write_headers(headers, statistics)
 				
-				write_stream("\r\n")
+				write_data("\r\n", statistics, :framing)
 				flush_stream
 			end
 			
@@ -336,8 +339,9 @@ module Protocol
 			#
 			# @parameter name [String] the header name.
 			# @parameter value [String] the header value.
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
 			# @raises [BadHeader] if the header name or value is invalid.
-			def write_header(name, value)
+			def write_header(name, value, statistics = nil)
 				# Convert it to a string:
 				name = name.to_s
 				value = value.to_s
@@ -352,16 +356,17 @@ module Protocol
 				end
 				
 				# Write it:
-				write_stream("#{name}: #{value}\r\n")
+				write_data("#{name}: #{value}\r\n", statistics, :framing)
 			end
 			
 			# Write headers to the connection.
 			#
 			# @parameter headers [Hash] the headers to write.
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
 			# @raises [BadHeader] if the header name or value is invalid.
-			def write_headers(headers)
+			def write_headers(headers, statistics = nil)
 				headers.each do |name, value|
-					write_header(name, value)
+					write_header(name, value, statistics)
 				end
 			end
 			
@@ -628,8 +633,10 @@ module Protocol
 			# If given, the body will be closed.
 			#
 			# @parameter body [Object | Nil] the body to write.
-			def write_empty_body(body = nil)
-				write_stream("content-length: 0\r\n\r\n")
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
+			def write_empty_body(body = nil, statistics = nil)
+				write_data("content-length: 0\r\n\r\n", statistics, :framing)
+				statistics&.finish!
 				flush_stream
 				
 				body&.close
@@ -644,11 +651,13 @@ module Protocol
 			# @parameter body [Object] the body to write.
 			# @parameter length [Integer] the length of the body.
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
 			# @raises [ContentLengthError] if the body length does not match the content length specified.
-			def write_fixed_length_body(body, length, head)
-				write_stream("content-length: #{length}\r\n\r\n")
+			def write_fixed_length_body(body, length, head, statistics = nil)
+				write_data("content-length: #{length}\r\n\r\n", statistics, :framing)
 				
 				if head
+					statistics&.finish!
 					flush_stream
 				else
 					flush_stream unless body.ready?
@@ -662,10 +671,12 @@ module Protocol
 							raise ContentLengthError, "Trying to write #{chunk_length} bytes, but content length was #{length} bytes!"
 						end
 						
-						write_stream(chunk)
+						write_data(chunk, statistics, :payload)
 						flush_stream unless body.ready?
 					end
 					
+					# Every byte of the fixed-length message has now been handed to the transport; from here on only flush can fail:
+					statistics&.finish!
 					flush_stream
 					
 					if chunk_length != length
@@ -690,33 +701,38 @@ module Protocol
 			# @parameter body [Object] the body to write.
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
 			# @parameter trailer [Hash | Nil] the trailers to write.
-			def write_chunked_body(body, head, trailer = nil)
-				write_stream("transfer-encoding: chunked\r\n\r\n")
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
+			def write_chunked_body(body, head, trailer = nil, statistics = nil)
+				write_data("transfer-encoding: chunked\r\n\r\n", statistics, :framing)
 				
 				if head
+					statistics&.finish!
 					flush_stream
 				else
 					flush_stream unless body.ready?
 					
 					# Use a manual read loop (not body.each) so that body.close runs after the terminal chunk is written. With body.each, the ensure { close } fires before the terminal "0\r\n\r\n" is sent, delaying the client.
 					while chunk = body.read
+						# Empty chunks carry no data and, by the existing wire format, no framing overhead either:
 						next if chunk.size == 0
 						
-						write_stream("#{chunk.bytesize.to_s(16).upcase}\r\n")
-						write_stream(chunk)
-						write_stream(CRLF)
+						write_data("#{chunk.bytesize.to_s(16).upcase}\r\n", statistics, :framing)
+						write_data(chunk, statistics, :payload)
+						write_data(CRLF, statistics, :framing)
 						
 						flush_stream unless body.ready?
 					end
 					
 					if trailer&.any?
-						write_stream("0\r\n")
-						write_headers(trailer)
-						write_stream("\r\n")
+						write_data("0\r\n", statistics, :framing)
+						write_headers(trailer, statistics)
+						write_data("\r\n", statistics, :framing)
 					else
-						write_stream("0\r\n\r\n")
+						write_data("0\r\n\r\n", statistics, :framing)
 					end
 					
+					# The terminal chunk (and trailer) has been handed to the transport; from here on only flush can fail:
+					statistics&.finish!
 					flush_stream
 				end
 			rescue => error
@@ -732,22 +748,25 @@ module Protocol
 			#
 			# @parameter body [Object] the body to write.
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
-			def write_body_and_close(body, head)
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
+			def write_body_and_close(body, head, statistics = nil)
 				# We can't be persistent because we don't know the data length:
 				@persistent = false
 				
-				write_stream("\r\n")
+				write_data("\r\n", statistics, :framing)
 				
 				unless head
 					flush_stream unless body.ready?
 					
 					while chunk = body.read
-						write_stream(chunk)
+						write_data(chunk, statistics, :payload)
 						
 						flush_stream unless body.ready?
 					end
 				end
 				
+				# There is no explicit terminator: the message ends when the connection is closed. The encoding is complete once all body bytes have been handed to the transport:
+				statistics&.finish!
 				flush_stream
 				close_write_stream
 			rescue => error
@@ -792,8 +811,9 @@ module Protocol
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
 			# @parameter trailer [Hash | Nil] the trailers to write.
 			# @parameter request [Boolean] whether the body belongs to a request, which cannot be delimited by closing the connection.
+			# @parameter statistics [WriteStatistics | Nil] optional per-response statistics to update with the bytes written.
 			# @raises [ProtocolError] if a request body has unknown length and the version does not support chunked encoding.
-			def write_body(version, body, head = false, trailer = nil, request = false)
+			def write_body(version, body, head = false, trailer = nil, request = false, statistics = nil)
 				# HTTP/1.0 cannot in any case handle trailers.
 				if version == HTTP10 # or te: trailers was not present (strictly speaking not required.)
 					trailer = nil
@@ -804,19 +824,19 @@ module Protocol
 				# Below you notice `and trailer.nil?`. I tried this but content-length is more important than trailers.
 				
 				if body.nil?
-					write_connection_header(version)
-					write_empty_body(body)
+					write_connection_header(version, statistics)
+					write_empty_body(body, statistics)
 				elsif length = body.length # and trailer.nil?
-					write_connection_header(version)
-					write_fixed_length_body(body, length, head)
+					write_connection_header(version, statistics)
+					write_fixed_length_body(body, length, head, statistics)
 				elsif body.empty?
 					# Even thought this code is the same as the first clause `body.nil?`, HEAD responses have an empty body but still carry a content length. `write_fixed_length_body` takes care of this appropriately.
-					write_connection_header(version)
-					write_empty_body(body)
+					write_connection_header(version, statistics)
+					write_empty_body(body, statistics)
 				elsif version == HTTP11
-					write_connection_header(version)
+					write_connection_header(version, statistics)
 					# We specifically ensure that non-persistent connections do not use chunked response, so that hijacking works as expected.
-					write_chunked_body(body, head, trailer)
+					write_chunked_body(body, head, trailer, statistics)
 				elsif request
 					# A request body cannot be delimited by closing the connection, as the server would read it as the next request:
 					error = ProtocolError.new("Cannot write #{version} request body of unknown length!")
@@ -825,8 +845,8 @@ module Protocol
 				else
 					# Only a response body may be delimited by closing the connection:
 					@persistent = false
-					write_connection_header(version)
-					write_body_and_close(body, head)
+					write_connection_header(version, statistics)
+					write_body_and_close(body, head, statistics)
 				end
 			end
 			
@@ -1070,6 +1090,48 @@ module Protocol
 			end
 			
 			private
+			
+			# Write data to the connection, optionally accounting for it in the given statistics.
+			#
+			# When no statistics are given, the data is written with a single call to the stream, exactly as before.
+			#
+			# When statistics are given, the *encoded* length of the data is recorded before the stream sees it, so the counters describe what was determined to send. A short write (where the stream returns fewer bytes than requested) is acknowledged only for the bytes the stream reports accepting, and the remainder is retried so the byte stream stays correct.
+			#
+			# @parameter data [String] the bytes to write.
+			# @parameter statistics [WriteStatistics | Nil] the statistics to update, if any.
+			# @parameter kind [Symbol] the kind of bytes, either `:payload` or `:framing`.
+			def write_data(data, statistics, kind)
+				return write_stream(data) unless statistics
+				
+				size = data.bytesize
+				statistics.add(size, kind)
+				
+				offset = 0
+				
+				while offset < size
+					if offset == 0
+						# Write the original object on the first attempt, so that stream encodings behave exactly as they did without statistics:
+						chunk = data
+					else
+						chunk = data.byteslice(offset, size - offset)
+					end
+					
+					remaining = chunk.bytesize
+					written = write_stream(chunk)
+					
+					# IO-like objects are expected to return the number of bytes written. If they don't (or report something nonsensical), assume the whole write succeeded, which matches the previous behaviour:
+					unless written.is_a?(Integer) and written <= remaining
+						written = remaining
+					end
+					
+					if written <= 0
+						raise IOError, "Unable to write #{remaining} bytes to the stream!"
+					end
+					
+					statistics.acknowledge(written)
+					offset += written
+				end
+			end
 			
 			def write_stream(data)
 				@stream.write(data)
