@@ -180,6 +180,11 @@ module MQTT
       @read_thread = nil
       @write_semaphore = Mutex.new
       @pubacks_semaphore = Mutex.new
+      # Serialises connect/disconnect and guards tear-down for a socket generation
+      @connection_mutex = Mutex.new
+      # Socket belonging to the generation currently being torn down (or nil).
+      # Only the teardown owner closes the socket, so each socket is closed once.
+      @closing_socket = nil
     end
 
     # Get the OpenSSL context, that is used if SSL/TLS is enabled
@@ -240,51 +245,66 @@ module MQTT
 
       raise 'No MQTT server host set when attempting to connect' if @host.nil?
 
-      unless connected?
-        # Create network socket
-        tcp_socket = open_tcp_socket
+      # Re-connecting must not race with a disconnect for the old generation
+      @connection_mutex.synchronize do
+        return if connected?
 
-        if @ssl
-          # Set the protocol version
-          ssl_context.ssl_version = @ssl if @ssl.is_a?(Symbol)
+        begin
+          # Create network socket
+          tcp_socket = open_tcp_socket
 
-          @socket = OpenSSL::SSL::SSLSocket.new(tcp_socket, ssl_context)
-          @socket.sync_close = true
+          if @ssl
+            # Set the protocol version
+            ssl_context.ssl_version = @ssl if @ssl.is_a?(Symbol)
 
-          # Set hostname on secure socket for Server Name Indication (SNI)
-          @socket.hostname = @host if @socket.respond_to?(:hostname=)
+            @socket = OpenSSL::SSL::SSLSocket.new(tcp_socket, ssl_context)
+            @socket.sync_close = true
 
-          @socket.connect
+            # Set hostname on secure socket for Server Name Indication (SNI)
+            @socket.hostname = @host if @socket.respond_to?(:hostname=)
 
-          @socket.post_connection_check(@host) if @verify_host
-        else
-          @socket = tcp_socket
-        end
+            @socket.connect
 
-        # Construct a connect packet
-        packet = MQTT::Packet::Connect.new(
-          :version => @version,
-          :clean_session => @clean_session,
-          :keep_alive => @keep_alive,
-          :client_id => @client_id,
-          :username => @username,
-          :password => @password,
-          :will_topic => @will_topic,
-          :will_payload => @will_payload,
-          :will_qos => @will_qos,
-          :will_retain => @will_retain
-        )
+            @socket.post_connection_check(@host) if @verify_host
+          else
+            @socket = tcp_socket
+          end
 
-        # Send packet
-        send_packet(packet)
+          # Construct a connect packet
+          packet = MQTT::Packet::Connect.new(
+            :version => @version,
+            :clean_session => @clean_session,
+            :keep_alive => @keep_alive,
+            :client_id => @client_id,
+            :username => @username,
+            :password => @password,
+            :will_topic => @will_topic,
+            :will_payload => @will_payload,
+            :will_qos => @will_qos,
+            :will_retain => @will_retain
+          )
 
-        # Receive response
-        receive_connack
+          # Send packet
+          send_packet(packet)
 
-        # Start packet reading thread
-        @read_thread = Thread.new(Thread.current) do |parent|
-          Thread.current[:parent] = parent
-          receive_packet while connected?
+          # Receive response
+          receive_connack
+
+          start_read_thread(@socket)
+        rescue ::Exception
+          # Make sure a half-open socket generation does not leak out of a
+          # failed connect: detach its state, release any waiters and close
+          # the underlying I/O before propagating the handshake error.
+          unless @socket.nil?
+            failed_socket = @socket
+            detach_failed_connection_locked(failed_socket)
+            begin
+              failed_socket.close unless failed_socket.closed?
+            rescue IOError, SystemCallError
+              # Ignore clean-up errors: the handshake error is what matters.
+            end
+          end
+          raise
         end
       end
 
@@ -300,21 +320,56 @@ module MQTT
 
     # Disconnect from the MQTT server.
     # If you don't want to say goodbye to the server, set send_msg to false.
+    #
+    # The generation is detached and waiting publishers notified before the
+    # DISCONNECT packet is written, so a blocking or failing write never
+    # delays clean-up or a reconnect. The first exception encountered (the
+    # DISCONNECT write failing) is re-raised after the socket has been closed;
+    # errors raised while closing never replace it. Repeated calls for the
+    # same connection generation are no-ops, so the same waiters are never
+    # notified twice and the socket is closed only once.
     def disconnect(send_msg = true)
-      # Stop reading packets from the socket first
-      @read_thread.kill if @read_thread && @read_thread.alive?
-      @read_thread = nil
+      # Atomically claim and detach the current generation. A second caller
+      # (or a reconnect) racing here sees no socket and becomes a no-op.
+      socket = @connection_mutex.synchronize do
+        current = @socket
+        break nil if current.nil?
 
-      return unless connected?
-
-      # Close the socket if it is open
-      if send_msg
-        packet = MQTT::Packet::Disconnect.new
-        send_packet(packet)
+        @read_thread = nil
+        @socket = nil
+        @closing_socket = current
+        # Release publishers waiting on acknowledgements straight away
+        handle_close
+        current
       end
-      @socket.close unless @socket.nil?
-      handle_close
-      @socket = nil
+      return if socket.nil?
+
+      primary_error = nil
+      if send_msg && !socket.closed?
+        begin
+          packet = MQTT::Packet::Disconnect.new
+          # Write directly to the captured generation: connected? is already
+          # false because the generation was detached above.
+          @write_semaphore.synchronize { socket.write(packet.to_s) }
+        rescue ::Exception => error
+          # Remember the genuine primary error; clean-up must not mask it.
+          primary_error = error
+        end
+      end
+
+      begin
+        # Close outside @connection_mutex: a close that blocks must never
+        # stall the business thread establishing the next connection.
+        socket.close unless socket.closed?
+      rescue IOError, SystemCallError
+        # Best-effort clean-up: never let this replace the primary error.
+      ensure
+        @connection_mutex.synchronize do
+          @closing_socket = nil if @closing_socket.equal?(socket)
+        end
+      end
+
+      raise primary_error unless primary_error.nil?
     end
 
     # Checks whether the client is connected to the server.
@@ -466,26 +521,84 @@ module MQTT
 
     private
 
+    # Start the background thread that reads packets from +socket+.
+    # The socket is captured so a generation replaced by a reconnect can
+    # never be closed or reported on by a stale read thread.
+    def start_read_thread(socket)
+      @read_thread = Thread.new(Thread.current, socket) do |parent, generation_socket|
+        Thread.current[:parent] = parent
+        receive_packet(generation_socket) while connected? && @socket.equal?(generation_socket)
+      end
+    end
+
+    # Tear down the active socket generation after a read-thread failure.
+    #
+    # Detachment and waiter notification happen atomically under
+    # @connection_mutex; the (potentially blocking) socket close happens
+    # outside it so a reconnect cannot be stalled. Idempotent: if a
+    # disconnect for the same generation is already in progress this is a
+    # no-op, so waiters are never signalled twice and the socket is closed
+    # once.
+    def teardown_connection(socket)
+      owned = @connection_mutex.synchronize do
+        break false unless @socket.equal?(socket)
+        break false if @closing_socket.equal?(socket)
+
+        @closing_socket = socket
+        @read_thread = nil
+        @socket = nil
+        handle_close
+        true
+      end
+      return unless owned
+
+      begin
+        socket.close unless socket.closed?
+      rescue IOError, SystemCallError
+        # Best-effort clean-up.
+      ensure
+        @connection_mutex.synchronize do
+          @closing_socket = nil if @closing_socket.equal?(socket)
+        end
+      end
+    end
+
+    # Detach a socket whose connect handshake failed. Caller must already
+    # hold @connection_mutex. The underlying I/O is left for the failing
+    # handshake path (or its owner) to close; this only makes sure no state
+    # or acknowledgement waiters leak out of the failed generation.
+    def detach_failed_connection_locked(socket)
+      return unless @socket.equal?(socket)
+
+      @read_thread = nil
+      @socket = nil
+      handle_close
+    end
+
     # Try to read a packet from the server
     # Also sends keep-alive ping packets.
-    def receive_packet
+    def receive_packet(socket = @socket)
+      # Ignore wakes belonging to a generation that has since been replaced
+      return if socket.nil? || !@socket.equal?(socket)
+
       # Poll socket - is there data waiting?
-      result = IO.select([@socket], [], [], SELECT_TIMEOUT)
+      result = IO.select([socket], [], [], SELECT_TIMEOUT)
       handle_timeouts
       unless result.nil?
         # Yes - read in the packet
-        packet = MQTT::Packet.read(@socket)
+        packet = MQTT::Packet.read(socket)
         handle_packet packet
       end
       keep_alive!
     # Pass exceptions up to parent thread
     rescue ::Exception => exp
-      unless @socket.nil?
-        @socket.close
-        @socket = nil
-        handle_close
+      # Only the read thread that still owns the active generation reports
+      # the failure and tears it down. A stale thread stays quiet so that a
+      # newly established connection keeps working.
+      if @socket.equal?(socket)
+        teardown_connection(socket)
+        Thread.current[:parent].raise(exp)
       end
-      Thread.current[:parent].raise(exp)
     end
 
     def wait_for_puback(id)
@@ -518,6 +631,9 @@ module MQTT
     def handle_close
       @pubacks_semaphore.synchronize do
         @pubacks.each_value { |q| q << :close }
+        # Queues belong to the torn-down generation; drop them so a later
+        # generation's teardown can never signal the same waiters twice.
+        @pubacks.clear
       end
     end
 

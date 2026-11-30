@@ -1,6 +1,15 @@
 Ruby MQTT NEWS
 ==============
 
+Unreleased
+----------
+
+* Make disconnect robust to a failing DISCONNECT write and read-thread races:
+  the original write error is re-raised after clean-up, waiting QoS publishers
+  are released promptly, the socket is closed exactly once and a reconnect is
+  never blocked by the old generation's teardown. Repeated disconnects for the
+  same connection generation are no-ops.
+
 Ruby MQTT Version 0.7.0 (2025-10-29)
 ------------------------------------
 
