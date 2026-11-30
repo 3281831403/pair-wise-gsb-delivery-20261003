@@ -88,6 +88,24 @@ class AliasedQuery(Selectable):
             return self.name
         return self.query.get_sql(**kwargs)
 
+    @builder
+    def replace_table(self, current_table: Table | None, new_table: Table | None) -> None:
+        """
+        Propagates the replacement into the query behind this CTE definition.
+
+        The CTE keeps its own name: only the physical sources inside the definition are rebound, so
+        the definition and every reference to it keep using the original CTE identity.
+
+        :param current_table:
+            The table to be replaced.
+        :param new_table:
+            The table to replace with.
+        :return:
+            A copy of the CTE with the tables replaced inside its definition.
+        """
+        if self.query is not None:
+            self.query = _replace_selectable(self.query, current_table, new_table)
+
     def __eq__(self, other: AliasedQuery) -> bool:
         return isinstance(other, AliasedQuery) and self.name == other.name
 
@@ -258,6 +276,81 @@ class Table(Selectable):
         :return: QueryBuilder
         """
         return self._query_cls.into(self).insert(*terms)
+
+
+def _same_table_binding(bound: Any, current: Any) -> bool:
+    """
+    Decide whether ``bound`` (the object a term or query slot is bound to) refers to ``current``.
+
+    A table which was given a local alias still points at the same physical source, so aliased
+    bindings match a plain ``current`` table with the same name and schema.  In that case the
+    alias is part of the display name only, not part of the source identity.
+
+    :param bound:
+        The object a term or query slot is currently bound to.
+    :param current:
+        The table requested for replacement.
+    :return:
+        ``True`` if the binding should be rebound.
+    """
+    if bound is current:
+        return True
+    if bound is None or current is None:
+        return False
+
+    if isinstance(current, Table):
+        if not isinstance(bound, Table):
+            return False
+        if bound._table_name != current._table_name or bound._schema != current._schema:
+            return False
+        # An explicit alias on the table being replaced is part of its identity; otherwise any
+        # local alias of the same physical source is considered a match.
+        return current.alias is None or bound.alias == current.alias
+
+    return bound == current
+
+
+def _rebind_table(bound: Any, new_table: Any) -> Any:
+    """
+    Return the replacement for ``bound`` while keeping a local alias usable.
+
+    When the new table does not carry an alias of its own, the alias of the replaced binding is
+    retained so existing qualified references keep working after the migration.
+
+    :param bound:
+        The object which is being replaced.
+    :param new_table:
+        The table to replace it with.
+    :return:
+        The replacement, which may be a copy of ``new_table`` with the original alias.
+    """
+    if not isinstance(bound, Table) or not isinstance(new_table, Table):
+        return new_table
+
+    alias = new_table.alias if new_table.alias is not None else bound.alias
+    if alias is None or alias == new_table.alias:
+        return new_table
+
+    rebound = copy(new_table)
+    rebound.alias = alias
+    return rebound
+
+
+def _replace_selectable(selectable: Any, current_table: Table | None, new_table: Table | None) -> Any:
+    """
+    Replace the table a ``FROM``/``JOIN``/``USING`` clause is bound to.
+
+    Derived queries are migrated recursively so their own ``WITH`` definitions stay consistent.
+    CTE references (``AliasedQuery``) are only touched when they are the requested target, keeping
+    the CTE names used by the query definition intact.
+    """
+    if isinstance(selectable, (QueryBuilder, _SetOperation)):
+        return selectable.replace_table(current_table, new_table)
+
+    if _same_table_binding(selectable, current_table):
+        return _rebind_table(selectable, new_table)
+
+    return selectable
 
 
 T = TypeVar("T", bound=Table)
@@ -653,6 +746,27 @@ class _SetOperation(Selectable, Term):
     def minus(self, other: Selectable) -> None:
         self._set_operation.append((SetOperation.minus, other))
 
+    @builder
+    def replace_table(self, current_table: Table | None, new_table: Table | None) -> None:
+        """
+        Replaces all occurrences of the specified table with the new table in every branch.
+
+        :param current_table:
+            The table to be replaced.
+        :param new_table:
+            The table to replace with.
+        :return:
+            A copy of the set operation with the tables replaced.
+        """
+        self.base_query = _replace_selectable(self.base_query, current_table, new_table)
+        self._set_operation = [
+            (set_operation, _replace_selectable(query, current_table, new_table))
+            for set_operation, query in self._set_operation
+        ]
+        self._orderbys = [
+            (orderby[0].replace_table(current_table, new_table), orderby[1]) for orderby in self._orderbys
+        ]
+
     def __add__(self, other: Selectable) -> _SetOperation:
         return self.union(other)
 
@@ -877,9 +991,11 @@ class QueryBuilder(Selectable, Term):
         :return:
             A copy of the query with the tables replaced.
         """
-        self._from = [new_table if table == current_table else table for table in self._from]
-        self._insert_table = new_table if self._insert_table == current_table else self._insert_table
-        self._update_table = new_table if self._update_table == current_table else self._update_table
+        self._from = [_replace_selectable(table, current_table, new_table) for table in self._from]
+        if _same_table_binding(self._insert_table, current_table):
+            self._insert_table = _rebind_table(self._insert_table, new_table)
+        if _same_table_binding(self._update_table, current_table):
+            self._update_table = _rebind_table(self._update_table, new_table)
 
         self._with = [alias_query.replace_table(current_table, new_table) for alias_query in self._with]
         self._selects = [select.replace_table(current_table, new_table) for select in self._selects]
@@ -897,10 +1013,16 @@ class QueryBuilder(Selectable, Term):
             (orderby[0].replace_table(current_table, new_table), orderby[1]) for orderby in self._orderbys
         ]
         self._joins = [join.replace_table(current_table, new_table) for join in self._joins]
+        self._using = [_replace_selectable(using, current_table, new_table) for using in self._using]
+        self._updates = [
+            (field.replace_table(current_table, new_table), value.replace_table(current_table, new_table))
+            for field, value in self._updates
+        ]
 
-        if current_table in self._select_star_tables:
-            self._select_star_tables.remove(current_table)
-            self._select_star_tables.add(new_table)
+        self._select_star_tables = {
+            _rebind_table(table, new_table) if _same_table_binding(table, current_table) else table
+            for table in self._select_star_tables
+        }
 
     @builder
     def with_(self, selectable: Selectable, name: str) -> None:
@@ -1751,7 +1873,7 @@ class Join:
         :return:
             A copy of the join with the tables replaced.
         """
-        self.item = self.item.replace_table(current_table, new_table)
+        self.item = _replace_selectable(self.item, current_table, new_table)
 
 
 class JoinOn(Join):
@@ -1793,7 +1915,7 @@ class JoinOn(Join):
         :return:
             A copy of the join with the tables replaced.
         """
-        self.item = new_table if self.item == current_table else self.item
+        self.item = _replace_selectable(self.item, current_table, new_table)
         self.criterion = self.criterion.replace_table(current_table, new_table)
 
 
@@ -1825,7 +1947,7 @@ class JoinUsing(Join):
         :return:
             A copy of the join with the tables replaced.
         """
-        self.item = new_table if self.item == current_table else self.item
+        self.item = _replace_selectable(self.item, current_table, new_table)
         self.fields = [field.replace_table(current_table, new_table) for field in self.fields]
 
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- `replace_table()` now rebinds by physical source instead of display name:
+  - CTE definitions (`WITH ... AS (...)`) are migrated, while CTE names and references stay intact
+  - Tables read under a local alias are matched and keep that alias after the replacement
+  - `USING` clauses, set operation branches and `UPDATE` assignments are migrated as well
+
 ## v0.50.0 (2025-01-14)
 
 ### New Features

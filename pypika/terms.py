@@ -756,6 +756,10 @@ class Field(Criterion, JSON):
         """
         Replaces all occurrences of the specified table with the new table. Useful when reusing fields across queries.
 
+        A field is rebound according to the physical table it actually points at, not according to the
+        name it renders with. This means a field bound to an aliased table is still rebound when the
+        underlying physical table is replaced, and the local alias remains usable afterwards.
+
         :param current_table:
             The table to be replaced.
         :param new_table:
@@ -763,8 +767,10 @@ class Field(Criterion, JSON):
         :return:
             A copy of the field with the tables replaced.
         """
-        if self.table == current_table:
-            self.table = new_table
+        from pypika.queries import _rebind_table, _same_table_binding
+
+        if _same_table_binding(self.table, current_table):
+            self.table = _rebind_table(self.table, new_table)
 
     def get_sql(self, **kwargs: Any) -> str:
         with_alias = kwargs.pop("with_alias", False)

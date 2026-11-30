@@ -1,6 +1,8 @@
+import sqlite3
 import unittest
+from contextlib import closing
 
-from pypika import Case, Field, Query, Tables, Tuple, functions
+from pypika import AliasedQuery, Case, Field, Query, Schema, Table, Tables, Tuple, functions
 from pypika.dialects import (
     ClickHouseQuery,
     ClickHouseQueryBuilder,
@@ -156,6 +158,212 @@ class QueryTablesTests(unittest.TestCase):
 
         self.assertTrue(q.is_joined(self.table_b))
         self.assertFalse(q.is_joined(self.table_c))
+
+
+class ReplaceTableWithPhysicalSourceTests(unittest.TestCase):
+    """
+    Migrating a physical source must follow what expressions are actually bound to, not the name
+    they are displayed with.
+    """
+
+    def setUp(self):
+        self.raw = Schema("raw")
+        self.archive = Schema("archive")
+        self.legacy = Schema("legacy")
+
+        self.source = self.raw.snapshots
+        self.archive_source = self.archive.snapshots
+        self.legacy_source = self.legacy.snapshots
+
+    def _physical_reader(self):
+        return Table("snapshots", schema=self.raw, alias="physical")
+
+    def _inner_query(self):
+        # The CTE keeps the name 'snapshots' while the physical table is read directly a second
+        # time under a local alias. Both must follow the physical source.
+        cte = AliasedQuery("snapshots")
+        physical = self._physical_reader()
+        definition = Query.from_(self.source).select(self.source.id, self.source.value).where(self.source.value > 0)
+        return (
+            Query.with_(definition, "snapshots")
+            .from_(cte)
+            .join(physical)
+            .on(cte.id == physical.id)
+            .select(cte.id, physical.value + 1)
+            .where(cte.value > 0)
+            .orderby(cte.id)
+        )
+
+    def test_rebinds_cte_definition_and_aliased_physical_reader(self):
+        query = self._inner_query()
+
+        self.assertEqual(
+            'WITH snapshots AS (SELECT "id","value" FROM "raw"."snapshots" WHERE "value">0) '
+            'SELECT "snapshots"."id","physical"."value"+1 FROM snapshots '
+            'JOIN "raw"."snapshots" "physical" ON "snapshots"."id"="physical"."id" '
+            'WHERE "snapshots"."value">0 ORDER BY "snapshots"."id"',
+            str(query),
+        )
+
+        migrated = query.replace_table(self.source, self.archive_source)
+
+        self.assertEqual(
+            'WITH snapshots AS (SELECT "id","value" FROM "archive"."snapshots" WHERE "value">0) '
+            'SELECT "snapshots"."id","physical"."value"+1 FROM snapshots '
+            'JOIN "archive"."snapshots" "physical" ON "snapshots"."id"="physical"."id" '
+            'WHERE "snapshots"."value">0 ORDER BY "snapshots"."id"',
+            str(migrated),
+        )
+
+    def test_cte_references_and_filters_keep_their_binding(self):
+        migrated = self._inner_query().replace_table(self.source, self.archive_source)
+
+        self.assertIn("FROM snapshots JOIN", str(migrated))
+        self.assertIn('"snapshots"."value">0', str(migrated))
+        self.assertIn('ORDER BY "snapshots"."id"', str(migrated))
+        self.assertIn('"physical"."value"+1', str(migrated))
+        # Both the CTE definition and the direct join now read the target schema.
+        self.assertEqual(2, str(migrated).count('"archive"."snapshots"'))
+        self.assertNotIn('"raw"."snapshots"', str(migrated))
+
+    def test_only_the_target_binding_is_propagated(self):
+        query = self._inner_query()
+        before = str(query)
+
+        untouched = query.replace_table(Table("other", schema=self.raw), self.archive_source)
+        self.assertEqual(before, str(untouched))
+
+        migrated = query.replace_table(self.source, self.archive_source)
+        self.assertNotEqual(before, str(migrated))
+        # Migrating a copy never mutates the builder it was derived from.
+        self.assertEqual(before, str(query))
+
+    def test_local_alias_stays_usable_when_replacing_the_aliased_reader(self):
+        migrated = self._inner_query().replace_table(
+            self._physical_reader(),
+            Table("snapshots", schema=self.archive),
+        )
+
+        self.assertIn('JOIN "archive"."snapshots" "physical" ON', str(migrated))
+        self.assertIn('"physical"."value"+1', str(migrated))
+        self.assertIn('"physical"."id"', str(migrated))
+        # The CTE definition itself was not part of this replacement.
+        self.assertIn('WITH snapshots AS (SELECT "id","value" FROM "raw"."snapshots"', str(migrated))
+
+    def test_replacing_the_cte_reference_keeps_the_definition(self):
+        query = self._inner_query()
+        migrated = query.replace_table(AliasedQuery("snapshots"), Table("x"))
+
+        self.assertIn('WITH snapshots AS (SELECT "id","value" FROM "raw"."snapshots"', str(migrated))
+        self.assertIn('FROM "x" JOIN "raw"."snapshots" "physical"', str(migrated))
+
+    def test_nested_query_with_same_cte_name_keeps_each_identity(self):
+        inner = self._inner_query()
+        outer_definition = Query.from_(self.legacy_source).select(self.legacy_source.id, self.legacy_source.value)
+        outer = (
+            Query.with_(outer_definition, "snapshots")
+            .from_(inner)
+            .select(Field("id"))
+        )
+
+        migrated = outer.replace_table(self.source, self.archive_source)
+
+        self.assertIn('WITH snapshots AS (SELECT "id","value" FROM "legacy"."snapshots")', str(migrated))
+        self.assertIn('WITH snapshots AS (SELECT "id","value" FROM "archive"."snapshots"', str(migrated))
+        self.assertNotIn('"raw"."snapshots"', str(migrated))
+        self.assertEqual(1, str(migrated).count('"legacy"."snapshots"'))
+
+    def test_second_migration_from_the_original_builder(self):
+        original = self._inner_query()
+        before = str(original)
+
+        to_archive = original.replace_table(self.source, self.archive_source)
+        to_legacy = original.replace_table(self.source, self.legacy_source)
+
+        self.assertEqual(
+            'WITH snapshots AS (SELECT "id","value" FROM "archive"."snapshots" WHERE "value">0) '
+            'SELECT "snapshots"."id","physical"."value"+1 FROM snapshots '
+            'JOIN "archive"."snapshots" "physical" ON "snapshots"."id"="physical"."id" '
+            'WHERE "snapshots"."value">0 ORDER BY "snapshots"."id"',
+            str(to_archive),
+        )
+        self.assertEqual(
+            'WITH snapshots AS (SELECT "id","value" FROM "legacy"."snapshots" WHERE "value">0) '
+            'SELECT "snapshots"."id","physical"."value"+1 FROM snapshots '
+            'JOIN "legacy"."snapshots" "physical" ON "snapshots"."id"="physical"."id" '
+            'WHERE "snapshots"."value">0 ORDER BY "snapshots"."id"',
+            str(to_legacy),
+        )
+
+        # Interleave rendering the old and both new queries: none may leak into another.
+        self.assertEqual(before, str(original))
+        self.assertIn('"archive"."snapshots"', str(to_archive))
+        self.assertEqual(before, str(original))
+        self.assertIn('"legacy"."snapshots"', str(to_legacy))
+        self.assertEqual(before, str(original))
+
+    def test_migrated_query_executes_against_target_schema(self):
+        original = self._inner_query()
+        migrated = original.replace_table(self.source, self.archive_source)
+
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.execute("ATTACH DATABASE ':memory:' AS raw")
+            connection.execute("ATTACH DATABASE ':memory:' AS archive")
+            for schema in ("raw", "archive"):
+                connection.execute("CREATE TABLE {}.snapshots (id INTEGER, value INTEGER)".format(schema))
+            connection.execute("INSERT INTO raw.snapshots VALUES (1,10),(2,20),(3,0)")
+            connection.execute("INSERT INTO archive.snapshots VALUES (1,100),(2,200),(3,300)")
+
+            self.assertEqual([(1, 11), (2, 21)], connection.execute(str(original)).fetchall())
+            self.assertEqual([(1, 101), (2, 201), (3, 301)], connection.execute(str(migrated)).fetchall())
+            # The original builder is still bound to the raw schema after rendering both.
+            self.assertEqual([(1, 11), (2, 21)], connection.execute(str(original)).fetchall())
+
+    def test_projection_expression_follows_the_actual_physical_source(self):
+        aliased = Table("snapshots", schema=self.raw, alias="physical")
+        query = Query.from_(aliased).select((aliased.value + 1).as_("next")).where(aliased.value > 0)
+
+        migrated = query.replace_table(self.source, self.archive_source)
+
+        self.assertEqual(
+            'SELECT "physical"."value"+1 "next" FROM "archive"."snapshots" "physical" WHERE "physical"."value">0',
+            str(migrated),
+        )
+        self.assertEqual(
+            'SELECT "physical"."value"+1 "next" FROM "raw"."snapshots" "physical" WHERE "physical"."value">0',
+            str(query),
+        )
+
+    def test_set_operation_branches_follow_the_physical_source(self):
+        branch = Query.from_(self.source).select(self.source.id)
+        derived = (branch + branch).as_("u")
+        query = Query.from_(derived).select(derived.id)
+
+        migrated = query.replace_table(self.source, self.archive_source)
+
+        self.assertEqual(
+            'SELECT "u"."id" FROM ('
+            '(SELECT "id" FROM "archive"."snapshots") UNION (SELECT "id" FROM "archive"."snapshots")'
+            ') "u"',
+            str(migrated),
+        )
+        self.assertIn('"raw"."snapshots"', str(query))
+
+    def test_update_keeps_the_local_alias_of_the_physical_source(self):
+        aliased = Table("snapshots", schema=self.raw, alias="s")
+        query = (
+            Query.update(aliased)
+            .set(Field("value", table=aliased), 1)
+            .where(Field("id", table=aliased) > 0)
+        )
+
+        migrated = query.replace_table(self.source, self.archive_source)
+
+        self.assertEqual(
+            'UPDATE "archive"."snapshots" "s" SET "s"."value"=1 WHERE "s"."id">0',
+            str(migrated),
+        )
+        self.assertEqual('UPDATE "raw"."snapshots" "s" SET "s"."value"=1 WHERE "s"."id">0', str(query))
 
 
 class QueryBuilderTests(unittest.TestCase):
