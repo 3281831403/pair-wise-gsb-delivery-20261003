@@ -1,0 +1,3 @@
+Call diagnostics via :meth:`PluginManager.enable_diagnostics() <pluggy.PluginManager.enable_diagnostics>`, reporting each step of a hook call as a :class:`HookCallEvent <pluggy.HookCallEvent>`: implementations run, implementations a first result short circuit skipped, wrappers entered and left, and the result handed to the caller, all correlated by call.
+This makes it possible to tell an implementation's original result from the final one, to attribute an exception to the implementation which raised it even when a wrapper recovers, and to place a call made from a wrapper inside the call it was made from.
+Recording does not change execution order, and implementations skipped by a short circuit are reported without being called.

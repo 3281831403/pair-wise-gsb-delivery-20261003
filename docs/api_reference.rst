@@ -37,6 +37,10 @@ API Reference
     :show-inheritance:
     :members:
 
+.. autoclass:: pluggy.HookCallEvent()
+    :show-inheritance:
+    :members:
+
 .. autoclass:: pluggy.HookImpl()
     :members:
 

@@ -13,9 +13,12 @@ from typing import TYPE_CHECKING
 from typing import TypeAlias
 import warnings
 
+from . import _diagnostics
 from . import _tracing
 from ._callers import _multicall
 from ._compat import DistFacade
+from ._diagnostics import HookCallEvent
+from ._diagnostics import HookDiagnostics
 from ._hooks import _HookImplFunction
 from ._hooks import _Namespace
 from ._hooks import _Plugin
@@ -167,6 +170,8 @@ class PluginManager:
         self.trace: Final[_tracing.TagTracerSub] = _tracing.TagTracer().get(
             "pluginmanage"
         )
+        #: The diagnostics receiver, ``None`` while diagnostics are disabled.
+        self._diagnostics: HookDiagnostics | None = None
         self._inner_hookexec = _multicall
 
     def _hookexec(
@@ -178,6 +183,20 @@ class PluginManager:
     ) -> object | list[object]:
         # called from all hookcaller instances.
         # enable_tracing will set its own wrapping function at self._inner_hookexec
+        diagnostics = self._diagnostics
+        if diagnostics is not None:
+            # Diagnostics observe the call but never replace or reorder it, so
+            # whatever enable_tracing/add_hookcall_monitoring installed at
+            # _inner_hookexec keeps running, and keeps seeing the same call.
+            return diagnostics.record(
+                self._inner_hookexec, hook_name, methods, kwargs, firstresult
+            )
+        if _diagnostics.recording_elsewhere():
+            # A call another manager records is in progress, and a plugin in it
+            # just called this one.  This call is not recorded, so it must not
+            # be reported as a step of that call.
+            with _diagnostics.not_recorded():
+                return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
         return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
 
     def register(self, plugin: _Plugin, name: str | None = None) -> str | None:
@@ -613,6 +632,61 @@ class PluginManager:
 
         def undo() -> None:
             self._inner_hookexec = oldcall
+
+        return undo
+
+    def enable_diagnostics(
+        self, receiver: Callable[[HookCallEvent], object]
+    ) -> Callable[[], None]:
+        """Enable :ref:`diagnostics <diagnostics>` of hook calls.
+
+        ``receiver(event)`` is called with a :class:`~pluggy.HookCallEvent` for
+        each step of each hook call: implementations run, implementations a
+        :ref:`first result <firstresult>` short circuit skipped, wrappers
+        entered and left, and the result or exception the call ends with.  All
+        events of one call share a ``call_id``, which tells a call made from a
+        wrapper apart from the call it was made in.
+
+        Recording changes nothing about the call: the implementations run in
+        the same order, the same results are returned and the same exceptions
+        raised.  An implementation skipped by a short circuit is reported as
+        skipped, never called to find out what it would have returned.  Where
+        existing behaviour is less tidy -- an exception a wrapper recovered
+        from, or a wrapper's return value replacing the selected result -- the
+        events keep both ends, so that the difference stays visible.
+
+        The receiver must not call the hook it is being called about: that
+        call has not finished yet.  Calling another hook, as wrappers commonly
+        do, is fine and is reported as a call of its own.
+
+        Diagnostics may be combined with
+        :meth:`~pluggy.PluginManager.enable_tracing` and
+        :meth:`~pluggy.PluginManager.add_hookcall_monitoring`.
+
+        Returns an undo function which, when called, removes the receiver.
+        Several receivers may be enabled at once; each is undone on its own.
+
+        .. versionadded:: 1.8
+        """
+        previous = self._diagnostics
+        if previous is None:
+            session = HookDiagnostics()
+            self._diagnostics = session
+        else:
+            session = previous
+        session.add_receiver(receiver)
+        undone = False
+
+        def undo() -> None:
+            nonlocal undone
+            if undone:
+                return
+            undone = True
+            session.remove_receiver(receiver)
+            # Dropping the session as soon as it has no receiver left keeps the
+            # disabled path free of the check, whichever order undos happen in.
+            if not session.has_receivers and self._diagnostics is session:
+                self._diagnostics = None
 
         return undo
 

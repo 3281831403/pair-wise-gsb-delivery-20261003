@@ -1080,6 +1080,80 @@ The expected signature and default implementations for these functions is:
     def after(outcome, hook_name, hook_impls, kwargs):
         pass
 
+
+.. _diagnostics:
+
+Call diagnostics
+----------------
+Tracing shows a call's arguments and its final result. To see the steps in
+between -- which implementations ran, which ones a :ref:`first result
+<firstresult>` short circuit skipped, when each wrapper entered and left, and
+what the call ends up handing to its caller -- enable diagnostics with
+:py:meth:`pluggy.PluginManager.enable_diagnostics()`:
+
+.. code-block:: python
+
+    pm = PluginManager("myproject")
+
+    def receive(event):
+        print(event)
+
+    undo = pm.enable_diagnostics(receive)
+
+The receiver is called with a :py:class:`~pluggy.HookCallEvent` for each step,
+in the order the steps happen. A hook whose implementations return ``None``,
+``5`` and ``9``, called through a wrapper that turns ``5`` into ``10``,
+reports::
+
+    <HookCallEvent kind='call_start' call_id=0 hook_name='run'>
+    <HookCallEvent kind='wrapper_enter' call_id=0 hook_name='run' plugin_name='wrap'>
+    <HookCallEvent kind='impl' call_id=0 hook_name='run' plugin_name='none' value=None>
+    <HookCallEvent kind='impl' call_id=0 hook_name='run' plugin_name='five' selected=True value=5>
+    <HookCallEvent kind='skipped' call_id=0 hook_name='run' plugin_name='nine'>
+    <HookCallEvent kind='wrapper_exit' call_id=0 hook_name='run' plugin_name='wrap' received=5 value=10>
+    <HookCallEvent kind='call_end' call_id=0 hook_name='run' value=10>
+
+``selected`` marks the implementation whose result the short circuit stopped
+at, and ``skipped`` reports the implementations that were left out. Their
+``value`` stays ``None``: they were not called to find out what they would
+have returned. On ``wrapper_exit``, ``received`` is what the wrapper resumed
+with and ``value`` is what it produced, which differ when a wrapper changes
+the outcome. When a call ends with an exception, ``exception`` on the events
+carries it -- so an exception a wrapper recovers from is still reported on the
+``impl`` event that raised it, while ``call_end`` reports the recovered
+result.
+
+All events of one call share a ``call_id``. A call made *during* another one --
+by a wrapper, say -- has its own ``call_id`` and names the call it was made
+from in ``parent_call_id``, so a receiver can keep the two apart::
+
+    <HookCallEvent kind='call_start' call_id=0 hook_name='run'>
+    <HookCallEvent kind='wrapper_enter' call_id=0 hook_name='run' plugin_name='outer'>
+    ...
+    <HookCallEvent kind='wrapper_exit' call_id=0 hook_name='run' plugin_name='inner' received=5 value=10>
+    <HookCallEvent kind='call_start' call_id=1 parent_call_id=0 hook_name='other'>
+    <HookCallEvent kind='impl' call_id=1 parent_call_id=0 hook_name='other' plugin_name='plugin' selected=True value='OTHER'>
+    <HookCallEvent kind='call_end' call_id=1 parent_call_id=0 hook_name='other' value='OTHER'>
+    <HookCallEvent kind='wrapper_exit' call_id=0 hook_name='run' plugin_name='outer' received=10 value=10>
+    <HookCallEvent kind='call_end' call_id=0 hook_name='run' value=10>
+
+``sequence`` numbers the events of all calls in the order they happened, which
+places an interleaved call between the steps of the call it was made from.
+
+Recording changes nothing about the call: implementations run in the same
+order, the same values are returned and the same exceptions are raised, with
+or without diagnostics. Diagnostics can be enabled alongside
+:py:meth:`~pluggy.PluginManager.enable_tracing` and
+:py:meth:`~pluggy.PluginManager.add_hookcall_monitoring`, which keep seeing
+the same calls.
+
+The undo function returned by
+:py:meth:`~pluggy.PluginManager.enable_diagnostics` removes just its own
+receiver; several receivers may be enabled at once.
+
+.. versionadded:: 1.8
+    Call diagnostics.
+
 Public API
 **********
 Please see the :doc:`api_reference`.
