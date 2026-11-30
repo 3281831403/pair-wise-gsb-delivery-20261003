@@ -37,6 +37,98 @@ describe Down::ChunkedIO do
     end
   end
 
+  describe "chunk retrieval failure" do
+    # Yields "abc" and "de", then fails with the given error object.
+    def failing_chunks(error)
+      Enumerator.new do |y|
+        y << "abc"
+        y << "de"
+        raise error
+      end
+    end
+
+    it "propagates the source error while preserving position and outbuf" do
+      [true, false].each do |rewindable|
+        error = IOError.new("download failed")
+        io = chunked_io(chunks: failing_chunks(error), rewindable: rewindable)
+
+        assert_equal "abc", io.read(3)
+
+        # the request crosses the retrieved range, so the tail retrieval
+        # fails and the original error is propagated
+        outbuf = +"existing"
+        assert_same error, assert_raises(IOError) { io.read(3, outbuf) }
+        assert_equal 3, io.pos
+        assert_equal "existing", outbuf
+
+        # content that was already retrieved can still be read out
+        assert_equal "de", io.readpartial(2)
+        assert_equal 5, io.pos
+
+        # the failed source isn't driven again, the same error is re-raised
+        assert_same error, assert_raises(IOError) { io.read(1) }
+        assert_same error, assert_raises(IOError) { io.readpartial(1) }
+
+        # the failure isn't treated as end of file
+        assert_same error, assert_raises(IOError) { io.eof? }
+      end
+    end
+
+    it "reads back retrieved content after rewind and fails on the same boundary" do
+      error = IOError.new("download failed")
+      io = chunked_io(chunks: failing_chunks(error))
+
+      assert_equal "abc", io.read(3)
+      assert_same error, assert_raises(IOError) { io.read(3) }
+      assert_equal "de", io.readpartial(2)
+
+      io.rewind
+      assert_equal "abcde", io.read(5)
+
+      # crossing the boundary of retrieved content fails with the same error
+      outbuf = +"existing"
+      assert_same error, assert_raises(IOError) { io.read(3, outbuf) }
+      assert_equal 5, io.pos
+      assert_equal "existing", outbuf
+    end
+
+    it "keeps retrieved content and stays non-rewindable when rewindable: false" do
+      error = IOError.new("download failed")
+      io = chunked_io(chunks: failing_chunks(error), rewindable: false)
+
+      assert_equal "abc", io.read(3)
+      assert_same error, assert_raises(IOError) { io.read(3) }
+
+      # the already retrieved "de" wasn't lost when the source failed
+      assert_equal "de", io.readpartial(2)
+      assert_same error, assert_raises(IOError) { io.read(1) }
+
+      assert_raises(IOError) { io.rewind }
+      assert_raises(Errno::ESPIPE) { io.seek(0) }
+    end
+
+    it "keeps existing semantics when the source ends cleanly" do
+      [true, false].each do |rewindable|
+        io = chunked_io(chunks: ["abc", "de"].each, rewindable: rewindable)
+
+        assert_equal "abc", io.read(3)
+
+        outbuf = +""
+        assert_same outbuf, io.read(3, outbuf)
+        assert_equal "de", outbuf # short read at end of file
+
+        assert_nil io.read(1) # nil on eof with length
+        assert_equal "", io.read # empty string on eof without length
+        assert_raises(EOFError) { io.readpartial(1) }
+        assert_equal true, io.eof?
+
+        io.close
+        assert_equal true, io.closed?
+        assert_raises(IOError) { io.read(1) }
+      end
+    end
+  end
+
   describe "#read" do
     describe "without arguments" do
       it "reads whole content" do

@@ -31,6 +31,13 @@ module Down
   # guaranteed to get executed, either when all content has been retrieved or
   # when Down::ChunkedIO is closed. One can also specify an `:on_close`
   # callback that will also get executed in those situations.
+  #
+  # If the enumerator raises an error while retrieving chunks, content that
+  # was already retrieved can still be read out (e.g. via #readpartial), but
+  # any attempt to read past it re-raises the original error, and the failed
+  # source is never driven again. The failure is not treated as end of file,
+  # so methods like #read and #eof? don't return empty string, nil, or true
+  # in place of the missing content.
   class ChunkedIO
     attr_accessor :size #: Integer?
     attr_accessor :data #: Hash[Symbol, untyped]
@@ -40,6 +47,7 @@ module Down
     # @rbs @on_close: (^() -> void | (_Callable & Object))?
     # @rbs @rewindable: bool
     # @rbs @next_chunk: String?
+    # @rbs @chunk_error: Exception?
     # @rbs @closed: bool
     # @rbs @store: (File | StringIO)?
     # @rbs @stored_bytes: Integer
@@ -55,6 +63,7 @@ module Down
       @encoding      = find_encoding(encoding || "binary")
       @rewindable    = rewindable
       @next_chunk    = nil
+      @chunk_error   = nil # error the chunk retrieval failed with
       @closed        = false
       @store         = nil
       @stored_bytes  = 0 # number of bytes appended to the store
@@ -88,6 +97,8 @@ module Down
         chunk = retrieve_chunk #: String
         yield chunk
       end
+
+      raise_chunk_error
     end
 
     # Implements IO#read semantics. Without arguments it retrieves and returns
@@ -175,6 +186,10 @@ module Down
 
       fill_chunk while maxlen > 0 && pos >= @stored_bytes && !chunks_depleted?
 
+      # If the source failed and no retrieved content is left, surface the
+      # error instead of raising EOFError as if the stream ended normally.
+      raise_chunk_error if maxlen > 0 && pos >= @stored_bytes
+
       # Reading only stored content allocates a string of that size, instead
       # of maxlen bytes, which also avoids reallocating a reused buffer.
       maxlen = [maxlen, @stored_bytes - pos].min if pos < @stored_bytes
@@ -229,6 +244,9 @@ module Down
     #: () -> bool
     def eof?
       fail IOError, "closed stream" if closed?
+
+      # A failed source is not end of file, so surface the retrieval error.
+      raise_chunk_error if pos >= @stored_bytes
 
       pos >= @stored_bytes && chunks_depleted?
     end
@@ -335,7 +353,13 @@ module Down
         # start, so that lines spanning many chunks aren't re-read many times.
         # StringIO doesn't move to the end when only newlines are left in
         # paragraph mode, so we also retrieve more content when there's no line.
-        break if chunks_depleted?
+        if chunks_depleted?
+          # If the source failed, we cannot know whether the line continues in
+          # content that wasn't retrieved, so we surface the retrieval error
+          # instead of returning an incomplete line as if EOF was reached.
+          raise_chunk_error if line.nil? || (store.eof? && !line_complete?(line, separator, limit, start))
+          break
+        end
         break unless line.nil? || store.eof?
         break if line_complete?(line, separator, limit, start)
 
@@ -471,33 +495,57 @@ module Down
     end
 
     # Retrieves chunks until the store holds content up to the given
-    # position, or until there are no more chunks.
+    # position, or until there are no more chunks. Re-raises the retrieval
+    # error if the source failed before reaching the position.
     #: (Integer position) -> void
     def fill_until(position)
       fill_chunk while @stored_bytes < position && !chunks_depleted?
+      raise_chunk_error if @stored_bytes < position
     end
 
-    # Retrieves all remaining chunks.
+    # Retrieves all remaining chunks. Re-raises the retrieval error if the
+    # source failed before delivering all content.
     #: () -> void
     def fill_all
       fill_chunk until chunks_depleted?
+      raise_chunk_error
     end
 
     # Returns current chunk and retrieves the next chunk, skipping empty ones.
     # If there are no more chunks, we know we've reached EOF.
+    #
+    # If retrieving the next chunk fails, the error is remembered and raised
+    # once the current chunk has been delivered, so that already retrieved
+    # content isn't lost. A failed source is never driven again; subsequent
+    # attempts to retrieve more content re-raise the remembered error.
     #: () -> String?
     def retrieve_chunk
+      raise @chunk_error if @chunk_error
+
       chunk = @next_chunk
 
-      loop do
-        @next_chunk = chunks_fiber.resume
-        break unless chunks_fiber.alive? && @next_chunk == ""
+      begin
+        loop do
+          @next_chunk = chunks_fiber.resume
+          break unless chunks_fiber.alive? && @next_chunk == ""
+        end
+      rescue Exception => error
+        @next_chunk  = nil
+        @chunk_error = error
+        raise if chunk.nil? # no retrieved content to deliver, fail immediately
       end
 
       # work with raw bytes, as chunks in other encodings can't be combined
       chunk = chunk.b if chunk && chunk.encoding != Encoding::BINARY
 
       chunk
+    end
+
+    # Re-raises the error that chunk retrieval previously failed with, if any.
+    # This prevents the failure from being treated as a normal end of file.
+    #: () -> void
+    def raise_chunk_error
+      raise @chunk_error if @chunk_error
     end
 
     # Returns whether there is any content left to retrieve.

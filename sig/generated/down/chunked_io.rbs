@@ -27,6 +27,13 @@ module Down
   # guaranteed to get executed, either when all content has been retrieved or
   # when Down::ChunkedIO is closed. One can also specify an `:on_close`
   # callback that will also get executed in those situations.
+  #
+  # If the enumerator raises an error while retrieving chunks, content that
+  # was already retrieved can still be read out (e.g. via #readpartial), but
+  # any attempt to read past it re-raises the original error, and the failed
+  # source is never driven again. The failure is not treated as end of file,
+  # so methods like #read and #eof? don't return empty string, nil, or true
+  # in place of the missing content.
   class ChunkedIO
     attr_accessor size: Integer?
 
@@ -45,6 +52,8 @@ module Down
     @closed: bool
 
     @next_chunk: String?
+
+    @chunk_error: Exception?
 
     @rewindable: bool
 
@@ -216,18 +225,30 @@ module Down
     def fill_chunk: () -> bool
 
     # Retrieves chunks until the store holds content up to the given
-    # position, or until there are no more chunks.
+    # position, or until there are no more chunks. Re-raises the retrieval
+    # error if the source failed before reaching the position.
     # : (Integer position) -> void
     def fill_until: (Integer position) -> void
 
-    # Retrieves all remaining chunks.
+    # Retrieves all remaining chunks. Re-raises the retrieval error if the
+    # source failed before delivering all content.
     # : () -> void
     def fill_all: () -> void
 
     # Returns current chunk and retrieves the next chunk, skipping empty ones.
     # If there are no more chunks, we know we've reached EOF.
+    #
+    # If retrieving the next chunk fails, the error is remembered and raised
+    # once the current chunk has been delivered, so that already retrieved
+    # content isn't lost. A failed source is never driven again; subsequent
+    # attempts to retrieve more content re-raise the remembered error.
     # : () -> String?
     def retrieve_chunk: () -> String?
+
+    # Re-raises the error that chunk retrieval previously failed with, if any.
+    # This prevents the failure from being treated as a normal end of file.
+    # : () -> void
+    def raise_chunk_error: () -> void
 
     # Returns whether there is any content left to retrieve.
     # : () -> bool
