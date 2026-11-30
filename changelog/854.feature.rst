@@ -1,0 +1,6 @@
+:meth:`HookCaller.call_historic() <pluggy.HookCaller.call_historic>` gained a keyword-only ``snapshot`` parameter.
+When it is set, the call keeps a copy of its arguments, and every plugin which receives it -- the ones registered at call time, the one behind each result passed to a *result callback*, and each late plugin -- gets its own copy.
+A plugin changing a mutable argument then can not change what another plugin, a later replay, or the caller sees, while two arguments which referred to the same object at call time still do within one delivery.
+Arguments which are not deep-copyable raise :exc:`~pluggy.HookCallError` naming the argument, and such a call is not recorded in the history at all.
+By default the arguments are still passed by reference, which keeps working for handles, connections and other service objects meant to be shared.
+See :ref:`historic_snapshot` for details.

@@ -1007,6 +1007,45 @@ is registered.
     hooks since only the first registered plugin's hook(s) would
     ever be called.
 
+.. _historic_snapshot:
+
+Snapshotting the arguments of a historic call
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default a historic call is replayed with the very objects it was made
+with: a plugin changing a mutable argument changes it as well for every plugin
+registered later, and for the caller. This is what you want for arguments such
+as handles, connections or service objects, which are meant to be shared
+rather than copied.
+
+When the arguments carry *data* instead -- the configuration of an event, for
+example -- pass ``snapshot=True`` so that the call keeps a copy of them:
+
+.. code-block:: python
+
+    pm.hook.configure.call_historic(
+        kwargs={"config": config, "targets": targets},
+        snapshot=True,
+    )
+
+Every delivery of the call then gets its own copy: the plugins registered at
+call time, the one which receives a result through a *result callback*, and
+every late plugin each see the arguments as they were when the call was made.
+What one implementation appends to a list, or changes in a dict, no longer
+reaches another implementation, a later replay, or the caller's own objects.
+
+Two arguments which referred to the same object at call time still do within a
+single delivery, so an event whose ``targets`` and ``selected`` are the same
+list stays that way for each plugin.
+
+The snapshot is taken with :func:`copy.deepcopy`, so the arguments must be
+deep-copyable. If one is not, :py:exc:`~pluggy.HookCallError` is raised naming
+it, and the call is not remembered at all: no plugin, now or later, is called
+with a half-recorded event.
+
+.. versionadded:: 1.8
+    The ``snapshot`` parameter.
+
 .. _call_extra:
 
 Calling with extras

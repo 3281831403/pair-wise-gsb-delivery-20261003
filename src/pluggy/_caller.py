@@ -11,6 +11,7 @@ from collections.abc import Set as AbstractSet
 from typing import Any
 from typing import Final
 from typing import final
+from typing import NamedTuple
 from typing import TYPE_CHECKING
 from typing import TypeAlias
 import warnings
@@ -21,6 +22,8 @@ from ._decorators import _Namespace
 from ._decorators import HookSpec
 from ._impl import _Plugin
 from ._impl import HookImpl
+from ._snapshot import _SnapshotKwargs
+from ._snapshot import snapshot_kwargs
 
 
 _HookExec: TypeAlias = Callable[
@@ -48,9 +51,18 @@ class HookRelay:
 _HookRelay = HookRelay
 
 
-_CallHistory: TypeAlias = list[
-    tuple[Mapping[str, object], Callable[[Any], None] | None]
-]
+class _HistoricCall(NamedTuple):
+    """A call memorized by :meth:`HookCaller.call_historic`."""
+
+    #: The arguments the call is replayed with. A snapshot call stores a
+    #: :class:`~pluggy._snapshot._SnapshotKwargs`, which the execution engine
+    #: hands every implementation a copy of.
+    kwargs: Mapping[str, object]
+    #: Called with each non-``None`` result obtained from the call.
+    result_callback: Callable[[Any], None] | None
+
+
+_CallHistory: TypeAlias = list[_HistoricCall]
 
 
 class HookCaller:
@@ -202,6 +214,8 @@ class HookCaller:
         self,
         result_callback: Callable[[Any], None] | None = None,
         kwargs: Mapping[str, object] | None = None,
+        *,
+        snapshot: bool = False,
     ) -> None:
         """Call the hook with given ``kwargs`` for all registered plugins and
         for all plugins which will be registered afterwards, see
@@ -210,12 +224,42 @@ class HookCaller:
         :param result_callback:
             If provided, will be called for each non-``None`` result obtained
             from a hook implementation.
+
+        :param snapshot:
+            If ``True``, the call keeps a copy of its arguments, and hands
+            every implementation, and every replay of the call, its own copy of
+            them. A plugin changing an argument then can not change what
+            another plugin, or a plugin registered later, receives. Two
+            arguments which referred to the same value at call time still do
+            within one delivery.
+
+            The copy is taken with :func:`copy.deepcopy`, so the arguments must
+            be deep-copyable. If one is not, :exc:`~pluggy.HookCallError` is
+            raised naming it, and the call is not remembered at all.
+
+            By default (``False``) the arguments are passed as they are: a
+            plugin changing a mutable one changes it for every plugin
+            registered later, and for the caller. This keeps working for
+            arguments such as handles, connections and service objects, which
+            are meant to be shared rather than copied.
+
+            See :ref:`historic_snapshot`.
+
+            .. versionadded:: 1.8
         """
         assert self._call_history is not None
         kwargs = kwargs or {}
         kwargs = self._apply_defaults(kwargs)
         self._verify_all_args_are_provided(kwargs)
-        self._call_history.append((kwargs, result_callback))
+        if snapshot:
+            # The copy is made before remembering the call: a call which can
+            # not be snapshotted must fail without leaving half a record in the
+            # history. The marked mapping makes the execution engine hand every
+            # implementation -- the ones registered now, the ones replayed to,
+            # and through the results, the callback -- its own copy of the
+            # event.
+            kwargs = _SnapshotKwargs(snapshot_kwargs(kwargs))
+        self._call_history.append(_HistoricCall(kwargs, result_callback))
         # Historizing hooks don't return results.
         # Remember firstresult isn't compatible with historic.
         # Copy because plugins may register other plugins during iteration (#438).
@@ -265,12 +309,15 @@ class HookCaller:
         """Apply call history to a new hookimpl if it is marked as historic."""
         if self.is_historic():
             assert self._call_history is not None
-            for kwargs, result_callback in self._call_history:
-                res = self._hookexec(self.name, [method], kwargs, False)
-                if res and result_callback is not None:
+            for call in self._call_history:
+                # A snapshot call is memorized as a marked mapping, which the
+                # execution engine hands the implementation a copy of, so the
+                # memorized values themselves never reach plugin code.
+                res = self._hookexec(self.name, [method], call.kwargs, False)
+                if res and call.result_callback is not None:
                     # XXX: remember firstresult isn't compat with historic
                     assert isinstance(res, list)
-                    result_callback(res[0])
+                    call.result_callback(res[0])
 
 
 # Historical name (pluggy<=1.2), kept for backward compatibility.

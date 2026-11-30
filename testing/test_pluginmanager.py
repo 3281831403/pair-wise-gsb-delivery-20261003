@@ -574,6 +574,392 @@ def test_historic_with_subset_hook_caller(pm: PluginManager) -> None:
     assert out == [10, 1]
 
 
+def _snapshot_spec(pm: PluginManager) -> None:
+    class Hooks:
+        @hookspec(historic=True)
+        def configure(self, targets, selected): ...
+
+    pm.add_hookspecs(Hooks)
+
+
+def test_historic_snapshot_late_plugins_see_the_call_as_it_was_made(
+    pm: PluginManager,
+) -> None:
+    """A snapshot call is replayed with the values it was made with.
+
+    Two arguments referring to one list still do after the snapshot, within a
+    single delivery, but what a plugin appends to it does not show up in the
+    next delivery, nor does the host's own later mutation.
+    """
+    _snapshot_spec(pm)
+
+    seen = []
+
+    class EarlyPlugin:
+        @hookimpl
+        def configure(self, targets, selected):
+            seen.append(("early", list(targets), targets is selected))
+            # A linter appends its own configuration to the list it was given.
+            targets.append("linter")
+
+    pm.register(EarlyPlugin())
+
+    targets = ["lint"]
+    config = {"targets": targets, "selected": targets}
+    pm.hook.configure.call_historic(kwargs=config, snapshot=True)
+
+    # The host keeps building its own project with the same data, and adds a
+    # target to the list afterwards.
+    config["targets"].append("type")
+
+    class LatePlugin:
+        @hookimpl
+        def configure(self, targets, selected):
+            seen.append(("late", list(targets), targets is selected))
+
+    pm.register(LatePlugin())
+
+    # The early plugin saw one list holding just "lint", and its two arguments
+    # were the same object, as they were in the call.
+    assert seen[0] == ("early", ["lint"], True)
+    # The call replayed to the late plugin is the one that was made: only the
+    # first send is in the history so far, without what the early plugin
+    # appended, and without what the host added later.
+    assert seen[1] == ("late", ["lint"], True)
+    # The host's own objects were left to the host.
+    assert config["targets"] == ["lint", "type"]
+    assert config["targets"] is config["selected"]
+
+    # Only the second, real send carries the host's own "type", and the late
+    # plugin receives it as an event of its own.
+    pm.hook.configure.call_historic(kwargs=config, snapshot=True)
+    assert seen[2] == ("late", ["lint", "type"], True)
+    assert seen[3] == ("early", ["lint", "type"], True)
+    assert len(seen) == 4
+
+
+def test_historic_snapshot_replays_are_independent(pm: PluginManager) -> None:
+    """What one replay changes never reaches the next one, in either order."""
+
+    def run(register_order: list[str]) -> list[tuple[str, list[str]]]:
+        pm = PluginManager("example")
+        _snapshot_spec(pm)
+        pm.hook.configure.call_historic(
+            kwargs={"targets": ["lint"], "selected": ["lint"]}, snapshot=True
+        )
+
+        calls: list[tuple[str, list[str]]] = []
+
+        def make_plugin(name: str) -> type:
+            def configure(targets, selected):
+                calls.append((name, list(targets)))
+                targets.append(name)
+
+            return type(name, (), {"configure": hookimpl(configure)})
+
+        for name in register_order:
+            pm.register(make_plugin(name))
+        return calls
+
+    # Whichever late plugin is registered first, it sees the call as it was
+    # made; nothing the first replay appends reaches the second.
+    assert run(["first", "second"]) == [("first", ["lint"]), ("second", ["lint"])]
+    assert run(["second", "first"]) == [("second", ["lint"]), ("first", ["lint"])]
+
+
+def test_historic_snapshot_failure_leaves_no_history(pm: PluginManager) -> None:
+    """A call which can not be snapshotted fails, and is not remembered."""
+
+    class Unsnapshotable:
+        def __deepcopy__(self, memo):
+            raise TypeError("no copy of this")
+
+    _snapshot_spec(pm)
+
+    with pytest.raises(HookCallError, match=r"'selected'.*no copy of this"):
+        pm.hook.configure.call_historic(
+            kwargs={"targets": ["lint"], "selected": Unsnapshotable()},
+            snapshot=True,
+        )
+
+    # The failed call left no record: it is neither replayed when a late
+    # plugin is registered, nor is it half of the next one.
+    assert pm.hook.configure._call_history == []
+
+    seen = []
+
+    def make_plugin(name: str) -> type:
+        def configure(targets, selected):
+            seen.append((name, list(targets)))
+
+        return type(name, (), {"configure": hookimpl(configure)})
+
+    pm.register(make_plugin("late"))
+    assert seen == []
+
+    # Calls made after the failure are remembered and replayed in the order
+    # they were committed: first to the plugin registered now, then to one
+    # registered later.
+    pm.hook.configure.call_historic(
+        kwargs={"targets": ["first"], "selected": []}, snapshot=True
+    )
+    pm.hook.configure.call_historic(
+        kwargs={"targets": ["second"], "selected": []}, snapshot=True
+    )
+    assert seen == [("late", ["first"]), ("late", ["second"])]
+
+    pm.register(make_plugin("later"))
+    assert seen == [
+        ("late", ["first"]),
+        ("late", ["second"]),
+        ("later", ["first"]),
+        ("later", ["second"]),
+    ]
+
+
+def test_historic_default_passes_arguments_by_reference(pm: PluginManager) -> None:
+    """Without ``snapshot`` the arguments are the caller's objects, as before."""
+
+    class Hooks:
+        @hookspec(historic=True)
+        def configure(self, config): ...
+
+    pm.add_hookspecs(Hooks)
+
+    shared: dict[str, list[str]] = {"targets": []}
+    seen = []
+
+    class EarlyPlugin:
+        @hookimpl
+        def configure(self, config):
+            assert config is shared
+            config["targets"].append("early")
+
+    pm.register(EarlyPlugin())
+    pm.hook.configure.call_historic(kwargs={"config": shared})
+    assert shared == {"targets": ["early"]}
+
+    class LatePlugin:
+        @hookimpl
+        def configure(self, config):
+            seen.append(list(config["targets"]))
+            # A late plugin changing the value changes the caller's object.
+            config["targets"].append("late")
+
+    pm.register(LatePlugin())
+
+    # The late plugin gets the very object the caller passed, including what
+    # the early plugin did with it, and its own change reaches the caller.
+    assert seen == [["early"]]
+    assert shared == {"targets": ["early", "late"]}
+
+
+def test_historic_snapshot_each_delivery_is_isolated(pm: PluginManager) -> None:
+    """The result callback is a delivery too, and can not pollute the others."""
+
+    class Hooks:
+        @hookspec(historic=True)
+        def configure(self, targets): ...
+
+    pm.add_hookspecs(Hooks)
+
+    results = []
+
+    def result_callback(result):
+        # The callback changes the list it is handed as the result.
+        result.append("callback")
+        results.append(list(result))
+
+    def make_plugin(name: str) -> type:
+        def configure(targets):
+            targets.append(name)
+            return targets
+
+        return type(name, (), {"configure": hookimpl(configure)})
+
+    pm.hook.configure.call_historic(
+        kwargs={"targets": ["lint"]},
+        result_callback=result_callback,
+        snapshot=True,
+    )
+
+    # The plugins registered now hear the call with its own values; the
+    # callback hears each result, which carries that plugin's change only.
+    pm.register(make_plugin("first"))
+    pm.register(make_plugin("second"))
+    assert results == [
+        ["lint", "first", "callback"],
+        ["lint", "second", "callback"],
+    ]
+
+    # The memorized call is still the one that was made.
+    history = pm.hook.configure._call_history
+    assert history is not None
+    assert list(cast("dict[str, list[str]]", history[0].kwargs)["targets"]) == ["lint"]
+
+
+def test_historic_result_callback_shares_values_by_default(
+    pm: PluginManager,
+) -> None:
+    """Without ``snapshot`` the callback sees, and can change, the same objects
+    the plugins did."""
+
+    class Hooks:
+        @hookspec(historic=True)
+        def configure(self, targets): ...
+
+    pm.add_hookspecs(Hooks)
+
+    results = []
+
+    def result_callback(result):
+        result.append("callback")
+        results.append(list(result))
+
+    def make_plugin(name: str) -> type:
+        def configure(targets):
+            targets.append(name)
+            return targets
+
+        return type(name, (), {"configure": hookimpl(configure)})
+
+    pm.hook.configure.call_historic(
+        kwargs={"targets": ["lint"]},
+        result_callback=result_callback,
+    )
+
+    pm.register(make_plugin("first"))
+    pm.register(make_plugin("second"))
+    # Both implementations returned the caller's own list, so the second
+    # result carries the first one's change too, and the callback's append.
+    assert results == [
+        ["lint", "first", "callback"],
+        ["lint", "first", "callback", "second", "callback"],
+    ]
+
+    seen = []
+
+    def make_late_plugin() -> type:
+        def configure(targets):
+            seen.append(list(targets))
+
+        return type("late", (), {"configure": hookimpl(configure)})
+
+    pm.register(make_late_plugin())
+    # The late plugin is replayed with the caller's object, including what the
+    # implementations and the callback appended.
+    assert seen == [["lint", "first", "callback", "second", "callback"]]
+
+
+def test_historic_snapshot_unreadable_mapping_leaves_no_history(
+    pm: PluginManager,
+) -> None:
+    """A call whose argument mapping can not even be read fails like any other
+    unsnapshotable call, and is not remembered."""
+
+    class Unreadable(dict[str, object]):
+        def items(self):
+            raise RuntimeError("unreadable arguments")
+
+    class Hooks:
+        @hookspec(historic=True)
+        def configure(self, **kwargs): ...
+
+    pm.add_hookspecs(Hooks)
+
+    with pytest.raises(HookCallError, match="unreadable arguments"):
+        pm.hook.configure.call_historic(
+            kwargs=Unreadable(settings="value"), snapshot=True
+        )
+
+    assert pm.hook.configure._call_history == []
+
+
+def test_historic_snapshot_copies_a_self_referential_value(
+    pm: PluginManager,
+) -> None:
+    """A value referring to itself is copied as one, not copied forever."""
+    _snapshot_spec(pm)
+
+    loop: dict[str, object] = {}
+    loop["self"] = loop
+    pm.hook.configure.call_historic(
+        kwargs={"targets": loop, "selected": []}, snapshot=True
+    )
+
+    history = pm.hook.configure._call_history
+    assert history is not None
+    copied = cast("dict[str, Any]", history[0].kwargs["targets"])
+    assert copied is not loop
+    assert copied["self"] is copied
+
+
+def test_historic_snapshot_existing_impls_do_not_pollute_each_other(
+    pm: PluginManager,
+) -> None:
+    """Two plugins registered when the call is made each get their own copy."""
+    _snapshot_spec(pm)
+
+    seen = []
+
+    class First:
+        @hookimpl
+        def configure(self, targets, selected):
+            seen.append(("first", list(targets)))
+            targets.append("first")
+
+    class Second:
+        @hookimpl
+        def configure(self, targets, selected):
+            seen.append(("second", list(targets)))
+
+    pm.register(First())
+    pm.register(Second())
+
+    pm.hook.configure.call_historic(
+        kwargs={"targets": ["lint"], "selected": ["lint"]}, snapshot=True
+    )
+
+    # Which of the two runs first is pluggy's call order; either way the one
+    # running second starts from the list as it was passed in.
+    assert sorted(seen) == [("first", ["lint"]), ("second", ["lint"])]
+
+
+def test_historic_snapshot_with_subset_hook_caller(pm: PluginManager) -> None:
+    """A snapshot call made through a subset caller keeps its values too."""
+    _snapshot_spec(pm)
+
+    excluded_seen = []
+    seen = []
+
+    class Excluded:
+        @hookimpl
+        def configure(self, targets, selected):
+            excluded_seen.append(list(targets))
+
+    class LatePlugin:
+        @hookimpl
+        def configure(self, targets, selected):
+            seen.append(list(targets))
+            targets.append("late")
+
+    excluded = Excluded()
+    pm.register(excluded)
+
+    shc = pm.subset_hook_caller("configure", remove_plugins=[excluded])
+    targets = ["lint"]
+    shc.call_historic(kwargs={"targets": targets, "selected": targets}, snapshot=True)
+    targets.append("type")
+
+    pm.register(LatePlugin())
+    pm.register(Excluded())
+
+    # The removed plugin stays out of the replay, and the late plugin still
+    # sees the call with the values it was made with.
+    assert seen == [["lint"]]
+    assert excluded_seen == [["lint"]]
+
+
 @pytest.mark.parametrize("result_callback", [True, False])
 def test_with_result_memorized(pm: PluginManager, result_callback: bool) -> None:
     """Verify that ``HookCaller._maybe_apply_history()`

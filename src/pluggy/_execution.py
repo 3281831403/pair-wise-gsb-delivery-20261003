@@ -16,6 +16,8 @@ import warnings
 from ._impl import HookImpl
 from ._result import HookCallError
 from ._result import Result
+from ._snapshot import _SnapshotKwargs
+from ._snapshot import snapshot_kwargs
 from ._warnings import PluggyTeardownRaisedWarning
 
 
@@ -101,15 +103,27 @@ def _multicall(
     results: list[object] = []
     exception = None
     teardowns: list[Teardown] = []
+    # Arguments of a historic call made in snapshot mode: every implementation
+    # is handed its own copy, so one of them changing a mutable argument does
+    # not change what the next one sees. type(), not isinstance(), so that a
+    # mapping merely claiming to be one is not copied.
+    snapshot = type(caller_kwargs) is _SnapshotKwargs
     try:  # run impl and wrapper setup functions in a loop
         for hook_impl in reversed(hook_impls):
             try:
-                args = [caller_kwargs[argname] for argname in hook_impl.argnames]
+                # An implementation without arguments can not reach the values,
+                # so only one which takes arguments needs its own copy.
+                impl_kwargs = (
+                    snapshot_kwargs(caller_kwargs)
+                    if snapshot and (hook_impl.argnames or hook_impl.kwargnames)
+                    else caller_kwargs
+                )
+                args = [impl_kwargs[argname] for argname in hook_impl.argnames]
                 if hook_impl.kwargnames:
                     kwargs = {
-                        argname: caller_kwargs[argname]
+                        argname: impl_kwargs[argname]
                         for argname in hook_impl.kwargnames
-                        if argname in caller_kwargs
+                        if argname in impl_kwargs
                     } or None
                 else:
                     kwargs = None
