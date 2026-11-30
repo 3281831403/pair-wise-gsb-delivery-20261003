@@ -121,6 +121,51 @@ describe "a client talking to a server" do
     end
   end
 
+  context "receiving messages by topic filter" do
+    # The fake server echoes anything published to it, so publishing gives
+    # us real messages arriving over the wire
+    def publish_and_receive(topic, qos)
+      @client.publish(topic, topic, false, qos)
+    end
+
+    def wait_for_queue(length)
+      deadline = Time.now + 2
+      sleep(0.01) while @client.queue_length < length && Time.now < deadline
+      expect(@client.queue_length).to eq(length)
+    end
+
+    it "uses messages that were already received, without subscribing again" do
+      @client.connect
+      expect(@client).not_to receive(:subscribe)
+
+      publish_and_receive('b/1', 1)
+      publish_and_receive('a/1', 1)
+      publish_and_receive('b/2', 0)
+      wait_for_queue(3)
+
+      # Taking a matching message leaves the others in their original order
+      expect(@client.get_filtered('a/+')).to eq(['a/1', 'a/1'])
+      expect(@client.get).to eq(['b/1', 'b/1'])
+      expect(@client.get).to eq(['b/2', 'b/2'])
+      expect(@error_log.string).to be_empty
+
+      @client.disconnect
+      @server.thread.join(1)
+    end
+
+    it "returns nil when no matching message arrives before the timeout" do
+      @client.connect
+      publish_and_receive('b/1', 0)
+      wait_for_queue(1)
+
+      expect(@client.get_filtered('a/+', 0.2)).to be_nil
+      expect(@client.get).to eq(['b/1', 'b/1'])
+
+      @client.disconnect
+      @server.thread.join(1)
+    end
+  end
+
   context "sends pings when idle" do
     def connect_and_ping(keep_alive)
       @client.keep_alive = keep_alive

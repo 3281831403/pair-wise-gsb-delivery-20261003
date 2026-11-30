@@ -1,6 +1,15 @@
 Ruby MQTT NEWS
 ==============
 
+Unreleased
+----------
+
+* Added `get_filtered` and `get_packet_filtered` for taking an already
+  received message by topic filter, without subscribing again
+* Waiting readers are now woken up with a `NotConnectedException` when the
+  connection is closed
+
+
 Ruby MQTT Version 0.7.0 (2025-10-29)
 ------------------------------------
 

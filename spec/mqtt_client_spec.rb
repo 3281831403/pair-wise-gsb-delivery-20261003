@@ -955,6 +955,182 @@ describe MQTT::Client do
     end
   end
 
+  describe "when calling the 'get_filtered' method" do
+    before(:each) do
+      client.instance_variable_set('@socket', socket)
+    end
+
+    it "takes only the matching message, leaving the others in order" do
+      inject_packet(:topic => 'b/1', :payload => 'b/1', :qos => 1, :id => 10)
+      inject_packet(:topic => 'a/1', :payload => 'a/1', :qos => 1, :id => 11)
+      inject_packet(:topic => 'b/2', :payload => 'b/2', :qos => 0)
+
+      expect(client.get_filtered('a/+')).to eq(['a/1', 'a/1'])
+      expect(client.queue_length).to eq(2)
+      expect(client.get).to eq(['b/1', 'b/1'])
+      expect(client.get).to eq(['b/2', 'b/2'])
+      expect(client).to be_queue_empty
+    end
+
+    it "does not send a SUBSCRIBE packet to the server" do
+      inject_packet(:topic => 'a/1', :payload => 'a/1')
+      expect(client).not_to receive(:subscribe)
+      client.get_filtered('a/+')
+    end
+
+    it "only acknowledges a QoS 1 message when it is taken" do
+      inject_packet(:topic => 'b/1', :payload => 'b/1', :qos => 1, :id => 10)
+      inject_packet(:topic => 'a/1', :payload => 'a/1', :qos => 1, :id => 11)
+      client.get_filtered('a/+')
+      expect(socket.string.bytes).to eq([0x40, 0x02, 0x00, 11])
+    end
+
+    it "returns nil when the timeout expires" do
+      started = now
+      expect(client.get_filtered('a/+', 0.1)).to be_nil
+      expect(now - started).to be >= 0.1
+    end
+
+    it "accepts the timeout as an option" do
+      expect(client.get_filtered('a/+', :timeout => 0.1)).to be_nil
+    end
+
+    it "keeps non-matching messages readable after a timeout" do
+      inject_packet(:topic => 'b/1', :payload => 'b/1')
+      expect(client.get_filtered('a/+', 0.1)).to be_nil
+      expect(client.get).to eq(['b/1', 'b/1'])
+    end
+
+    it "raises NotConnectedException if the queue is closed while waiting" do
+      client.instance_variable_get('@read_queue').close
+      expect {
+        client.get_filtered('a/+')
+      }.to raise_error(MQTT::NotConnectedException)
+    end
+
+    it "still returns messages that were already queued after closing" do
+      inject_packet(:topic => 'a/1', :payload => 'a/1')
+      client.instance_variable_get('@read_queue').close
+      expect(client.get_filtered('a/+')).to eq(['a/1', 'a/1'])
+      expect { client.get_filtered('a/+') }.to raise_error(MQTT::NotConnectedException)
+    end
+
+    it "skips retained messages when omit_retained is set" do
+      inject_packet(:topic => 'a/1', :payload => 'old', :retain => 1)
+      inject_packet(:topic => 'a/1', :payload => 'new')
+      expect(client.get_filtered('a/+', :omit_retained => true)).to eq(['a/1', 'new'])
+      expect(client.queue_empty?).to be_truthy
+    end
+
+    it "can use a '#' filter to match the parent level and empty levels" do
+      inject_packet(:topic => 'a', :payload => 'parent')
+      inject_packet(:topic => 'a/', :payload => 'empty')
+      inject_packet(:topic => 'a/b/c', :payload => 'deep')
+      expect(client.get_filtered('a/#')).to eq(['a', 'parent'])
+      expect(client.get_filtered('a/#')).to eq(['a/', 'empty'])
+      expect(client.get_filtered('a/#')).to eq(['a/b/c', 'deep'])
+    end
+
+    it "delivers each message to at most one of two waiting readers" do
+      filter_results = []
+      plain_results = []
+      lock = Mutex.new
+
+      filter_reader = Thread.new do
+        loop do
+          begin
+            message = client.get_filtered('a/#', 0.05)
+          rescue MQTT::NotConnectedException
+            break
+          end
+          lock.synchronize { filter_results << message.first } if message
+        end
+      end
+      plain_reader = Thread.new do
+        loop do
+          begin
+            packet = client.get_packet
+          rescue MQTT::NotConnectedException
+            break
+          end
+          topic = packet.topic
+          lock.synchronize { plain_results << topic }
+        end
+      end
+
+      sleep 0.1
+      inject_packet(:topic => 'a/1', :payload => 'a/1', :qos => 1, :id => 20)
+      inject_packet(:topic => 'b/1', :payload => 'b/1', :qos => 1, :id => 21)
+      inject_packet(:topic => 'a/2', :payload => 'a/2', :qos => 0)
+      inject_packet(:topic => 'b/2', :payload => 'b/2', :qos => 0)
+      sleep 0.3
+
+      # Closing the queue wakes both readers up once it has been drained
+      client.instance_variable_get('@read_queue').close
+      filter_reader.join(5)
+      plain_reader.join(5)
+
+      delivered = filter_results + plain_results
+      expect(delivered.sort).to eq(['a/1', 'a/2', 'b/1', 'b/2'])
+      expect(filter_results).to all(match(%r{^a/}))
+      # Each QoS 1 message is acknowledged exactly once
+      expect(socket.string.bytes).to eq([0x40, 0x02, 0x00, 20, 0x40, 0x02, 0x00, 21])
+    end
+
+    it "acknowledges a QoS 1 message once, when it is actually taken" do
+      taken = Queue.new
+      allow(client).to receive(:send_packet).and_wrap_original do |original, packet|
+        taken << packet if packet.is_a?(MQTT::Packet::Puback)
+        original.call(packet)
+      end
+      reader = Thread.new { client.get_filtered('a/#') }
+      sleep 0.05
+      expect(taken).to be_empty
+
+      inject_packet(:topic => 'a/1', :payload => 'a/1', :qos => 1, :id => 21)
+      expect(taken.pop).to be_a(MQTT::Packet::Puback)
+      reader.join(5)
+      expect(socket.string.bytes).to eq([0x40, 0x02, 0x00, 21])
+    end
+
+    it "rejects an invalid topic filter" do
+      expect { client.get_filtered('a/#/b') }.to raise_error(ArgumentError)
+      expect { client.get_filtered(nil) }.to raise_error(ArgumentError)
+    end
+  end
+
+  describe "when matching topic filters" do
+    it "matches exact topic names" do
+      expect(described_class.topic_matches_filter?('a/b', 'a/b')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/b', 'a/c')).to be_falsey
+    end
+
+    it "matches a single level with '+'" do
+      expect(described_class.topic_matches_filter?('a/+', 'a/b')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/+', 'a/')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/+', 'a')).to be_falsey
+      expect(described_class.topic_matches_filter?('a/+', 'a/b/c')).to be_falsey
+    end
+
+    it "matches the parent and any number of levels with '#'" do
+      expect(described_class.topic_matches_filter?('a/#', 'a')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/#', 'a/')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/#', 'a/b/c')).to be_truthy
+      expect(described_class.topic_matches_filter?('a/#', 'ab')).to be_falsey
+    end
+
+    it "matches everything with a lone '#'" do
+      expect(described_class.topic_matches_filter?('#', 'a/b')).to be_truthy
+      expect(described_class.topic_matches_filter?('#', '/')).to be_truthy
+    end
+
+    it "matches empty levels with '+'" do
+      expect(described_class.topic_matches_filter?('+/+', '/finance')).to be_truthy
+      expect(described_class.topic_matches_filter?('/+', '/finance')).to be_truthy
+      expect(described_class.topic_matches_filter?('+', '/finance')).to be_falsey
+    end
+  end
+
   describe "when calling the 'unsubscribe' method" do
     before(:each) do
       client.instance_variable_set('@socket', socket)

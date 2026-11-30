@@ -161,6 +161,25 @@ end
 
 For more information see the [MQTT::Client#get] method.
 
+If several parts of an application share one connection, each of them can
+pick out the messages it is interested in with get_filtered. Unlike get, this
+does not subscribe: the filter is only used to choose between messages that
+have already been received. Messages that don't match are left in the queue,
+in their original order, for other readers:
+
+~~~ ruby
+topic,message = client.get_filtered('sensors/+/temperature')
+~~~
+
+An optional timeout (in seconds) stops the wait, in which case nil is
+returned. If the connection is closed while waiting, a NotConnectedException
+is raised instead. A message is acknowledged once it has been taken by one of
+the readers, and is never delivered to more than one of them:
+
+~~~ ruby
+topic,message = client.get_filtered('sensors/#', 5)
+~~~
+
 
 ### Parsing and serialising of packets ###
 
@@ -236,4 +255,5 @@ Contact
 [MQTT::Client#publish]:   http://rubydoc.info/gems/mqtt/MQTT/Client:publish
 [MQTT::Client#subscribe]: http://rubydoc.info/gems/mqtt/MQTT/Client:subscribe
 [MQTT::Client#get]:       http://rubydoc.info/gems/mqtt/MQTT/Client:get
+[MQTT::Client#get_filtered]: http://rubydoc.info/gems/mqtt/MQTT/Client:get_filtered
 

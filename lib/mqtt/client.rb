@@ -65,6 +65,135 @@ module MQTT
     # Timeout between select polls (in seconds)
     SELECT_TIMEOUT = 0.5
 
+    # An ordered queue of received messages.
+    #
+    # This behaves like a Queue for the common case, but a waiting reader can
+    # choose which message to take by giving a matching block. Messages that
+    # are not selected are left in the queue, keeping their original order.
+    # A message is removed from the queue by one reader only, so it is also
+    # that reader that becomes responsible for acknowledging it.
+    class MessageQueue
+      # Create a new, empty, open queue
+      def initialize
+        @mutex = Mutex.new
+        @condition = ConditionVariable.new
+        @messages = []
+        @closed = false
+      end
+
+      # Add a message to the end of the queue.
+      #
+      # @return [Boolean] false if the queue has been closed
+      def push(message)
+        @mutex.synchronize do
+          return false if @closed
+
+          @messages.push(message)
+          @condition.broadcast
+          true
+        end
+      end
+      alias << push
+
+      # Remove and return the oldest message that the matching block selects.
+      #
+      # Without a block the oldest message is taken. Messages that are not
+      # selected are not moved, so the relative order of the remaining
+      # messages is unchanged.
+      #
+      # @param timeout [Numeric, nil] seconds to wait for a matching message
+      # @return [Array] the selected message (or nil) and a status of nil,
+      #   :timeout or :closed
+      def fetch(timeout = nil, &matcher)
+        deadline = timeout.nil? ? nil : monotonic_time + timeout.to_f
+
+        @mutex.synchronize do
+          loop do
+            index = if matcher.nil?
+                      @messages.empty? ? nil : 0
+                    else
+                      @messages.index { |message| matcher.call(message) }
+                    end
+            return [@messages.delete_at(index), nil] unless index.nil?
+            return [nil, :closed] if @closed
+            return [nil, :timeout] if deadline && deadline <= monotonic_time
+
+            if deadline
+              @condition.wait(@mutex, deadline - monotonic_time)
+            else
+              @condition.wait(@mutex)
+            end
+          end
+        end
+      end
+
+      # Remove and return the oldest message that the matching block selects.
+      #
+      # Returns nil if no message was available before the timeout expired,
+      # or if the queue was closed.
+      def pop(timeout = nil, &block)
+        fetch(timeout, &block).first
+      end
+
+      # Remove all messages from the queue.
+      def clear
+        @mutex.synchronize do
+          @messages.clear
+          @condition.broadcast
+          self
+        end
+      end
+
+      # @return [Boolean] true if there are no messages waiting
+      def empty?
+        @mutex.synchronize { @messages.empty? }
+      end
+
+      # @return [Integer] the number of messages waiting
+      def length
+        @mutex.synchronize { @messages.length }
+      end
+      alias size length
+
+      # @return [Boolean] true once the queue has been closed
+      def closed?
+        @mutex.synchronize { @closed }
+      end
+
+      # Stop accepting new messages and wake up all waiting readers.
+      #
+      # Messages that are already waiting remain readable; a reader is told
+      # that the queue is closed only once there is nothing left for it.
+      def close
+        @mutex.synchronize do
+          @closed = true
+          @condition.broadcast
+          self
+        end
+      end
+
+      # Accept messages again, for example after reconnecting.
+      def reopen
+        @mutex.synchronize do
+          @closed = false
+          self
+        end
+      end
+
+      private
+
+      if Process.const_defined? :CLOCK_MONOTONIC
+        def monotonic_time
+          Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        end
+      else
+        # Support older Ruby
+        def monotonic_time
+          Time.now.to_f
+        end
+      end
+    end
+
     # Default attribute values
     ATTR_DEFAULTS = {
       :host => nil,
@@ -175,7 +304,7 @@ module MQTT
       @last_ping_request = current_time
       @last_ping_response = current_time
       @socket = nil
-      @read_queue = Queue.new
+      @read_queue = MessageQueue.new
       @pubacks = {}
       @read_thread = nil
       @write_semaphore = Mutex.new
@@ -281,6 +410,9 @@ module MQTT
         # Receive response
         receive_connack
 
+        # Allow messages to be read again
+        @read_queue.reopen
+
         # Start packet reading thread
         @read_thread = Thread.new(Thread.current) do |parent|
           Thread.current[:parent] = parent
@@ -304,6 +436,10 @@ module MQTT
       # Stop reading packets from the socket first
       @read_thread.kill if @read_thread && @read_thread.alive?
       @read_thread = nil
+
+      # Wake up anyone waiting for a message, so that they don't block
+      # forever on a connection that is going away
+      @read_queue.close
 
       return unless connected?
 
@@ -419,6 +555,9 @@ module MQTT
     #     puts packet.topic
     #   end
     #
+    # If the connection is closed while waiting for a packet, a
+    # {MQTT::NotConnectedException} is raised.
+    #
     def get_packet(topic = nil)
       # Subscribe to a topic, if an argument is given
       subscribe(topic) unless topic.nil?
@@ -426,16 +565,137 @@ module MQTT
       if block_given?
         # Loop forever!
         loop do
-          packet = @read_queue.pop
+          packet = take_packet
           yield(packet)
           puback_packet(packet) if packet.qos > 0
         end
       else
         # Wait for one packet to be available
-        packet = @read_queue.pop
+        packet = take_packet
         puback_packet(packet) if packet.qos > 0
         return packet
       end
+    end
+
+    # Return the next message, from those already received, whose topic
+    # matches a topic filter.
+    #
+    # This is intended for several handlers to share a single connection:
+    # each one can wait for the messages it is interested in, without
+    # subscribing again or affecting anybody else's messages.
+    #
+    # Unlike {#get}, this method does not send a SUBSCRIBE packet to the
+    # MQTT server. The filter is only used to choose from messages that the
+    # client has already received. Messages that don't match are left in
+    # the queue, in their original order, for other readers.
+    #
+    # The filter follows the MQTT topic filter rules, so it may contain the
+    # '+' and '#' wildcards:
+    #
+    #   topic,payload = client.get_filtered('sensors/+/temperature')
+    #
+    # If a timeout (in seconds) is given and no matching message arrives in
+    # time, nil is returned. If the connection is closed while waiting, a
+    # {MQTT::NotConnectedException} is raised, so that the caller can tell
+    # the two cases apart.
+    #
+    # A matching QoS 1 or QoS 2 message is only acknowledged once it has
+    # actually been taken by this method.
+    #
+    # The timeout may also be given as a :timeout option, and a
+    # :omit_retained option is accepted in the same way as for {#get}:
+    #
+    #   client.get_filtered('sensors/#', :timeout => 5)
+    #
+    def get_filtered(topic_filter, timeout = nil, options = {})
+      timeout, options = split_timeout_options(timeout, options)
+      deadline = timeout.nil? ? nil : current_time + timeout.to_f
+
+      loop do
+        remaining = deadline.nil? ? nil : [deadline - current_time, 0].max
+        packet = get_packet_filtered(topic_filter, remaining)
+        return nil if packet.nil?
+
+        return packet.topic, packet.payload unless packet.retain && options[:omit_retained]
+        return nil if remaining && remaining.zero?
+      end
+    end
+
+    # Return the next packet object, from those already received, whose
+    # topic matches a topic filter.
+    #
+    # This is the packet-level equivalent of {#get_filtered}; it does not
+    # subscribe to anything on the MQTT server. If a timeout (in seconds)
+    # is given and no matching message arrives in time, nil is returned.
+    # If the connection is closed while waiting, a
+    # {MQTT::NotConnectedException} is raised.
+    #
+    #   packet = client.get_packet_filtered('sensors/#')
+    #   puts packet.topic
+    #
+    def get_packet_filtered(topic_filter, timeout = nil, options = {})
+      timeout, = split_timeout_options(timeout, options)
+      self.class.validate_topic_filter!(topic_filter)
+      matcher = proc { |packet| self.class.topic_matches_filter?(topic_filter, packet.topic) }
+      packet = take_packet(timeout, &matcher)
+      return nil if packet.nil?
+
+      puback_packet(packet) if packet.qos > 0
+      packet
+    end
+
+    # Does a topic name match a topic filter, using the MQTT rules?
+    #
+    # A '+' matches exactly one topic level (which may be empty), while a
+    # '#' matches the parent level and any number of levels below it, and
+    # is only allowed as the last level of the filter.
+    #
+    #   MQTT::Client.topic_matches_filter?('a/+/c', 'a/b/c') # => true
+    #   MQTT::Client.topic_matches_filter?('a/#', 'a')       # => true
+    #
+    def self.topic_matches_filter?(topic_filter, topic)
+      filter_levels = topic_filter.to_s.split('/', -1)
+      topic_levels = topic.to_s.split('/', -1)
+
+      filter_levels.each_with_index do |level, index|
+        # A '#' matches the parent level and everything below it
+        return index == filter_levels.length - 1 if level == '#'
+        return false if index >= topic_levels.length
+        # A '+' matches any single level, including an empty one
+        next if level == '+'
+        return false unless level == topic_levels[index]
+      end
+
+      filter_levels.length == topic_levels.length
+    end
+
+    # Instance-level convenience wrapper for
+    # {MQTT::Client.topic_matches_filter?}.
+    def topic_matches_filter?(topic_filter, topic)
+      self.class.topic_matches_filter?(topic_filter, topic)
+    end
+
+    # Raise an ArgumentError if a topic filter is not valid.
+    #
+    # A topic filter may be empty of wildcards, or use '+' as a whole level
+    # and '#' as the whole of its last level.
+    def self.validate_topic_filter!(topic_filter)
+      if topic_filter.nil? || topic_filter.to_s.empty?
+        raise ArgumentError, 'Topic filter cannot be nil or empty'
+      end
+
+      levels = topic_filter.to_s.split('/', -1)
+      levels.each_with_index do |level, index|
+        if level.include?('#') && level != '#'
+          raise ArgumentError, "Invalid topic filter: '#' must occupy an entire level"
+        elsif level.include?('+') && level != '+'
+          raise ArgumentError, "Invalid topic filter: '+' must occupy an entire level"
+        elsif level == '#' && index != levels.length - 1
+          raise ArgumentError, "Invalid topic filter: '#' must be the last level"
+        end
+      end
+
+      true
     end
 
     # Returns true if the incoming message queue is empty.
@@ -465,6 +725,33 @@ module MQTT
     end
 
     private
+
+    # Allow a timeout to be passed either positionally or as an option
+    def split_timeout_options(timeout, options)
+      if timeout.is_a?(Hash)
+        options = timeout
+        timeout = options[:timeout]
+      elsif timeout
+        options = { :timeout => timeout }.merge(options)
+      end
+      [timeout, options || {}]
+    end
+
+    # Take a message from the read queue, optionally waiting for one that
+    # the block accepts.
+    #
+    # Returns nil if the timeout expired before a suitable message arrived.
+    # Raises {MQTT::NotConnectedException} if the queue was closed instead,
+    # so that callers can distinguish "nothing arrived" from "the
+    # connection went away".
+    def take_packet(timeout = nil, &matcher)
+      packet, status = @read_queue.fetch(timeout, &matcher)
+      return packet unless packet.nil?
+
+      raise MQTT::NotConnectedException if status == :closed
+
+      nil
+    end
 
     # Try to read a packet from the server
     # Also sends keep-alive ping packets.
@@ -519,6 +806,9 @@ module MQTT
       @pubacks_semaphore.synchronize do
         @pubacks.each_value { |q| q << :close }
       end
+
+      # Wake up readers waiting for a message
+      @read_queue.close
     end
 
     if Process.const_defined? :CLOCK_MONOTONIC
