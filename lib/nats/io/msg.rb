@@ -31,11 +31,20 @@ module NATS
       @meta = nil
     end
 
+    # Sends a response to the reply inbox of the request that delivered
+    # this message. Whether the response carries headers only selects the
+    # wire command (PUB or HPUB): the subject it is sent to is always the
+    # request's +reply+. The request message itself is left untouched, so
+    # it can be answered or inspected again.
     def respond(data = "")
       return unless @nc
+
       if header
         dmsg = dup
         dmsg.subject = reply
+        # The request's reply inbox is the destination, not a reply-to of
+        # the response, so the wire command carries an empty reply.
+        dmsg.reply = nil
         dmsg.data = data
         @nc.publish_msg(dmsg)
       else
@@ -43,9 +52,20 @@ module NATS
       end
     end
 
+    # Sends +msg+ as a response to the request that delivered this message.
+    # The response is published to this request's +reply+ inbox, regardless
+    # of the +subject+ set on +msg+, which is kept unchanged along with its
+    # +reply+ and +header+ so the same message can be handed to the client
+    # again or inspected by other consumers. A +reply+ given on +msg+ is
+    # sent verbatim as the response's reply-to field for the next hop.
     def respond_msg(msg)
       return unless @nc
-      @nc.publish_msg(msg)
+
+      raise TypeError, "nats: expected NATS::Msg, got #{msg.class.name}" unless msg.is_a?(Msg)
+
+      response = msg.dup
+      response.subject = reply
+      @nc.publish_msg(response)
     end
 
     def inspect

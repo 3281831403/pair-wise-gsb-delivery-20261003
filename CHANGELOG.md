@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `NATS::Msg#respond_msg` publishes the response `Msg` to the `reply` inbox of the request that delivered the message, like `NATS::Msg#respond`, instead of to the `subject` of the response `Msg`. That `subject`, its `reply` and its `header` are left unchanged on the message passed in, which is duplicated rather than mutated, so the same response can be sent again or inspected. A `reply` set on the response is still sent as the response's reply-to for the next hop. `NATS::Msg#respond` with headers no longer echoes the request's reply inbox as the response's reply-to: the inbox is only the destination, on both the `PUB` and `HPUB` paths. A request or response without a reply inbox still raises `NATS::IO::BadSubject`, and a non-`NATS::Msg` argument to `respond_msg` still raises `TypeError`.
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
 
 ## v2.7.0
