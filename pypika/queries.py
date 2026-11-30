@@ -614,6 +614,16 @@ class _SetOperation(Selectable, Term):
 
         self._wrapper_cls = wrapper_cls
 
+    def __copy__(self) -> _SetOperation:
+        newone = type(self).__new__(type(self))
+        newone.__dict__.update(self.__dict__)
+        # The @builder decorator relies on shallow copies, so the mutable state held by a set operation
+        # must be duplicated. Otherwise branches created from the same builder would share their ORDER BY
+        # clauses and pagination boundaries, leaking one branch's configuration into the others.
+        newone._set_operation = copy(self._set_operation)
+        newone._orderbys = copy(self._orderbys)
+        return newone
+
     @builder
     def orderby(self, *fields: Field, **kwargs: Any) -> None:
         for field in fields:
@@ -703,17 +713,22 @@ class _SetOperation(Selectable, Term):
         if self._orderbys:
             querystring += self._orderby_sql(**kwargs)
 
-        if self._limit is not None:
-            querystring += self._limit_sql()
-
-        if self._offset:
-            querystring += self._offset_sql()
+        querystring = self._apply_pagination(querystring, **kwargs)
 
         if subquery:
             querystring = "({query})".format(query=querystring, **kwargs)
 
         if with_alias:
             return format_alias_sql(querystring, self.alias or self._table_name, **kwargs)
+
+        return querystring
+
+    def _apply_pagination(self, querystring: str, **kwargs: Any) -> str:
+        if self._limit is not None:
+            querystring += self._limit_sql()
+
+        if self._offset:
+            querystring += self._offset_sql()
 
         return querystring
 
@@ -759,6 +774,7 @@ class QueryBuilder(Selectable, Term):
     ALIAS_QUOTE_CHAR = None
     QUERY_ALIAS_QUOTE_CHAR = None
     QUERY_CLS = Query
+    SET_OPERATION_CLS = _SetOperation
 
     def __init__(
         self,
@@ -1141,23 +1157,23 @@ class QueryBuilder(Selectable, Term):
 
     @builder
     def union(self, other: QueryBuilder | _SetOperation) -> _SetOperation:
-        return _SetOperation(self, other, SetOperation.union, wrapper_cls=self._wrapper_cls)
+        return self.SET_OPERATION_CLS(self, other, SetOperation.union, wrapper_cls=self._wrapper_cls)
 
     @builder
     def union_all(self, other: QueryBuilder | _SetOperation) -> _SetOperation:
-        return _SetOperation(self, other, SetOperation.union_all, wrapper_cls=self._wrapper_cls)
+        return self.SET_OPERATION_CLS(self, other, SetOperation.union_all, wrapper_cls=self._wrapper_cls)
 
     @builder
     def intersect(self, other: QueryBuilder | _SetOperation) -> _SetOperation:
-        return _SetOperation(self, other, SetOperation.intersect, wrapper_cls=self._wrapper_cls)
+        return self.SET_OPERATION_CLS(self, other, SetOperation.intersect, wrapper_cls=self._wrapper_cls)
 
     @builder
     def except_of(self, other: QueryBuilder | _SetOperation) -> _SetOperation:
-        return _SetOperation(self, other, SetOperation.except_of, wrapper_cls=self._wrapper_cls)
+        return self.SET_OPERATION_CLS(self, other, SetOperation.except_of, wrapper_cls=self._wrapper_cls)
 
     @builder
     def minus(self, other: QueryBuilder | _SetOperation) -> _SetOperation:
-        return _SetOperation(self, other, SetOperation.minus, wrapper_cls=self._wrapper_cls)
+        return self.SET_OPERATION_CLS(self, other, SetOperation.minus, wrapper_cls=self._wrapper_cls)
 
     @builder
     def set(self, field: Field | str, value: Any) -> None:

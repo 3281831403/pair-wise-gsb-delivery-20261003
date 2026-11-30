@@ -9,6 +9,7 @@ from pypika import (
     JoinException,
     JoinType,
     MySQLQuery,
+    Order,
     PostgreSQLQuery,
     Query,
     SetOperationException,
@@ -1066,6 +1067,54 @@ class UnionTests(unittest.TestCase):
         self.assertEqual(
             "SELECT AVG(sq0.t) FROM ((SELECT t FROM abc) UNION (SELECT t FROM efg)) sq0",
             q.get_sql(quote_char=None),
+        )
+
+    def test_pagination_branches_keep_their_own_boundaries(self):
+        query1 = Query.from_(self.table1).select(self.table1.foo)
+        query2 = Query.from_(self.table2).select(self.table2.bar)
+        union = query1.union_all(query2)
+
+        first_page = union.orderby(self.table1.foo, order=Order.asc).limit(1)
+        next_page = union.orderby(self.table1.foo, order=Order.asc).offset(1)
+
+        self.assertEqual(
+            '(SELECT "foo" FROM "abc") UNION ALL (SELECT "bar" FROM "efg") ORDER BY "foo" ASC LIMIT 1',
+            str(first_page),
+        )
+        self.assertEqual(
+            '(SELECT "foo" FROM "abc") UNION ALL (SELECT "bar" FROM "efg") ORDER BY "foo" ASC OFFSET 1',
+            str(next_page),
+        )
+        # The shared builder must remain untouched so it can keep producing independent pages.
+        self.assertEqual(
+            '(SELECT "foo" FROM "abc") UNION ALL (SELECT "bar" FROM "efg")',
+            str(union),
+        )
+
+    def test_orderby_branch_does_not_leak_into_sibling_branches(self):
+        query1 = Query.from_(self.table1).select(self.table1.foo)
+        query2 = Query.from_(self.table2).select(self.table2.bar)
+        union = query1.union_all(query2)
+
+        ordered = union.orderby(self.table1.foo)
+        paginated = union.offset(2)
+
+        self.assertEqual(1, str(ordered).count("ORDER BY"))
+        self.assertNotIn("ORDER BY", str(paginated))
+        self.assertNotIn("OFFSET", str(ordered))
+
+    def test_limit_only_branch_is_not_rewritten_by_another_branch_offset(self):
+        query1 = Query.from_(self.table1).select(self.table1.foo)
+        query2 = Query.from_(self.table2).select(self.table2.bar)
+        union = query1.union_all(query2)
+
+        offset_page = union.offset(1)
+        limit_page = union.limit(1)
+
+        self.assertIn("OFFSET 1", str(offset_page))
+        self.assertEqual(
+            '(SELECT "foo" FROM "abc") UNION ALL (SELECT "bar" FROM "efg") LIMIT 1',
+            str(limit_page),
         )
 
 

@@ -14,6 +14,7 @@ from pypika.queries import (
     QueryBuilder,
     Selectable,
     Table,
+    _SetOperation,
 )
 from pypika.terms import (
     ArithmeticExpression,
@@ -946,6 +947,15 @@ class SQLLiteValueWrapper(ValueWrapper):
         return super().get_value_sql(**kwargs)
 
 
+class SQLLiteSetOperation(_SetOperation):
+    def _apply_pagination(self, querystring: str, **kwargs: Any) -> str:
+        # SQLite requires a LIMIT whenever an OFFSET is present, including for compound SELECT statements.
+        # A LIMIT of -1 means "no upper bound", so only the caller's OFFSET changes the result set.
+        if self._limit is None and self._offset:
+            querystring += " LIMIT -1"
+        return super()._apply_pagination(querystring, **kwargs)
+
+
 class SQLLiteQuery(Query):
     """
     Defines a query class for use with SQLite.
@@ -958,6 +968,7 @@ class SQLLiteQuery(Query):
 
 class SQLLiteQueryBuilder(QueryBuilder):
     QUERY_CLS = SQLLiteQuery
+    SET_OPERATION_CLS = SQLLiteSetOperation
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(dialect=Dialects.SQLLITE, wrapper_cls=SQLLiteValueWrapper, **kwargs)
