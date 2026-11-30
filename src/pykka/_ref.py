@@ -80,6 +80,8 @@ class ActorRef(Generic[A]):
     def tell(
         self,
         message: Any,
+        *,
+        snapshot: bool = False,
     ) -> None:
         """Send message to actor without waiting for any response.
 
@@ -88,21 +90,29 @@ class ActorRef(Generic[A]):
 
         Args:
             message: message to send
+            snapshot: whether to snapshot the message when it is put in the
+                actor's inbox
 
         Raises:
             ActorDeadError: if actor is not available
+            Exception: if `snapshot` is `True` and the message cannot be copied
+
+        /// note | Version added: Pykka 4.6
+        The `snapshot` argument.
+        ///
 
         """
         if not self.is_alive():
             msg = f"{self} not found"
             raise ActorDeadError(msg)
-        self.actor_inbox.put(Envelope(message))
+        self.actor_inbox.put(Envelope(message, snapshot=snapshot))
 
     @overload
     def ask(
         self,
         message: Any,
         *,
+        snapshot: bool = False,
         block: Literal[False],
         timeout: float | None = None,
     ) -> Future[Any]: ...
@@ -112,6 +122,7 @@ class ActorRef(Generic[A]):
         self,
         message: Any,
         *,
+        snapshot: bool = False,
         block: Literal[True],
         timeout: float | None = None,
     ) -> Any: ...
@@ -121,6 +132,7 @@ class ActorRef(Generic[A]):
         self,
         message: Any,
         *,
+        snapshot: bool = False,
         block: bool = True,
         timeout: float | None = None,
     ) -> Any | Future[Any]: ...
@@ -129,6 +141,7 @@ class ActorRef(Generic[A]):
         self,
         message: Any,
         *,
+        snapshot: bool = False,
         block: bool = True,
         timeout: float | None = None,
     ) -> Any | Future[Any]:
@@ -143,14 +156,22 @@ class ActorRef(Generic[A]):
         an integer or float, the method will wait for a reply for `timeout`
         seconds, and then raise [`pykka.Timeout`][pykka.Timeout].
 
+        /// note | Version added: Pykka 4.6
+        The `snapshot` argument.
+        ///
+
         Args:
             message: message to send
+            snapshot: whether to snapshot the message when it is put in the
+                actor's inbox
             block: whether to block while waiting for a reply
             timeout: seconds to wait before timeout if blocking
 
         Raises:
             Timeout: if timeout is reached if blocking
-            Exception: any exception returned by the receiving actor if blocking
+            Exception: any exception returned by the receiving actor if blocking,
+                or an exception if `snapshot` is `True` and the message cannot
+                be copied
 
         Returns:
             a future if not blocking, or a response if blocking
@@ -165,7 +186,15 @@ class ActorRef(Generic[A]):
         except ActorDeadError:
             future.set_exception()
         else:
-            self.actor_inbox.put(Envelope(message, reply_to=future))
+            try:
+                envelope = Envelope(message, reply_to=future, snapshot=snapshot)
+            except Exception:  # noqa: BLE001
+                # The message could not be snapshotted, so it must not be put
+                # in the inbox. Fail the request instead of leaving the caller
+                # waiting for a reply that will never arrive.
+                future.set_exception()
+            else:
+                self.actor_inbox.put(envelope)
 
         if block:
             return future.get(timeout=timeout)

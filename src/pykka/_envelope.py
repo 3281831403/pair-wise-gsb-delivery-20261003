@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -24,7 +25,20 @@ class Envelope(Generic[T]):
     reply_to: Future[Any] | None
     """The future to reply to if there is a response."""
 
-    def __init__(self, message: T, reply_to: Future[Any] | None = None) -> None:
+    def __init__(
+        self,
+        message: T,
+        reply_to: Future[Any] | None = None,
+        *,
+        snapshot: bool = False,
+    ) -> None:
+        if snapshot:
+            # Take the snapshot before the envelope is put in the inbox, so that
+            # the actor sees the message as it was at the time of submission, and
+            # not any changes made by the sender while the message was queued.
+            # The reply future is intentionally not copied, as it is a channel
+            # for the reply and not part of the message payload.
+            message = copy.deepcopy(message)
         self.message = message
         self.reply_to = reply_to
 

@@ -93,12 +93,33 @@ The message itself can be of any type, for example a dict or your own
 message class type.
 
 /// warning | Mutable messages
-For performance reasons, Pykka **does not** clone the message you send
-before delivering it to the receiver. You are yourself responsible for
-either using immutable data structures or to
-[`copy.deepcopy()`][copy.deepcopy] the data you're sending off to other
-actors.
+By default, and for performance reasons, Pykka **does not** clone the message
+you send before delivering it to the receiver. The actor receives a reference
+to the very object you passed, and any change you make to it before the actor
+dequeues the message is visible to the actor.
 ///
+
+If you reuse a mutable message and keep changing it after sending it, you can
+ask Pykka to take a snapshot of the message when it is put in the actor's
+inbox by passing `snapshot=True` to [`tell()`][pykka.ActorRef.tell] or
+[`ask()`][pykka.ActorRef.ask]:
+
+```py
+message = {"items": ["A"]}
+
+actor_ref.tell(message, snapshot=True)
+message["items"].append("B")
+# The actor sees {"items": ["A"]}, as it was when it was sent.
+```
+
+The snapshot is a [`copy.deepcopy()`][copy.deepcopy] taken before the message
+is queued, so the actor never sees changes made by the sender while the
+message was waiting, and changes the actor makes to the message cannot affect
+the sender's object. This also means the message must be deep-copyable. If it
+is not, `tell()` raises the copy error, and `ask()` fails its future with the
+copy error; in both cases the message is not queued at all. The reply future
+used by [`ask()`][pykka.ActorRef.ask] is not copied, as it is the channel for
+the reply, not part of the message.
 
 Summarized in code:
 
