@@ -441,7 +441,7 @@ module Kafka
     end
 
     def pretty_partitions
-      @buffer.map {|topic, partition, _| "#{topic}/#{partition}" }.join(", ")
+      @buffer.each_batch.map { |topic, partition, _| "#{topic}/#{partition}" }.join(", ")
     end
 
     def assign_partitions!
@@ -501,7 +501,7 @@ module Kafka
         messages << message
       end
 
-      @buffer.each do |topic, partition, messages_for_partition|
+      @buffer.each_batch do |topic, partition, messages_for_partition|
         messages_for_partition.each do |message|
           messages << PendingMessage.new(
             value: message.value,

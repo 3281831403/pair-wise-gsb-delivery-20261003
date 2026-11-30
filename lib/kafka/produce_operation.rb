@@ -72,7 +72,7 @@ module Kafka
       messages_for_broker = {}
       topic_partitions = {}
 
-      @buffer.each do |topic, partition, messages|
+      @buffer.each_batch do |topic, partition, messages|
         begin
           broker = @cluster.get_leader(topic, partition)
 
@@ -108,7 +108,7 @@ module Kafka
 
           records_for_topics = {}
 
-          message_buffer.each do |topic, partition, records|
+          message_buffer.each_batch do |topic, partition, records|
             record_batch = Protocol::RecordBatch.new(
               records: records,
               first_sequence: @transaction_manager.next_sequence_for(

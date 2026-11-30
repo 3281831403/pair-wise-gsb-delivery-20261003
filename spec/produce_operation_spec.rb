@@ -147,6 +147,56 @@ describe Kafka::ProduceOperation do
 
       operation.execute
     end
+
+    it 'keeps diagnostics reads from triggering a delivery or changing what the sender extracts' do
+      buffer.clear
+      buffer.write(value: 'Hello World', key: 1, topic: 'hello', partition: 0)
+
+      delivered = []
+
+      allow(broker1).to receive(:produce) do |request|
+        delivered << request[:messages_for_topics]['hello'][0].records.map(&:value)
+        generate_successful_produce_response(request)
+      end
+
+      # The panel reads and mutates its own copies in between extractions.
+      snapshot = buffer.snapshot
+      snapshot.clear
+      buffer.messages_for(topic: 'hello', partition: 0).clear
+      buffer.each { |_topic, _partition, messages| messages.clear }
+      buffer.to_h.clear
+
+      expect(delivered).to eq []
+
+      operation.execute
+
+      expect(delivered).to eq [["Hello World"]]
+    end
+
+    it 'sends the retried record exactly once along with the new messages' do
+      buffer.clear
+      # A and B were enqueued, then the sender extracted and cleared them.
+      buffer.write(value: 'A', key: nil, topic: 't', partition: 4)
+      buffer.write(value: 'B', key: nil, topic: 't', partition: 4)
+      buffer.clear_messages(topic: 't', partition: 4)
+
+      # C arrives and A is re-enqueued after a temporary failure.
+      buffer.write(value: 'C', key: nil, topic: 't', partition: 4)
+      buffer.write(value: 'A', key: nil, topic: 't', partition: 4)
+
+      delivered = []
+
+      allow(cluster).to receive(:get_leader).with('t', 4).and_return(broker1)
+      allow(broker1).to receive(:produce) do |request|
+        delivered << request[:messages_for_topics]['t'][4].records.map(&:value)
+        generate_successful_produce_response(request)
+      end
+
+      operation.execute
+
+      expect(delivered).to eq [["C", "A"]]
+      expect(buffer.messages_for(topic: 't', partition: 4)).to eq []
+    end
   end
 
   context 'idempotent message production' do
