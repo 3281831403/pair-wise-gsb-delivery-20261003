@@ -374,7 +374,13 @@ module Kafka
     rescue Kafka::Producer::AbortTransaction
       abort_transaction
     rescue
-      abort_transaction
+      begin
+        abort_transaction
+      rescue Kafka::InvalidTxnStateError
+        # The transaction was already invalidated (e.g. by a fatal produce
+        # error that moved it to the error state). Keep the original failure
+        # visible instead of masking it with the state error from aborting.
+      end
       raise
     end
 

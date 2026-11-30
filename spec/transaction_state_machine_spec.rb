@@ -9,6 +9,27 @@ context ::Kafka::TransactionStateMachine do
     end
   end
 
+  context '#finishing_transaction?' do
+    before do
+      state_machine.transition_to!(::Kafka::TransactionStateMachine::READY)
+      state_machine.transition_to!(::Kafka::TransactionStateMachine::IN_TRANSACTION)
+    end
+
+    it 'is false while the transaction is only in progress' do
+      expect(state_machine.finishing_transaction?).to eql(false)
+    end
+
+    it 'is true once a commit has been requested' do
+      state_machine.transition_to!(::Kafka::TransactionStateMachine::COMMITTING_TRANSACTION)
+      expect(state_machine.finishing_transaction?).to eql(true)
+    end
+
+    it 'is true once an abort has been requested' do
+      state_machine.transition_to!(::Kafka::TransactionStateMachine::ABORTING_TRANSACTION)
+      expect(state_machine.finishing_transaction?).to eql(true)
+    end
+  end
+
   context '#transition_to!' do
     context 'transaction to ready' do
       context 'current state is uninitialized' do

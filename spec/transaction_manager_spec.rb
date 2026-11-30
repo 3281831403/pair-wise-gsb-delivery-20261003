@@ -382,6 +382,50 @@ describe ::Kafka::TransactionManager do
       end
     end
 
+    context 'the first transaction hits a temporary coordinator failure' do
+      let!(:manager) do
+        described_class.new(
+          logger: logger, cluster: cluster,
+          transactional: true, transactional_id: 'IDID', transactional_timeout: 600,
+          max_retries: 2, retry_backoff: 0.5
+        )
+      end
+
+      it 'retries the initial producer id allocation then reports the original error' do
+        loading_response = Kafka::Protocol::InitProducerIDResponse.new(
+          error_code: 14, producer_id: -1, producer_epoch: -1
+        )
+        success_response = Kafka::Protocol::InitProducerIDResponse.new(
+          error_code: 0, producer_id: 1234, producer_epoch: 1
+        )
+
+        expect(transaction_coordinator).to receive(:init_producer_id).ordered.and_return(loading_response)
+        expect(manager).to receive(:sleep).with(0.5).ordered
+        expect(transaction_coordinator).to receive(:init_producer_id).ordered.and_return(success_response)
+
+        manager.init_transactions
+
+        expect(manager).to be_ready
+        expect(manager.producer_id).to eql(1234)
+      end
+
+      it 'leaves the manager in error and re-raises once retries are exhausted' do
+        loading_response = Kafka::Protocol::InitProducerIDResponse.new(
+          error_code: 14, producer_id: -1, producer_epoch: -1
+        )
+
+        expect(transaction_coordinator).to receive(:init_producer_id).exactly(3).times.and_return(loading_response)
+        expect(manager).to receive(:sleep).with(0.5).twice
+
+        expect do
+          manager.init_transactions
+        end.to raise_error(Kafka::CoordinatorLoadInProgress)
+
+        expect(manager.error?).to eql(true)
+        expect(manager.producer_id).to eql(-1)
+      end
+    end
+
     context 'manager is not in transactional mode' do
       let!(:manager) do
         described_class.new(logger: logger, cluster: cluster)
@@ -429,12 +473,25 @@ describe ::Kafka::TransactionManager do
         end.to raise_error(Kafka::InvalidTxnStateError, /transaction has already started/i)
       end
 
-      it 'changes state to error' do
+      it 'keeps the original transaction active' do
         begin
           manager.begin_transaction
-        rescue;
+        rescue Kafka::InvalidTxnStateError
         end
-        expect(manager.error?).to eql(true)
+
+        expect(manager.in_transaction?).to eql(true)
+        expect(manager.error?).to eql(false)
+      end
+
+      it 'does not reacquire the producer identity' do
+        expect(transaction_coordinator).not_to receive(:init_producer_id)
+
+        expect do
+          manager.begin_transaction
+        end.to raise_error(Kafka::InvalidTxnStateError)
+
+        expect(manager.producer_id).to eql(1234)
+        expect(manager.producer_epoch).to eql(1)
       end
     end
 
@@ -707,6 +764,232 @@ describe ::Kafka::TransactionManager do
         manager.close
         expect(manager.in_transaction?).to eql(false)
       end
+    end
+  end
+
+  describe 'repeated begin on a live transaction' do
+    let!(:manager) do
+      described_class.new(
+        logger: logger, cluster: cluster,
+        transactional: true, transactional_id: 'IDID', transactional_timeout: 600
+      )
+    end
+
+    let!(:end_txn_calls) { [] }
+
+    before do
+      allow(transaction_coordinator).to receive(:add_partitions_to_txn).and_return(
+        success_add_partitions_to_txn_response('hello' => [1])
+      )
+      allow(transaction_coordinator).to receive(:end_txn) do |**args|
+        end_txn_calls << args
+        Kafka::Protocol::EndTxnResposne.new(error_code: 0)
+      end
+
+      manager.init_transactions
+      manager.begin_transaction
+      manager.add_partitions_to_transaction('hello' => [1])
+    end
+
+    it 'reports the ordering error without dropping the open transaction' do
+      expect do
+        manager.begin_transaction
+      end.to raise_error(Kafka::InvalidTxnStateError, /transaction has already started/i)
+
+      expect(manager.in_transaction?).to eql(true)
+      expect(manager.error?).to eql(false)
+    end
+
+    it 'still allows the original transaction to produce' do
+      begin
+        manager.begin_transaction
+      rescue Kafka::InvalidTxnStateError
+      end
+
+      expect { manager.add_partitions_to_transaction('hello' => [2]) }.not_to raise_error
+      expect(manager.in_transaction?).to eql(true)
+    end
+
+    it 'sends exactly one end request for the original transaction when aborted' do
+      begin
+        manager.begin_transaction
+      rescue Kafka::InvalidTxnStateError
+      end
+
+      expect(transaction_coordinator).not_to receive(:init_producer_id)
+      manager.abort_transaction
+
+      expect(end_txn_calls.length).to eql(1)
+      expect(end_txn_calls.first).to eq(
+        transactional_id: 'IDID',
+        producer_id: 1234,
+        producer_epoch: 1,
+        transaction_result: false
+      )
+      expect(manager.in_transaction?).to eql(false)
+      expect(manager.ready?).to eql(true)
+    end
+  end
+
+  describe 'ending a transaction the coordinator did not confirm' do
+    let!(:manager) do
+      described_class.new(
+        logger: logger, cluster: cluster,
+        transactional: true, transactional_id: 'IDID', transactional_timeout: 600
+      )
+    end
+
+    let!(:end_txn_calls) { [] }
+
+    before do
+      allow(transaction_coordinator).to receive(:add_partitions_to_txn).and_return(
+        success_add_partitions_to_txn_response('hello' => [1])
+      )
+
+      manager.init_transactions
+      manager.begin_transaction
+      manager.add_partitions_to_transaction('hello' => [1])
+    end
+
+    it 'surfaces the unconfirmed abort and lets a retry finish it' do
+      expect(transaction_coordinator).to receive(:end_txn) do |**args|
+        end_txn_calls << args
+        raise Kafka::ConnectionError, 'coordinator connection dropped'
+      end
+
+      expect { manager.abort_transaction }.to raise_error(Kafka::ConnectionError)
+      expect(manager.error?).to eql(false)
+
+      allow(transaction_coordinator).to receive(:end_txn) do |**args|
+        end_txn_calls << args
+        Kafka::Protocol::EndTxnResposne.new(error_code: 0)
+      end
+      expect(transaction_coordinator).not_to receive(:init_producer_id)
+
+      manager.abort_transaction
+
+      expect(end_txn_calls.length).to eql(2)
+      expect(end_txn_calls.map { |c| c[:transaction_result] }).to eq([false, false])
+      expect(end_txn_calls.map { |c| c[:producer_epoch] }).to eq([1, 1])
+      expect(manager.ready?).to eql(true)
+    end
+
+    it 'rejects a new begin until the previous end is confirmed' do
+      manager.update_sequence_for('hello', 1, 7)
+      expect(transaction_coordinator).to receive(:end_txn).once do
+        raise Kafka::RequestTimedOut
+      end
+
+      expect { manager.abort_transaction }.to raise_error(Kafka::RequestTimedOut)
+
+      expect do
+        manager.begin_transaction
+      end.to raise_error(Kafka::InvalidTxnStateError, /previous transaction is still completing/i)
+
+      # The old round still owns its producer identity, partitions and sequence.
+      expect(manager.producer_id).to eql(1234)
+      expect(manager.producer_epoch).to eql(1)
+      expect(manager.next_sequence_for('hello', 1)).to eql(7)
+      expect(manager.in_transaction?).to eql(false)
+      expect(manager.ready?).to eql(false)
+
+      # A new begin must not silently re-announce the old round's partitions.
+      expect(transaction_coordinator).not_to receive(:add_partitions_to_txn)
+    end
+
+    it 'keeps a pending commit retriable with the original identity' do
+      attempts = 0
+      allow(transaction_coordinator).to receive(:end_txn) do |**args|
+        attempts += 1
+        raise Kafka::NetworkException if attempts == 1
+
+        end_txn_calls << args
+        Kafka::Protocol::EndTxnResposne.new(error_code: 0)
+      end
+      expect(transaction_coordinator).not_to receive(:init_producer_id)
+
+      expect { manager.commit_transaction }.to raise_error(Kafka::NetworkException)
+      expect(manager.error?).to eql(false)
+
+      manager.commit_transaction
+
+      expect(end_txn_calls.length).to eql(1)
+      expect(end_txn_calls.first[:transaction_result]).to eql(true)
+      expect(end_txn_calls.first[:producer_id]).to eql(1234)
+      expect(manager.ready?).to eql(true)
+    end
+  end
+
+  describe 'two transaction rounds after a repeated begin' do
+    let!(:manager) do
+      described_class.new(
+        logger: logger, cluster: cluster,
+        transactional: true, transactional_id: 'IDID', transactional_timeout: 600
+      )
+    end
+
+    let!(:end_txn_calls) { [] }
+    let!(:add_partition_calls) { [] }
+
+    before do
+      allow(transaction_coordinator).to receive(:add_partitions_to_txn) do |**args|
+        add_partition_calls << args
+        success_add_partitions_to_txn_response(args[:topics].keys.to_h { |topic| [topic, [1]] })
+      end
+      allow(transaction_coordinator).to receive(:end_txn) do |**args|
+        end_txn_calls << args
+        Kafka::Protocol::EndTxnResposne.new(error_code: 0)
+      end
+
+      manager.init_transactions
+    end
+
+    it 'aborts the first round and commits the second with fresh partition state' do
+      manager.begin_transaction
+      manager.add_partitions_to_transaction('hello' => [1])
+      begin
+        manager.begin_transaction
+      rescue Kafka::InvalidTxnStateError
+      end
+      manager.abort_transaction
+
+      manager.begin_transaction
+      manager.add_partitions_to_transaction('hello' => [1])
+      manager.commit_transaction
+
+      expect(end_txn_calls.length).to eql(2)
+      expect(end_txn_calls[0][:transaction_result]).to eql(false)
+      expect(end_txn_calls[1][:transaction_result]).to eql(true)
+
+      # Each round announces its partitions again: the abort cleared them.
+      expect(add_partition_calls.length).to eql(2)
+      expect(add_partition_calls.map { |c| c[:topics] }).to eq([{ 'hello' => [1] }, { 'hello' => [1] }])
+      expect(manager.ready?).to eql(true)
+    end
+  end
+
+  describe 'fatal produce errors during a transaction' do
+    let!(:manager) do
+      described_class.new(
+        logger: logger, cluster: cluster,
+        transactional: true, transactional_id: 'IDID', transactional_timeout: 600
+      )
+    end
+
+    before do
+      manager.init_transactions
+      manager.begin_transaction
+    end
+
+    it 'moves to error and does not mask the failure as a successful abort' do
+      manager.transaction_error!(Kafka::InvalidProducerEpochError.new('fenced'))
+
+      expect(manager.error?).to eql(true)
+      expect(manager.in_transaction?).to eql(false)
+
+      expect do
+        manager.abort_transaction
+      end.to raise_error(Kafka::InvalidTxnStateError, /error state/i)
     end
   end
 

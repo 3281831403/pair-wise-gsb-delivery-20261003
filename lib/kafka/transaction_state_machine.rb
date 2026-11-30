@@ -60,6 +60,13 @@ module Kafka
       in_state?(ABORTING_TRANSACTION)
     end
 
+    # The coordinator has been asked to end the transaction, but has not
+    # confirmed the outcome yet. The producer identity, sequences and
+    # partitions of that transaction are still owned until the end settles.
+    def finishing_transaction?
+      in_state?(COMMITTING_TRANSACTION) || in_state?(ABORTING_TRANSACTION)
+    end
+
     def error?
       in_state?(ERROR)
     end

@@ -30,6 +30,17 @@ module Kafka
   # * `:sent_message_count` – the number of messages that were successfully sent.
   #
   class ProduceOperation
+    # Produce errors that definitively invalidate the producer or its current
+    # transaction. They must move the transaction manager's state machine to
+    # its error state, so a later commit/abort cannot silently paper over them.
+    FATAL_TRANSACTION_ERRORS = [
+      Kafka::InvalidProducerEpochError,
+      Kafka::InvalidProducerIDMappingError,
+      Kafka::InvalidTxnStateError,
+      Kafka::TransactionCoordinatorFencedError,
+      Kafka::OutOfOrderSequenceNumberError,
+    ].freeze
+
     def initialize(cluster:, transaction_manager:, buffer:, compressor:, required_acks:, ack_timeout:, logger:, instrumenter:)
       @cluster = cluster
       @transaction_manager = transaction_manager
@@ -193,6 +204,14 @@ module Kafka
           @logger.error "Not enough in-sync replicas for #{topic}/#{partition}"
         rescue Kafka::NotEnoughReplicasAfterAppend
           @logger.error "Messages written, but to fewer in-sync replicas than required for #{topic}/#{partition}"
+        rescue *FATAL_TRANSACTION_ERRORS => e
+          @logger.error "Produce to #{topic}/#{partition} invalidated the transaction: #{e.class}: #{e.message}"
+
+          if @transaction_manager.transactional?
+            @transaction_manager.transaction_error!(e)
+          end
+
+          raise
         else
           @logger.debug "Successfully appended #{records.count} messages to #{topic}/#{partition} on #{broker}"
 

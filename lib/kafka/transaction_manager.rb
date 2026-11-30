@@ -8,6 +8,26 @@ module Kafka
     TRANSACTION_RESULT_COMMIT = true
     TRANSACTION_RESULT_ABORT = false
 
+    # Errors that only mean the coordinator has not settled the end request
+    # yet; the transaction is still owned by this producer. The manager keeps
+    # the transaction's finishing state so a repeated commit/abort can retry
+    # the end request with the same producer id, epoch, partitions and
+    # sequences. Any other error is fatal and follows the existing state
+    # machine, which moves the manager to ERROR.
+    RETRIABLE_END_TXN_ERRORS = [
+      Kafka::CoordinatorLoadInProgress,
+      Kafka::CoordinatorNotAvailable,
+      Kafka::NotCoordinatorForGroup,
+      Kafka::ConcurrentTransactionError,
+      Kafka::RequestTimedOut,
+      Kafka::NetworkException,
+      Kafka::BrokerNotAvailable,
+      Kafka::ReplicaNotAvailable,
+      Kafka::NotEnoughReplicas,
+      Kafka::NotEnoughReplicasAfterAppend,
+      Kafka::ConnectionError,
+    ].freeze
+
     attr_reader :producer_id, :producer_epoch, :transactional_id
 
     def initialize(
@@ -167,86 +187,95 @@ module Kafka
     end
 
     def begin_transaction
-      force_transactional!
-      raise Kafka::InvalidTxnStateError, 'Transaction has already started' if @transaction_state.in_transaction?
-      raise Kafka::InvalidTxnStateError, 'Transaction is not ready' unless @transaction_state.ready?
+      force_transactional_for_transaction!
+
+      # A repeated begin is a caller ordering error, not a broker failure: the
+      # first transaction is still open on the broker, keeps its partitions and
+      # sequence numbers, and can still be produced to or aborted.
+      if @transaction_state.in_transaction?
+        raise Kafka::InvalidTxnStateError, 'Transaction has already started'
+      end
+
+      if @transaction_state.finishing_transaction?
+        # The coordinator has not confirmed the end of the previous round yet,
+        # so its producer id, sequence numbers and partitions are still owned.
+        raise Kafka::InvalidTxnStateError, 'Previous transaction is still completing'
+      end
+
+      unless @transaction_state.ready?
+        @transaction_state.transition_to!(TransactionStateMachine::ERROR)
+        raise Kafka::InvalidTxnStateError, 'Transaction is not ready'
+      end
 
       @transaction_state.transition_to!(TransactionStateMachine::IN_TRANSACTION)
 
       @logger.info "Begin transaction #{@transactional_id}, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
 
       nil
-    rescue
-      @transaction_state.transition_to!(TransactionStateMachine::ERROR)
-      raise
     end
 
     def commit_transaction
-      force_transactional!
+      force_transactional_for_transaction!
 
       if @transaction_state.committing_transaction?
-        @logger.warn("Transaction is being committed")
-        return
-      end
+        # The previous commit was not acknowledged; retry the end request with
+        # the same producer id and epoch instead of claiming success.
+        @logger.warn "Transaction #{@transactional_id} is still being committed, retrying"
+      elsif @transaction_state.in_transaction?
+        @transaction_state.transition_to!(TransactionStateMachine::COMMITTING_TRANSACTION)
 
-      unless @transaction_state.in_transaction?
+        @logger.info "Commiting transaction #{@transactional_id}, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
+      elsif @transaction_state.aborting_transaction?
+        raise Kafka::InvalidTxnStateError, 'Transaction is being aborted'
+      else
+        @transaction_state.transition_to!(TransactionStateMachine::ERROR)
         raise Kafka::InvalidTxnStateError, 'Transaction is not valid to commit'
       end
 
-      @transaction_state.transition_to!(TransactionStateMachine::COMMITTING_TRANSACTION)
-
-      @logger.info "Commiting transaction #{@transactional_id}, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
-
-      response = transaction_coordinator.end_txn(
-        transactional_id: @transactional_id,
-        producer_id: @producer_id,
-        producer_epoch: @producer_epoch,
-        transaction_result: TRANSACTION_RESULT_COMMIT
-      )
-      Protocol.handle_error(response.error_code)
+      end_transaction(TRANSACTION_RESULT_COMMIT)
 
       @logger.info "Transaction #{@transactional_id} is committed, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
-      complete_transaction
 
       nil
-    rescue
-      @transaction_state.transition_to!(TransactionStateMachine::ERROR)
-      raise
     end
 
     def abort_transaction
-      force_transactional!
+      force_transactional_for_transaction!
 
       if @transaction_state.aborting_transaction?
-        @logger.warn("Transaction is being aborted")
-        return
-      end
+        # The previous abort was not acknowledged; retry the end request with
+        # the same producer id and epoch instead of silently reporting success.
+        @logger.warn "Transaction #{@transactional_id} is still being aborted, retrying"
+      elsif @transaction_state.in_transaction?
+        @transaction_state.transition_to!(TransactionStateMachine::ABORTING_TRANSACTION)
 
-      unless @transaction_state.in_transaction?
+        @logger.info "Aborting transaction #{@transactional_id}, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
+      elsif @transaction_state.committing_transaction?
+        @logger.warn("Transaction is being committed")
+        return
+      elsif @transaction_state.error?
+        # The transaction was already invalidated (e.g. a fatal produce error).
+        # Do not pretend that aborting it succeeded.
+        raise Kafka::InvalidTxnStateError, 'Transaction is in an error state'
+      else
         @logger.warn('Aborting transaction that was never opened on brokers')
         return
       end
 
-      @transaction_state.transition_to!(TransactionStateMachine::ABORTING_TRANSACTION)
-
-      @logger.info "Aborting transaction #{@transactional_id}, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
-
-      response = transaction_coordinator.end_txn(
-        transactional_id: @transactional_id,
-        producer_id: @producer_id,
-        producer_epoch: @producer_epoch,
-        transaction_result: TRANSACTION_RESULT_ABORT
-      )
-      Protocol.handle_error(response.error_code)
+      end_transaction(TRANSACTION_RESULT_ABORT)
 
       @logger.info "Transaction #{@transactional_id} is aborted, Producer ID: #{@producer_id} (Epoch #{@producer_epoch})"
 
-      complete_transaction
-
       nil
-    rescue
-      @transaction_state.transition_to!(TransactionStateMachine::ERROR)
-      raise
+    end
+
+    # Records a response or send error that definitively invalidates the
+    # current transaction, so that later transaction calls fail per the
+    # existing state machine instead of being retried as if nothing happened.
+    def transaction_error!(error)
+      @logger.error "Transaction #{@transactional_id} is no longer valid: #{error.class}: #{error.message}"
+
+      @transaction_state.transition_to!(TransactionStateMachine::ERROR) unless @transaction_state.error?
     end
 
     def send_offsets_to_txn(offsets:, group_id:)
@@ -317,6 +346,15 @@ module Kafka
       end
     end
 
+    # Configuration errors are fatal for the manager, matching the historical
+    # behaviour where a failed transaction call leaves it in the error state.
+    def force_transactional_for_transaction!
+      force_transactional!
+    rescue
+      @transaction_state.transition_to!(TransactionStateMachine::ERROR)
+      raise
+    end
+
     def transaction_coordinator
       @cluster.get_transaction_coordinator(
         transactional_id: @transactional_id
@@ -332,6 +370,30 @@ module Kafka
     def complete_transaction
       @transaction_state.transition_to!(TransactionStateMachine::READY)
       @transaction_partitions = {}
+    end
+
+    # Sends the single EndTxn request for the transaction that is currently
+    # owned by this producer. Only a definitive coordinator answer completes
+    # the round: retriable coordinator failures leave the state untouched so
+    # that a repeated commit/abort retries with the same producer identity.
+    def end_transaction(transaction_result)
+      response = transaction_coordinator.end_txn(
+        transactional_id: @transactional_id,
+        producer_id: @producer_id,
+        producer_epoch: @producer_epoch,
+        transaction_result: transaction_result
+      )
+      Protocol.handle_error(response.error_code)
+
+      complete_transaction
+    rescue *RETRIABLE_END_TXN_ERRORS => e
+      @logger.warn "Transaction #{@transactional_id} is still pending on the coordinator: #{e.class}: #{e.message}"
+
+      raise
+    rescue
+      @transaction_state.transition_to!(TransactionStateMachine::ERROR)
+
+      raise
     end
   end
 end

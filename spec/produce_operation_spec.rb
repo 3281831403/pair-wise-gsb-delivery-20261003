@@ -420,6 +420,70 @@ describe Kafka::ProduceOperation do
       end
     end
 
+    context 'a partition fails with an error that invalidates the producer' do
+      before do
+        allow(transaction_manager).to receive(:add_partitions_to_transaction)
+        allow(broker1).to receive(:produce) do |request|
+          Kafka::Protocol::ProduceResponse.new(
+            topics: [
+              Kafka::Protocol::ProduceResponse::TopicInfo.new(
+                topic: 'hello',
+                partitions: [
+                  Kafka::Protocol::ProduceResponse::PartitionInfo.new(
+                    partition: 0,
+                    error_code: 47,
+                    offset: 0,
+                    timestamp: Time.now
+                  )
+                ]
+              )
+            ]
+          )
+        end
+      end
+
+      it 'marks the transaction as failed and surfaces the protocol error' do
+        expect(transaction_manager).to receive(:transaction_error!).with(
+          an_instance_of(Kafka::InvalidProducerEpochError)
+        )
+
+        expect do
+          operation.execute
+        end.to raise_error(Kafka::InvalidProducerEpochError)
+      end
+    end
+
+    context 'a partition fails with a retriable leader error' do
+      before do
+        allow(transaction_manager).to receive(:add_partitions_to_transaction)
+        allow(transaction_manager).to receive(:update_sequence_for)
+        allow(cluster).to receive(:mark_as_stale!)
+        allow(broker1).to receive(:produce) do |request|
+          Kafka::Protocol::ProduceResponse.new(
+            topics: [
+              Kafka::Protocol::ProduceResponse::TopicInfo.new(
+                topic: 'hello',
+                partitions: [
+                  Kafka::Protocol::ProduceResponse::PartitionInfo.new(
+                    partition: 0,
+                    error_code: 6,
+                    offset: 0,
+                    timestamp: Time.now
+                  )
+                ]
+              )
+            ]
+          )
+        end
+      end
+
+      it 'does not invalidate the transaction' do
+        expect(transaction_manager).not_to receive(:transaction_error!)
+
+        operation.execute
+      end
+    end
+
     context 'required_acks is different from -1' do
       let(:operation) {
         Kafka::ProduceOperation.new(

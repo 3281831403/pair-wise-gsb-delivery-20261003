@@ -442,6 +442,32 @@ describe Kafka::Producer do
     end
   end
 
+  describe "#transaction" do
+    it "aborts and re-raises the original failure" do
+      failure = Kafka::InvalidProducerEpochError.new('fenced')
+      allow(transaction_manager).to receive(:begin_transaction)
+      allow(transaction_manager).to receive(:abort_transaction)
+
+      expect do
+        producer.transaction { raise failure }
+      end.to raise_error(Kafka::InvalidProducerEpochError)
+
+      expect(transaction_manager).to have_received(:abort_transaction)
+    end
+
+    it "keeps the original failure when the transaction is already invalid" do
+      failure = Kafka::InvalidProducerEpochError.new('fenced')
+      allow(transaction_manager).to receive(:begin_transaction)
+      allow(transaction_manager).to receive(:abort_transaction).and_raise(
+        Kafka::InvalidTxnStateError, 'Transaction is in an error state'
+      )
+
+      expect do
+        producer.transaction { raise failure }
+      end.to raise_error(Kafka::InvalidProducerEpochError, /fenced/)
+    end
+  end
+
   def initialize_producer(**options)
     default_options = {
       cluster: cluster,
