@@ -1,6 +1,18 @@
 Ruby MQTT NEWS
 ==============
 
+Unreleased
+----------
+
+* Added `subscribe_and_wait` (and `subscribe(..., :wait => true)`) to wait for
+  the broker to authorise a subscription and report the granted QoS or the
+  rejection reason for every requested topic filter, in request order
+* Keep the order of topic filters given to `subscribe` as a Hash, instead of
+  sorting them
+* Subscribe acknowledgements are now matched to the request that they answer,
+  so out-of-order and late SUBACKs cannot complete the wrong caller
+
+
 Ruby MQTT Version 0.7.0 (2025-10-29)
 ------------------------------------
 

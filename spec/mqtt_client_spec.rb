@@ -34,6 +34,50 @@ describe MQTT::Client do
     end
   end
 
+  # A client that records the packets it sends and can deliver prepared
+  # acknowledgement packets to the requests that are waiting for them.
+  class ClientWithAckInjection < MQTT::Client
+    attr_reader :sent_packets
+
+    def initialize(options = {})
+      super({:host => 'localhost'}.merge(options))
+      @sent_packets = []
+      @injected_acks = {}
+    end
+
+    # Prepare an acknowledgement that is delivered as soon as a request with
+    # this id starts waiting for it (i.e. before the caller can be considered
+    # to be blocked).
+    def inject_ack(packet)
+      @injected_acks[packet.id] = packet
+    end
+
+    # Deliver an acknowledgement immediately, as the reader thread would
+    def deliver(packet)
+      send(:handle_packet, packet)
+    end
+
+    def send_packet(packet)
+      @sent_packets << packet
+      super
+    end
+
+    def wait_for_ack(id, kind)
+      queue = super
+      injected = @injected_acks.delete(id)
+      deliver(injected) if injected
+      queue
+    end
+
+    def pending_ack_count
+      instance_variable_get('@pending_acks').length
+    end
+
+    def forgotten_ack_count
+      instance_variable_get('@forgotten_acks').length
+    end
+  end
+
   describe "initializing a client" do
     it "with no arguments, it should use the defaults" do
       client = MQTT::Client.new
@@ -648,7 +692,6 @@ describe MQTT::Client do
         Queue.new << packet
       end
     end
-
     let(:client) { ClientWithPubackInjection.new }
 
     before(:each) do
@@ -775,6 +818,8 @@ describe MQTT::Client do
   end
 
   describe "when calling the 'subscribe' method" do
+    let(:client) { ClientWithAckInjection.new }
+
     before(:each) do
       client.instance_variable_set('@socket', socket)
     end
@@ -797,6 +842,240 @@ describe MQTT::Client do
     it "should write a valid SUBSCRIBE packet to the socket if given a two topic Strings with QoS in a Hash" do
       client.subscribe('a/b' => 0,'c/d' => 1)
       expect(socket.string).to eq("\x82\x0e\x00\x01\x00\x03a/b\x00\x00\x03c/d\x01")
+    end
+
+    it "should keep the order of the topic filters given in a Hash" do
+      client.subscribe('west' => 0,'east' => 1)
+      expect(socket.string).to eq("\x82\x10\x00\x01\x00\x04west\x00\x00\x04east\x01")
+    end
+
+    it "should not wait for a SUBACK by default" do
+      expect(client.subscribe('a/b')).to eq(socket.string.bytesize)
+      expect(client.pending_ack_count).to eq(0)
+    end
+
+    context "with a :wait option" do
+      it "should write a valid SUBSCRIBE packet to the socket" do
+        client.inject_ack(MQTT::Packet::Suback.new(:id => 1, :return_codes => [0]))
+        client.subscribe('a/b', :wait => true)
+        expect(socket.string).to eq("\x82\x08\x00\x01\x00\x03a/b\x00")
+      end
+
+      it "should return one result per topic filter" do
+        client.inject_ack(MQTT::Packet::Suback.new(:id => 1, :return_codes => [0]))
+        results = client.subscribe('a/b', :wait => true)
+        expect(results.length).to eq(1)
+        expect(results.first.topic).to eq('a/b')
+        expect(results.first.qos).to eq(0)
+      end
+
+      it "should accept the :wait option inside a Hash of topics" do
+        client.inject_ack(MQTT::Packet::Suback.new(:id => 1, :return_codes => [0, 1]))
+        results = client.subscribe('a/b' => 0, 'c/d' => 1, :wait => true)
+        expect(results.map(&:topic)).to eq(['a/b', 'c/d'])
+        expect(results.map(&:qos)).to eq([0, 1])
+        expect(socket.string).to eq("\x82\x0e\x00\x01\x00\x03a/b\x00\x00\x03c/d\x01")
+      end
+    end
+
+    context "when verify_subscription is enabled" do
+      let(:client) { ClientWithAckInjection.new(:verify_subscription => true) }
+
+      it "should wait for a SUBACK without being asked" do
+        client.inject_ack(MQTT::Packet::Suback.new(:id => 1, :return_codes => [0]))
+        expect(client.subscribe('a/b').first.qos).to eq(0)
+      end
+
+      it "should not wait when :wait => false is given" do
+        expect(client.subscribe('a/b', :wait => false)).to eq(socket.string.bytesize)
+        expect(client.pending_ack_count).to eq(0)
+      end
+    end
+  end
+
+  describe "when calling the 'subscribe_and_wait' method" do
+    let(:client) { ClientWithAckInjection.new }
+
+    before(:each) do
+      client.instance_variable_set('@socket', socket)
+    end
+
+    def suback(id, return_codes = [0])
+      MQTT::Packet::Suback.new(:id => id, :return_codes => return_codes)
+    end
+
+    it "should write a valid SUBSCRIBE packet to the socket" do
+      client.inject_ack(suback(1))
+      client.subscribe_and_wait('a/b')
+      expect(socket.string).to eq("\x82\x08\x00\x01\x00\x03a/b\x00")
+    end
+
+    it "should return the granted QoS for each topic filter" do
+      client.inject_ack(suback(1, [0, 1]))
+      results = client.subscribe_and_wait('a/b', 'c/d' => 1)
+      expect(results.map(&:topic)).to eq(['a/b', 'c/d'])
+      expect(results.map(&:qos)).to eq([0, 1])
+      expect(results.map(&:granted?)).to eq([true, true])
+    end
+
+    it "should report a rejected subscription with a reason" do
+      client.inject_ack(suback(1, [0x80]))
+      results = client.subscribe_and_wait('a/b')
+      expect(results.first).to be_rejected
+      expect(results.first.qos).to be_nil
+      expect(results.first.reason).to eq('rejected by broker')
+    end
+
+    it "should return the results in the order that the filters were requested" do
+      client.inject_ack(suback(1, [0x80, 1]))
+      results = client.subscribe_and_wait('west' => 0, 'east' => 1)
+      expect(results.map(&:topic)).to eq(['west', 'east'])
+      expect(results.map(&:qos)).to eq([nil, 1])
+      expect(results.map(&:reason)).to eq(['rejected by broker', nil])
+    end
+
+    it "should raise if the SUBACK has too few return codes" do
+      client.inject_ack(suback(1, [0x80]))
+      expect {
+        client.subscribe_and_wait('west' => 0, 'east' => 1)
+      }.to raise_error(MQTT::Client::SubscriptionException, /1 return code.*2 topic filter/)
+    end
+
+    it "should raise if the SUBACK has too many return codes" do
+      client.inject_ack(suback(1, [0, 0, 0]))
+      expect {
+        client.subscribe_and_wait('west' => 0, 'east' => 1)
+      }.to raise_error(MQTT::Client::SubscriptionException, /3 return code.*2 topic filter/)
+    end
+
+    it "should include the request details in the exception" do
+      client.inject_ack(suback(1, [0]))
+      expect {
+        client.subscribe_and_wait('west' => 0, 'east' => 1)
+      }.to raise_error(MQTT::Client::SubscriptionException) { |e|
+        expect(e.packet_id).to eq(1)
+        expect(e.topics).to eq([['west', 0], ['east', 1]])
+        expect(e.return_codes).to eq([0])
+        expect(e).to be_a(MQTT::ProtocolException)
+      }
+    end
+
+    it "should leave nothing behind after a return code count mismatch" do
+      client.inject_ack(suback(1, [0]))
+      expect {
+        client.subscribe_and_wait('west' => 0, 'east' => 1)
+      }.to raise_error(MQTT::Client::SubscriptionException)
+      expect(client.pending_ack_count).to eq(0)
+      expect(client.forgotten_ack_count).to eq(0)
+    end
+
+    it "should remove the request if the packet could not be sent" do
+      allow(client).to receive(:send_packet).and_raise(IOError, 'write failed')
+      expect {
+        client.subscribe_and_wait('a/b')
+      }.to raise_error(IOError)
+      expect(client.pending_ack_count).to eq(0)
+      expect(client.forgotten_ack_count).to eq(0)
+    end
+
+    it "should raise when the connection closes while waiting" do
+      thread = Thread.new do
+        begin
+          client.subscribe_and_wait('a/b')
+        rescue MQTT::Client::SubscriptionException => e
+          e
+        end
+      end
+      sleep(0.01) until client.pending_ack_count == 1
+      client.send(:handle_close)
+      expect(thread.join(2)).to eq(thread)
+      error = thread.value
+      expect(error).to be_a(MQTT::Client::SubscriptionException)
+      expect(error.message).to match(/Connection closed/)
+      expect(client.pending_ack_count).to eq(0)
+    end
+
+    it "should ignore a SUBACK for a request it never sent" do
+      expect {
+        client.send(:handle_packet, suback(999))
+      }.to_not raise_error
+    end
+
+    it "should not answer a waiting subscription with a PUBACK" do
+      thread = Thread.new { client.subscribe_and_wait('a/b') }
+      sleep(0.01) until client.pending_ack_count == 1
+      id = client.sent_packets.last.id
+      client.deliver(MQTT::Packet::Puback.new(:id => id))
+      sleep 0.05
+      expect(thread).to be_alive
+      client.deliver(suback(id, [1]))
+      expect(thread.join(2)).to eq(thread)
+      expect(thread.value.first.qos).to eq(1)
+    end
+
+    it "should still let a plain subscribe for another topic through" do
+      client.inject_ack(suback(1))
+      client.subscribe_and_wait('a/b')
+      client.subscribe('c/d')
+      expect(client.sent_packets.map { |p| p.topics }.last).to eq([['c/d', 0]])
+    end
+
+    it "should accept an answer that arrives before the caller starts waiting" do
+      # The SUBACK is handled by the reader thread as soon as the packet has
+      # been written, so it may already be on the queue before the subscriber
+      # blocks on it
+      allow(client).to receive(:send_packet).and_wrap_original do |original, packet|
+        result = original.call(packet)
+        client.deliver(suback(packet.id, [1]))
+        result
+      end
+
+      results = client.subscribe_and_wait('a/b')
+      expect(results.map(&:topic)).to eq(['a/b'])
+      expect(results.map(&:qos)).to eq([1])
+      expect(client.pending_ack_count).to eq(0)
+    end
+
+    it "should raise a timeout and leave no request behind" do
+      client.ack_timeout = 0.2
+      pump = Thread.new { loop { client.send(:handle_timeouts); sleep 0.02 } }
+
+      expect {
+        client.subscribe_and_wait('west' => 0, 'east' => 1)
+      }.to raise_error(MQTT::Client::SubscriptionException, /Timed out.*#1/) { |e|
+        expect(e.packet_id).to eq(1)
+        expect(e.topics).to eq([['west', 0], ['east', 1]])
+        expect(e.return_codes).to be_nil
+      }
+
+      pump.kill
+      expect(client.pending_ack_count).to eq(0)
+      expect(client.forgotten_ack_count).to eq(1)
+    end
+
+    it "should not hand a late answer to a different request with the same id" do
+      client.ack_timeout = 0.2
+      pump = Thread.new { loop { client.send(:handle_timeouts); sleep 0.02 } }
+
+      expect {
+        client.subscribe_and_wait('stale')
+      }.to raise_error(MQTT::Client::SubscriptionException)
+
+      # A second request reuses the identifier of the abandoned one
+      client.instance_variable_set('@last_packet_id', 0)
+      fresh = Thread.new { client.subscribe_and_wait('fresh') }
+      sleep(0.01) until client.pending_ack_count == 1
+      pump.kill
+
+      # The stale answer arrives first and must be dropped
+      client.deliver(suback(1, [0x80]))
+      sleep 0.05
+      expect(fresh).to be_alive
+
+      client.deliver(suback(1, [1]))
+      expect(fresh.join(5)).to eq(fresh)
+      expect(fresh.value.map(&:topic)).to eq(['fresh'])
+      expect(fresh.value.map(&:qos)).to eq([1])
     end
   end
 
@@ -1116,3 +1395,4 @@ describe MQTT::Client do
   end
 
 end
+

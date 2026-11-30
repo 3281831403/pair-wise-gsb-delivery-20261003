@@ -1459,6 +1459,16 @@ describe MQTT::Packet::Subscribe do
       expect(packet.topics).to eq([["a/b", 0], ["b/c", 1]])
     end
 
+    it "should keep the order that topic filters were given in a Hash" do
+      packet.topics = {'west' => 0, 'east' => 1}
+      expect(packet.topics).to eq([['west', 0], ['east', 1]])
+    end
+
+    it "should keep the order of topic filters when serialising a Hash" do
+      packet = MQTT::Packet::Subscribe.new(:topics => {'west' => 0, 'east' => 1})
+      expect(packet.to_s).to eq("\x82\x10\x00\x00\x00\x04west\x00\x00\x04east\x01")
+    end
+
     it "should be able to set the topics from a single level array ['a/b', 0]" do
       packet.topics = ['a/b', 0]
       expect(packet.topics).to eq([["a/b", 0]])

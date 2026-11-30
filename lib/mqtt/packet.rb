@@ -767,8 +767,13 @@ module MQTT
         until input.empty?
           item = input.shift
           if item.is_a?(Hash)
-            # Convert hash into an ordered array of arrays
-            @topics += item.sort
+            # Convert hash into an ordered array of arrays.
+            # The order of the hash is kept, because the broker answers a
+            # subscription request with one return code per topic filter, in
+            # the same order that the filters were sent.
+            item.each_pair do |topic, qos|
+              @topics << [topic, qos]
+            end
           elsif item.is_a?(String)
             # Peek at the next item in the array, and remove it if it is an integer
             if input.first.is_a?(Integer)

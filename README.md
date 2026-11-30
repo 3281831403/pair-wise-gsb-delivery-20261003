@@ -140,7 +140,39 @@ client.subscribe( 'topic1', 'topic2' )
 client.subscribe( 'foo/#' )
 ~~~
 
-For more information see the [MQTT::Client#subscribe] method.
+The subscribe method sends the request and returns without waiting for the
+broker to answer it. To wait for the broker to authorise the subscriptions, use
+subscribe_and_wait instead (or pass ```:wait => true``` to subscribe):
+
+~~~ ruby
+results = client.subscribe_and_wait( 'topic1' => 0, 'topic2' => 1 )
+results.each do |result|
+  if result.granted?
+    puts "#{result.topic} granted QoS #{result.qos}"
+  else
+    puts "#{result.topic} rejected: #{result.reason}"
+  end
+end
+~~~
+
+One result is returned for every requested topic filter, in the order that the
+filters were given. Each subscription request owns its own packet identifier and
+its own acknowledgement, so several subscriptions can be waiting on the same
+connection at the same time and the answers may arrive in any order.
+
+If the broker does not answer within ```ack_timeout```, if the connection is
+closed while waiting, or if the answer does not contain exactly one return code
+per topic filter, a ```MQTT::Client::SubscriptionException``` is raised instead
+and no partial result is returned. Setting ```verify_subscription``` to true
+makes every call to subscribe wait by default:
+
+~~~ ruby
+client.verify_subscription = true
+client.subscribe( 'topic1' )
+~~~
+
+For more information see the [MQTT::Client#subscribe] method and the
+[MQTT::Client#subscribe_and_wait] method.
 
 
 ### Receiving Messages ###
@@ -235,5 +267,6 @@ Contact
 [MQTT::Client.connect]:   http://rubydoc.info/gems/mqtt/MQTT/Client.connect
 [MQTT::Client#publish]:   http://rubydoc.info/gems/mqtt/MQTT/Client:publish
 [MQTT::Client#subscribe]: http://rubydoc.info/gems/mqtt/MQTT/Client:subscribe
+[MQTT::Client#subscribe_and_wait]: http://rubydoc.info/gems/mqtt/MQTT/Client:subscribe_and_wait
 [MQTT::Client#get]:       http://rubydoc.info/gems/mqtt/MQTT/Client:get
 

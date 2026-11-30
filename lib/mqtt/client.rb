@@ -38,6 +38,14 @@ module MQTT
     # Number of seconds to wait for acknowledgement packets (default is 5 seconds)
     attr_accessor :ack_timeout
 
+    # Set to true to make {#subscribe} wait for the broker to authorise every
+    # subscription it sends (default is false).
+    #
+    # The same result can be requested for a single call by passing
+    # `:wait => true` to {#subscribe}, or by using {#subscribe_and_wait};
+    # the attribute only changes the default for calls that do not say.
+    attr_accessor :verify_subscription
+
     # Number of seconds to connect to the server (default is 90 seconds)
     attr_accessor :connect_timeout
 
@@ -62,6 +70,104 @@ module MQTT
     # Last ping response time
     attr_reader :last_ping_response
 
+    # The outcome of subscribing to a single topic filter, as granted by the
+    # broker in a SUBACK packet.
+    #
+    # One of these is returned for every requested filter, in the same order
+    # that the filters were given to {#subscribe_and_wait}.
+    class SubscriptionResult
+      # The topic filter that this result is for
+      attr_reader :topic
+
+      # The QoS level that was requested for the topic filter
+      attr_reader :requested_qos
+
+      # The raw return code from the SUBACK packet
+      attr_reader :return_code
+
+      # Return code meaning that the subscription was refused by the broker
+      FAILURE_RETURN_CODE = 0x80
+
+      # The QoS levels that the broker is allowed to grant
+      GRANTED_QOS_LEVELS = [0, 1, 2].freeze
+
+      # Create a new subscription result
+      def initialize(topic, requested_qos, return_code)
+        @topic = topic
+        @requested_qos = requested_qos
+        @return_code = return_code
+      end
+
+      # The QoS level that the broker granted, or nil if it was rejected
+      def qos
+        granted? ? return_code : nil
+      end
+
+      # Returns true if the broker authorised the subscription
+      def granted?
+        GRANTED_QOS_LEVELS.include?(return_code)
+      end
+
+      # Returns true if the broker refused the subscription
+      def rejected?
+        !granted?
+      end
+
+      # A human readable reason for the broker refusing the subscription,
+      # or nil if it was granted
+      def reason
+        return nil if granted?
+        return 'rejected by broker' if return_code == FAILURE_RETURN_CODE
+
+        format('unexpected return code 0x%2.2X', return_code)
+      end
+
+      def ==(other)
+        other.is_a?(SubscriptionResult) &&
+          other.topic == topic &&
+          other.requested_qos == requested_qos &&
+          other.return_code == return_code
+      end
+      alias eql? ==
+
+      def hash
+        [topic, requested_qos, return_code].hash
+      end
+
+      def to_a
+        [topic, qos, reason]
+      end
+
+      def inspect
+        if granted?
+          "\#<#{self.class}: '#{topic}' granted QoS #{qos}>"
+        else
+          "\#<#{self.class}: '#{topic}' rejected (#{reason})>"
+        end
+      end
+    end
+
+    # Raised when a subscription request cannot be completed, either because
+    # the broker did not answer, the connection went away, or the answer could
+    # not be matched item by item to the request that was sent.
+    class SubscriptionException < MQTT::ProtocolException
+      # Packet identifier of the subscription request that failed
+      attr_reader :packet_id
+
+      # Topic filters that were requested, as [topic, qos] pairs
+      attr_reader :topics
+
+      # Return codes that the broker sent, or nil if no SUBACK was received
+      attr_reader :return_codes
+
+      def initialize(message, packet_id = nil, topics = nil, return_codes = nil)
+        super(message)
+        @packet_id = packet_id
+        @topics = topics
+        @return_codes = return_codes
+      end
+    end
+
     # Timeout between select polls (in seconds)
     SELECT_TIMEOUT = 0.5
 
@@ -74,6 +180,7 @@ module MQTT
       :clean_session => true,
       :client_id => nil,
       :ack_timeout => 5,
+      :verify_subscription => false,
       :connect_timeout => 30,
       :username => nil,
       :password => nil,
@@ -176,10 +283,16 @@ module MQTT
       @last_ping_response = current_time
       @socket = nil
       @read_queue = Queue.new
-      @pubacks = {}
+      # Acknowledgements (PUBACK and SUBACK) that a caller is waiting for,
+      # keyed by the packet identifier of the request that they answer
+      @pending_acks = {}
+      # Packet identifiers of requests whose caller gave up, which must not
+      # have their late answer handed to another caller
+      @forgotten_acks = {}
       @read_thread = nil
       @write_semaphore = Mutex.new
-      @pubacks_semaphore = Mutex.new
+      @pending_acks_semaphore = Mutex.new
+      @packet_id_semaphore = Mutex.new
     end
 
     # Get the OpenSSL context, that is used if SSL/TLS is enabled
@@ -335,30 +448,68 @@ module MQTT
         :payload => payload
       )
 
-      queue = qos.zero? ? nil : wait_for_puback(packet.id)
-
-      res = send_packet(packet)
-
-      return unless queue
-
-      deadline = current_time + @ack_timeout
-
-      loop do
-        response = queue.pop
-        case response
-        when :read_timeout
-          return -1 if current_time > deadline
-        when :close
-          return -1
-        else
-          @pubacks_semaphore.synchronize do
-            @pubacks.delete packet.id
-          end
-          break
-        end
+      if qos.zero?
+        send_packet(packet)
+        return
       end
 
-      res
+      queue = wait_for_puback(packet.id)
+      timed_out = false
+
+      begin
+        res = send_packet(packet)
+
+        case await_ack(queue)
+        when :timeout
+          # The publication has given up, but its PUBACK may still arrive and
+          # must not be mistaken for the answer to a later request
+          timed_out = true
+          -1
+        when :close
+          -1
+        else
+          res
+        end
+      ensure
+        forget_ack(packet.id, :puback, timed_out)
+      end
+    end
+
+    # Send a subscribe message for one or more topics on the MQTT server and
+    # wait for the broker to authorise the subscriptions.
+    #
+    # Takes the same topic filters as {#subscribe} and returns one
+    # {SubscriptionResult} per requested filter, in the order that the filters
+    # were requested. Each result carries the QoS level that the broker
+    # granted, or the reason that the subscription was rejected.
+    #
+    # For example:
+    #   results = client.subscribe_and_wait( 'a/b' => 0, 'c/d' => 1 )
+    #   results.each do |result|
+    #     if result.granted?
+    #       puts "#{result.topic} granted QoS #{result.qos}"
+    #     else
+    #       puts "#{result.topic} rejected: #{result.reason}"
+    #     end
+    #   end
+    #
+    # The same behaviour can be requested from {#subscribe} by passing
+    # `:wait => true`, or made the default for every call by setting
+    # {#verify_subscription}:
+    #   client.subscribe( 'a/b', :wait => true )
+    #
+    # Every call owns its own request and its own acknowledgement.
+    # Subscriptions started from other threads on the same connection are
+    # unaffected, and replies that arrive out of order are matched to the
+    # request that they answer using the packet identifier.
+    #
+    # Raises {SubscriptionException} if no SUBACK arrives within the
+    # acknowledgement timeout, if the connection is closed while waiting, or
+    # if the SUBACK does not contain exactly one return code per topic filter.
+    # No partial result is returned in those cases.
+    def subscribe_and_wait(*topics)
+      topic_filters, = split_subscribe_arguments(topics)
+      subscribe_and_await(topic_filters)
     end
 
     # Send a subscribe message for one or more topics on the MQTT server.
@@ -367,16 +518,28 @@ module MQTT
     # * Array: subscribe to multiple topics with QoS 0
     # * Hash: subscribe to multiple topics where the key is the topic and the value is the QoS level
     #
+    # By default the packet is sent and the method returns without waiting for
+    # the broker to acknowledge the request. Pass `:wait => true`, or set
+    # {#verify_subscription} to true, to instead behave like
+    # {#subscribe_and_wait} and return one {SubscriptionResult} per filter.
+    #
     # For example:
     #   client.subscribe( 'a/b' )
     #   client.subscribe( 'a/b', 'c/d' )
     #   client.subscribe( ['a/b',0], ['c/d',1] )
     #   client.subscribe( 'a/b' => 0, 'c/d' => 1 )
+    #   client.subscribe( 'a/b' => 0, 'c/d' => 1, :wait => true )
     #
     def subscribe(*topics)
+      topic_filters, options = split_subscribe_arguments(topics)
+
+      if options[:wait] || (options.empty? && @verify_subscription)
+        return subscribe_and_await(topic_filters)
+      end
+
       packet = MQTT::Packet::Subscribe.new(
         :id => next_packet_id,
-        :topics => topics
+        :topics => topic_filters
       )
       send_packet(packet)
     end
@@ -466,6 +629,114 @@ module MQTT
 
     private
 
+    # A request that a caller is blocked on, waiting for the broker to
+    # acknowledge it. Acknowledgements are matched to the request by packet
+    # identifier and by packet type, so that the answer to one request can
+    # never complete a different one.
+    class PendingAck
+      # Type of acknowledgment packet that is expected (:puback or :suback)
+      attr_reader :kind
+
+      # Queue that the acknowledgment packet is pushed onto
+      attr_reader :queue
+
+      def initialize(kind)
+        @kind = kind
+        @queue = Queue.new
+      end
+    end
+    private_constant :PendingAck
+
+    # Options that may be given as the final argument of #subscribe
+    SUBSCRIBE_OPTIONS = [:wait].freeze
+    private_constant :SUBSCRIBE_OPTIONS
+
+    # Packet types that answer a request sent by this client
+    ACK_PACKET_TYPES = [MQTT::Packet::Puback, MQTT::Packet::Suback].freeze
+    private_constant :ACK_PACKET_TYPES
+
+    # Separate the topic filters from the options in the arguments of
+    # #subscribe. Options are recognised inside a Hash, so both
+    # `subscribe('a/b', :wait => true)` and
+    # `subscribe('a/b' => 0, :wait => true)` work.
+    def split_subscribe_arguments(arguments)
+      options = {}
+      filters = []
+
+      arguments.each do |argument|
+        if argument.is_a?(Hash)
+          remaining = argument.dup
+          SUBSCRIBE_OPTIONS.each do |key|
+            options[key] = remaining.delete(key) if remaining.key?(key)
+          end
+          filters << remaining unless remaining.empty?
+        else
+          filters << argument
+        end
+      end
+
+      [filters, options]
+    end
+
+    # Send a SUBSCRIBE packet and block until the broker answers it, returning
+    # one SubscriptionResult per topic filter that was requested.
+    def subscribe_and_await(topic_filters)
+      packet = MQTT::Packet::Subscribe.new(
+        :id => next_packet_id,
+        :topics => topic_filters
+      )
+      requested = packet.topics.map { |topic, qos| [topic, qos] }
+
+      ack = wait_for_ack(packet.id, :suback)
+      timed_out = false
+
+      begin
+        send_packet(packet)
+
+        case (response = await_ack(ack))
+        when :timeout
+          # The broker may still answer this request later; that answer must
+          # not be handed to any other caller
+          timed_out = true
+          raise SubscriptionException.new(
+            "Timed out waiting for SUBACK for subscription request ##{packet.id}",
+            packet.id, requested, nil
+          )
+        when :close
+          raise SubscriptionException.new(
+            "Connection closed while waiting for SUBACK for subscription request ##{packet.id}",
+            packet.id, requested, nil
+          )
+        else
+          build_subscription_results(packet, response)
+        end
+      ensure
+        forget_ack(packet.id, :suback, timed_out)
+      end
+    end
+
+    # Convert a SUBACK packet into one SubscriptionResult per requested filter.
+    #
+    # The return codes in a SUBACK are in the same order as the topic filters
+    # in the SUBSCRIBE packet, so anything else (too few, too many or none) is
+    # a protocol error and no results are returned at all.
+    def build_subscription_results(request, suback)
+      return_codes = suback.return_codes
+
+      if return_codes.nil? || return_codes.length != request.topics.length
+        raise SubscriptionException.new(
+          "SUBACK for subscription request ##{request.id} contains " \
+          "#{return_codes.nil? ? 'no' : return_codes.length} return code(s) " \
+          "but #{request.topics.length} topic filter(s) were requested",
+          request.id, request.topics, return_codes
+        )
+      end
+
+      request.topics.zip(return_codes).map do |(topic, qos), return_code|
+        SubscriptionResult.new(topic, qos, return_code)
+      end
+    end
+
     # Try to read a packet from the server
     # Also sends keep-alive ping packets.
     def receive_packet
@@ -488,9 +759,54 @@ module MQTT
       Thread.current[:parent].raise(exp)
     end
 
+    # Register interest in the PUBACK for a publish request
     def wait_for_puback(id)
-      @pubacks_semaphore.synchronize do
-        @pubacks[id] = Queue.new
+      wait_for_ack(id, :puback)
+    end
+
+    # Register interest in the acknowledgement packet for a request and return
+    # the queue that the answer will be pushed onto
+    def wait_for_ack(id, kind)
+      @pending_acks_semaphore.synchronize do
+        @pending_acks[id] = PendingAck.new(kind)
+      end.queue
+    end
+
+    # Remove a request from the table of pending acknowledgements.
+    #
+    # Normally the entry is simply deleted. If the caller gave up while no
+    # answer had arrived, the identifier is remembered as forgotten instead:
+    # the broker may still answer that request, and that answer must be
+    # discarded rather than handed to whichever caller reuses the identifier
+    # next. A forgotten identifier is cleared when its late answer arrives, or
+    # when the connection that could have sent it goes away.
+    def forget_ack(id, kind, abandon = false)
+      @pending_acks_semaphore.synchronize do
+        @pending_acks.delete(id)
+
+        if abandon
+          @forgotten_acks[id] = kind
+        else
+          @forgotten_acks.delete(id)
+        end
+      end
+    end
+
+    # Block until the acknowledgement for a request arrives, the caller's
+    # deadline expires or the connection closes.
+    def await_ack(queue, timeout = @ack_timeout)
+      deadline = current_time + timeout
+
+      loop do
+        response = queue.pop
+        case response
+        when :read_timeout
+          return :timeout if current_time > deadline
+        when :close
+          return :close
+        else
+          return response
+        end
       end
     end
 
@@ -500,24 +816,48 @@ module MQTT
         @read_queue.push(packet)
       elsif packet.class == MQTT::Packet::Pingresp
         @last_ping_response = current_time
-      elsif packet.class == MQTT::Packet::Puback
-        @pubacks_semaphore.synchronize do
-          @pubacks[packet.id] << packet if @pubacks[packet.id]
-        end
+      elsif ACK_PACKET_TYPES.include?(packet.class)
+        deliver_ack(packet)
       end
       # Ignore all other packets
       # FIXME: implement responses for QoS  2
     end
 
+    # Hand an acknowledgement packet to the request that is waiting for it
+    def deliver_ack(packet)
+      kind = ack_kind(packet)
+
+      @pending_acks_semaphore.synchronize do
+        # The first answer for an abandoned request is dropped, because the
+        # caller has already gone and it must not be handed to a newer request
+        # that happens to reuse the identifier. The next answer for that
+        # identifier belongs to whoever is waiting for it now.
+        if @forgotten_acks[packet.id] == kind
+          @forgotten_acks.delete(packet.id)
+          next
+        end
+
+        ack = @pending_acks[packet.id]
+        ack.queue << packet if ack && ack.kind == kind
+      end
+    end
+
+    def ack_kind(packet)
+      packet.class == MQTT::Packet::Suback ? :suback : :puback
+    end
+
     def handle_timeouts
-      @pubacks_semaphore.synchronize do
-        @pubacks.each_value { |q| q << :read_timeout }
+      @pending_acks_semaphore.synchronize do
+        @pending_acks.each_value { |ack| ack.queue << :read_timeout }
       end
     end
 
     def handle_close
-      @pubacks_semaphore.synchronize do
-        @pubacks.each_value { |q| q << :close }
+      @pending_acks_semaphore.synchronize do
+        @pending_acks.each_value { |ack| ack.queue << :close }
+        # Nothing that was waiting on this connection can be completed by it
+        @pending_acks.clear
+        @forgotten_acks.clear
       end
     end
 
@@ -598,9 +938,13 @@ module MQTT
     end
 
     def next_packet_id
-      @last_packet_id = (@last_packet_id || 0).next
-      @last_packet_id = 1 if @last_packet_id > 0xffff
-      @last_packet_id
+      # Requests can be started from several threads on the same connection,
+      # so the counter must not hand the same identifier out twice
+      @packet_id_semaphore.synchronize do
+        @last_packet_id = (@last_packet_id || 0).next
+        @last_packet_id = 1 if @last_packet_id > 0xffff
+        @last_packet_id
+      end
     end
 
     def open_tcp_socket

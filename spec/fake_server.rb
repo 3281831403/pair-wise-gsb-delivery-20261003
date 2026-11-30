@@ -26,9 +26,15 @@ class MQTT::FakeServer
   attr_reader :last_publish
   attr_reader :thread
   attr_reader :pings_received
+  attr_reader :subscribes_received
   attr_accessor :respond_to_pings
   attr_accessor :just_one_connection
   attr_accessor :logger
+
+  # Optional list of SUBACK return codes to use for incoming SUBSCRIBE packets,
+  # consumed in the order that the requests arrive. When it runs out, every
+  # topic filter is granted QoS 0.
+  attr_accessor :suback_return_codes
 
   # Create a new fake MQTT server
   #
@@ -40,6 +46,8 @@ class MQTT::FakeServer
     @pings_received = 0
     @just_one_connection = false
     @respond_to_pings = true
+    @subscribes_received = 0
+    @suback_return_codes = []
   end
 
   # Get the logger used by the server
@@ -98,17 +106,20 @@ class MQTT::FakeServer
         when MQTT::Packet::Connect
           client.write MQTT::Packet::Connack.new(:return_code => 0)
         when MQTT::Packet::Publish
-          client.write packet
           @last_publish = packet
+          client.write packet
 
           if packet.qos > 0
             puback = MQTT::Packet::Puback.new(:id => packet.id)
             client.write puback
           end
         when MQTT::Packet::Subscribe
+          @subscribes_received += 1
+          return_codes = @suback_return_codes.shift
+          return_codes ||= Array.new(packet.topics.length, 0)
           client.write MQTT::Packet::Suback.new(
             :id => packet.id,
-            :return_codes => 0
+            :return_codes => return_codes
           )
           topic = packet.topics[0][0]
           client.write MQTT::Packet::Publish.new(
@@ -130,6 +141,10 @@ class MQTT::FakeServer
     rescue MQTT::ProtocolException => e
       logger.warn "Protocol error, closing connection: #{e}"
       client.close
+    rescue IOError, SystemCallError
+      # The client went away (possibly before we read its last packet);
+      # on some platforms closing a socket discards what is still buffered
+      client.close unless client.closed?
   end
 
 end
