@@ -176,10 +176,18 @@ module MQTT
       @last_ping_response = current_time
       @socket = nil
       @read_queue = Queue.new
+      # Map of packet id => Queue for QoS 1 publishes still awaiting a PUBACK
       @pubacks = {}
+      # Set of packet ids whose waiters finished (e.g. timed out) but whose
+      # late PUBACKs may still be in flight from the server
+      @tombstoned_ids = {}
       @read_thread = nil
       @write_semaphore = Mutex.new
       @pubacks_semaphore = Mutex.new
+      # Bumped every time a new network connection is established so that
+      # read events belonging to a previous socket cannot touch new waiters
+      @connection_generation = 0
+      @last_packet_id = 0
     end
 
     # Get the OpenSSL context, that is used if SSL/TLS is enabled
@@ -281,10 +289,16 @@ module MQTT
         # Receive response
         receive_connack
 
+        # A new network connection gets a fresh packet identifier space.
+        # Any waiters left over from the old socket are released on close,
+        # so start the identifier ownership bookkeeping from scratch.
+        reset_packet_id_state
+
         # Start packet reading thread
-        @read_thread = Thread.new(Thread.current) do |parent|
+        generation = @connection_generation
+        @read_thread = Thread.new(Thread.current, generation) do |parent, conn_generation|
           Thread.current[:parent] = parent
-          receive_packet while connected?
+          receive_packet while connected? && conn_generation == @connection_generation
         end
       end
 
@@ -313,7 +327,10 @@ module MQTT
         send_packet(packet)
       end
       @socket.close unless @socket.nil?
+      # Releases every waiter and clears the identifier space for any
+      # subsequent reconnect on this client instance.
       handle_close
+      reset_packet_id_state
       @socket = nil
     end
 
@@ -323,9 +340,28 @@ module MQTT
     end
 
     # Publish a message on a particular topic to the MQTT server.
+    #
+    # For QoS 1 publishes the call blocks until the server acknowledges the
+    # packet, the acknowledgement timeout elapses or the connection is closed.
+    #
+    # A packet identifier is only released for reuse once the publish reaches a
+    # final state. On timeout the identifier is kept as a tombstone so that it
+    # cannot be handed to another publish while a late PUBACK from the server
+    # may still arrive.
     def publish(topic, payload = '', retain = false, qos = 0)
       raise ArgumentError, 'Topic name cannot be nil' if topic.nil?
       raise ArgumentError, 'Topic name cannot be empty' if topic.empty?
+
+      if qos.zero?
+        packet = MQTT::Packet::Publish.new(
+          :id => 0,
+          :qos => qos,
+          :retain => retain,
+          :topic => topic,
+          :payload => payload
+        )
+        return send_packet(packet)
+      end
 
       packet = MQTT::Packet::Publish.new(
         :id => next_packet_id,
@@ -335,11 +371,17 @@ module MQTT
         :payload => payload
       )
 
-      queue = qos.zero? ? nil : wait_for_puback(packet.id)
+      # Reserve the identifier: the waiter owns it until the publish finishes.
+      queue = wait_for_puback(packet.id)
 
-      res = send_packet(packet)
-
-      return unless queue
+      begin
+        res = send_packet(packet)
+      rescue ::Exception
+        # The packet never reached the wire, so no late PUBACK can arrive:
+        # release the identifier immediately instead of tombstoning it.
+        release_puback_waiter(packet.id, false)
+        raise
+      end
 
       deadline = current_time + @ack_timeout
 
@@ -347,13 +389,18 @@ module MQTT
         response = queue.pop
         case response
         when :read_timeout
-          return -1 if current_time > deadline
+          if current_time > deadline
+            # The caller stops waiting, but the server may still answer later:
+            # tombstone the identifier instead of returning it to the pool.
+            timeout_puback_waiter(packet.id)
+            return -1
+          end
         when :close
+          # A closed connection cannot deliver a late acknowledgement.
+          release_puback_waiter(packet.id, false)
           return -1
         else
-          @pubacks_semaphore.synchronize do
-            @pubacks.delete packet.id
-          end
+          release_puback_waiter(packet.id, false)
           break
         end
       end
@@ -468,56 +515,114 @@ module MQTT
 
     # Try to read a packet from the server
     # Also sends keep-alive ping packets.
-    def receive_packet
+    #
+    # The generation of the connection that started this read loop is captured
+    # when the thread is created. Events read from a socket belonging to an old
+    # connection are discarded so they can never affect new waiters.
+    def receive_packet(connection_generation = @connection_generation)
       # Poll socket - is there data waiting?
       result = IO.select([@socket], [], [], SELECT_TIMEOUT)
-      handle_timeouts
+      handle_timeouts(connection_generation)
       unless result.nil?
         # Yes - read in the packet
         packet = MQTT::Packet.read(@socket)
-        handle_packet packet
+        handle_packet(packet, connection_generation)
       end
       keep_alive!
     # Pass exceptions up to parent thread
     rescue ::Exception => exp
-      unless @socket.nil?
+      if connection_generation == @connection_generation && !@socket.nil?
         @socket.close
         @socket = nil
-        handle_close
+        handle_close(connection_generation)
       end
       Thread.current[:parent].raise(exp)
     end
 
+    # Register a queue that will receive the PUBACK for the given packet id.
+    # The identifier becomes owned by this waiter until it is released.
     def wait_for_puback(id)
       @pubacks_semaphore.synchronize do
         @pubacks[id] = Queue.new
       end
     end
 
-    def handle_packet(packet)
+    # Move a waiter out of the active map. When +tombstone+ is true the
+    # identifier is kept reserved because a late acknowledgement may still
+    # arrive for it.
+    def release_puback_waiter(id, tombstone)
+      @pubacks_semaphore.synchronize do
+        @pubacks.delete(id)
+        @tombstoned_ids[id] = true if tombstone
+      end
+    end
+
+    # The caller has given up waiting, but the request was written to the
+    # server: keep the identifier reserved as a tombstone against late PUBACKs.
+    def timeout_puback_waiter(id)
+      release_puback_waiter(id, true)
+    end
+
+    def handle_packet(packet, connection_generation = @connection_generation)
+      return unless connection_generation == @connection_generation
+
       if packet.class == MQTT::Packet::Publish
         # Add to queue
         @read_queue.push(packet)
       elsif packet.class == MQTT::Packet::Pingresp
         @last_ping_response = current_time
       elsif packet.class == MQTT::Packet::Puback
-        @pubacks_semaphore.synchronize do
-          @pubacks[packet.id] << packet if @pubacks[packet.id]
-        end
+        handle_puback(packet)
       end
       # Ignore all other packets
       # FIXME: implement responses for QoS  2
     end
 
-    def handle_timeouts
+    # Route an incoming PUBACK to the publish that is still waiting for it.
+    #
+    # A PUBACK for a request whose waiter already timed out only clears the
+    # tombstone so the identifier may be recycled; it can never make a current
+    # publish with a reused identifier succeed.
+    def handle_puback(packet)
+      @pubacks_semaphore.synchronize do
+        queue = @pubacks[packet.id]
+        if queue
+          queue << packet
+        else
+          # Either a truly unknown packet id or a late acknowledgement for a
+          # request that already timed out: simply drop the reservation.
+          @tombstoned_ids.delete(packet.id)
+        end
+      end
+    end
+
+    def handle_timeouts(connection_generation = @connection_generation)
+      return unless connection_generation == @connection_generation
+
       @pubacks_semaphore.synchronize do
         @pubacks.each_value { |q| q << :read_timeout }
       end
     end
 
-    def handle_close
+    # Release every waiter when the connection goes away. The identifiers can
+    # be returned to the pool because a closed socket cannot carry late acks.
+    def handle_close(connection_generation = @connection_generation)
+      return unless connection_generation == @connection_generation
+
       @pubacks_semaphore.synchronize do
         @pubacks.each_value { |q| q << :close }
+        @pubacks.clear
+        @tombstoned_ids.clear
+      end
+    end
+
+    # Reset the packet identifier ownership bookkeeping for a fresh connection
+    def reset_packet_id_state
+      @pubacks_semaphore.synchronize do
+        @pubacks.clear
+        @tombstoned_ids.clear
+        @last_packet_id = 0
+        @connection_generation += 1
       end
     end
 
@@ -597,10 +702,21 @@ module MQTT
       }
     end
 
+    # Return the next free packet identifier.
+    #
+    # Identifiers owned by publishes still awaiting a PUBACK and identifiers
+    # kept as tombstones for timed-out requests are skipped, even when the
+    # 1..65535 space wraps around. If no identifier is free an
+    # MQTT::PacketIdExhaustedException is raised so the failure is observable.
     def next_packet_id
-      @last_packet_id = (@last_packet_id || 0).next
-      @last_packet_id = 1 if @last_packet_id > 0xffff
-      @last_packet_id
+      @pubacks_semaphore.synchronize do
+        0xffff.times do
+          @last_packet_id = (@last_packet_id % 0xffff) + 1
+          id = @last_packet_id
+          return id unless @pubacks.key?(id) || @tombstoned_ids.key?(id)
+        end
+        raise MQTT::PacketIdExhaustedException
+      end
     end
 
     def open_tcp_socket

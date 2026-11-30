@@ -1,6 +1,23 @@
 Ruby MQTT NEWS
 ==============
 
+Unreleased
+----------
+
+* Align QoS 1 publish lifecycle with packet identifier ownership on the
+  connection: timed-out publishes keep their identifier reserved (tombstone)
+  until the late PUBACK arrives, so an acknowledgement for an old request can
+  never satisfy a new publish
+* Skip identifiers still owned by waiting publishes or held as tombstones when
+  the 1..65535 identifier space wraps around, and raise
+  MQTT::PacketIdExhaustedException when no identifier is free
+* Release a publish's identifier immediately if the packet could not be
+  written; only publishes actually sent keep a tombstone on timeout
+* Isolate read events per connection with a generation counter so that events
+  from a previous socket cannot affect waiters after a clean reconnect; a new
+  connection restarts the identifier space at 1
+
+
 Ruby MQTT Version 0.7.0 (2025-10-29)
 ------------------------------------
 

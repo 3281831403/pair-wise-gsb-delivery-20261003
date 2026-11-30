@@ -29,6 +29,16 @@ module MQTT
   class NotConnectedException < MQTT::Exception
   end
 
+  # A PacketIdExhaustedException will be raised when every
+  # MQTT packet identifier is either owned by a request that is
+  # still waiting for an acknowledgement or reserved as a tombstone
+  # for a request whose late acknowledgement may still arrive.
+  class PacketIdExhaustedException < MQTT::Exception
+    def initialize(msg = 'No free MQTT packet identifiers are available')
+      super
+    end
+  end
+
   autoload :Client,   'mqtt/client'
   autoload :Packet,   'mqtt/packet'
   autoload :Proxy,    'mqtt/proxy'
