@@ -34,7 +34,12 @@ def get_requires_for_build_wheel(config_settings=None):
         docstring, version = get_docstring_and_version_via_ast(module)
 
     if (want_summary and not docstring) or (want_version and not version):
-        return info.metadata.get('requires_dist', [])
+        # Only the base dependencies are needed to import the module & read
+        # its metadata. Optional-dependencies (extras) are recorded in
+        # requires_dist for publishing, but must not be pulled into the
+        # build environment. The base requirements are recorded verbatim
+        # (with any environment markers) under the internal '.none' key.
+        return list(info.reqs_by_extra.get('.none', []))
     else:
         return []
 
