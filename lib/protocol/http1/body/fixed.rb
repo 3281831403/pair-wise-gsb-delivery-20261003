@@ -41,15 +41,71 @@ module Protocol
 				def close(error = nil)
 					if connection = @connection
 						@connection = nil
-						
+
 						unless @remaining == 0
 							connection.close_read
 						end
 					end
-					
+
 					super
 				end
-				
+
+				# Drain the remaining body, up to the given budget, so that the connection can be reused to read the next response.
+				#
+				# Reads and discards up to `@remaining` bytes — never more than the boundary of this response — including any data already buffered by the underlying stream but not yet delivered. If the body cannot be fully drained within the given budget, the read side of the connection is closed, as per {#close}.
+				#
+				# @parameter budget [Integer | Nil] the maximum number of bytes to drain, or nil to drain all remaining data.
+				# @parameter timeout [Numeric | Nil] the maximum time to wait for the remaining data, in seconds, or nil to wait indefinitely.
+				# @returns [Boolean] true if the body was fully drained and the connection can be reused to read the next response.
+				# @raises [DrainError] if the time budget expired before the body was fully drained.
+				def drain(budget = nil, timeout: nil)
+					if connection = @connection
+						# From this point on, we are responsible for the cleanup of the connection:
+						@connection = nil
+
+						begin
+							if timeout
+								deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+							end
+
+							while @remaining > 0
+								if budget
+									# The budget was exhausted before the body was fully drained:
+									break if budget <= 0
+
+									length = [@remaining, BLOCK_SIZE, budget].min
+								else
+									length = [@remaining, BLOCK_SIZE].min
+								end
+
+								if deadline
+									remaining_time = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+									unless connection.wait_readable(remaining_time > 0 ? remaining_time : 0)
+										raise DrainError.new("Time budget expired while draining body", length: @length, remaining: @remaining)
+									end
+								end
+
+								chunk = connection.readpartial(length)
+
+								@remaining -= chunk.bytesize
+								budget -= chunk.bytesize if budget
+							end
+
+							if @remaining == 0
+								connection.receive_end_stream!
+								return true
+							end
+						ensure
+							# If the body was not fully drained, the connection cannot be reused:
+							connection.close_read unless @remaining == 0
+						end
+					end
+
+					# If the body was already fully read, the connection can be reused:
+					return @remaining == 0
+				end
+
 				# Read a chunk of data.
 				#
 				# @returns [String | Nil] the next chunk of data.

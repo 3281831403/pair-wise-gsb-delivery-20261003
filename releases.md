@@ -3,6 +3,7 @@
 ## Unreleased
 
   - `Protocol::HTTP1::Connection#write_body` accepts a trailing `request` argument. When true, an HTTP/1.0 body of unknown length raises `ProtocolError` instead of being written close-delimited, which the server would read as the next request. Clients should pass it when writing request bodies.
+  - Add `Protocol::HTTP1::Body::Fixed#drain`, which discards the remaining body — up to an optional byte budget and `timeout:` — and reports whether the connection can be reused to read the next response. If the body cannot be fully drained, the read side of the connection is closed as per `#close`; if the time budget expires, a `Protocol::HTTP1::DrainError` is raised which includes the confirmed progress. `Protocol::HTTP1::Connection#close_read` is now idempotent, and `Connection#wait_readable` was added to support time-budgeted reads.
 
 ## v0.41.0
 

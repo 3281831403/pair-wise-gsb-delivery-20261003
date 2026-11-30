@@ -215,11 +215,26 @@ module Protocol
 			end
 			
 			# Close the read end of the connection and transition to the half-closed remote state (or closed if already in the half-closed local state).
+			#
+			# If the connection is already closed for reading, this method does nothing, ensuring the close notification is not emitted twice.
 			def close_read
-				unless @state == :closed
+				unless @state == :closed or @state == :half_closed_remote
 					@persistent = false
 					@stream&.close_read
 					self.receive_end_stream!
+				end
+			end
+
+			# Wait for the connection to become readable, up to the given timeout.
+			#
+			# @parameter timeout [Numeric] the maximum time to wait, in seconds.
+			# @returns [Boolean] true if the connection is readable, false if the timeout expired.
+			def wait_readable(timeout)
+				if @stream.respond_to?(:wait_readable)
+					!!@stream.wait_readable(timeout)
+				else
+					# If the stream does not support waiting for readability, assume it is readable:
+					true
 				end
 			end
 			

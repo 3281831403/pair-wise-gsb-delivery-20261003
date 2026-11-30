@@ -35,5 +35,29 @@ module Protocol
 		# The specified content length and the given content's length do not match.
 		class ContentLengthError < Error
 		end
+
+		# The body could not be drained within the given constraints, e.g. a time budget, so the connection cannot be reused.
+		class DrainError < Error
+			# @parameter message [String] the reason the body could not be drained.
+			# @parameter length [Integer] the total length of the body.
+			# @parameter remaining [Integer] the number of bytes that were not drained.
+			def initialize(message, length:, remaining:)
+				@length = length
+				@remaining = remaining
+
+				super("#{message} (drained #{length - remaining} of #{length} bytes, #{remaining} remaining)")
+			end
+
+			# @attribute [Integer] the total length of the body.
+			attr :length
+
+			# @attribute [Integer] the number of bytes that were not drained.
+			attr :remaining
+
+			# @returns [Integer] the number of bytes that were drained.
+			def drained
+				@length - @remaining
+			end
+		end
 	end
 end
