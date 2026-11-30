@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New Features
+
+- **Constant truth values for empty membership predicates** - `isin([])` / `notin([])` (and empty `tuple`, `set`,
+  `frozenset`) now fold to composable `BooleanValue` constants (`false`/`true`) instead of rendering an empty
+  `IN ()` list rejected by most dialects. The constants participate in condition trees, aliases, `JOIN ON` and
+  `CASE` expressions, stay grouped under `OR`/`NOT`, and never consume a bound parameter. Runtime subqueries and
+  non-empty lists, including lists containing `NULL`, keep their ordinary SQL semantics. New `BooleanValue` term
+  and `TRUE`/`FALSE` constants are exported from the package.
+
 ## v0.50.0 (2025-01-14)
 
 ### New Features

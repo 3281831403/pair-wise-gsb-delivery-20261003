@@ -298,6 +298,25 @@ Filters such as IN and BETWEEN are also supported
 
     SELECT id,fname FROM customers WHERE age BETWEEN 18 AND 65 AND status IN ('new','active')
 
+When the container passed to ``isin`` or ``notin`` is a Python collection known to be empty (``list``, ``tuple``,
+``set`` or ``frozenset`` with no elements), the predicate is folded to a constant boolean criterion instead of
+rendering an empty ``IN ()`` list, which most databases reject. An empty ``IN`` is always false and an empty
+``NOT IN`` is always true, including under SQL's three-valued logic. The constants are ordinary composable
+criteria, so they keep working inside condition trees, aliases, ``JOIN ON`` and ``CASE`` expressions and never
+consume a bound parameter. Subqueries are not folded because their contents are evaluated by the database at
+runtime.
+
+.. code-block:: python
+
+    customers = Table('customers')
+    Query.from_(customers).select(customers.id).where(customers.status.isin([]))
+    Query.from_(customers).select(customers.id).where(customers.status.notin([]))
+
+.. code-block:: sql
+
+    SELECT "id" FROM "customers" WHERE false
+    SELECT "id" FROM "customers" WHERE true
+
 Filtering with complex criteria can be created using boolean symbols ``&``, ``|``, and ``^``.
 
 AND

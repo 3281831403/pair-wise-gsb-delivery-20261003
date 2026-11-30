@@ -87,6 +87,7 @@ from pypika.terms import (
     JSON,
     Array,
     Bracket,
+    BooleanValue,
     Case,
     Criterion,
     CustomFunction,
@@ -124,6 +125,8 @@ __version__ = "0.51.1"
 
 NULL = NullValue()
 SYSTEM_TIME = SystemTimeValue()
+TRUE = BooleanValue(True)
+FALSE = BooleanValue(False)
 
 __all__ = (
     'ClickHouseQuery',
@@ -150,6 +153,7 @@ __all__ = (
     'table_class',
     'Array',
     'Bracket',
+    'BooleanValue',
     'Case',
     'Criterion',
     'EmptyCriterion',
@@ -179,4 +183,6 @@ __all__ = (
     'FunctionException',
     'NULL',
     'SYSTEM_TIME',
+    'TRUE',
+    'FALSE',
 )

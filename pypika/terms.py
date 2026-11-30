@@ -257,12 +257,16 @@ class Term(Node):
     def all_(self) -> All:
         return All(self)
 
-    def isin(self, arg: list | tuple | set | frozenset | Term) -> ContainsCriterion:
+    def isin(self, arg: list | tuple | set | frozenset | Term) -> "ContainsCriterion | BooleanValue":
+        # Only containers whose emptiness is knowable in Python can be folded to a constant truth value. Subqueries
+        # and other terms are evaluated by the database, so their contents must never be assumed up front.
         if isinstance(arg, (list, tuple, set, frozenset)):
+            if len(arg) == 0:
+                return BooleanValue(False)
             return ContainsCriterion(self, Tuple(*[self.wrap_constant(value) for value in arg]))
         return ContainsCriterion(self, arg)
 
-    def notin(self, arg: list | tuple | set | frozenset | Term) -> ContainsCriterion:
+    def notin(self, arg: list | tuple | set | frozenset | Term) -> "ContainsCriterion | BooleanValue":
         return self.isin(arg).negate()
 
     def bin_regex(self, pattern: str) -> BasicCriterion:
@@ -713,6 +717,49 @@ class Criterion(Term):
 
     def get_sql(self) -> str:
         raise NotImplementedError()
+
+
+class BooleanValue(Criterion):
+    """
+    A constant boolean truth value (``true``/``false``) that can be composed like any other criterion.
+
+    Unlike :class:`EmptyCriterion`, which is a neutral element that silently disappears from ``AND``/``OR`` trees,
+    a ``BooleanValue`` always renders. This is required to express membership predicates against containers that are
+    known to be empty in Python: ``x IN ()`` is the constant false and ``x NOT IN ()`` is the constant true. Rendering
+    an actual empty ``IN ()`` list is rejected by most SQL dialects, while a constant truth value is valid everywhere
+    predicates are accepted (WHERE, JOIN ON, CASE WHEN, ...) and keeps the term available for aliasing, negation and
+    parameterized rendering.
+    """
+
+    is_aggregate = None
+
+    def __init__(self, value: bool, alias: str | None = None) -> None:
+        super().__init__(alias=alias)
+        self.value = bool(value)
+
+    def nodes_(self) -> Iterator[NodeT]:
+        yield self
+
+    def fields_(self) -> set[Field]:
+        # A constant references no tables or columns, so it validates against every query scope.
+        return set()
+
+    def get_sql(self, subcriterion: bool = False, **kwargs: Any) -> str:
+        sql = "true" if self.value else "false"
+        # Keep the constant grouped when it appears inside another expression, e.g. NOT(false) or
+        # "x" IS NULL OR (false), so wrapping in OR/NOT can never change the intended grouping.
+        if subcriterion:
+            sql = "({})".format(sql)
+        return format_alias_sql(sql, self.alias, **kwargs)
+
+    @builder
+    def negate(self) -> "BooleanValue":
+        self.value = not self.value
+
+    @builder
+    def replace_table(self, current_table: Table | None, new_table: Table | None) -> "BooleanValue":
+        """A constant truth value references no tables, so replacement is a no-op copy."""
+        return self
 
 
 class EmptyCriterion(Criterion):
@@ -1976,3 +2023,7 @@ class AtTimezone(Term):
             zone=self.zone,
         )
         return format_alias_sql(sql, self.alias, **kwargs)
+
+
+TRUE = BooleanValue(True)
+FALSE = BooleanValue(False)

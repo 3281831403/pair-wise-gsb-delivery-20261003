@@ -9,6 +9,7 @@ from datetime import (
 from itertools import product
 
 from pypika import (
+    Case,
     Criterion,
     EmptyCriterion,
     Field,
@@ -17,7 +18,7 @@ from pypika import (
     functions as fn,
 )
 from pypika.queries import QueryBuilder
-from pypika.terms import ExistsCriterion, Mod, ValueWrapper
+from pypika.terms import BooleanValue, ExistsCriterion, Mod, Not, ValueWrapper
 
 __author__ = "Timothy Heys"
 __email__ = "theys@kayak.com"
@@ -667,6 +668,124 @@ class NotInTests(unittest.TestCase):
 
         self.assertEqual('COALESCE("foo",0) NOT IN (0,1)', str(c1))
         self.assertEqual('COALESCE("notin"."foo",0) NOT IN (0,1)', str(c2))
+
+
+class EmptyMembershipFoldingTests(unittest.TestCase):
+    """An IN/NOT IN against a container that is provably empty in Python folds to a constant truth value."""
+
+    def test_empty_in_renders_false_for_every_container_type(self):
+        for container in ([], (), set(), frozenset()):
+            with self.subTest(container=type(container).__name__):
+                criterion = Field("foo").isin(container)
+                self.assertIsInstance(criterion, BooleanValue)
+                self.assertFalse(criterion.value)
+                self.assertEqual("false", str(criterion))
+
+    def test_empty_not_in_renders_true_for_every_container_type(self):
+        for container in ([], (), set(), frozenset()):
+            with self.subTest(container=type(container).__name__):
+                criterion = Field("foo").notin(container)
+                self.assertIsInstance(criterion, BooleanValue)
+                self.assertTrue(criterion.value)
+                self.assertEqual("true", str(criterion))
+
+    def test_non_empty_containers_keep_normal_in_semantics(self):
+        # The folding rule applies only to provably empty containers; ordinary non-empty lists render an IN list.
+        self.assertEqual('"foo" IN (0,1)', str(Field("foo").isin([0, 1])))
+        self.assertEqual('"foo" NOT IN (0,1)', str(Field("foo").notin([0, 1])))
+        self.assertEqual('"foo" IN (null)', str(Field("foo").isin([None])))
+        self.assertEqual('"foo" NOT IN (null)', str(Field("foo").notin([None])))
+
+    def test_runtime_subquery_is_never_folded(self):
+        # A subquery is evaluated by the database, so it must keep its runtime IN/NOT IN form even if it
+        # happens to return no rows at execution time.
+        subquery = Query.from_("bar").select("id")
+        self.assertEqual('"foo" IN (SELECT "id" FROM "bar")', str(Field("foo").isin(subquery)))
+        self.assertEqual('"foo" NOT IN (SELECT "id" FROM "bar")', str(Field("foo").notin(subquery)))
+
+    def test_empty_in_never_renders_empty_parentheses(self):
+        self.assertNotIn("()", str(Field("foo").isin([])))
+        self.assertNotIn("()", str(Field("foo").notin([])))
+
+    def test_empty_predicate_supports_alias(self):
+        self.assertEqual("false flag", Field("foo").isin([]).as_("flag").get_sql(with_alias=True))
+        self.assertEqual("true flag", Field("foo").notin([]).as_("flag").get_sql(with_alias=True))
+
+    def test_empty_predicate_negation(self):
+        empty_in = Field("foo").isin([])
+        self.assertEqual("true", str(empty_in.negate()))
+        # negate() is immutable: the original constant keeps its value
+        self.assertEqual("false", str(empty_in))
+        self.assertEqual("false", str(Field("foo").notin([]).negate()))
+        self.assertEqual("true", str(Field("foo").notin([]).negate().negate()))
+
+    def test_inversion_operator_wraps_and_groups_the_constant(self):
+        self.assertEqual("NOT (false)", str(~Field("foo").isin([])))
+        self.assertEqual("NOT (true)", str(~Field("foo").notin([])))
+
+    def test_constant_takes_part_in_or_tree_without_losing_grouping(self):
+        criterion = Field("foo").isin([]) | Field("bar").isnull()
+        self.assertEqual('false OR "bar" IS NULL', str(criterion))
+
+        # When the tree is itself used as a subcriterion, the whole tree keeps its parentheses.
+        self.assertEqual("(false OR bar IS NULL)", criterion.get_sql(subcriterion=True))
+
+    def test_constant_takes_part_in_and_tree(self):
+        criterion = (Field("foo") == 5) & Field("foo").notin([])
+        self.assertEqual('"foo"=5 AND true', str(criterion))
+        self.assertEqual('("foo"=5 AND true)', criterion.get_sql(subcriterion=True))
+
+    def test_not_wrapping_a_composed_constant_stays_grouped(self):
+        criterion = Not(Field("foo").isin([]) | Field("bar").isnull())
+        self.assertEqual('NOT (false OR "bar" IS NULL)', str(criterion))
+
+    def test_constant_has_no_fields_or_tables(self):
+        criterion = Field("foo").notin([])
+        self.assertEqual(set(), criterion.fields_())
+        self.assertEqual(set(), criterion.tables_)
+
+    def test_constant_replace_table_is_a_noop_copy(self):
+        table_a = Table("a")
+        table_b = Table("b")
+        criterion = Field("foo", table=table_a).notin([])
+        replaced = criterion.replace_table(table_a, table_b)
+        self.assertIsNot(criterion, replaced)
+        self.assertEqual("true", str(replaced))
+
+    def test_where_clause_uses_the_constant(self):
+        query = Query.from_("abc").select("foo").where(Field("foo").notin([]))
+        self.assertEqual('SELECT "foo" FROM "abc" WHERE true', str(query))
+
+        query = Query.from_("abc").select("foo").where(Field("foo").isin([]))
+        self.assertEqual('SELECT "foo" FROM "abc" WHERE false', str(query))
+
+    def test_constant_in_case_when(self):
+        case = (
+            Case()
+            .when(Field("foo").isin([]), "empty")
+            .when(Field("foo") == 5, "five")
+            .else_("other")
+        )
+        self.assertEqual(
+            'CASE WHEN false THEN \'empty\' WHEN "foo"=5 THEN \'five\' ELSE \'other\' END',
+            str(case),
+        )
+
+
+class BooleanValueTests(unittest.TestCase):
+    def test_renders_lowercase_sql_literals(self):
+        self.assertEqual("true", str(BooleanValue(True)))
+        self.assertEqual("false", str(BooleanValue(False)))
+
+    def test_subcriterion_is_parenthesized(self):
+        self.assertEqual("(true)", BooleanValue(True).get_sql(subcriterion=True))
+        self.assertEqual("(false)", BooleanValue(False).get_sql(subcriterion=True))
+
+    def test_alias(self):
+        self.assertEqual("true flag", BooleanValue(True).as_("flag").get_sql(with_alias=True))
+
+    def test_is_not_aggregate(self):
+        self.assertIsNone(BooleanValue(True).is_aggregate)
 
 
 class LikeTests(unittest.TestCase):
