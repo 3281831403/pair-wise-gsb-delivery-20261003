@@ -647,16 +647,23 @@ class PluginManager:
         self, name: str, remove_plugins: Iterable[_Plugin]
     ) -> HookCaller:
         """Return a proxy :class:`~pluggy.HookCaller` for the named hook which
-        calls all registered plugins except the ones from remove_plugins."""
+        calls all registered plugins except the ones from remove_plugins.
+
+        Plugins are excluded by object identity, so a plugin registered in
+        ``remove_plugins`` stays excluded even if it is not registered yet,
+        gets unregistered and registered again (possibly under a different
+        name). The proxy stays live: plugins registered after the proxy is
+        created participate in its calls unless they are part of
+        ``remove_plugins``, and a different object registered under a removed
+        plugin's former name is not excluded.
+        """
         orig: HookCaller = getattr(self.hook, name)
         plugins_to_remove = set(remove_plugins)
-        # Optimization: discard plugins to remove which don't actually implement
-        # the hook, to make checks faster.
-        plugins_to_remove.intersection_update(
-            hookimpl.plugin for hookimpl in orig._hookimpls
-        )
-        # Optimization: if none of the plugins to remove actually implement the
-        # hook, avoid the subset hook caller overhead.
+        # Only avoid the subset hook caller overhead when nothing was excluded
+        # at all. Filtering the set against the currently registered
+        # implementations would freeze the visible set at creation time: an
+        # excluded plugin that implements the hook only afterwards would then
+        # leak into the proxy's calls.
         if not plugins_to_remove:
             return orig
         return _SubsetHookCaller(orig, plugins_to_remove)

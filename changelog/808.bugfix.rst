@@ -1,0 +1,3 @@
+:meth:`PluginManager.subset_hook_caller() <pluggy.PluginManager.subset_hook_caller>` now keeps excluding a plugin object that does not implement the hook yet when the subset caller is created.
+Previously such objects were discarded from the exclusion set and the original hook caller was returned, so the plugin leaked into the subset's calls as soon as it was registered.
+Exclusion is now consistently based on plugin object identity, so it also survives unregistering and re-registering the same object under another name, while a different object reusing a former name stays visible.

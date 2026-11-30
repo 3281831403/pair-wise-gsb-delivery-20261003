@@ -813,6 +813,220 @@ def test_subset_hook_caller_with_specname(pm: PluginManager) -> None:
     assert hc() == [2]
 
 
+def test_subset_hook_caller_excludes_not_yet_registered_plugin(
+    pm: PluginManager,
+) -> None:
+    """An excluded object stays excluded when it is registered afterwards.
+
+    The proxy must not freeze the visible set at creation time, otherwise an
+    object excluded before its first registration would leak into the proxy's
+    calls once registered.
+    """
+
+    class Hooks:
+        @hookspec
+        def he_method1(self, arg): ...
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl
+        def he_method1(self, arg):
+            return self.tag
+
+    e, n = Plugin("E"), Plugin("N")
+
+    # Exclude E before anything is registered; an empty exclusion still gets
+    # the fast path back to the original caller.
+    view = pm.subset_hook_caller("he_method1", [e])
+    assert view is not pm.hook.he_method1
+    assert pm.subset_hook_caller("he_method1", []) is pm.hook.he_method1
+
+    pm.register(e, name="E")
+    pm.register(n, name="N")
+    assert pm.hook.he_method1(arg=0) == ["N", "E"]
+    assert view(arg=0) == ["N"]
+
+
+def test_subset_hook_caller_tracks_identity_across_rename(pm: PluginManager) -> None:
+    """Exclusion follows the object, never its current or former name."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self, arg): ...
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl
+        def he_method1(self, arg):
+            return self.tag
+
+    e = Plugin("E")
+    n = Plugin("N")
+    pm.register(e, name="E")
+    view = pm.subset_hook_caller("he_method1", [e])
+    pm.register(n, name="N")
+    assert view(arg=0) == ["N"]
+
+    # Unregister E, then put a *different* object under E's former name: the
+    # replacement is visible, exclusion is not keyed on the name.
+    pm.unregister(e)
+    replacement = Plugin("replacement")
+    pm.register(replacement, name="E")
+    assert sorted(view(arg=0)) == ["N", "replacement"]
+    assert sorted(pm.hook.he_method1(arg=0)) == ["N", "replacement"]
+
+    # The same E object comes back under another name and stays excluded.
+    pm.register(e, name="renamed-E")
+    assert sorted(view(arg=0)) == ["N", "replacement"]
+    assert sorted(pm.hook.he_method1(arg=0)) == ["E", "N", "replacement"]
+
+
+def test_subset_hook_caller_filters_wrappers_by_identity(pm: PluginManager) -> None:
+    """Wrapper and ordinary implementations share the same identity rule."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self, arg): ...
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl
+        def he_method1(self, arg):
+            return self.tag
+
+    class Wrapper:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl(wrapper=True)
+        def he_method1(self):
+            return [(self.tag, result) for result in (yield)]
+
+    e, n, wrapper = Plugin("E"), Plugin("N"), Wrapper("W")
+    pm.register(e, name="E")
+    pm.register(n, name="N")
+    pm.register(wrapper, name="wrapper")
+
+    # The original relay applies the wrapper around both implementations.
+    assert pm.hook.he_method1(arg=0) == [
+        ("W", "N"),
+        ("W", "E"),
+    ]
+
+    # Excluding the wrapper plugin removes the wrapper while keeping order.
+    no_wrapper = pm.subset_hook_caller("he_method1", [wrapper])
+    assert no_wrapper(arg=0) == ["N", "E"]
+
+    # Excluding an ordinary plugin leaves the wrapper wrapping the rest.
+    no_e = pm.subset_hook_caller("he_method1", [e])
+    assert no_e(arg=0) == [("W", "N")]
+
+
+def test_subset_hook_caller_survives_unregister_and_reregistration(
+    pm: PluginManager,
+) -> None:
+    """The view remains usable across later registration rounds."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self, arg): ...
+
+    pm.add_hookspecs(Hooks)
+
+    class Plugin:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl
+        def he_method1(self, arg):
+            return self.tag
+
+    e, n = Plugin("E"), Plugin("N")
+    view = pm.subset_hook_caller("he_method1", [e])
+    pm.register(e, name="E")
+    pm.register(n, name="N")
+    assert view(arg=0) == ["N"]
+
+    # Drop N and register a fresh plugin in a later round: the view must not
+    # be frozen on the list or the names seen when it was created.
+    pm.unregister(n)
+    m = Plugin("M")
+    pm.register(m, name="M")
+    assert view(arg=0) == ["M"]
+    assert sorted(pm.hook.he_method1(arg=0)) == ["E", "M"]
+
+
+def test_subset_hook_caller_during_in_flight_call(pm: PluginManager) -> None:
+    """Registration changes and new views during a call don't pollute calls."""
+
+    class Hooks:
+        @hookspec
+        def he_method1(self, arg): ...
+
+    pm.add_hookspecs(Hooks)
+
+    seen: list[str] = []
+
+    class Plugin:
+        def __init__(self, tag: str) -> None:
+            self.tag = tag
+
+        @hookimpl
+        def he_method1(self, arg):
+            seen.append(self.tag)
+            return self.tag
+
+    class Mutator:
+        def __init__(self, late: Plugin) -> None:
+            self.late = late
+            self._fired = False
+
+        @hookimpl
+        def he_method1(self, arg):
+            if not self._fired:
+                self._fired = True
+                # Register a new implementation while the outer call is
+                # running, and construct another view with its own exclusion.
+                pm.register(self.late, name="late")
+                late_view = pm.subset_hook_caller("he_method1", [self.late])
+                nested.append(tuple(sorted(late_view(arg=arg + 100))))
+            return "mut"
+
+    nested: list[tuple[str, ...]] = []
+    e, n, late = Plugin("E"), Plugin("N"), Plugin("LATE")
+    view_e = pm.subset_hook_caller("he_method1", [e])
+    view_n = pm.subset_hook_caller("he_method1", [n])
+    pm.register(Mutator(late), name="mutator")
+    pm.register(n, name="N")
+    pm.register(e, name="E")
+
+    # The running call keeps its start-of-call snapshot: "late" registered
+    # mid-flight does not participate in it or in the view built during it.
+    result = view_e(arg=1)
+    assert sorted(result) == ["N", "mut"]
+    assert nested == [("E", "N", "mut")]
+    assert "LATE" not in seen
+
+    # The next call sees the late-registered plugin, while E remains excluded.
+    assert sorted(view_e(arg=2)) == ["LATE", "N", "mut"]
+    # The other view keeps its own exclusion and is not polluted.
+    assert sorted(view_n(arg=3)) == ["E", "LATE", "mut"]
+    # The original relay is untouched and sees every implementation.
+    assert sorted(pm.hook.he_method1(arg=4)) == ["E", "LATE", "N", "mut"]
+
+
 def test_get_hookimpls(pm: PluginManager) -> None:
     class Hooks:
         @hookspec

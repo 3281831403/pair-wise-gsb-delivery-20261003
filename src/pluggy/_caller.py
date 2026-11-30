@@ -279,7 +279,17 @@ _HookCaller = HookCaller
 
 class _SubsetHookCaller(HookCaller):
     """A proxy to another HookCaller which manages calls to all registered
-    plugins except the ones from remove_plugins."""
+    plugins except the ones from remove_plugins.
+
+    Exclusion is by plugin object identity and evaluated on every call, so it
+    neither freezes the set of visible implementations at construction time
+    nor follows names: an excluded object stays excluded when it is registered
+    later or re-registered under another name, while a different object using
+    a former name of an excluded one remains visible. All other behavior, such
+    as call ordering and wrapper handling, is delegated to the original
+    HookCaller and therefore stays governed by the same hook specification.
+
+    """
 
     # This class is unusual: in inhertits from `HookCaller` so all of
     # the *code* runs in the class, but it delegates all underlying *data*
