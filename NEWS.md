@@ -1,6 +1,13 @@
 Ruby MQTT NEWS
 ==============
 
+Unreleased
+----------
+
+* Added MQTT::StreamParser for incremental unpacking of packets from
+  non-blocking reads; MQTT::Packet.parse and MQTT::Packet.read are unchanged
+
+
 Ruby MQTT Version 0.7.0 (2025-10-29)
 ------------------------------------
 
