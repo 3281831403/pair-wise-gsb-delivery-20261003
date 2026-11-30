@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING, Any, Protocol, Self
 
 from pykka import ActorDeadError, ActorRef, ActorRegistry, messages
 from pykka._introspection import get_attr_directly
+from pykka._observation import FailureEvent, FailureKind
 
 if TYPE_CHECKING:
     from types import TracebackType
 
     from pykka import Future
     from pykka._envelope import Envelope
+    from pykka._observation import FailureObserver
 
 __all__ = ["Actor"]
 
@@ -184,6 +186,30 @@ class Actor(abc.ABC):
     Use [`stop()`][pykka.Actor.stop] to change it.
     """
 
+    failure_observer: FailureObserver | None = None
+    """
+    An optional observer called with a [`FailureEvent`][pykka.FailureEvent]
+    for each request this actor fails or fails to start.
+
+    This is an opt-in, per-actor observation point. It does not change how
+    failures are handled: reply futures, registry cleanup, and the
+    [`on_failure()`][pykka.Actor.on_failure] hook all behave exactly as if no
+    observer was set. The observer is called synchronously from the actor's
+    own execution context *after* the request's outcome has been settled, so
+    exceptions raised by the observer are logged and swallowed, and can never
+    change a result already published to the requester.
+
+    Set it on the class or on the instance before the actor starts:
+
+        class MyActor(pykka.ThreadingActor):
+            def __init__(self):
+                super().__init__()
+                self.failure_observer = my_observer
+
+    There is no global error queue; each actor only reports its own failures
+    to its own observer.
+    """
+
     def __init__(
         self,
         *_args: Any,
@@ -258,18 +284,51 @@ class Actor(abc.ABC):
                 if envelope.reply_to is not None:
                     envelope.reply_to.set(response)
             except Exception:
+                exc_info = sys.exc_info()
                 if envelope.reply_to is not None:
                     logger.info(
                         f"Exception returned from {self} to caller:",
-                        exc_info=sys.exc_info(),
+                        exc_info=exc_info,
                     )
                     envelope.reply_to.set_exception()
+                    self._notify_failure_observer(
+                        FailureEvent(
+                            actor_ref=self.actor_ref,
+                            kind=FailureKind.ASK_REPLY,
+                            message=envelope.message,
+                            exception_type=exc_info[0],
+                            exception_value=exc_info[1],
+                            traceback=exc_info[2],
+                        )
+                    )
                 else:
-                    self._handle_failure(*sys.exc_info())
+                    self._handle_failure(*exc_info)
+                    self._notify_failure_observer(
+                        FailureEvent(
+                            actor_ref=self.actor_ref,
+                            kind=FailureKind.TELL_FAILURE,
+                            message=envelope.message,
+                            exception_type=exc_info[0],
+                            exception_value=exc_info[1],
+                            traceback=exc_info[2],
+                        )
+                    )
                     try:
-                        self.on_failure(*sys.exc_info())
+                        self.on_failure(*exc_info)
                     except Exception:  # noqa: BLE001
-                        self._handle_failure(*sys.exc_info())
+                        hook_exc_info = sys.exc_info()
+                        self._handle_failure(*hook_exc_info)
+                        self._notify_failure_observer(
+                            FailureEvent(
+                                actor_ref=self.actor_ref,
+                                kind=FailureKind.TELL_FAILURE,
+                                message=envelope.message,
+                                exception_type=hook_exc_info[0],
+                                exception_value=hook_exc_info[1],
+                                traceback=hook_exc_info[2],
+                                hook="on_failure",
+                            )
+                        )
             except BaseException:  # noqa: BLE001
                 exception_value = sys.exc_info()[1]
                 logger.debug(f"{exception_value!r} in {self}. Stopping all actors.")
@@ -283,15 +342,43 @@ class Actor(abc.ABC):
                 if isinstance(envelope.message, messages._ActorStop):  # noqa: SLF001
                     envelope.reply_to.set(None)
                 else:
-                    envelope.reply_to.set_exception(
-                        exc_info=(
-                            ActorDeadError,
-                            ActorDeadError(
-                                f"{self.actor_ref} stopped before handling the message"
-                            ),
-                            None,
+                    exc_info = (
+                        ActorDeadError,
+                        ActorDeadError(
+                            f"{self.actor_ref} stopped before handling the message"
+                        ),
+                        None,
+                    )
+                    envelope.reply_to.set_exception(exc_info=exc_info)
+                    self._notify_failure_observer(
+                        FailureEvent(
+                            actor_ref=self.actor_ref,
+                            kind=FailureKind.DRAINED_REQUEST,
+                            message=envelope.message,
+                            exception_type=exc_info[0],
+                            exception_value=exc_info[1],
+                            traceback=exc_info[2],
                         )
                     )
+
+    def _notify_failure_observer(self, event: FailureEvent) -> None:
+        """Notify the failure observer, if any, without affecting handling.
+
+        The observer runs after the request's outcome has been settled. Any
+        exception it raises is logged and swallowed so that it can neither
+        change the published request result nor alter the actor's own failure
+        handling.
+        """
+        observer = self.failure_observer
+        if observer is None:
+            return
+        try:
+            observer(event)
+        except Exception:  # noqa: BLE001
+            logger.error(
+                f"Failure observer of {self} raised an exception:",
+                exc_info=True,
+            )
 
     def on_start(self) -> None:  # noqa: B027
         """Run code at the beginning of the actor's life.

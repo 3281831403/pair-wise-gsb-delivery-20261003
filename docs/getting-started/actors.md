@@ -210,3 +210,43 @@ Instead, [`tell()`][pykka.ActorRef.tell] raises
 [`ActorDeadError`][pykka.ActorDeadError],
 and the future returned by [`ask()`][pykka.ActorRef.ask]
 gets [`ActorDeadError`][pykka.ActorDeadError].
+
+## Observing request failures
+
+An exception raised while handling a message has different caller-facing
+outcomes depending on how the message was sent:
+
+- With [`ask()`][pykka.ActorRef.ask], the exception is set on the reply
+  future, and the actor keeps running.
+- With [`tell()`][pykka.ActorRef.tell], the actor is unregistered from the
+  [`ActorRegistry`][pykka.ActorRegistry] and stops after its
+  [`on_failure()`][pykka.Actor.on_failure] hook has run.
+- A request that was accepted into the inbox but never handled, because the
+  actor stopped first, gets [`ActorDeadError`][pykka.ActorDeadError] on its
+  reply future.
+
+If you need to observe these outcomes without changing them, set a
+[`failure_observer`][pykka.Actor.failure_observer] on the actor.
+It is called with a [`FailureEvent`][pykka.FailureEvent] whose
+[`kind`][pykka.FailureKind] tells you which of the three outcomes occurred:
+
+```py
+import pykka
+
+
+def my_observer(event: pykka.FailureEvent) -> None:
+    print(event.kind, event.message, repr(event.exception_value))
+
+
+class MyActor(pykka.ThreadingActor):
+    def __init__(self):
+        super().__init__()
+        self.failure_observer = my_observer
+```
+
+The observer is called synchronously from the actor's own execution context,
+after the request's outcome has been settled. There is no global error
+queue: each actor only reports its own failures to its own observer.
+Exceptions raised by the observer are logged and swallowed, so they can
+never change a result already published to the requester. Actors without an
+observer behave exactly as before.
