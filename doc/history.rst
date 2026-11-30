@@ -35,6 +35,10 @@ Flit :ref:`now has a policy <llm_policy>` against using AI/LLMs for development.
     build it in a secure sandbox with no access to sensitive information.
 
 - Allow environment markers to start with a parenthesised clause (:ghpull:`836`).
+- Metadata prepared with ``prepare_metadata_for_build_wheel`` (and the editable
+  equivalent) now includes the license files under ``<dist-info>/licenses/``,
+  at the same relative paths as in a built wheel, so tools checking licences
+  before building can find the files named in ``License-File`` headers.
 - Text in ``[]`` brackets in requirements should only be name normalised if it
   is the name of an extra group (:ghpull:`834`).
 - Allow uploading to PyPI with a configured URL missing the trailing slash

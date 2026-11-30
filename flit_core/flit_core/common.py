@@ -515,6 +515,19 @@ def dist_info_name(distribution, version):
     return f'{normalize_dist_name(distribution, version)}.dist-info'
 
 
+def license_file_path(rel_path: str) -> str:
+    """Path of a license file within a ``.dist-info``, as a POSIX-style path.
+
+    *rel_path* is a project-relative POSIX-style path as stored in
+    ``Metadata.license_files`` (and written as the ``License-File`` header).
+    Subdirectories are preserved, so two files with the same basename in
+    different folders stay distinct; the path is never flattened.
+    Both the wheel and prepared metadata use this, so the header values, the
+    wheel contents and the prepared ``licenses/`` folder all agree.
+    """
+    return f'licenses/{rel_path}'
+
+
 def walk_data_dir(data_directory):
     """Iterate over the files in the given data directory.
 

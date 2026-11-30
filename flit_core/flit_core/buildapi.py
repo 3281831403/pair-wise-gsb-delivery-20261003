@@ -3,10 +3,11 @@ import logging
 import os
 import os.path as osp
 from pathlib import Path
+import shutil
 
 from .common import (
     Module, make_metadata, write_entry_points, dist_info_name,
-    get_docstring_and_version_via_ast,
+    get_docstring_and_version_via_ast, license_file_path,
 )
 from .config import read_flit_config
 from .wheel import make_wheel_in, _write_wheel_file
@@ -44,6 +45,23 @@ get_requires_for_build_sdist = get_requires_for_build_wheel
 # Requirements to build an editable are the same as for a wheel
 get_requires_for_build_editable = get_requires_for_build_wheel
 
+def _copy_license_files(dist_info, project_dir, metadata):
+    """Copy license files into ``{dist_info}/licenses/`` for prepared metadata.
+
+    This mirrors what :mod:`flit_core.wheel` puts in a built wheel, so that a
+    tool reading the ``License-File`` headers from prepared metadata can find
+    each file at the same relative path below ``licenses/``. Paths are kept as
+    POSIX-style relative paths (subdirectories preserved, never flattened) so
+    the header values and the file layout agree.
+    """
+    for rel_path in metadata.license_files:
+        # metadata.license_files entries are POSIX-style paths relative to the
+        # project root; split so they become proper path components on Windows.
+        dest = osp.join(dist_info, *license_file_path(rel_path).split('/'))
+        os.makedirs(osp.dirname(dest), exist_ok=True)
+        shutil.copyfile(osp.join(project_dir, *rel_path.split('/')), dest)
+
+
 def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
     """Creates {metadata_directory}/foo-1.2.dist-info"""
     ini_info = read_flit_config(pyproj_toml)
@@ -59,6 +77,8 @@ def prepare_metadata_for_build_wheel(metadata_directory, config_settings=None):
 
     with open(osp.join(dist_info, 'METADATA'), 'w', encoding='utf-8') as f:
         metadata.write_metadata_file(f)
+
+    _copy_license_files(dist_info, Path.cwd(), metadata)
 
     if ini_info.entrypoints:
         with open(osp.join(dist_info, 'entry_points.txt'), 'w', encoding='utf-8') as f:

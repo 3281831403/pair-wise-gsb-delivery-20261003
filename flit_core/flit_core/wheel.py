@@ -192,7 +192,8 @@ class WheelBuilder:
                 common.write_entry_points(self.entrypoints, f)
 
         for file in self.metadata.license_files:
-            self._add_file(self.directory / file, f'{self.dist_info}/licenses/{file}')
+            rel_path = common.license_file_path(file)
+            self._add_file(self.directory / file, f'{self.dist_info}/{rel_path}')
 
         with self._write_to_zip(f'{self.dist_info}/WHEEL') as f:
             _write_wheel_file(f, supports_py2=self.metadata.supports_py2)
