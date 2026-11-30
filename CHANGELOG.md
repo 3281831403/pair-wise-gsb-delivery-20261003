@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- KV: `keys` and `history` create the watcher of their read when the enumeration starts, rather than when the enumerator is created, and release it once the read is over, whether it ended at the snapshot marker, was broken off early, or raised from the block of its consumer, which is reported unchanged. An enumerator that is never read holds no subscription, and each read of an enumerator gets a watcher of its own, so that ending one read does not stop another that is still iterating. An empty snapshot still raises `NoKeysFoundError`.
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
 
 ## v2.7.0

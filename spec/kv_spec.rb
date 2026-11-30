@@ -693,6 +693,107 @@ describe "KeyValue" do
     nc.close
   end
 
+  it "should release the watcher of each keys read when the read ends" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    nc.on_error do |e|
+      puts e
+    end
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "KEYSREADS")
+    kv.put("a", "1")
+    kv.put("b", "2")
+
+    # Record every subscription the enumerators allocate, and how often each
+    # is released, instead of looking at the server.
+    subs = []
+    unsubscribes = Hash.new(0)
+    allow(nc).to receive(:subscribe).and_wrap_original do |subscribe, *args, **opts, &cb|
+      subscribe.call(*args, **opts, &cb).tap do |sub|
+        subs << sub
+        sub.define_singleton_method(:unsubscribe) do |*unsub_args|
+          unsubscribes[object_id] += 1
+          super(*unsub_args)
+        end
+      end
+    end
+
+    # An enumerator that is never read holds no subscription, and is not
+    # taken for an empty snapshot: reading it starts the keys.
+    lazy = kv.keys
+    expect(subs).to be_empty
+    expect(lazy.first).to eql("a")
+    expect(subs.size).to eql(1)
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+    expect(subs.last.closed).to be(true)
+
+    # Every read gets a subscription of its own: the enumerator can be read
+    # again once the first read is done.
+    expect(lazy.to_a).to eql(["a", "b"])
+    expect(subs.size).to eql(2)
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+
+    # Reading only the first key ends the read, with the second key and the
+    # snapshot marker still pending, and releases its watcher once.
+    expect(kv.keys.first).to eql("a")
+    expect(subs.size).to eql(3)
+    first_watcher_sub = subs.last
+    expect(unsubscribes[first_watcher_sub.object_id]).to eql(1)
+    expect(first_watcher_sub.closed).to be(true)
+
+    # An error from the block is reported as it was raised, and the watcher
+    # is released just the same.
+    business_error = Class.new(StandardError)
+    expect do
+      kv.keys.each { |_key| raise business_error, "business failure" }
+    end.to raise_error(business_error, "business failure")
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+
+    # A new full enumeration reads all the keys of its snapshot.
+    expect(kv.keys.to_a).to eql(["a", "b"])
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+
+    # Ending other enumerations does not stop one that is still iterating.
+    running_w = nil
+    seen = Queue.new
+    proceed = Queue.new
+    running = Thread.new do
+      kv.keys.each do |key|
+        # The first key comes with the watcher of this read, before the
+        # test allocates any other one.
+        running_w ||= subs.last
+        seen << key
+        # Wait for the test, so that this read stays in flight.
+        proceed.pop if key == "a"
+      end
+    end
+    wait_until(description: "the running enumeration to start") { seen.size == 1 }
+    expect(seen.pop).to eql("a")
+    expect(running_w.closed).to be_nil
+    expect(unsubscribes[running_w.object_id]).to eql(0)
+
+    kv.keys.each { |key| break key }
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+    expect(running_w.closed).to be_nil
+    expect(unsubscribes[running_w.object_id]).to eql(0)
+
+    # The running enumeration still reads its whole snapshot, then ends.
+    proceed << :go
+    expect(running.join(5)).to_not be_nil
+    expect(unsubscribes[running_w.object_id]).to eql(1)
+    expect(running_w.closed).to be(true)
+
+    # An empty snapshot still ends with NoKeysFound, releasing its watcher.
+    kv.purge("a")
+    kv.purge("b")
+    expect { kv.keys.to_a }.to raise_error NATS::KeyValue::NoKeysFoundError
+    expect(unsubscribes[subs.last.object_id]).to eql(1)
+
+    expect(subs).to all(satisfy { |sub| unsubscribes[sub.object_id] == 1 })
+    nc.close
+  end
+
   it "should validate keys optionally" do
     nc = NATS.connect(@s.uri)
     nc.on_error do |e|

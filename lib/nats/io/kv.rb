@@ -219,34 +219,60 @@ module NATS
       params[:ignore_deletes] = true
       params[:meta_only] = true
 
-      w = watchall(params)
-      got_keys = false
-
       Enumerator.new do |y|
-        w.each do |entry|
-          break if entry.nil?
-          got_keys = true
-          y << entry.key
+        # The watcher belongs to this read: build it once the enumeration
+        # is consumed, so that an enumerator that is never read holds no
+        # subscription. Every read of the enumerator gets one of its own.
+        got_keys = false
+        w = watchall(params)
+        begin
+          w.each do |entry|
+            break if entry.nil?
+            got_keys = true
+            y << entry.key
+          end
+          raise NoKeysFoundError unless got_keys
+        ensure
+          # The snapshot ended, or the consumer broke off or raised:
+          # either way this read is over, so release the watcher.
+          _stop_watcher(w)
         end
-        w.stop
-        raise NoKeysFoundError unless got_keys
       end
     end
+
+    # _stop_watcher stops the watcher of a keys or history read. Releasing
+    # its subscription must not replace the error that ended the read, such
+    # as one raised by the block of its consumer, with one of its own.
+    def _stop_watcher(watcher)
+      in_flight = $!
+      begin
+        watcher.stop
+      rescue
+        raise unless in_flight
+      end
+    end
+    private :_stop_watcher
 
     # history retrieves the entries so far for a key.
     def history(key, params = {})
       params[:include_history] = true
-      w = watch(key, params)
-      got_keys = false
 
       Enumerator.new do |y|
-        w.each do |entry|
-          break if entry.nil?
-          got_keys = true
-          y << entry
+        # As with keys, the watcher is built and released with this read.
+        got_keys = false
+        w = watch(key, params)
+        begin
+          w.each do |entry|
+            break if entry.nil?
+            got_keys = true
+            y << entry
+          end
+          raise NoKeysFoundError unless got_keys
+        ensure
+          # As with keys: release this read's watcher, keeping the error,
+          # if any, that ended it.
+          _stop_watcher(w)
         end
-        w.stop
-        raise NoKeysFoundError unless got_keys
       end
     end
 
