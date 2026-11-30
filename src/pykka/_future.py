@@ -16,6 +16,7 @@ M = TypeVar("M")  # Result of Future.map()
 R = TypeVar("R")  # Result of Future.reduce()
 
 GetHookFunc: TypeAlias = Callable[[float | None], T]
+CancelHookFunc: TypeAlias = Callable[[], bool]
 
 
 class _Unset:
@@ -31,11 +32,13 @@ class Future(Generic[T]):
     [`Future.get()`][pykka.Future.get] or `await` the future.
     """
 
+    _cancel_hook: CancelHookFunc | None
     _get_hook: GetHookFunc[T] | None
     _get_hook_result: T | _Unset
 
     def __init__(self) -> None:
         super().__init__()
+        self._cancel_hook = None
         self._get_hook = None
         self._get_hook_result = _Unset()
 
@@ -76,6 +79,53 @@ class Future(Generic[T]):
                 self._get_hook_result = self._get_hook(timeout)
             return self._get_hook_result
         raise NotImplementedError
+
+    def cancel(self) -> bool:
+        """Try to withdraw the request before the actor has started handling it.
+
+        This is only possible for futures returned by
+        [`ask(block=False)`][pykka.ActorRef.ask], and only as long as the
+        receiving actor has not picked the request out of its inbox and
+        started handling it. If the request is successfully cancelled, the
+        actor never sees the message, and [`get()`][pykka.Future.get] raises
+        [`RequestCancelled`][pykka.RequestCancelled].
+
+        Cancelling a future which is not cancellable, which already has a
+        result, or whose request the actor has already started handling, is
+        too late: nothing happens and `False` is returned. In that case the
+        request is handled (or has been handled) normally, and `get()` yields
+        the real result or error.
+
+        Cancelling is idempotent. Cancelling an already cancelled request
+        returns `True` again, and all readers of the future see the
+        cancellation.
+
+        Note that a [`Timeout`][pykka.Timeout] raised by
+        [`get()`][pykka.Future.get] does not cancel the request. The actor
+        still handles the message, and the future can still be read later.
+        Call `cancel()` explicitly to withdraw a request you no longer want
+        handled.
+
+        /// note | Version added: Pykka 4.6
+        ///
+
+        Returns:
+            `True` if the request is cancelled, `False` if it is too late
+
+        """
+        if self._cancel_hook is None:
+            return False
+        return self._cancel_hook()
+
+    def set_cancel_hook(
+        self,
+        func: CancelHookFunc,
+    ) -> None:
+        """Set a function to be called when [`cancel()`][pykka.Future.cancel] is called.
+
+        This is an internal method used by [`ActorRef.ask()`][pykka.ActorRef.ask].
+        """
+        self._cancel_hook = func
 
     def set(
         self,

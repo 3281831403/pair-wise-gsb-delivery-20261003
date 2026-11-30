@@ -120,6 +120,50 @@ answer = future.get(timeout=0.1)
 # => May wait 0.1s for an answer, then raises exception if no answer.
 ```
 
+## Cancelling a request
+
+When you use [`ask(block=False)`][pykka.ActorRef.ask], you get a
+[`Future`][pykka.Future] which is also a handle to the request. As long as the
+actor has not started handling the message, you can withdraw the request with
+[`cancel()`][pykka.Future.cancel]:
+
+```py
+future = actor_ref.ask("Do some work", block=False)
+
+# The actor is busy with other messages, so the request is still queued.
+if future.cancel():
+    print("Request withdrawn before the actor saw it")
+```
+
+If the cancel succeeds:
+
+- the actor never sees the message, so no handler runs and there are no side
+  effects, and
+- every reader of the future gets
+  [`RequestCancelled`][pykka.RequestCancelled] from
+  [`get()`][pykka.Future.get].
+
+If the actor has already picked the request out of its inbox and started
+handling it, the cancel is too late: `cancel()` returns `False`, the handler
+runs as normal, and `get()` returns the real result (or raises the error the
+handler raised). An application can thus always tell "my request never
+happened" from "my request happened".
+
+Cancelling is idempotent, so repeated calls return `True` once a request is
+cancelled.
+
+A [`Timeout`][pykka.Timeout] from [`get()`][pykka.Future.get] does **not**
+cancel the request. The actor still handles the message; call `cancel()`
+explicitly to withdraw it.
+
+### Cancellation and stopping
+
+If an actor stops while requests are still queued, requests that were
+explicitly cancelled report [`RequestCancelled`][pykka.RequestCancelled], while
+requests that never got to run because the actor stopped report
+[`ActorDeadError`][pykka.ActorDeadError]. The two terminal states stay
+distinguishable.
+
 ## Replying to messages
 
 If a message is sent using [`actor_ref.ask()`][pykka.ActorRef.ask] you can reply

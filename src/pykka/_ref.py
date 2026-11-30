@@ -143,6 +143,12 @@ class ActorRef(Generic[A]):
         an integer or float, the method will wait for a reply for `timeout`
         seconds, and then raise [`pykka.Timeout`][pykka.Timeout].
 
+        The future returned when `block` is `False` can be used to withdraw
+        the request before the actor starts handling it. See
+        [`Future.cancel()`][pykka.Future.cancel]. A
+        [`Timeout`][pykka.Timeout] does not withdraw the request; the actor
+        still handles the message.
+
         Args:
             message: message to send
             block: whether to block while waiting for a reply
@@ -165,7 +171,9 @@ class ActorRef(Generic[A]):
         except ActorDeadError:
             future.set_exception()
         else:
-            self.actor_inbox.put(Envelope(message, reply_to=future))
+            envelope = Envelope(message, reply_to=future)
+            future.set_cancel_hook(envelope.cancel)
+            self.actor_inbox.put(envelope)
 
         if block:
             return future.get(timeout=timeout)

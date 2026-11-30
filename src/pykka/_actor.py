@@ -253,6 +253,11 @@ class Actor(abc.ABC):
     def _actor_loop_running(self) -> None:
         while not self.actor_stopped.is_set():
             envelope = self.actor_inbox.get()
+            if not envelope.claim():
+                # The sender cancelled the request before we got to it. The
+                # reply future already carries the cancellation, and the
+                # message must not be handled.
+                continue
             try:
                 response = self._handle_receive(envelope.message)
                 if envelope.reply_to is not None:
@@ -279,6 +284,11 @@ class Actor(abc.ABC):
     def _actor_loop_teardown(self) -> None:
         while not self.actor_inbox.empty():
             envelope = self.actor_inbox.get()
+            if not envelope.claim():
+                # Already cancelled by the sender. Its reply future carries the
+                # cancellation, which must stay distinguishable from a request
+                # that we never got to handle because we stopped.
+                continue
             if envelope.reply_to is not None:
                 if isinstance(envelope.message, messages._ActorStop):  # noqa: SLF001
                     envelope.reply_to.set(None)
