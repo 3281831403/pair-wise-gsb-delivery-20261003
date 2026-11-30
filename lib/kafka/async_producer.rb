@@ -138,6 +138,41 @@ module Kafka
       nil
     end
 
+    # Delivers the buffered messages and waits until the delivery has a
+    # definite outcome.
+    #
+    # Unlike {#deliver_messages}, this method blocks the calling thread until
+    # every message that entered the background queue _before_ this flush
+    # request has either been successfully delivered or has failed to be
+    # delivered. Messages enqueued after the flush request are not covered by
+    # it and do not affect its outcome. When several threads call {#flush}
+    # concurrently, the coverage boundary of each flush is determined by the
+    # order in which the flush requests actually enter the background queue.
+    #
+    # A timed-out wait only ends that particular wait: the flush request stays
+    # in the queue and will still be carried out by the background thread, so
+    # no accepted message is ever delivered twice and the producer's state is
+    # left untouched.
+    #
+    # If the background thread is shut down or crashes before it can process a
+    # pending flush, the flush resolves to a {FlushResult} for which
+    # {FlushResult#aborted?} is true, allowing waiters to distinguish
+    # termination from successful or failed delivery.
+    #
+    # @param timeout [Numeric, nil] the maximum number of seconds to wait for
+    #   the delivery outcome. If `nil`, waits indefinitely. When the timeout
+    #   expires, a {FlushResult} for which {FlushResult#timed_out?} is true is
+    #   returned.
+    # @return [FlushResult] the outcome of the flush.
+    def flush(timeout: nil)
+      ensure_threads_running!
+
+      token = FlushToken.new
+      @queue << [:flush, token]
+
+      token.wait(timeout)
+    end
+
     # Shuts down the producer, releasing the network resources used. This
     # method will block until the buffered messages have been delivered.
     #
@@ -180,6 +215,94 @@ module Kafka
       raise BufferOverflow, message
     end
 
+    # The outcome of an {AsyncProducer#flush} call.
+    #
+    # Exactly one of the predicates returns true:
+    #
+    # * {#delivered?} – every message covered by the flush was delivered.
+    # * {#failed?} – delivering the covered messages failed; {#error} holds
+    #   the delivery error. The messages are kept in the producer's buffer,
+    #   just like an asynchronous delivery failure.
+    # * {#aborted?} – the background thread terminated (shutdown or crash)
+    #   before the flush could be carried out.
+    # * {#timed_out?} – the wait timed out. This only ends the wait itself;
+    #   the flush is still pending in the background queue.
+    class FlushResult
+      def initialize(status, error = nil)
+        @status = status
+        @error = error
+      end
+
+      # @return [Exception, nil] the delivery or termination error, if any.
+      attr_reader :error
+
+      def delivered?
+        @status == :delivered
+      end
+
+      def failed?
+        @status == :failed
+      end
+
+      def aborted?
+        @status == :aborted
+      end
+
+      def timed_out?
+        @status == :timeout
+      end
+    end
+
+    # Internal: a synchronization token placed in the work queue by
+    # {AsyncProducer#flush}. The worker thread resolves it once the delivery
+    # of all messages enqueued before it has a definite outcome, or when the
+    # worker terminates.
+    class FlushToken
+      def initialize
+        @mutex = Mutex.new
+        @condition = ConditionVariable.new
+        @result = nil
+      end
+
+      # Resolves the token. Called at most once with effect; later
+      # resolutions are ignored so a token can never change its outcome.
+      #
+      # @return [nil]
+      def resolve!(result)
+        @mutex.synchronize do
+          if @result.nil?
+            @result = result
+            @condition.broadcast
+          end
+        end
+
+        nil
+      end
+
+      # Waits for the token to be resolved, at most `timeout` seconds.
+      # Timing out does not resolve or cancel the token.
+      #
+      # @return [FlushResult]
+      def wait(timeout = nil)
+        @mutex.synchronize do
+          deadline = timeout.nil? ? nil : Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+
+          while @result.nil?
+            if deadline.nil?
+              @condition.wait(@mutex)
+            else
+              remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              break if remaining <= 0
+
+              @condition.wait(@mutex, remaining)
+            end
+          end
+
+          @result || FlushResult.new(:timeout)
+        end
+      end
+    end
+
     class Timer
       def initialize(interval:, queue:)
         @queue = queue
@@ -216,7 +339,13 @@ module Kafka
       rescue Exception => e
         @logger.error "Unexpected Kafka error #{e.class}: #{e.message}\n#{e.backtrace.join("\n")}"
         @logger.error "Async producer crashed!"
+
+        # Unblock any pending flush waiters with a termination result.
+        abort_pending_flushes(FlushResult.new(:aborted, e))
       ensure
+        # Unblock flush waiters whose tokens were never processed, e.g.
+        # tokens that were queued behind a shutdown request.
+        abort_pending_flushes(FlushResult.new(:aborted))
         @producer.shutdown
         @logger.pop_tags
       end
@@ -234,6 +363,8 @@ module Kafka
               deliver_messages if threshold_reached?
             when :deliver_messages
               deliver_messages
+            when :flush
+              flush(payload)
             when :shutdown
               begin
                 # Deliver any pending messages first.
@@ -282,10 +413,40 @@ module Kafka
 
       def deliver_messages
         @producer.deliver_messages
+        nil
       rescue DeliveryFailed, ConnectionError => e
         # Failed to deliver messages -- nothing to do but log and try again later.
         @logger.error("Failed to asynchronously deliver messages: #{e.message}")
         @instrumenter.instrument("error.async_producer", { error: e })
+        e
+      end
+
+      # Delivers the buffered messages and resolves the flush token with the
+      # outcome, unblocking the thread that requested the flush. The token is
+      # resolved exactly once, even if the worker crashes or retries while
+      # carrying out the flush, so its waiter can never be left behind.
+      def flush(token)
+        error = deliver_messages
+        token.resolve!(error.nil? ? FlushResult.new(:delivered) : FlushResult.new(:failed, error))
+      rescue Exception => e
+        token.resolve!(FlushResult.new(:failed, e))
+        raise
+      end
+
+      # Resolves every flush token still sitting in the queue with a
+      # termination result. Tokens are resolved at most once, so tokens that
+      # were already resolved are unaffected.
+      def abort_pending_flushes(result)
+        loop do
+          operation, payload =
+            begin
+              @queue.pop(true)
+            rescue ThreadError
+              break
+            end
+
+          payload.resolve!(result) if operation == :flush
+        end
       end
 
       def threshold_reached?
