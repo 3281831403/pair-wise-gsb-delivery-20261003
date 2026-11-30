@@ -26,5 +26,18 @@ module NATS
 
       def initialize: (String) -> void
     end
+
+    class KeyPurgeIndeterminateError < NATS::KeyValue::Error
+      attr_reader key: String
+      attr_reader last: Integer?
+      attr_reader msg_id: String?
+      attr_reader cause_class: String?
+
+      @message: String?
+
+      def initialize: (Hash[Symbol, untyped]) -> void
+
+      def indeterminate?: () -> true
+    end
   end
 end

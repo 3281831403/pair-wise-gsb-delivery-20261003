@@ -2,6 +2,12 @@
 
 ## main
 
+### Added
+
+- KV: `purge(key, last:)` removes the key and all its revisions only if its latest revision is the one given, like the `LastRevision` option of `Delete` and `Purge` in nats.go. The revision is compared by the stream as it stores the purge marker, on the same publish as the marker and its subject rollup, so a key that another writer changed after it was read is not purged, rather than purged unconditionally from a stale value. If the revision differs, `purge` raises `NATS::KeyValue::KeyWrongLastSequenceError` and leaves the key and its history as they are; watchers still see the marker as a `PURGE` entry, and the history of the key still shrinks. Without `last:`, `purge` removes the key unconditionally, as before.
+- KV: when a conditional purge gets no definite result from the server, as when the request times out or the connection closes after the marker may have been sent, `purge` raises `NATS::KeyValue::KeyPurgeIndeterminateError` instead of the transport error. Its outcome is unknown: the stream may have stored the marker and lost only its ack. Retrying with the same `last:` is either refused by the revision check or confirmed as a duplicate with a `msg_id:`, and either way cannot purge a value that was created after the marker; the transport error itself is the exception's `cause`. Unconditional purges keep raising the transport error.
+- KV: `purge` takes `msg_id:`, the id of the purge marker. The stream acked a retry with the same id as a duplicate of the first within its duplicate window, instead of storing a second marker.
+
 ### Fixed
 
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.

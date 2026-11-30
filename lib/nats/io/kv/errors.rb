@@ -60,6 +60,42 @@ module NATS
       end
     end
 
+    # When a conditional purge got no definite result from the server, as
+    # when the request timed out or the connection closed after the marker
+    # may have been sent: the purge marker may or may not have been stored.
+    #
+    # Distinct from KeyWrongLastSequenceError, which is a conflict the
+    # server reported: this one says that no answer came back, so the
+    # outcome is unknown. Retry with the same revision, and the same
+    # message id if one was given, so that a purge that was applied is
+    # refused by the revision check or confirmed by the stream as a
+    # duplicate, and a value recreated meanwhile is not purged.
+    #
+    # The error that ended the request is the standard Exception#cause.
+    class KeyPurgeIndeterminateError < Error
+      attr_reader :key, :last, :msg_id, :cause_class
+
+      def initialize(params = {})
+        @key = params[:key]
+        @last = params[:last]
+        @msg_id = params[:msg_id]
+        @cause_class = params[:cause_class]
+        @message = params[:message]
+      end
+
+      # The purge may or may not have been applied by the stream.
+      def indeterminate?
+        true
+      end
+
+      def to_s
+        msg = "nats: the purge of key #{@key.inspect} at revision #{@last} has an unknown outcome"
+        msg = "#{msg}: #{@message}" if @message
+        msg = "#{msg} (#{@cause_class})" if @cause_class
+        msg
+      end
+    end
+
     # When there are no keys.
     class NoKeysFoundError < Error
       def to_s

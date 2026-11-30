@@ -147,6 +147,23 @@ module NATS
     end
 
     EXPECTED_LAST_SUBJECT_SEQUENCE = "Nats-Expected-Last-Subject-Sequence"
+    MSG_ID = "Nats-Msg-Id"
+
+    # Error codes with which a stream turns away a publish whose expected
+    # last subject sequence does not match, on single-server (10071) and
+    # replicated (10164) streams.
+    WRONG_LAST_SEQUENCE_ERR_CODES = [10071, 10164].freeze
+
+    # Failures after a conditional purge may have been sent leave its
+    # outcome unknown: the stream may have stored the marker and lost only
+    # the ack.
+    INDETERMINATE_PURGE_ERRORS = [
+      NATS::IO::Timeout,
+      NATS::IO::ConnectionClosedError,
+      NATS::IO::StaleConnectionError,
+      SystemCallError,
+      IOError
+    ].freeze
 
     # update will update the value iff the latest revision matches.
     def update(key, value, params = {})
@@ -185,13 +202,79 @@ module NATS
     end
 
     # purge will remove the key and all revisions.
-    def purge(key)
+    #
+    # It publishes a purge marker for the key, with a subject rollup, so
+    # that watchers see the deletion and the stream keeps only the marker.
+    #
+    # With `last:`, the purge is conditional: the stream compares the
+    # revision of the last message of the key with the one given, as it
+    # stores the marker, and refuses the message if they differ. The
+    # client does not compare the revision itself, so a purge cannot become
+    # unconditional because the key changed after it was read. A refusal
+    # raises KeyWrongLastSequenceError, and the key and its history are
+    # left as they are.
+    #
+    # A failure after the marker may have been sent raises
+    # KeyPurgeIndeterminateError: the stream may have stored the marker and
+    # lost only the ack. Retry with the same revision and, to get a retry
+    # recognized as a duplicate, the same `msg_id:`. A retry with a
+    # revision that is no longer the latest one is refused, even if the
+    # marker was stored: the stream compares the revision of the key's
+    # last message, so a value recreated after the purge cannot be purged
+    # by a retry of the earlier one.
+    #
+    # @example Purge the value read at revision 4, unless it changed
+    #   entry = kv.get("key")
+    #   kv.purge("key", last: entry.revision)
+    #
+    # @param key [String] The key to purge.
+    # @param params [Hash] Options.
+    # @option params [Integer] :last Revision that the latest one of the
+    #   key has to be for the purge to be stored. 0 or nil purges
+    #   unconditionally, as before.
+    # @option params [String] :msg_id Id of the purge marker, which the
+    #   stream uses to recognize a retry as a duplicate within its
+    #   duplicate window.
+    # @raise [KeyWrongLastSequenceError] When the revision of the key is
+    #   not the one given.
+    # @raise [KeyPurgeIndeterminateError] When the purge may have been
+    #   applied, but no ack came back.
+    # @return [NATS::JetStream::PubAck] The ack of the purge marker.
+    def purge(key, params = {})
       raise InvalidKeyError if @validate_keys && !KeyValue.is_valid_key(key)
 
       hdrs = {}
       hdrs[KV_OP] = KV_PURGE
       hdrs[ROLLUP] = MSG_ROLLUP_SUBJECT
-      @js.publish("#{@pre}#{key}", header: hdrs)
+      last = params[:last]
+      conditional = !last.nil? && last > 0
+      if conditional
+        hdrs[EXPECTED_LAST_SUBJECT_SEQUENCE] = last.to_s
+      end
+      msg_id = params[:msg_id]
+      hdrs[MSG_ID] = msg_id.to_s unless msg_id.nil?
+
+      begin
+        @js.publish("#{@pre}#{key}", header: hdrs)
+      rescue NATS::JetStream::Error::APIError => err
+        if conditional && WRONG_LAST_SEQUENCE_ERR_CODES.include?(err.err_code)
+          raise KeyWrongLastSequenceError.new(err.description)
+        end
+        raise err
+      rescue *INDETERMINATE_PURGE_ERRORS => err
+        # The request may have reached the stream, which stores the marker
+        # before it answers: the outcome is unknown, not a failure. An
+        # unconditional purge keeps raising the error as it used to.
+        raise err unless conditional
+
+        raise KeyPurgeIndeterminateError.new(
+          key: key,
+          last: last,
+          msg_id: msg_id,
+          cause_class: err.class.name,
+          message: err.message
+        ), cause: err
+      end
     end
 
     # status retrieves the status and configuration of a bucket.

@@ -24,12 +24,13 @@ module NATS
     def create: (String, untyped) -> Integer
 
     EXPECTED_LAST_SUBJECT_SEQUENCE: 'Nats-Expected-Last-Subject-Sequence'
+    MSG_ID: 'Nats-Msg-Id'
 
     def update: (String, untyped, ?Hash[Symbol, untyped]) -> Integer
 
     def delete: (String, ?Hash[Symbol, untyped]) -> Integer
 
-    def purge: (String) -> NATS::JetStream::PubAck
+    def purge: (String, ?Hash[Symbol, untyped]) -> NATS::JetStream::PubAck
 
     def status: () -> NATS::KeyValue::BucketStatus
 
