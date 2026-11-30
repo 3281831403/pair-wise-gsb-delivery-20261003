@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import functools
+import sys
+import threading
+import time
 from collections.abc import Callable, Generator, Iterable
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
+
+from pykka._exceptions import Timeout
 
 if TYPE_CHECKING:
     from pykka._types import OptExcInfo
@@ -19,7 +24,77 @@ GetHookFunc: TypeAlias = Callable[[float | None], T]
 
 
 class _Unset:
-    pass
+    """Sentinel type for a get hook that has not produced a result yet."""
+
+
+class _Failure:
+    """Terminal failure cached by a get hook."""
+
+    exc_info: OptExcInfo
+
+    def __init__(self, exc_info: OptExcInfo) -> None:
+        super().__init__()
+        self.exc_info = exc_info
+
+
+class _SourceNotReadyError(Exception):
+    """Internal signal that a source future has not produced a value yet.
+
+    It is used to distinguish a timeout caused by an underlying future not
+    being ready yet, which can be retried, from an exception raised by a get
+    hook itself, which is a terminal failure.
+
+    This is deliberately *not* a [`Timeout`][pykka.Timeout], so that a get
+    hook which raises a `Timeout` of its own is treated as a failure rather
+    than as a retryable wait. [`Future.get()`][pykka.Future.get] converts this
+    to a plain [`Timeout`][pykka.Timeout] before it is exposed to users.
+    """
+
+    timeout: float | None
+
+    def __init__(self, timeout: float | None) -> None:
+        super().__init__(f"{timeout} seconds")
+        self.timeout = timeout
+
+
+def _exception_from_exc_info(exc_info: OptExcInfo) -> BaseException:
+    exc_type, exc_value, exc_traceback = exc_info
+    assert exc_type is not None
+    if exc_value is None:
+        exc_value = exc_type()
+    if exc_value.__traceback__ is not exc_traceback:
+        return exc_value.with_traceback(exc_traceback)
+    return exc_value
+
+
+def _resolve_hook_result(result: T | _Failure | _Unset) -> T:
+    if isinstance(result, _Failure):
+        raise _exception_from_exc_info(result.exc_info)
+    return cast("T", result)
+
+
+def _get_source_value(
+    source: Future[T],
+    timeout: float | None,
+) -> T:
+    """Read a source future from within a get hook.
+
+    Unlike [`Future.get()`][pykka.Future.get], this raises the private
+    `_SourceNotReadyError` signal when the source future is not ready yet, so
+    the get hook can tell that apart from its own function raising an
+    exception.
+    """
+    try:
+        return source._get_internal(timeout)  # noqa: SLF001
+    except NotImplementedError:
+        # A Future implementation that only overrides get() is still usable as
+        # a source. Its timeouts cannot be told apart from stored exceptions,
+        # so they are conservatively treated as retryable.
+        pass
+    try:
+        return source.get(timeout=timeout)
+    except Timeout:
+        raise _SourceNotReadyError(timeout) from None
 
 
 class Future(Generic[T]):
@@ -32,12 +107,17 @@ class Future(Generic[T]):
     """
 
     _get_hook: GetHookFunc[T] | None
-    _get_hook_result: T | _Unset
+    _get_hook_result: T | _Unset | _Failure
+    _get_hook_running: bool
+    _get_hook_condition: threading.Condition | None
 
     def __init__(self) -> None:
         super().__init__()
         self._get_hook = None
         self._get_hook_result = _Unset()
+        self._get_hook_running = False
+        # Only futures with a get hook need to coordinate their readers.
+        self._get_hook_condition = None
 
     def __repr__(self) -> str:
         return "<pykka.Future>"
@@ -60,6 +140,20 @@ class Future(Generic[T]):
         The encapsulated value can be retrieved multiple times. The future will
         only block the first time the value is accessed.
 
+        If the future is derived from another future, as by
+        [`map()`][pykka.Future.map], [`filter()`][pykka.Future.filter],
+        [`join()`][pykka.Future.join], or [`reduce()`][pykka.Future.reduce],
+        the derivation is only executed when the derived future's value is
+        first needed. It is executed at most once, even if several threads read
+        the derived future concurrently. All readers see the same successful
+        value, or the same exception if the derivation failed. A timeout caused
+        by an underlying future not being ready yet is not cached, and the
+        derivation can be retried later.
+
+        Mapping the same future multiple times returns independent derived
+        futures, each with its own state and its own execution of the
+        derivation.
+
         Args:
             timeout: seconds to wait before timeout
 
@@ -71,11 +165,77 @@ class Future(Generic[T]):
             encapsulated value if it is not an exception
 
         """
-        if self._get_hook is not None:
-            if isinstance(self._get_hook_result, _Unset):
-                self._get_hook_result = self._get_hook(timeout)
-            return self._get_hook_result
-        raise NotImplementedError
+        try:
+            return self._get_internal(timeout)
+        except _SourceNotReadyError as exc:
+            # A timeout caused by an underlying future not being ready is not
+            # a terminal state of this future. Expose it as a plain Timeout.
+            msg = f"{exc.timeout} seconds"
+            raise Timeout(msg) from None
+
+    def _get_internal(self, timeout: float | None) -> T:
+        """Get the value, letting source-not-ready signals through to hooks."""
+        hook = self._get_hook
+        if hook is None:
+            raise NotImplementedError
+        return self._get_from_hook(hook, timeout)
+
+    def _get_from_hook(self, hook: GetHookFunc[T], timeout: float | None) -> T:
+        result = self._get_hook_result
+        if not isinstance(result, _Unset):
+            # Fast path: the hook has already produced its terminal result.
+            # The result is never replaced once set, so reading it without the
+            # lock is safe.
+            return _resolve_hook_result(result)
+
+        condition = self._get_hook_condition
+        assert condition is not None
+        deadline = None if timeout is None else time.monotonic() + timeout
+
+        with condition:
+            while True:
+                result = self._get_hook_result
+                if not isinstance(result, _Unset):
+                    return _resolve_hook_result(result)
+                if not self._get_hook_running:
+                    self._get_hook_running = True
+                    break
+                remaining = (
+                    deadline - time.monotonic() if deadline is not None else None
+                )
+                if remaining is not None and remaining <= 0.0:
+                    raise _SourceNotReadyError(timeout)
+                condition.wait(timeout=remaining)
+
+        try:
+            value = hook(timeout)
+        except _SourceNotReadyError:
+            # The hook's source future is not ready yet. Nothing is cached, so
+            # the hook can be retried by a later call.
+            self._finish_hook(_Unset())
+            raise
+        except Exception:
+            # The hook itself failed. Cache the failure so that all later
+            # readers see the same terminal state.
+            self._finish_hook(_Failure(sys.exc_info()))
+            raise
+        except BaseException:
+            # E.g. KeyboardInterrupt. Do not cache anything, but let other
+            # readers try again instead of waiting forever.
+            self._finish_hook(_Unset())
+            raise
+        self._finish_hook(value)
+        return value
+
+    def _finish_hook(self, result: T | _Failure | _Unset) -> None:
+        """Store the get hook's outcome and wake up any waiting readers."""
+        condition = self._get_hook_condition
+        assert condition is not None
+        with condition:
+            if not isinstance(result, _Unset):
+                self._get_hook_result = result
+            self._get_hook_running = False
+            condition.notify_all()
 
     def set(
         self,
@@ -145,8 +305,19 @@ class Future(Generic[T]):
         now raises an exception.
         ///
 
+        /// note | Version changed: Pykka 4.6
+        The function is called at most once. If several threads call
+        [`get()`][pykka.Future.get] concurrently before the function has
+        returned, only one of them runs the function, while the others wait
+        for its outcome. If the function raises an exception, the exception is
+        stored, and later calls to `get()` raise the same exception without
+        calling the function again.
+        ///
+
         """
         self._get_hook = func
+        if self._get_hook_condition is None:
+            self._get_hook_condition = threading.Condition()
 
     def filter(
         self: Future[Iterable[J]],
@@ -180,7 +351,7 @@ class Future(Generic[T]):
         """
         future = self.__class__()
         future.set_get_hook(
-            lambda timeout: list(filter(func, self.get(timeout=timeout)))
+            lambda timeout: list(filter(func, _get_source_value(self, timeout)))
         )
         return future
 
@@ -213,7 +384,7 @@ class Future(Generic[T]):
         """
         future = cast("Future[Iterable[Any]]", self.__class__())
         future.set_get_hook(
-            lambda timeout: [f.get(timeout=timeout) for f in [self, *futures]]
+            lambda timeout: [_get_source_value(f, timeout) for f in [self, *futures]]
         )
         return future
 
@@ -252,9 +423,21 @@ class Future(Generic[T]):
         value is passed to the function.
         ///
 
+        /// note | Version changed: Pykka 4.6
+        The returned future is a single shared object. The function is only
+        called when the returned future's value is first needed, and at most
+        once, even if several threads read it concurrently. All readers see
+        the same successful value, or the same exception if the function
+        fails. A timeout because the source future is not ready yet is not
+        cached, so the function can be retried later.
+
+        Mapping the same future multiple times returns independent futures,
+        each with its own state and its own call to the function.
+        ///
+
         """
         future = cast("Future[M]", self.__class__())
-        future.set_get_hook(lambda timeout: func(self.get(timeout=timeout)))
+        future.set_get_hook(lambda timeout: func(_get_source_value(self, timeout)))
         return future
 
     def reduce(
@@ -313,7 +496,9 @@ class Future(Generic[T]):
         """
         future = cast("Future[R]", self.__class__())
         future.set_get_hook(
-            lambda timeout: functools.reduce(func, self.get(timeout=timeout), *args)
+            lambda timeout: functools.reduce(
+                func, _get_source_value(self, timeout), *args
+            )
         )
         return future
 

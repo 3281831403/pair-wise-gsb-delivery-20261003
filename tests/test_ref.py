@@ -127,6 +127,19 @@ def test_stop_does_not_stop_already_dead_actor(
     assert not actor_ref.stop()
 
 
+def test_stop_timeout_due_to_unready_reply_can_be_retried(
+    actor_ref: ActorRef[ReferencableActor],
+) -> None:
+    actor_ref.tell("ping")  # The actor sleeps 0.01s before replying
+
+    with pytest.raises(Timeout):
+        actor_ref.stop(timeout=0)
+
+    assert actor_ref.stop(timeout=5)
+
+    assert not actor_ref.stop(timeout=0)
+
+
 def test_tell_delivers_message_to_actors_custom_on_receive(
     actor_ref: ActorRef[ReferencableActor],
     received_message: Future[str],

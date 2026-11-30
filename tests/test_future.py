@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import sys
+import threading
 import traceback
 import types
 from typing import TYPE_CHECKING, Any
@@ -331,6 +332,321 @@ def test_map_reuses_result_if_called_multiple_times(
 
     assert mapped.get(timeout=0) == 10
     assert mapped.get(timeout=0) == 10  # First result is reused
+
+
+def test_map_is_not_run_until_its_result_is_needed(
+    runtime: Runtime,
+    mocker: MockerFixture,
+) -> None:
+    source = runtime.future_class()
+    mapping = mocker.Mock(return_value=10)
+
+    mapped = source.map(mapping)
+    source.set(30)
+
+    assert mapping.call_count == 0  # Still lazy after the source is set
+
+    assert mapped.get(timeout=0) == 10
+    assert mapping.call_count == 1
+
+    assert mapped.get(timeout=0) == 10
+    assert mapping.call_count == 1
+
+
+def test_map_timeout_due_to_unready_source_can_be_retried(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    mapped = source.map(lambda value: value + 10)
+
+    with pytest.raises(Timeout):
+        mapped.get(timeout=0)
+
+    source.set(7)
+
+    assert mapped.get(timeout=0) == 17
+
+
+def test_map_failure_due_to_unready_source_is_not_cached(
+    runtime: Runtime,
+    mocker: MockerFixture,
+) -> None:
+    source = runtime.future_class()
+    mapping = mocker.Mock(return_value=17)
+    mapped = source.map(mapping)
+
+    with pytest.raises(Timeout):
+        mapped.get(timeout=0)
+    with pytest.raises(Timeout):
+        mapped.get(timeout=0)
+
+    assert mapping.call_count == 0
+
+    source.set(7)
+
+    assert mapped.get(timeout=0) == 17
+    assert mapping.call_count == 1
+
+
+def test_map_runs_once_for_concurrent_readers_and_fails_them_all(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    map_started = runtime.event_class()
+    release_map = runtime.event_class()
+    mapped_values: list[int] = []
+
+    def mapping(value: int) -> int:
+        mapped_values.append(value)
+        map_started.set()
+        assert release_map.wait(5)
+        raise ValueError("mapping failed")
+
+    mapped = source.map(mapping)
+
+    # The source is not ready yet, so the derivation times out without
+    # running the mapping function.
+    with pytest.raises(Timeout):
+        mapped.get(timeout=0)
+    assert mapped_values == []
+
+    source.set(7)
+
+    first_result: list[Exception] = []
+    short_result: list[Exception] = []
+    long_result: list[Exception] = []
+
+    def read(timeout: float | None, result: list[Exception]) -> None:
+        try:
+            mapped.get(timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            result.append(exc)
+
+    first = threading.Thread(target=read, args=(10, first_result))
+    first.start()
+    assert map_started.wait(5)
+
+    short = threading.Thread(target=read, args=(0.05, short_result))
+    short.start()
+    short.join(5)
+    assert not short.is_alive()
+    # The short reader timed out waiting for the first reader, without
+    # running the mapping function a second time.
+    assert len(short_result) == 1
+    assert type(short_result[0]) is Timeout
+    assert str(short_result[0]) == "0.05 seconds"
+    assert mapped_values == [7]
+
+    long = threading.Thread(target=read, args=(10, long_result))
+    long.start()
+
+    release_map.set()
+
+    first.join(5)
+    long.join(5)
+    assert not first.is_alive()
+    assert not long.is_alive()
+
+    # The first reader ran the mapping and got the mapping failure, and the
+    # reader that waited for it got the very same failure.
+    assert len(first_result) == 1
+    assert isinstance(first_result[0], ValueError)
+    assert str(first_result[0]) == "mapping failed"
+    assert long_result == first_result
+
+    # Later reads see the same terminal failure, without running the mapping
+    # function again.
+    for _ in range(3):
+        with pytest.raises(ValueError, match="mapping failed") as exc_info:
+            mapped.get(timeout=0)
+        assert exc_info.value is first_result[0]
+
+    assert mapped_values == [7]
+
+
+def test_map_raising_timeout_is_a_terminal_failure(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    mapped_values: list[int] = []
+
+    def mapping(value: int) -> int:
+        mapped_values.append(value)
+        raise Timeout("mapping failed")
+
+    mapped = source.map(mapping)
+    source.set(1)
+
+    with pytest.raises(Timeout) as exc_info:
+        mapped.get(timeout=0)
+
+    error = exc_info.value
+    # A business exception from the mapping function is not mistaken for a
+    # retryable wait timeout, even when it is of the same type.
+    assert type(error) is Timeout
+    assert str(error) == "mapping failed"
+
+    for _ in range(3):
+        with pytest.raises(Timeout) as exc_info:
+            mapped.get(timeout=0)
+        assert exc_info.value is error
+
+    assert mapped_values == [1]
+
+
+def test_map_runs_once_for_concurrent_readers_and_succeeds_them_all(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    map_started = runtime.event_class()
+    release_map = runtime.event_class()
+    mapped_values: list[int] = []
+    results: list[int] = []
+
+    def mapping(value: int) -> int:
+        mapped_values.append(value)
+        map_started.set()
+        assert release_map.wait(5)
+        return value + 1
+
+    mapped = source.map(mapping)
+    source.set(7)
+
+    def read() -> None:
+        results.append(mapped.get(timeout=10))
+
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    readers[0].start()
+    assert map_started.wait(5)
+    for reader in readers[1:]:
+        reader.start()
+
+    release_map.set()
+
+    for reader in readers:
+        reader.join(5)
+        assert not reader.is_alive()
+
+    assert results == [8, 8, 8]
+    assert mapped_values == [7]  # The mapping function ran only once
+
+
+def test_map_chain_is_lazy_and_caches_each_step(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    calls: list[str] = []
+
+    def double(value: int) -> int:
+        calls.append("double")
+        return value * 2
+
+    def format_value(value: int) -> str:
+        calls.append("format")
+        return f"<{value}>"
+
+    chained = source.map(double).map(format_value)
+    sibling = source.map(double)
+
+    assert calls == []
+
+    source.set(5)
+
+    assert calls == []  # Still lazy after the source is set
+
+    assert chained.get(timeout=0) == "<10>"
+    assert calls == ["double", "format"]
+
+    assert sibling.get(timeout=0) == 10
+    assert calls == ["double", "format", "double"]
+
+    assert chained.get(timeout=0) == "<10>"
+    assert sibling.get(timeout=0) == 10
+    assert calls == ["double", "format", "double"]  # Results are reused
+
+
+def test_map_derivations_from_same_source_are_independent(
+    runtime: Runtime,
+    mocker: MockerFixture,
+) -> None:
+    source = runtime.future_class()
+    first_func = mocker.Mock(return_value=1)
+    second_func = mocker.Mock(return_value=2)
+
+    first = source.map(first_func)
+    second = source.map(second_func)
+    source.set(0)
+
+    assert first is not second
+
+    assert first.get(timeout=0) == 1
+    assert first_func.call_count == 1
+    assert second_func.call_count == 0  # Unread derivation was not run
+
+    assert second.get(timeout=0) == 2
+    assert first_func.call_count == 1
+    assert second_func.call_count == 1
+
+    assert first.get(timeout=0) == 1
+    assert second.get(timeout=0) == 2
+    assert first_func.call_count == 1
+    assert second_func.call_count == 1
+
+
+def test_map_does_not_block_other_reads_of_source(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    map_started = runtime.event_class()
+    release_map = runtime.event_class()
+    source_read: list[int] = []
+
+    def mapping(value: int) -> int:
+        map_started.set()
+        assert release_map.wait(5)
+        return value + 1
+
+    mapped = source.map(mapping)
+    source.set(1)  # Set before the derivation runs
+
+    def read_mapped() -> None:
+        assert mapped.get(timeout=10) == 2
+
+    reader = threading.Thread(target=read_mapped)
+    reader.start()
+    assert map_started.wait(5)
+
+    # While the mapping function is blocked, other threads can still read the
+    # source future.
+    source_reader = threading.Thread(
+        target=lambda: source_read.append(source.get(timeout=5))
+    )
+    source_reader.start()
+    source_reader.join(5)
+    assert not source_reader.is_alive()
+    assert source_read == [1]
+
+    release_map.set()
+    reader.join(5)
+    assert not reader.is_alive()
+
+
+def test_map_failure_does_not_affect_other_derivations(
+    runtime: Runtime,
+) -> None:
+    source = runtime.future_class()
+    succeeding = source.map(lambda value: value + 1)
+    failing = source.map(lambda value: value / 0)
+    source.set(1)
+
+    with pytest.raises(ZeroDivisionError):
+        failing.get(timeout=0)
+
+    assert succeeding.get(timeout=0) == 2
+
+    with pytest.raises(ZeroDivisionError):
+        failing.get(timeout=0)
+    assert succeeding.get(timeout=0) == 2
 
 
 def test_reduce_applies_function_cumulatively_from_the_left(

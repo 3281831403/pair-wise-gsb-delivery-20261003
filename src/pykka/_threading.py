@@ -7,7 +7,8 @@ import time
 from itertools import count
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, TypeVar
 
-from pykka import Actor, Future, Timeout
+from pykka import Actor, Future
+from pykka._future import _SourceNotReadyError
 
 if TYPE_CHECKING:
     from pykka._actor import ActorInbox
@@ -48,38 +49,34 @@ class ThreadingFuture(Future[T]):
         self._condition: threading.Condition = threading.Condition()
         self._result: ThreadingFutureResult | None = None
 
-    def get(
-        self,
-        *,
-        timeout: float | None = None,
-    ) -> Any:
+    def _get_internal(self, timeout: float | None) -> Any:
         deadline: float | None = None if timeout is None else time.monotonic() + timeout
 
         with self._condition:
-            try:
-                return super().get(timeout=timeout)
-            except NotImplementedError:
-                pass
+            if self._get_hook is None:
+                return self._get_until_set(deadline, timeout)
 
-            while self._result is None:
-                remaining = (
-                    deadline - time.monotonic() if deadline is not None else None
-                )
-                if remaining is not None and remaining <= 0.0:
-                    msg = f"{timeout} seconds"
-                    raise Timeout(msg)
-                self._condition.wait(timeout=remaining)
+        # Derived futures run their get hook outside of this lock, as the hook
+        # may read other futures and may be shared by several threads.
+        return super()._get_internal(timeout)
 
-            if self._result.exc_info is not None:
-                (exc_type, exc_value, exc_traceback) = self._result.exc_info
-                assert exc_type is not None
-                if exc_value is None:
-                    exc_value = exc_type()
-                if exc_value.__traceback__ is not exc_traceback:
-                    raise exc_value.with_traceback(exc_traceback)
-                raise exc_value
+    def _get_until_set(self, deadline: float | None, timeout: float | None) -> Any:
+        while self._result is None:
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0.0:
+                raise _SourceNotReadyError(timeout)
+            self._condition.wait(timeout=remaining)
 
-            return self._result.value
+        if self._result.exc_info is not None:
+            (exc_type, exc_value, exc_traceback) = self._result.exc_info
+            assert exc_type is not None
+            if exc_value is None:
+                exc_value = exc_type()
+            if exc_value.__traceback__ is not exc_traceback:
+                raise exc_value.with_traceback(exc_traceback)
+            raise exc_value
+
+        return self._result.value
 
     def set(
         self,

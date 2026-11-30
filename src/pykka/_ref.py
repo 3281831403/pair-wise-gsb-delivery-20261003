@@ -13,6 +13,7 @@ from typing import (
 
 from pykka import ActorDeadError, ActorProxy
 from pykka._envelope import Envelope
+from pykka._future import _get_source_value
 from pykka.messages import _ActorStop
 
 if TYPE_CHECKING:
@@ -227,7 +228,7 @@ class ActorRef(Generic[A]):
 
         def _stop_result_converter(timeout: float | None) -> bool:
             try:
-                ask_future.get(timeout=timeout)
+                _get_source_value(ask_future, timeout)
             except ActorDeadError:
                 return False
             else:

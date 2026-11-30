@@ -177,6 +177,35 @@ except Exception as e:
     # => Exception("Oops")
 ```
 
+## Combining futures
+
+A future can be used to build new futures with
+[`map()`][pykka.Future.map], [`filter()`][pykka.Future.filter],
+[`join()`][pykka.Future.join], and [`reduce()`][pykka.Future.reduce].
+The derived future is lazy: nothing is computed until its value is first
+needed, and setting the source future does not trigger the derivation.
+
+```py
+future = actor_ref.ask("Hi?", block=False)
+greeting_length = future.map(lambda greeting: len(greeting))
+
+# Nothing has been mapped yet. The mapping runs when the value is needed:
+print(greeting_length.get())
+```
+
+The derived future is a single object which can be shared between any number
+of readers. The derivation is run at most once, and all readers see the same
+successful value, or the same exception if the mapping function fails. Running
+the derivation does not block the source future, so reading a derived future
+while it is waiting for its source does not prevent other threads from reading
+the source.
+
+A [`Timeout`][pykka.Timeout] caused by the source future not being ready yet
+is not cached, so a later call to [`get()`][pykka.Future.get] retries the
+derivation. To make the same future available in several variants, map it
+multiple times. Each call to [`map()`][pykka.Future.map] returns an independent
+future with its own state.
+
 ## Unhandled messages
 
 The default implementation of [`on_receive()`][pykka.Actor.on_receive]
