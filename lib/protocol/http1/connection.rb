@@ -489,33 +489,58 @@ module Protocol
 			# Read a response from the connection.
 			#
 			# @parameter method [String] the HTTP method.
+			# @parameter observer [Observer | Nil] an optional observer which reports the declared body length, the body bytes actually read, and the real completion point of the response.
 			# @yields {|version, status, reason, headers, body| ...} if a block is given.
 			# @returns [Tuple(String, Integer, String, HTTP::Headers, Protocol::HTTP1::Body)] the version, status, reason, headers, and body of the response.
 			# @raises [ProtocolError] if the connection is not in the open or half-closed local state.
 			# @raises [EOFError] if the connection is closed.
-			def read_response(method)
+			def read_response(method, observer: nil)
 				unless @state == :open or @state == :half_closed_local
 					raise ProtocolError, "Cannot read response in state: #{@state}!"
 				end
-				
+
 				version, status, reason = read_response_line
-				
+
 				headers = read_headers
-				
+
 				if @persistent
 					@persistent = persistent?(version, method, headers)
 				end
-				
-				unless interim_status?(status)
+
+				# Interim (1xx) responses never carry a body and do not end the response:
+				if interim_status?(status)
+					observer&.interim_response(version, status, reason, headers)
+
+					body = nil
+				else
+					declared_length = extract_declared_body_length(headers)
+
 					body = read_response_body(method, status, headers)
-					
-					unless body
-						self.receive_end_stream!
+
+					# A response without a body (including a HEAD response, whose body is never
+					# transmitted) ends at the completion of its header section:
+					if body.nil? or body.is_a?(HTTP::Body::Head)
+						# `read_head_body` already transitions the connection for a HEAD response;
+						# a genuinely missing body still needs the transition here:
+						self.receive_end_stream! if body.nil?
+
+						observer&.response(version, status, reason, headers, declared_length)
+
+						# A HEAD response still reports its declared length, but no body bytes are
+						# read and the response completes at the end of its headers:
+						observer&.body_complete(0)
+					else
+						if observer
+							# Wrap any real streaming body so observation is driven by application reads:
+							body = ObservedBody.new(body, observer)
+						end
+
+						observer&.response(version, status, reason, headers, declared_length)
 					end
-					
+
 					@count += 1
 				end
-				
+
 				if block_given?
 					yield version, status, reason, headers, body
 				else
@@ -924,6 +949,25 @@ module Protocol
 					end
 				end
 			end
+
+			# Look up the body length declared by the framing headers, without consuming them.
+			#
+			# Unlike {#extract_content_length}, this does not delete the header and returns the
+			# parsed length directly, or `nil` when no content length is declared (for example a
+			# chunked body or a connection-delimited body).
+			#
+			# @parameter headers [HTTP::Headers] the headers.
+			# @returns [Integer | Nil] the declared body length, if any.
+			# @raises [BadRequest] if the content length is invalid.
+			def extract_declared_body_length(headers)
+				if content_length = headers[CONTENT_LENGTH]
+					unless content_length =~ VALID_CONTENT_LENGTH
+						raise BadRequest, "Invalid content length: #{content_length.inspect}"
+					end
+
+					return Integer(content_length, 10)
+				end
+			end
 			
 			# Read the body of the response.
 			#
@@ -1089,5 +1133,10 @@ module Protocol
 				raise HTTP::RemoteError, "Remote connection closed during close_write!"
 			end
 		end
+
+		# The observer and observed body reopen the connection class, so they are loaded once
+		# the class itself has been defined:
+		require_relative "observer"
+		require_relative "observed_body"
 	end
 end
