@@ -8,7 +8,7 @@ import ipaddress
 
 from types import TracebackType
 from typing import Generic, Optional, Union, Type, List, Sequence, Any, cast
-from typing import Dict, Tuple, TYPE_CHECKING
+from typing import Dict, Tuple, Callable, TYPE_CHECKING
 
 try:
     import ssl as _ssl
@@ -181,9 +181,15 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 (':path', self._method_name),
                 (':authority', self._channel._authority),
             ]
+            timeout_header_idx: Optional[int] = None
             if self._deadline is not None:
-                timeout = self._deadline.time_remaining()
-                headers.append(('grpc-timeout', encode_timeout(timeout)))
+                # the value will be re-computed from the remaining budget
+                # right before the headers are actually put on the wire
+                timeout_header_idx = len(headers)
+                headers.append(
+                    ('grpc-timeout',
+                     encode_timeout(self._deadline.time_remaining())),
+                )
             # FIXME: remove this check after this issue gets resolved:
             #   https://github.com/googleapis/googleapis.github.io/issues/27
             if self._codec.__content_subtype__ == 'proto':
@@ -196,6 +202,9 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 ('content-type', content_type),
                 ('user-agent', USER_AGENT),
             ))
+            # listeners keep observing the same local Deadline object, they are
+            # invoked only once and must not be re-run while waiting for an
+            # available HTTP/2 stream slot
             metadata, = await self._dispatch.send_request(
                 self._metadata,
                 method_name=self._method_name,
@@ -203,8 +212,21 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                 content_type=content_type,
             )
             headers.extend(encode_metadata(metadata))
+
+            resolve_headers: Optional[Callable[[], None]] = None
+            if timeout_header_idx is not None:
+                def resolve_headers() -> None:
+                    # only the on-the-wire representation is recomputed, the
+                    # local Deadline object and its original precision stay
+                    # untouched
+                    headers[timeout_header_idx] = (
+                        'grpc-timeout',
+                        encode_timeout(self._deadline.time_remaining()),
+                    )
+
             release_stream = await stream.send_request(
                 headers, end_stream=end, _processor=protocol.processor,
+                _resolve_headers=resolve_headers,
             )
             self._stream = stream
             self._release_stream = release_stream

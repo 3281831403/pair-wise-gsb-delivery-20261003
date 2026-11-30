@@ -31,6 +31,22 @@ _UNITS = {
     'n': 10 ** -9,
 }
 
+# Encoding units ordered from the finest to the coarsest one, paired with the
+# duration of a single unit in seconds. The first unit whose quantized value
+# fits into the eight-digit wire format is used, see ``encode_timeout``.
+_ENCODE_UNITS: Tuple[Tuple[str, float], ...] = (
+    ('n', 10 ** -9),
+    ('u', 10 ** -6),
+    ('m', 10 ** -3),
+    ('S', 1),
+    ('M', 60),
+    ('H', 60 * 60),
+)
+
+# https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md
+# Timeout value is encoded as an ASCII string of at most 8 digits
+_MAX_TIMEOUT_VALUE = 99999999
+
 _TIMEOUT_RE = re.compile(r'^(\d+)([{}])$'.format(''.join(_UNITS)))
 
 _STATUS_DETAILS_KEY = 'grpc-status-details-bin'
@@ -47,14 +63,24 @@ def decode_timeout(value: str) -> float:
 
 
 def encode_timeout(timeout: float) -> str:
-    if timeout > 10:
-        return '{}S'.format(int(timeout))
-    elif timeout > 0.01:
-        return '{}m'.format(int(timeout * 10 ** 3))
-    elif timeout > 0.00001:
-        return '{}u'.format(int(timeout * 10 ** 6))
-    else:
-        return '{}n'.format(int(timeout * 10 ** 9))
+    """Encodes a timeout in seconds into the gRPC wire format (``grpc-timeout``)
+
+    The value is quantized with the finest legal unit that is still able to
+    represent it using at most eight digits. Quantization always rounds down,
+    so an encoded value never exceeds the given budget, and the rounding
+    error stays below one of the selected units.
+
+    A non-negative value smaller than a nanosecond is encoded as zero
+    nanoseconds. A value larger than anything the wire format can express is
+    clamped to the largest representable value.
+    """
+    if timeout < 0:
+        timeout = 0
+    for unit, unit_seconds in _ENCODE_UNITS:
+        value = int(timeout / unit_seconds)
+        if value <= _MAX_TIMEOUT_VALUE:
+            return '{}{}'.format(value, unit)
+    return '{}{}'.format(_MAX_TIMEOUT_VALUE, _ENCODE_UNITS[-1][0])
 
 
 class Deadline:

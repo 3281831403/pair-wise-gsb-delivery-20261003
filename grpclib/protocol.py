@@ -358,6 +358,7 @@ class Stream:
         end_stream: bool = False,
         *,
         _processor: 'EventsProcessor',
+        _resolve_headers: Optional[Callable[[], None]] = None,
     ) -> Callable[[], None]:
         assert self.id is None, self.id
         while True:
@@ -371,6 +372,12 @@ class Stream:
             # interruptions in between, see the docs on the
             # `get_next_available_stream_id()` method
             stream_id = self._h2_connection.get_next_available_stream_id()
+            # refresh the on-the-wire representation of the request budget from
+            # the time remaining at this exact point, so the value actually
+            # sent accounts for every wait performed up to this send attempt;
+            # this call must be side-effect free and must not retry the call
+            if _resolve_headers is not None:
+                _resolve_headers()
             try:
                 self._h2_connection.send_headers(stream_id, headers,
                                                  end_stream=end_stream)

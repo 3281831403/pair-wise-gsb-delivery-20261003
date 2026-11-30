@@ -712,7 +712,7 @@ async def test_request_headers_with_deadline():
             (':scheme', 'http'),
             (':path', '/foo/bar'),
             (':authority', 'test.com'),
-            ('grpc-timeout', '100m'),
+            ('grpc-timeout', '100000u'),
             ('te', 'trailers'),
             ('content-type', 'application/grpc'),
             ('user-agent', USER_AGENT),
