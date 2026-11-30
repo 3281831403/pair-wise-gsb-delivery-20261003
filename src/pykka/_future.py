@@ -4,7 +4,10 @@ import functools
 from collections.abc import Callable, Generator, Iterable
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
+from pykka._exceptions import DeadlineExceeded, Timeout
+
 if TYPE_CHECKING:
+    from pykka._deadline import Deadline
     from pykka._types import OptExcInfo
 
 __all__ = ["Future", "get_all"]
@@ -20,6 +23,26 @@ GetHookFunc: TypeAlias = Callable[[float | None], T]
 
 class _Unset:
     pass
+
+
+def _resolve_wait(
+    *,
+    timeout: float | None,
+    deadline: Deadline | None,
+) -> float | None:
+    """Normalize the two mutually exclusive wait arguments to a timeout.
+
+    A relative `timeout` is passed through unchanged, preserving the classic
+    per-future waiting behavior. An absolute `deadline` is converted to the
+    budget that is still remaining on its clock, so nested collectors sharing
+    the same deadline all draw from the same budget.
+    """
+    if timeout is not None and deadline is not None:
+        msg = "Pass either 'timeout' or 'deadline', not both"
+        raise ValueError(msg)
+    if deadline is not None:
+        return deadline.remaining
+    return timeout
 
 
 class Future(Generic[T]):
@@ -46,6 +69,7 @@ class Future(Generic[T]):
         self,
         *,
         timeout: float | None = None,
+        deadline: Deadline | None = None,
     ) -> T:
         """Get the value encapsulated by the future.
 
@@ -57,23 +81,35 @@ class Future(Generic[T]):
         method will wait for a reply for `timeout` seconds, and then raise
         [`Timeout`][pykka.Timeout].
 
+        Alternatively, an absolute [`Deadline`][pykka.Deadline] can be passed
+        as `deadline`. The wait then only consumes the budget still remaining
+        on the deadline, so several nested waits sharing the same deadline
+        share one budget. `timeout` and `deadline` cannot be combined.
+
         The encapsulated value can be retrieved multiple times. The future will
         only block the first time the value is accessed.
 
         Args:
             timeout: seconds to wait before timeout
+            deadline: absolute deadline bounding the wait
 
         Raises:
             pykka.Timeout: if timeout is reached
+            ValueError: if both `timeout` and `deadline` are given
             Exception: encapsulated value if it is an exception
 
         Returns:
             encapsulated value if it is not an exception
 
+        /// note | Version changed: Pykka 4.6
+        The `deadline` argument was added.
+        ///
+
         """
+        wait_timeout = _resolve_wait(timeout=timeout, deadline=deadline)
         if self._get_hook is not None:
             if isinstance(self._get_hook_result, _Unset):
-                self._get_hook_result = self._get_hook(timeout)
+                self._get_hook_result = self._get_hook(wait_timeout)
             return self._get_hook_result
         raise NotImplementedError
 
@@ -329,21 +365,83 @@ def get_all(
     futures: Iterable[Future[T]],
     *,
     timeout: float | None = None,
+    deadline: Deadline | None = None,
 ) -> Iterable[T]:
     """Collect all values encapsulated in the list of futures.
 
-    If `timeout` is not `None`, the method will wait for a reply for
-    `timeout` seconds, and then raise [`pykka.Timeout`][pykka.Timeout].
+    Results are returned in the same order as the futures are passed in.
+    Repeated references to the same future produce one entry per occurrence.
+
+    There are two ways to bound the wait:
+
+    - With `timeout`, every future is waited on for up to `timeout` seconds.
+      This is the classic per-future behavior, preserved unchanged.
+    - With an absolute [`Deadline`][pykka.Deadline], all futures share one
+      budget. Each wait only consumes the time still remaining on the
+      deadline, so nested collection layers handed the same deadline all draw
+      from the same remaining budget. `timeout` and `deadline` cannot be
+      combined.
+
+    When the shared deadline is reached before every future has completed,
+    [`DeadlineExceeded`][pykka.DeadlineExceeded] is raised. The exception ends
+    only this collection: it carries the values already collected in
+    [`DeadlineExceeded.results`][pykka.DeadlineExceeded.results] and the
+    futures that were still unfinished in
+    [`DeadlineExceeded.unfinished`][pykka.DeadlineExceeded.unfinished]. The
+    underlying futures are not cancelled or modified, so the original caller
+    can keep reading them.
+
+    A future that itself encapsulates a [`Timeout`][pykka.Timeout] exception
+    still raises that exception and is not confused with the end of the
+    shared waiting budget.
 
     Args:
         futures: futures for the results to collect
-        timeout: seconds to wait before timeout
+        timeout: seconds to wait for each future, independently
+        deadline: absolute deadline bounding the whole collection
 
     Raises:
-        pykka.Timeout: if timeout is reached
+        pykka.DeadlineExceeded: if the shared deadline is reached
+        pykka.Timeout: if a per-future `timeout` is reached
+        ValueError: if both `timeout` and `deadline` are given
 
     Returns:
-        list of results
+        list of results, in the order of the input futures
+
+    /// note | Version changed: Pykka 4.6
+    The `deadline` argument was added.
+    ///
 
     """
-    return [future.get(timeout=timeout) for future in futures]
+    if timeout is not None and deadline is not None:
+        msg = "Pass either 'timeout' or 'deadline', not both"
+        raise ValueError(msg)
+
+    if deadline is None:
+        return [future.get(timeout=timeout) for future in futures]
+
+    results: list[T] = []
+    unfinished: list[Future[T]] = []
+
+    for future in futures:
+        remaining = deadline.remaining
+        if remaining <= 0.0:
+            # No budget left to spend on this or any later future.
+            unfinished.append(future)
+            continue
+        try:
+            results.append(future.get(deadline=deadline))
+        except Timeout:
+            # We only started waiting because budget remained, so a wait that
+            # ends in Timeout has spent the shared budget. A future that
+            # itself encapsulates a Timeout while budget still remains raises
+            # it unchanged as its business result.
+            if deadline.is_expired:
+                unfinished.append(future)
+            else:
+                raise
+
+    if unfinished:
+        raise DeadlineExceeded(deadline, results, unfinished)
+
+    return results

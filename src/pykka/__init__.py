@@ -2,7 +2,8 @@
 
 import logging as _logging
 
-from pykka._exceptions import ActorDeadError, Timeout
+from pykka._deadline import Deadline
+from pykka._exceptions import ActorDeadError, DeadlineExceeded, Timeout
 from pykka._future import Future, get_all
 from pykka._proxy import ActorProxy, CallableProxy, traversable
 from pykka._ref import ActorRef
@@ -20,6 +21,8 @@ __all__ = [
     "ActorRef",
     "ActorRegistry",
     "CallableProxy",
+    "Deadline",
+    "DeadlineExceeded",
     "Future",
     "ThreadingActor",
     "ThreadingFuture",

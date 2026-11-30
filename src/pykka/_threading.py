@@ -11,6 +11,7 @@ from pykka import Actor, Future, Timeout
 
 if TYPE_CHECKING:
     from pykka._actor import ActorInbox
+    from pykka._deadline import Deadline
     from pykka._envelope import Envelope
     from pykka._future import GetHookFunc
     from pykka._types import OptExcInfo
@@ -52,21 +53,29 @@ class ThreadingFuture(Future[T]):
         self,
         *,
         timeout: float | None = None,
+        deadline: Deadline | None = None,
     ) -> Any:
-        deadline: float | None = None if timeout is None else time.monotonic() + timeout
+        if deadline is not None:
+            clock = deadline.clock
+            # Absolute time on the deadline's own clock.
+            wait_until: float | None = deadline.when
+        else:
+            clock = time.monotonic
+            wait_until = None if timeout is None else clock() + timeout
 
         with self._condition:
             try:
-                return super().get(timeout=timeout)
+                return super().get(timeout=timeout, deadline=deadline)
             except NotImplementedError:
                 pass
 
             while self._result is None:
-                remaining = (
-                    deadline - time.monotonic() if deadline is not None else None
-                )
+                remaining = wait_until - clock() if wait_until is not None else None
                 if remaining is not None and remaining <= 0.0:
-                    msg = f"{timeout} seconds"
+                    if deadline is not None:
+                        msg = f"deadline of {deadline.when} reached"
+                    else:
+                        msg = f"{timeout} seconds"
                     raise Timeout(msg)
                 self._condition.wait(timeout=remaining)
 
