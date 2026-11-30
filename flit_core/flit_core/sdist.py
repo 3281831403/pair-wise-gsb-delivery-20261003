@@ -174,9 +174,22 @@ class SdistBuilder:
         cfgdir_s = str(self.cfgdir)
         return [
             osp.relpath(p, cfgdir_s) for p in self.module.iter_files()
-        ] + [
-            osp.relpath(p, cfgdir_s) for p in common.walk_data_dir(self.data_directory)
-        ] + self.extra_files
+        ] + self.data_files() + self.extra_files
+
+    def data_files(self):
+        """Relative paths (to the project root) of the external-data files.
+
+        These are the runtime data files that a wheel built directly from the
+        source tree packs under ``{dist}.data/data/``. The same files must be
+        present in the sdist, otherwise a wheel rebuilt from the sdist (the
+        PEP 517 'sdist -> clean directory -> wheel' route) would silently lose
+        them. Returns an empty list when no data directory is configured.
+        """
+        cfgdir_s = str(self.cfgdir)
+        return [
+            osp.relpath(p, cfgdir_s)
+            for p in common.walk_data_dir(self.data_directory)
+        ]
 
     def apply_includes_excludes(self, files):
         cfgdir_s = str(self.cfgdir)
@@ -214,6 +227,24 @@ class SdistBuilder:
             raise Exception("Crucial files were excluded from the sdist: {}"
                             .format(", ".join(missing_crucial)))
 
+        # A wheel built straight from the source tree always ships every file
+        # of the external-data directory (see WheelBuilder.add_data_directory),
+        # whatever the sdist include/exclude or VCS file selection does. Refuse
+        # to write an sdist whose final selection drops any of those runtime
+        # data files, so that a wheel rebuilt from it cannot silently differ
+        # from a directly built wheel. Report project-relative POSIX paths.
+        missing_data = sorted(
+            Path(f).as_posix() for f in self.data_files()
+            if _normalize_for_match(f) not in selected
+        )
+        if missing_data:
+            raise Exception(
+                "Runtime data files needed by the wheel were excluded from the "
+                "sdist: {}. Either stop excluding them or, if they are tracked "
+                "by version control, make sure they are committed and included."
+                .format(", ".join(missing_data))
+            )
+
         return sorted(files)
 
     @property
@@ -225,6 +256,14 @@ class SdistBuilder:
         target = target_dir / f'{self.dir_name}.tar.gz'
         source_date_epoch = os.environ.get('SOURCE_DATE_EPOCH', '')
         mtime = int(source_date_epoch) if source_date_epoch else None
+
+        # Resolve and validate the final file selection before opening the
+        # archive, so a rejected selection (e.g. missing runtime data) never
+        # leaves a partially written artifact behind. This runs the same
+        # include/exclude and data-directory checks for both the minimal
+        # flit_core builder and the VCS-driven flit builder.
+        files_to_add = self.apply_includes_excludes(self.select_files())
+
         # For the gzip timestamp, default to 2016-1-1 00:00 (UTC)
         # This makes the sdist reproducible even without SOURCE_DATE_EPOCH,
         # if the source file mtimes don't change, i.e. from the same checkout.
@@ -233,8 +272,6 @@ class SdistBuilder:
                              format=tarfile.PAX_FORMAT)
 
         try:
-            files_to_add = self.apply_includes_excludes(self.select_files())
-
             for relpath in files_to_add:
                 path = str(self.cfgdir / relpath)
                 ti = tf.gettarinfo(path, arcname=pjoin(self.dir_name, relpath))

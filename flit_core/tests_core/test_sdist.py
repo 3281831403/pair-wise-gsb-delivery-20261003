@@ -1,12 +1,15 @@
 from io import BytesIO
+import os
 import os.path as osp
 from pathlib import Path
 import tarfile
 import unicodedata
+from zipfile import ZipFile
 import pytest
 from testpath import assert_isfile
 
 from flit_core import sdist
+from flit_core.wheel import make_wheel_in
 
 
 def _write_minimal_project(proj):
@@ -26,6 +29,68 @@ def _write_minimal_project(proj):
         encoding='utf-8',
     )
     return pkg
+
+
+# Content of the runtime data files used by the data-directory tests below.
+RUNTIME_JSON = b'{"answer": 42}\n'
+CODEC_TBL = b'CODEC TABLE V1\n\x00\x01\x02 binary payload\n'
+CASE_JSON = b'{"case": "should not be packaged"}\n'
+
+
+def _write_data_project(proj, sdist_table=""):
+    """Small project with an external-data directory and a tests directory.
+
+    Layout (all paths relative to *proj*)::
+
+        mypkg/__init__.py
+        pyproject.toml
+        data/runtime.json
+        data/nested/codec.tbl
+        tests/case.json        # ordinary test data, not part of external-data
+
+    *sdist_table* is appended verbatim under ``[tool.flit]`` (an
+    ``[tool.flit.sdist]`` table) to drive include/exclude scenarios.
+    """
+    pkg = _write_minimal_project(proj)
+    data = proj / 'data'
+    nested = data / 'nested'
+    nested.mkdir(parents=True)
+    (data / 'runtime.json').write_bytes(RUNTIME_JSON)
+    (nested / 'codec.tbl').write_bytes(CODEC_TBL)
+    tests = proj / 'tests'
+    tests.mkdir()
+    (tests / 'case.json').write_bytes(CASE_JSON)
+    (proj / 'pyproject.toml').write_text(
+        "[build-system]\n"
+        "requires = ['flit_core >=3.2,<4']\n"
+        "build-backend = 'flit_core.buildapi'\n\n"
+        "[project]\n"
+        "name = 'mypkg'\n"
+        "version = '0.0.1'\n"
+        "description = 'demo'\n\n"
+        "[tool.flit.external-data]\n"
+        "directory = 'data'\n"
+        + sdist_table,
+        encoding='utf-8',
+    )
+    return pkg
+
+
+def _wheel_data_members(whl_path):
+    """Map data-member arcname -> bytes for a built wheel."""
+    prefix = 'mypkg-0.0.1.data/data/'
+    with ZipFile(whl_path, 'r') as zf:
+        return {
+            name[len(prefix):]: zf.read(name)
+            for name in zf.namelist()
+            if name.startswith(prefix)
+        }
+
+
+def _mkdir(p):
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
 
 samples_dir = Path(__file__).parent / 'samples'
 
@@ -214,3 +279,128 @@ def test_sdist_allows_internal_symlink(tmp_path):
     with tarfile.open(path) as tar:
         names = {osp.basename(m.name) for m in tar.getmembers()}
     assert 'link.txt' in names
+
+
+def test_direct_wheel_and_sdist_carry_all_data(tmp_path):
+    # Baseline for the data-directory checks: a direct wheel packs every
+    # runtime data file under {dist}.data/data/, and the minimal sdist selects
+    # the same files at their project-relative locations.
+    proj = tmp_path / 'proj'
+    _write_data_project(proj)
+    ini = proj / 'pyproject.toml'
+
+    info = make_wheel_in(ini, _mkdir(tmp_path / 'dist_wheel'))
+    assert _wheel_data_members(info.file) == {
+        'runtime.json': RUNTIME_JSON,
+        'nested/codec.tbl': CODEC_TBL,
+    }
+
+    builder = sdist.SdistBuilder.from_ini_path(ini)
+    selected = {f.replace(os.sep, '/')
+                for f in builder.apply_includes_excludes(builder.select_files())}
+    assert 'data/runtime.json' in selected
+    assert 'data/nested/codec.tbl' in selected
+    # tests/case.json is ordinary test data and stays out of the minimal sdist.
+    assert 'tests/case.json' not in selected
+
+
+def test_exclude_beats_include_for_data_file(tmp_path):
+    # An explicit exclude must keep winning even if an include names the same
+    # runtime data file, and the missing data file must be reported by its
+    # project-relative path rather than silently dropped.
+    proj = tmp_path / 'proj'
+    _write_data_project(proj, sdist_table=(
+        "\n[tool.flit.sdist]\n"
+        "include = ['data/runtime.json']\n"
+        "exclude = ['data/runtime.json']\n"
+    ))
+    ini = proj / 'pyproject.toml'
+    builder = sdist.SdistBuilder.from_ini_path(ini)
+
+    with pytest.raises(Exception, match=r'data/runtime\.json'):
+        builder.apply_includes_excludes(builder.select_files())
+
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    with pytest.raises(Exception, match=r'data/runtime\.json'):
+        builder.build(dist)
+    # The build is rejected before any archive is written.
+    assert list(dist.iterdir()) == []
+
+
+def test_data_check_ignored_when_no_data_directory(tmp_path):
+    # Projects without an external-data directory keep the ordinary
+    # include/exclude filtering and never trigger the missing-data check.
+    proj = tmp_path / 'proj'
+    pkg = _write_minimal_project(proj)
+    docs = proj / 'doc'
+    docs.mkdir()
+    (docs / 'guide.rst').write_text('docs\n')
+    (docs / 'draft.txt').write_text('scratch\n')
+    (pkg / 'keep.txt').write_text('keep\n')
+    (proj / 'pyproject.toml').write_text(
+        "[build-system]\n"
+        "requires = ['flit_core >=3.2,<4']\n"
+        "build-backend = 'flit_core.buildapi'\n\n"
+        "[project]\n"
+        "name = 'mypkg'\n"
+        "version = '0.0.1'\n"
+        "description = 'demo'\n\n"
+        "[tool.flit.sdist]\n"
+        "include = ['doc']\n"
+        "exclude = ['doc/*.txt']\n",
+        encoding='utf-8',
+    )
+
+    builder = sdist.SdistBuilder.from_ini_path(proj / 'pyproject.toml')
+    assert builder.data_files() == []
+    files = builder.apply_includes_excludes(builder.select_files())
+    assert osp.join('doc', 'guide.rst') in files
+    assert osp.join('doc', 'draft.txt') not in files
+    assert osp.join('mypkg', 'keep.txt') in files
+
+
+def test_sdist_rebuilt_wheel_matches_direct_wheel_data(tmp_path):
+    # End-to-end parity between the two CI routes:
+    #   1. wheel built directly from the source tree, and
+    #   2. sdist unpacked into a clean directory, then wheel rebuilt from it.
+    # All data members must match by relative path and by byte content, and the
+    # tests/ data must never enter the sdist.
+    proj = tmp_path / 'proj'
+    _write_data_project(proj)
+    ini = proj / 'pyproject.toml'
+
+    direct = make_wheel_in(ini, _mkdir(tmp_path / 'dist_direct'))
+    direct_members = _wheel_data_members(direct.file)
+
+    builder = sdist.SdistBuilder.from_ini_path(ini)
+    sdist_path = builder.build(tmp_path / 'dist_sd')
+    assert_isfile(sdist_path)
+
+    with tarfile.open(sdist_path) as tf:
+        top = f'{builder.dir_name}/'
+        sdist_names = {
+            n[len(top):] for n in tf.getnames() if n.startswith(top)
+        }
+    # The runtime data is archived at its project-relative path; the test file
+    # (which is not under the data directory) is excluded.
+    assert 'data/runtime.json' in sdist_names
+    assert 'data/nested/codec.tbl' in sdist_names
+    assert 'tests/case.json' not in sdist_names
+
+    clean = tmp_path / 'clean'
+    clean.mkdir()
+    with tarfile.open(sdist_path) as tf:
+        kw = {'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}
+        tf.extractall(clean, **kw)
+    roots = list(clean.iterdir())
+    assert len(roots) == 1
+    unpacked = roots[0]
+
+    rebuilt = make_wheel_in(unpacked / 'pyproject.toml',
+                            _mkdir(tmp_path / 'dist_rebuilt'))
+    rebuilt_members = _wheel_data_members(rebuilt.file)
+
+    assert set(rebuilt_members) == set(direct_members)
+    assert rebuilt_members == direct_members
+
