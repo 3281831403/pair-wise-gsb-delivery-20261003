@@ -1080,6 +1080,21 @@ The expected signature and default implementations for these functions is:
     def after(outcome, hook_name, hook_impls, kwargs):
         pass
 
+The method returns an undo function. Each undo function only removes the
+monitoring functions it was created with, so several extensions can install
+monitors independently and remove them in any order: undoing one monitor never
+disables the monitors installed by another extension, and calling an undo
+function more than once has no additional effect.
+
+For every hook call, each monitor installed at the start of the call has its
+``before`` run ahead of the call and its ``after`` run once the call finishes,
+even if that monitor is removed while the call is in progress. All of the
+``after`` functions for a call receive the same
+:class:`~pluggy.Result` object, so they observe the same overall return value
+or the same exception. A monitor installed or removed while a call is running
+only affects calls that start afterwards; in particular, a nested hook call
+started after a removal only sees the monitors that are still alive.
+
 Public API
 **********
 Please see the :doc:`api_reference`.

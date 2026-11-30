@@ -9,6 +9,7 @@ import types
 from typing import Any
 from typing import cast
 from typing import Final
+from typing import NamedTuple
 from typing import TYPE_CHECKING
 from typing import TypeAlias
 import warnings
@@ -37,6 +38,13 @@ _BeforeTrace: TypeAlias = Callable[[str, Sequence[HookImpl], Mapping[str, Any]],
 _AfterTrace: TypeAlias = Callable[
     [Result[Any], str, Sequence[HookImpl], Mapping[str, Any]], None
 ]
+
+
+class _HookcallMonitor(NamedTuple):
+    """A pair of ``before``/``after`` tracers installed as one unit."""
+
+    before: _BeforeTrace
+    after: _AfterTrace
 
 
 def _warn_for_function(warning: Warning, function: Callable[..., object]) -> None:
@@ -167,6 +175,18 @@ class PluginManager:
         self.trace: Final[_tracing.TagTracerSub] = _tracing.TagTracer().get(
             "pluginmanage"
         )
+        #: The executor actually running the multicall, unwrapped by any monitor.
+        self._base_hookexec = _multicall
+        #: Whether the monitoring dispatcher currently owns ``_inner_hookexec``.
+        #: Tracked explicitly: comparing bound methods with ``is`` is unreliable
+        #: because each attribute access builds a new bound-method object.
+        self._monitoring_active = False
+        #: Hook-call monitors installed through ``add_hookcall_monitoring``,
+        #: kept in installation order. A single dispatcher (see
+        #: ``_monitored_hookexec``) drives them from this registry instead of
+        #: each monitor wrapping the previous executor, so an undo only ever
+        #: removes its own monitor.
+        self._hookcall_monitors: Final[list[_HookcallMonitor]] = []
         self._inner_hookexec = _multicall
 
     def _hookexec(
@@ -177,7 +197,8 @@ class PluginManager:
         firstresult: bool,
     ) -> object | list[object]:
         # called from all hookcaller instances.
-        # enable_tracing will set its own wrapping function at self._inner_hookexec
+        # add_hookcall_monitoring swaps in its dispatcher at
+        # self._inner_hookexec while at least one monitor is registered.
         return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
 
     def register(self, plugin: _Plugin, name: str | None = None) -> str | None:
@@ -585,6 +606,7 @@ class PluginManager:
         """Add before/after tracing functions for all hooks.
 
         Returns an undo function which, when called, removes the added tracers.
+        Calling it more than once has no additional effect.
 
         ``before(hook_name, hook_impls, kwargs)`` will be called ahead
         of all hook calls and receive a hookcaller instance, a list
@@ -593,28 +615,77 @@ class PluginManager:
         ``after(outcome, hook_name, hook_impls, kwargs)`` receives the
         same arguments as ``before`` but also a :class:`~pluggy.Result` object
         which represents the result of the overall hook call.
+
+        Monitors are kept in a registry instead of wrapping the hook executor
+        in a chain, so each undo removes exactly its own monitor regardless of
+        the order in which other monitors are undone. Every monitor whose
+        ``before`` has run for a call also has its ``after`` run for that same
+        call, observing the call's result or exception. Monitors installed
+        after a call has started only take part in later calls, and nested
+        calls take their own snapshot of the monitors still alive.
         """
-        oldcall = self._inner_hookexec
-
-        def traced_hookexec(
-            hook_name: str,
-            hook_impls: Sequence[HookImpl],
-            caller_kwargs: Mapping[str, object],
-            firstresult: bool,
-        ) -> object | list[object]:
-            before(hook_name, hook_impls, caller_kwargs)
-            outcome = Result.from_call(
-                lambda: oldcall(hook_name, hook_impls, caller_kwargs, firstresult)
-            )
-            after(outcome, hook_name, hook_impls, caller_kwargs)
-            return outcome.get_result()
-
-        self._inner_hookexec = traced_hookexec
+        monitor = _HookcallMonitor(before, after)
+        if not self._monitoring_active:
+            # The first monitor replaces the current executor with the
+            # dispatcher. Remember the executor it dispatches to, so monitors
+            # never wrap a dispatcher in another dispatcher.
+            self._base_hookexec = self._inner_hookexec
+            self._inner_hookexec = self._monitored_hookexec
+            self._monitoring_active = True
+        self._hookcall_monitors.append(monitor)
 
         def undo() -> None:
-            self._inner_hookexec = oldcall
+            # Remove by identity: registering the same callable pair twice
+            # yields two independent handles, each undoing only its own entry.
+            try:
+                self._hookcall_monitors.remove(monitor)
+            except ValueError:
+                # This handle was already undone. A repeated undo must not
+                # touch monitors installed (or still installed) afterwards.
+                return
+            if not self._hookcall_monitors:
+                # No monitors left: hand control back to the executor the
+                # dispatcher was installed on top of, so later calls skip the
+                # monitoring machinery entirely.
+                self._inner_hookexec = self._base_hookexec
+                self._monitoring_active = False
 
         return undo
+
+    def _monitored_hookexec(
+        self,
+        hook_name: str,
+        hook_impls: Sequence[HookImpl],
+        caller_kwargs: Mapping[str, object],
+        firstresult: bool,
+    ) -> object | list[object]:
+        # Snapshot the monitors alive for *this* call. A monitor undone while
+        # the call is in progress still completes the call it entered, while a
+        # nested call started afterwards only sees the survivors.
+        monitors = self._hookcall_monitors.copy()
+        if not monitors:
+            return self._base_hookexec(
+                hook_name, hook_impls, caller_kwargs, firstresult
+            )
+
+        def run() -> object | list[object]:
+            # The last installed monitor is the outermost wrapper, hence its
+            # ``before`` runs first. Wrapping the whole sequence preserves the
+            # nesting order of the historical chain-based implementation.
+            for entry in reversed(monitors):
+                entry.before(hook_name, hook_impls, caller_kwargs)
+            return self._base_hookexec(
+                hook_name, hook_impls, caller_kwargs, firstresult
+            )
+
+        # One shared outcome for the call: every monitor that received a
+        # ``before`` observes the same result or exception in its ``after``.
+        outcome = Result.from_call(run)
+        # Afters run in installation order, closing the nesting opened by the
+        # reversed befores (outermost before -> innermost after).
+        for entry in monitors:
+            entry.after(outcome, hook_name, hook_impls, caller_kwargs)
+        return outcome.get_result()
 
     def enable_tracing(self) -> Callable[[], None]:
         """Enable tracing of hook calls.
