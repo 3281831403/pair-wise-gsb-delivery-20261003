@@ -1,0 +1,126 @@
+==============================================================================
+0. 环境
+==============================================================================
+sqlite3 runtime: 3.53.1
+pypika path    : F:\GSB\workspaces\midnight-personal-116-20261201\native\54777\pypika\__init__.py
+
+==============================================================================
+1. 基础数据 tick_data（ts 与 tick 顺序相反）
+==============================================================================
+rowid=1  ts=1  tick=200
+rowid=2  ts=2  tick=100
+
+------------------------------------------------------------------------------
+查询 A（PyPika 默认）：窗口 ORDER BY ts，外层 ORDER BY 投影别名 tick DESC
+------------------------------------------------------------------------------
+SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "ts" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data" ORDER BY "tick" DESC
+结果列: tick | run_total
+        (2, 300)
+        (1, 200)
+
+------------------------------------------------------------------------------
+查询 B（对照）：窗口 ORDER BY tick（同名投影别名），外层不变
+------------------------------------------------------------------------------
+SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "tick" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data" ORDER BY "tick" DESC
+结果列: tick | run_total
+        (2, 100)
+        (1, 300)
+
+------------------------------------------------------------------------------
+查询 B 控制组：窗口仍写 tick，但投影无 tick 别名 -> 解析到真实 tick 列
+------------------------------------------------------------------------------
+SELECT "ts","tick", SUM("tick") OVER(ORDER BY "tick" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data"
+结果列: ts | tick | run_total
+        (2, 100, 100)
+        (1, 200, 300)
+
+------------------------------------------------------------------------------
+查询 C（派生表）：外层窗口 ORDER BY 派生表暴露的 tick（合法输入列）
+------------------------------------------------------------------------------
+SELECT "d"."tick","d"."run_total",SUM("d"."run_total") OVER(ORDER BY "d"."tick" ROWS UNBOUNDED
+    PRECEDING) "outer_running" FROM (SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "ts" ROWS
+    UNBOUNDED PRECEDING) "run_total" FROM "tick_data" ORDER BY "tick" DESC) "d"
+结果列: tick | run_total | outer_running
+        (1, 200, 200)
+        (2, 300, 500)
+
+------------------------------------------------------------------------------
+查询 C 反例：新层窗口引用派生表未暴露的 ts（预期 SQLite 报错）
+------------------------------------------------------------------------------
+SELECT "d"."tick","d"."run_total",SUM("d"."run_total") OVER(ORDER BY "d"."ts" ROWS UNBOUNDED
+    PRECEDING) "outer_running" FROM (SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "ts" ROWS
+    UNBOUNDED PRECEDING) "run_total" FROM "tick_data" ORDER BY "tick" DESC) "d"
+SQLite 报错 -> no such column: d.ts
+
+==============================================================================
+5. builder 内部名称来源追踪
+==============================================================================
+投影 Field            : name='ts' alias='tick'
+外层排序 Field        : name='tick' alias='tick'
+窗口函数类型          : Sum
+窗口 _orderbys 原始项 : [('Field', 'ts', None)]
+窗口键 .get_sql()     : ts
+QueryBuilder._selects : [('Field', 'ts', 'tick'), ('Sum', 'SUM', 'run_total')]
+QueryBuilder._orderbys: [('Field', 'tick', 'tick', 'DESC')]
+
+AnalyticFunction._orderby_field（窗口入口，不看投影别名）:
+    ts
+QueryBuilder._orderby_sql（外层入口，命中投影别名即替换）:
+     ORDER BY tick DESC
+
+模拟统一规则后窗口渲染: SUM(tick) OVER(ORDER BY tick ROWS UNBOUNDED PRECEDING)
+
+------------------------------------------------------------------------------
+查询 D：外层位置排序 ORDER BY 1（按第 1 个投影列，即别名 tick 的值）
+------------------------------------------------------------------------------
+SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "ts" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data" ORDER BY 1 DESC
+结果列: tick | run_total
+        (2, 300)
+        (1, 200)
+
+------------------------------------------------------------------------------
+查询 E：窗口内放整数 1 —— 窗口入口不包装常量，构建期即失败
+------------------------------------------------------------------------------
+PyPika 构建报错 -> AttributeError: 'int' object has no attribute 'get_sql'
+
+手工 ValueWrapper(1) 才能渲染:
+SELECT "ts" "tick",SUM("tick") OVER(ORDER BY 1 ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data"
+         (1, 200)  <- 1 是常量，排序键对所有行相同，按物理行累计，而非按第 1 列
+         (2, 300)  <- 1 是常量，排序键对所有行相同，按物理行累计，而非按第 1 列
+
+------------------------------------------------------------------------------
+旁证 7a：外层 ORDER BY 裸 ts（无别名）—— SQLite 仍按输出列 tick 的值排序
+------------------------------------------------------------------------------
+SELECT "ts" "tick",SUM("tick") OVER(ORDER BY "ts" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data" ORDER BY "ts" DESC
+结果列: tick | run_total
+        (2, 300)
+        (1, 200)
+
+------------------------------------------------------------------------------
+旁证 7b：与 B 相同的 SQL 文本，单独确认 OVER(ORDER BY tick) 命中投影别名
+------------------------------------------------------------------------------
+SELECT "ts" "tick", SUM("tick") OVER(ORDER BY "tick" ROWS UNBOUNDED PRECEDING) "run_total" FROM
+    "tick_data" ORDER BY "tick" DESC
+结果列: tick | run_total
+        (2, 100)
+        (1, 300)
+
+==============================================================================
+8. 自动核对断言
+==============================================================================
+全部断言通过：
+  A 累计(按ts)  : {2: 300, 1: 200}
+  B 累计(按tick): {2: 100, 1: 300}
+  差异行        : ts=1 -> 200 vs 300 ; ts=2 -> 300 vs 100
+  C 派生表窗口  : [(1, 200, 200), (2, 300, 500)]
+  C 反例报错    : no such column: d.ts
+  窗口裸 int 构建: AttributeError: 'int' object has no attribute 'get_sql'
+  窗口常量1执行 : 未报错（按常量排序，退化为按物理行累计）
+
+核对完成。
