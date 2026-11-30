@@ -530,6 +530,17 @@ module NATS
 
     # Create subscription which is dispatched asynchronously
     # messages to a callback.
+    #
+    # @option opts [Integer, nil] :pending_msgs_limit How many messages the
+    #   subscription may hold before it rejects new ones, 65536 by default.
+    #   nil holds any number of them.
+    # @option opts [Integer, nil] :pending_bytes_limit How many bytes of
+    #   message data it may hold, counting each message as the bytesize of
+    #   its data, 64 MiB by default. nil holds any number of bytes. A message
+    #   that would pass the limit is rejected: it is not queued, the messages
+    #   already held keep their place and are read with Subscription#next_msg,
+    #   and the error callback gets a NATS::IO::SlowConsumer for it. Each
+    #   subscription has limits of its own.
     def subscribe(subject, opts = {}, &callback)
       raise NATS::IO::ConnectionDrainingError.new("nats: connection draining") if draining?
 
@@ -541,8 +552,8 @@ module NATS
         sub.nc = self
         sub.sid = sid
       end
-      opts[:pending_msgs_limit] ||= NATS::IO::DEFAULT_SUB_PENDING_MSGS_LIMIT
-      opts[:pending_bytes_limit] ||= NATS::IO::DEFAULT_SUB_PENDING_BYTES_LIMIT
+      opts[:pending_msgs_limit] = NATS::IO::DEFAULT_SUB_PENDING_MSGS_LIMIT unless opts.key?(:pending_msgs_limit)
+      opts[:pending_bytes_limit] = NATS::IO::DEFAULT_SUB_PENDING_BYTES_LIMIT unless opts.key?(:pending_bytes_limit)
 
       sub.subject = subject
       sub.callback = callback
@@ -551,7 +562,9 @@ module NATS
       sub.max = opts[:max] if opts[:max]
       sub.pending_msgs_limit = opts[:pending_msgs_limit]
       sub.pending_bytes_limit = opts[:pending_bytes_limit]
-      sub.pending_queue = SizedQueue.new(sub.pending_msgs_limit)
+      # The subscription rejects what does not fit before it queues it, so a
+      # SizedQueue never blocks; without a message limit it takes them all.
+      sub.pending_queue = sub.pending_msgs_limit ? SizedQueue.new(sub.pending_msgs_limit) : Queue.new
       sub.processing_concurrency = opts[:processing_concurrency] if opts.key?(:processing_concurrency)
 
       send_command("SUB #{subject} #{opts[:queue]} #{sid}#{CR_LF}")
@@ -1050,28 +1063,21 @@ module NATS
 
           return
         elsif sub.pending_queue
-          # Async subscribers use a sized queue for processing
-          # and should be able to consume messages in parallel.
-          if (sub.pending_queue.size >= sub.pending_msgs_limit) \
-            || (sub.pending_size >= sub.pending_bytes_limit)
-            err = NATS::IO::SlowConsumer.new("nats: slow consumer, messages dropped")
-          else
-            hdr = process_hdr(header)
-
-            # Only dispatch message when sure that it would not block
-            # the main read loop from the parser.
-            msg = Msg.new(subject: subject, reply: reply, data: data, header: hdr, nc: self, sub: sub)
-
-            sub.dispatch(msg)
-          end
+          # The subscription takes the message only if it fits in its pending
+          # limits, so that the main read loop from the parser never blocks,
+          # and rejects it with a slow consumer error otherwise.
+          hdr = process_hdr(header)
+          msg = Msg.new(subject: subject, reply: reply, data: data, header: hdr, nc: self, sub: sub)
+          err = sub.dispatch(msg)
         end
       end
 
       if err
-        synchronize do
-          @last_err = err
-          err_cb_call(self, err, sub) if @err_cb
-        end
+        synchronize { @last_err = err }
+        # Outside the lock, so that the error callback can read the
+        # subscription, such as its pending_stats, and let it go on
+        # dequeuing messages.
+        err_cb_call(self, err, sub) if @err_cb
       end
     end
 

@@ -238,13 +238,15 @@ module NATS
 
       # keep adds a message to those delivered to the subscription, for the
       # next fetches. Like the connection, it drops the message when the
-      # subscription holds as many as it may, and the server delivers it again.
+      # subscription holds as many messages or bytes as it may, and the
+      # server delivers it again.
       def keep(msg)
         synchronize do
-          return if @pending_queue.size >= pending_msgs_limit || @pending_size >= pending_bytes_limit
+          return if pending_msgs_limit && @pending_queue.size >= pending_msgs_limit
+          return if pending_bytes_limit && (@pending_size + pending_bytes_of(msg)) > pending_bytes_limit
 
           @pending_queue << msg
-          @pending_size += msg.data.size
+          @pending_size += pending_bytes_of(msg)
           wait_for_msgs_cond.signal
         end
       end
@@ -320,7 +322,7 @@ module NATS
 
             inbox.wait_for_msgs_cond.wait(remaining)
           end
-          inbox.pending_queue.pop.tap { |reply| inbox.pending_size -= reply.data.size }
+          inbox.pending_queue.pop.tap { |reply| inbox.pending_size -= inbox.pending_bytes_of(reply) }
         end
         msg.sub = self
         track_pin(msg)
@@ -343,7 +345,7 @@ module NATS
           return if @pending_queue.empty?
 
           msg = @pending_queue.pop
-          @pending_size -= msg.data.size
+          @pending_size -= pending_bytes_of(msg)
           track_pin(msg)
         end
       end

@@ -36,6 +36,12 @@ module NATS
     attr_accessor :closed, :drained
     alias_method :delivered, :received
 
+    # Number of messages that dispatch rejected because they did not fit
+    # in the pending queue, and of those, the ones rejected because of
+    # pending_bytes_limit. A rejected message is neither queued nor
+    # counted in pending_size.
+    attr_reader :pending_rejected, :pending_bytes_rejected
+
     def initialize(**opts)
       super() # required to initialize monitor
       @subject = ""
@@ -56,6 +62,10 @@ module NATS
       @pending_size = 0
       @pending_msgs_limit = nil
       @pending_bytes_limit = nil
+
+      # Messages that dispatch rejected, and why
+      @pending_rejected = 0
+      @pending_bytes_rejected = 0
 
       # Sync subscriber
       @wait_for_msgs_cond = nil
@@ -86,6 +96,12 @@ module NATS
     end
 
     # next_msg blocks and waiting for the next message to be received.
+    #
+    # It takes the oldest message the subscription accepted, which is the
+    # one that was delivered first, and frees the bytes it held against
+    # pending_bytes_limit, so that new messages can take their place.
+    # Messages that dispatch rejected are not here: they never held any
+    # bytes. It raises NATS::Timeout when no message comes within timeout.
     def next_msg(opts = {})
       timeout = opts[:timeout] ||= 0.5
       synchronize do
@@ -100,7 +116,7 @@ module NATS
 
         # Decrease pending size since consumed already
         msg = @pending_queue.pop
-        self.pending_size -= msg.data.size
+        @pending_size -= pending_bytes_of(msg)
         msg
       end
     end
@@ -109,22 +125,62 @@ module NATS
       "#<NATS::Subscription(subject: \"#{@subject}\", queue: \"#{@queue}\", sid: #{@sid})>"
     end
 
-    def dispatch(msg)
-      pending_queue << msg
-      synchronize { self.pending_size += msg.data.size }
-
-      # For async subscribers, send message for processing to the thread pool.
-      enqueue_processing(@nc.subscription_executor) if callback
-
-      # For sync subscribers, signal that there is a new message.
-      wait_for_msgs_cond&.signal
+    # Bytes that a message holds against pending_bytes_limit while it waits
+    # in the pending queue: the bytesize of its data, not the number of
+    # characters, so that a UTF-8 message counts as many bytes as it takes
+    # on the wire ("中" takes 3). Headers do not count.
+    def pending_bytes_of(msg)
+      data = msg.data
+      data ? data.bytesize : 0
     end
 
+    # dispatch adds a message to those waiting for the subscription, unless
+    # it does not fit in pending_msgs_limit or in pending_bytes_limit.
+    #
+    # It returns nil when the message was accepted, and a NATS::IO::SlowConsumer
+    # error when it was rejected: a rejected message is not queued, not counted
+    # in pending_size, and does not push out the messages already waiting, which
+    # next_msg still reads in order. A subscription with neither limit set
+    # accepts every message. pending_rejected and pending_bytes_rejected count
+    # the messages rejected, in all and for the bytes limit.
+    #
+    # On the connection, the error callback is called with the error, and a
+    # message rejected for an async subscriber is dropped, as the server
+    # delivers again what a slow consumer does not take.
+    def dispatch(msg)
+      rejected = synchronize do
+        error = admit_pending(msg)
+        # For sync subscribers, signal that there is a new message.
+        wait_for_msgs_cond&.signal unless error
+        error
+      end
+      # For async subscribers, send message for processing to the thread pool.
+      enqueue_processing(@nc.subscription_executor) if rejected.nil? && callback
+
+      rejected
+    end
+
+    # pending_stats is a snapshot of how much the subscription holds and has
+    # rejected, read under its lock: queued messages (:messages), the bytes
+    # they hold against pending_bytes_limit (:bytes), the messages dispatch
+    # rejected (:rejected) and those of them rejected for the bytes limit
+    # (:bytes_rejected). Reading it does not block the queue for longer than
+    # the call.
+    def pending_stats
+      synchronize do
+        {
+          messages: @pending_queue ? @pending_queue.size : 0,
+          bytes: @pending_size,
+          rejected: @pending_rejected,
+          bytes_rejected: @pending_bytes_rejected
+        }
+      end
+    end
+
+    # process runs the callback of an async subscriber with a message that
+    # dequeue_pending already took off those waiting, and so off pending_size.
     def process(msg)
       return unless callback
-
-      # Decrease pending size since consumed already
-      synchronize { self.pending_size -= msg.data.size }
 
       nc.reloader.call do
         # Note: Keep some of the alternative arity versions to slightly
@@ -138,7 +194,9 @@ module NATS
         else callback.call(msg.data, msg.reply, msg.subject, msg.header)
         end
       rescue => e
-        synchronize { nc.send(:err_cb_call, nc, e, self) }
+        # Report it outside the subscription lock too, so that the error
+        # callback can read the subscription as it dequeues from it.
+        nc.send(:err_cb_call, nc, e, self)
       end
     end
 
@@ -146,11 +204,8 @@ module NATS
     def enqueue_processing(executor)
       concurrency_semaphore.try_acquire || return # Previous message is being executed, let it finish and enqueue next one.
       executor.post do
-        msg = pending_queue.pop(true)
-        process(msg)
-      rescue ThreadError # queue is empty
-        # No release here: the ensure below releases the permit; a second
-        # release would grow the semaphore beyond processing_concurrency.
+        msg = dequeue_pending(true)
+        process(msg) if msg
       ensure
         concurrency_semaphore.release
         [concurrency_semaphore.available_permits, pending_queue.size].min.times do
@@ -163,6 +218,67 @@ module NATS
       # subscription can process messages again after a reconnect;
       # the message stays in pending_queue.
       concurrency_semaphore.release
+    end
+
+    private
+
+    # dequeue_pending takes the oldest message off those waiting, if there is
+    # one, and frees the bytes it held: the space is released with the message,
+    # not when its callback ends. It returns nil when the queue is empty, or
+    # right away when non_block is set.
+    def dequeue_pending(non_block = false)
+      synchronize do
+        return if @pending_queue.nil? || @pending_queue.empty?
+
+        msg = @pending_queue.pop(non_block)
+        @pending_size -= pending_bytes_of(msg)
+        msg
+      end
+    end
+
+    # admit_pending queues the message and counts its bytes, or rejects it.
+    # It returns nil when the message fits, and the error to report when it
+    # does not: the queue and pending_size are left as they were, so the
+    # messages already waiting keep their place. Called under the monitor.
+    def admit_pending(msg)
+      nbytes = pending_bytes_of(msg)
+
+      if (limit = @pending_msgs_limit) && @pending_queue.size >= limit
+        return reject_pending("as many as #{limit} messages wait")
+      end
+      if (limit = @pending_bytes_limit) && (@pending_size + nbytes > limit)
+        reason = "#{@pending_size} bytes wait, and #{nbytes} more would pass the #{limit} bytes limit"
+        return reject_pending(reason, bytes: true)
+      end
+      unless enqueue_pending(msg)
+        return reject_pending("the queue of #{@pending_queue.max} messages is full")
+      end
+
+      @pending_size += nbytes
+      nil
+    end
+
+    # enqueue_pending adds a message to the queue without waiting for room,
+    # so that a full queue cannot block the read loop with the monitor held,
+    # as when the message limit was raised past the capacity of the queue.
+    # It returns true if the message went in, and false if there was no room.
+    def enqueue_pending(msg)
+      if @pending_queue.is_a?(SizedQueue)
+        @pending_queue.push(msg, true)
+      else
+        @pending_queue << msg
+      end
+      true
+    rescue ThreadError
+      false
+    end
+
+    # reject_pending counts a rejected message, and returns the error to
+    # report for it. Called while holding the monitor.
+    def reject_pending(reason, bytes: false)
+      @pending_rejected += 1
+      @pending_bytes_rejected += 1 if bytes
+      NATS::IO::SlowConsumer.new("nats: slow consumer, message dropped: #{reason}")
     end
   end
 end

@@ -12,12 +12,15 @@ module NATS
     attr_accessor pending: untyped
     attr_accessor sid: Integer?
 
-    attr_accessor pending_queue: Thread::SizedQueue?
+    attr_accessor pending_queue: Thread::Queue? | Thread::SizedQueue?
     attr_accessor pending_size: Integer
     attr_accessor wait_for_msgs_cond: MonitorMixin::ConditionVariable?
 
     attr_accessor pending_msgs_limit: Integer?
     attr_accessor pending_bytes_limit: Integer?
+
+    attr_reader pending_rejected: Integer
+    attr_reader pending_bytes_rejected: Integer
 
     attr_accessor nc: NATS::Client?
     attr_accessor jsi: NATS::JetStream::JS::Sub
@@ -29,5 +32,15 @@ module NATS
     def unsubscribe: (?Integer?) -> void
 
     def next_msg: (Hash[Symbol, untyped]?) -> NATS::Msg
+
+    def pending_bytes_of: (NATS::Msg) -> Integer
+
+    def dispatch: (NATS::Msg) -> NATS::IO::SlowConsumer?
+
+    def pending_stats: () -> { messages: Integer, bytes: Integer, rejected: Integer, bytes_rejected: Integer }
+
+    def process: (NATS::Msg) -> void
+
+    def enqueue_processing: (untyped) -> void
   end
 end

@@ -31,6 +31,24 @@ nats.publish('foo.bar.baz', 'Hello World!')
 sub = nats.subscribe('bar') { |msg| puts "Received : '#{msg}'" }
 sub.unsubscribe()
 
+# Subscriptions take the bytes of message data they may hold, and reject new
+# messages past it. A message counts the bytes it takes, not the characters,
+# so "中" takes 3. By default a subscription holds 64 MiB, and nil removes the
+# limit; each subscription has limits of its own.
+nats.on_error do |e, sub|
+  # A rejected message is not queued, so next_msg reads the accepted ones in
+  # order. Meanwhile pending_stats tells what the subscription holds.
+  puts "#{e}: #{sub.pending_stats}" if e.is_a?(NATS::IO::SlowConsumer)
+end
+
+sub = nats.subscribe("limited", pending_bytes_limit: 4)
+5.times { nats.publish("limited", "中") } # the first takes 3 bytes; the rest do not fit
+begin
+  sub.next_msg(timeout: 1) # "中", freeing its 3 bytes for the next publish
+rescue NATS::Timeout
+  puts "nothing accepted"
+end
+
 # Requests with a block handles replies asynchronously
 nats.request('help', 'please', max: 5) { |response| puts "Got a response: '#{response}'" }
 

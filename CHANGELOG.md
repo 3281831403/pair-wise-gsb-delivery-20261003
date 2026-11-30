@@ -2,6 +2,10 @@
 
 ## main
 
+### Added
+
+- Subscriptions take `pending_bytes_limit:`, the bytes of message data a subscription may hold, counted as the bytesize of each message, so a UTF-8 message counts the bytes it takes on the wire (`"中"` takes 3). The 64 MiB default stays, and `nil` removes the limit. A message that would pass it is rejected rather than queued: the messages already waiting keep their place and are read in order with `next_msg`, the rejected one is not counted in `pending_size`, and the error callback gets a `NATS::IO::SlowConsumer` for it. `Subscription#pending_stats` reads the queued messages, their bytes and the messages rejected, and `Subscription#pending_rejected` and `#pending_bytes_rejected` count them. The error callback runs outside the connection lock, so it can read the stats and dequeue without stopping the queue. Each subscription has limits of its own; the same applies to `pending_msgs_limit:`, whose message limit used to be checked outside the subscription lock.
+
 ### Fixed
 
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
