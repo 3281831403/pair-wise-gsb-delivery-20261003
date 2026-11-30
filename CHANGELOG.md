@@ -4,6 +4,7 @@ Changes and additions to the library will be listed here.
 
 ## Unreleased
 
+- Make `PendingMessageQueue#replace` atomic: the new batch is enumerated into a staging buffer while the queue keeps serving the previous messages, and only swapped in once its size and bytesize are known. A failing enumeration leaves the queue untouched and re-raises the original error, and messages produced during the replacement are appended after the new batch. This also allows the batch to be a one-shot enumerator.
 - Removes trailing dots from broker hostnames for [rfc6066](https://datatracker.ietf.org/doc/html/rfc6066#section-3:~:text=without%20a%20trailing%20dot) compatibility.
 - Drop support for Ruby below 3.3
 - Retry producer ID initialization when Kafka reports `CoordinatorLoadInProgress`.
