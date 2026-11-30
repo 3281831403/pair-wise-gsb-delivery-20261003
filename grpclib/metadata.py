@@ -4,6 +4,7 @@ import platform
 
 from base64 import b64encode, b64decode
 from typing import Union, Mapping, Tuple, NewType, Optional, cast, Collection
+from typing import List
 from urllib.parse import quote, unquote
 
 from multidict import MultiDict
@@ -128,16 +129,49 @@ def decode_bin_value(value: bytes) -> bytes:
     return b64decode(value + (b'=' * (len(value) % 4)))
 
 
+def _decode_bin_fragment(value: str) -> bytes:
+    """Decodes a single base64 fragment of a binary metadata value
+
+    Accepts values with and without base64 padding, as both forms are used
+    in the wild. Unlike :py:func:`decode_bin_value` this function validates
+    its input strictly, so that a malformed fragment can not be silently
+    decoded into some arbitrary bytes.
+    """
+    raw = value.encode('ascii')
+    padding = b'=' * (-len(raw) % 4)
+    return b64decode(raw + padding, validate=True)
+
+
 def decode_metadata(headers: _Headers) -> _Metadata:
-    metadata = cast(_Metadata, MultiDict())
+    result: List[Tuple[str, _Value]] = []
     for key, value in headers:
         if key.startswith((':', 'grpc-')) or key in _SPECIAL:
             continue
         elif key.endswith('-bin'):
-            metadata.add(key, decode_bin_value(value.encode('ascii')))
+            # A value can either be sent as a separate header field for each
+            # value, or multiple values can be joined into a single field
+            # using a comma as a separator (this is what some proxies do).
+            # Commas are not a part of the base64 alphabet, so it is safe to
+            # split binary values this way. Optional spaces around the
+            # separator are a part of the separator and not of the value.
+            fragments = value.split(',')
+            try:
+                values = [
+                    _decode_bin_fragment(fragment.strip(' '))
+                    for fragment in fragments
+                ]
+            except ValueError:
+                # Do not publish any of the successfully decoded values, a
+                # single malformed fragment invalidates the whole group of
+                # values of the current header field.
+                raise ValueError(
+                    'Invalid binary metadata value: {!r}'.format(value)
+                ) from None
+            result.extend((key, decoded) for decoded in values)
         else:
-            metadata.add(key, value)
-    return metadata
+            # Commas in ordinary text metadata are a part of the value
+            result.append((key, value))
+    return cast(_Metadata, MultiDict(result))
 
 
 def encode_bin_value(value: bytes) -> bytes:

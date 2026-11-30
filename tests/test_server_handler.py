@@ -6,8 +6,9 @@ import pytest
 from h2.errors import ErrorCodes
 
 from grpclib.const import Handler, Cardinality, Status
-from grpclib.events import _DispatchServerEvents
+from grpclib.events import _DispatchServerEvents, RecvRequest
 from grpclib.server import request_handler
+from grpclib.stream import send_message
 from grpclib.protocol import Connection, EventsProcessor
 from grpclib.exceptions import StreamTerminatedError
 from grpclib.encoding.proto import ProtoCodec
@@ -258,3 +259,156 @@ async def test_client_reset(
         assert record.exc_info[0] is exc_type
     if exc_text is not None:
         assert exc_text in record.exc_text
+
+
+def _request_stream_stub(*, metadata_headers, with_data=True):
+    stream = H2StreamStub()
+    if with_data:
+        request = DummyRequest(value='ping').SerializeToString()
+        stream.__data__.put_nowait(b'\x00' + len(request).to_bytes(4, 'big')
+                                   + request)
+
+    headers = [
+        (':method', 'POST'),
+        (':path', '/package.Service/Method'),
+        ('te', 'trailers'),
+        ('content-type', 'application/grpc'),
+        ('grpc-timeout', '100m'),
+        *metadata_headers,
+    ]
+    return stream, headers
+
+
+def _multi_value_dispatch():
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    dispatch = _DispatchServerEvents()
+    dispatch.add_listener(RecvRequest, callback)
+    return dispatch, events
+
+
+async def _echo_handler(stream):
+    await stream.recv_message()
+    await stream.send_message(DummyReply(value='pong'))
+
+
+_MAPPING = {'/package.Service/Method': Handler(
+    _echo_handler,
+    Cardinality.UNARY_UNARY,
+    DummyRequest,
+    DummyReply,
+)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('binary_headers', [
+    # values joined into a single field by a middleware
+    [('route-bin', 'YQ,Yg'), ('route-bin', 'Yw')],
+    [('route-bin', 'YQ,Yg,Yw')],
+    # optional spaces around the separator
+    [('route-bin', ' YQ , Yg , Yw ')],
+    # padded and unpadded values are both accepted
+    [('route-bin', 'YQ==,Yg=='), ('route-bin', 'Yw==')],
+    # old-style one field per value
+    [('route-bin', 'YQ'), ('route-bin', 'Yg'), ('route-bin', 'Yw')],
+])
+async def test_multi_value_binary_metadata(binary_headers):
+    stream, headers = _request_stream_stub(
+        metadata_headers=[*binary_headers, ('note', 'x,y')],
+    )
+    dispatch, events = _multi_value_dispatch()
+
+    await request_handler(_MAPPING, stream, headers, ProtoCodec(), None,
+                          dispatch, release_stream)
+
+    event, = events
+    assert event.metadata.getall('route-bin') == [b'a', b'b', b'c']
+    assert event.metadata['note'] == 'x,y'
+    # protocol fields are not exposed as user metadata
+    assert 'grpc-timeout' not in event.metadata
+    assert set(event.metadata.keys()) == {'route-bin', 'note'}
+
+
+@pytest.mark.asyncio
+async def test_invalid_binary_metadata():
+    stream, headers = _request_stream_stub(
+        metadata_headers=[
+            ('route-bin', 'YQ,Yg'),
+            ('route-bin', 'Yw,not*base64'),
+            ('note', 'x,y'),
+        ],
+        with_data=False,
+    )
+    dispatch, events = _multi_value_dispatch()
+
+    await request_handler(_MAPPING, stream, headers, ProtoCodec(), None,
+                          dispatch, release_stream)
+
+    # no partially decoded values are published and the request fails
+    assert not events
+    assert stream.__events__ == [
+        SendHeaders(headers=[
+            (':status', '200'),
+            ('content-type', 'application/grpc+proto'),
+            ('grpc-status', str(Status.INTERNAL.value)),
+            ('grpc-message', 'Invalid metadata'),
+        ], end_stream=True),
+        Reset(ErrorCodes.NO_ERROR),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_next_request_after_invalid_binary_metadata(loop, config):
+    client_h2c, server_h2c = create_connections()
+
+    to_client_transport = TransportStub(client_h2c)
+    to_server_transport = TransportStub(server_h2c)
+
+    client_conn = Connection(client_h2c, to_server_transport, config=config)
+    server_conn = Connection(server_h2c, to_client_transport, config=config)
+
+    server_proc = EventsProcessor(DummyHandler(), server_conn)
+    client_proc = EventsProcessor(DummyHandler(), client_conn)
+    dispatch, events = _multi_value_dispatch()
+
+    async def call(extra_headers):
+        client_h2_stream = client_conn.create_stream()
+        await client_h2_stream.send_request(
+            create_headers(path='/package.Service/Method') + extra_headers,
+            _processor=client_proc,
+        )
+        await send_message(client_h2_stream, ProtoCodec(),
+                           DummyRequest(value='ping'), DummyRequest, end=True)
+        to_server_transport.process(server_proc)
+
+        server_h2_stream = server_proc.handler.stream
+        await request_handler(_MAPPING, server_h2_stream,
+                              server_proc.handler.headers,
+                              ProtoCodec(), None, dispatch, release_stream)
+        server_conn.flush()
+        to_client_transport.process(client_proc)
+        return client_h2_stream
+
+    invalid = await call([
+        ('route-bin', 'YQ,Yg'),
+        ('route-bin', 'Yw,not*base64'),
+    ])
+    # no user metadata is published for the invalid request
+    assert not events
+    headers = dict(invalid.headers)
+    assert headers[':status'] == '200'
+    assert headers['grpc-status'] == str(Status.INTERNAL.value)
+    assert headers['grpc-message'] == 'Invalid metadata'
+
+    # the next request on the same connection is parsed normally
+    await call([
+        ('route-bin', 'YQ,Yg'),
+        ('route-bin', 'Yw'),
+        ('note', 'x,y'),
+    ])
+    event, = events
+    assert event.metadata.getall('route-bin') == [b'a', b'b', b'c']
+    assert event.metadata['note'] == 'x,y'

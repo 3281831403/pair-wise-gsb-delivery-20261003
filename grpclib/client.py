@@ -27,7 +27,7 @@ from .events import _DispatchChannelEvents
 from .protocol import H2Protocol, AbstractHandler, Stream as _Stream, Peer
 from .metadata import Deadline, USER_AGENT, decode_grpc_message, encode_timeout
 from .metadata import encode_metadata, decode_metadata, _MetadataLike, _Metadata
-from .metadata import _STATUS_DETAILS_KEY, decode_bin_value
+from .metadata import _Headers, _STATUS_DETAILS_KEY, decode_bin_value
 from .exceptions import GRPCError, ProtocolError, StreamTerminatedError
 from .encoding.base import GRPC_CONTENT_TYPE, CodecBase, StatusDetailsCodecBase
 from .encoding.proto import ProtoCodec, ProtoStatusDetailsCodec
@@ -297,6 +297,14 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
             raise GRPCError(grpc_status,
                             'Received :status = {!r}'.format(status))
 
+    def _decode_metadata(self, headers: _Headers) -> _Metadata:
+        try:
+            return decode_metadata(headers)
+        except ValueError:
+            # Malformed metadata is a protocol-level error, we should not
+            # publish any of the decoded values in this case
+            raise GRPCError(Status.INTERNAL, 'Invalid metadata') from None
+
     def _raise_for_content_type(self, headers_map: Dict[str, str]) -> None:
         content_type = headers_map.get('content-type')
         if content_type is None:
@@ -374,6 +382,10 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
             if 'grpc-status' in headers_map:  # trailers-only response
                 self._trailers_only = True
 
+                # decode metadata before dispatching any events, so that a
+                # malformed value can not publish partially decoded metadata
+                tm = self._decode_metadata(headers)
+
                 im = cast(_Metadata, MultiDict())
                 im, = await self._dispatch.recv_initial_metadata(im)
                 self.initial_metadata = im
@@ -382,7 +394,6 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                     headers_map,
                 )
 
-                tm = decode_metadata(headers)
                 tm, = await self._dispatch.recv_trailing_metadata(
                     tm,
                     status=status,
@@ -393,7 +404,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
 
                 self._raise_for_grpc_status(status, message, details)
             else:
-                im = decode_metadata(headers)
+                im = self._decode_metadata(headers)
                 im, = await self._dispatch.recv_initial_metadata(im)
                 self.initial_metadata = im
 
@@ -473,7 +484,7 @@ class Stream(StreamIterator[_RecvType], Generic[_SendType, _RecvType]):
                     dict(trailers),
                 )
 
-                tm = decode_metadata(trailers)
+                tm = self._decode_metadata(trailers)
                 tm, = await self._dispatch.recv_trailing_metadata(
                     tm,
                     status=status,

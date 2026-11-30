@@ -1,6 +1,15 @@
 Changelog
 =========
 
+unreleased
+~~~~~~~~~~
+
+  - Fixed binary metadata decoding to support multiple values joined into a
+    single header field with a comma separator (as some proxies do), values
+    with and without base64 padding and values with optional spaces around the
+    separator; malformed binary metadata is now rejected explicitly without
+    publishing partially decoded values
+
 0.4.9
 ~~~~~
 

@@ -354,8 +354,12 @@ async def _abort(
     h2_status: int,
     grpc_status: Optional[Status] = None,
     grpc_message: Optional[str] = None,
+    *,
+    content_type: Optional[str] = None,
 ) -> None:
     headers = [(':status', str(h2_status))]
+    if content_type is not None:
+        headers.append(('content-type', content_type))
     if grpc_status is not None:
         headers.append(('grpc-status', str(grpc_status.value)))
     if grpc_message is not None:
@@ -416,7 +420,18 @@ async def request_handler(
                          'Invalid grpc-timeout header')
             return
 
-        metadata = decode_metadata(headers)
+        try:
+            metadata = decode_metadata(headers)
+        except ValueError:
+            await _abort(_stream, 200, Status.INTERNAL,
+                         'Invalid metadata',
+                         content_type=(
+                             GRPC_CONTENT_TYPE
+                             + '+'
+                             + codec.__content_subtype__
+                         ))
+            return
+
         user_agent = headers_map.get('user-agent')
 
         async with Stream(

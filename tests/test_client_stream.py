@@ -14,6 +14,7 @@ from h2.settings import SettingCodes
 from grpclib.const import Status, Cardinality
 from grpclib.client import Stream
 from grpclib.events import _DispatchChannelEvents
+from grpclib.events import listen, RecvInitialMetadata, RecvTrailingMetadata
 from grpclib.metadata import USER_AGENT
 from grpclib.exceptions import GRPCError, StreamTerminatedError, ProtocolError
 from grpclib.encoding.proto import ProtoCodec
@@ -721,6 +722,39 @@ async def test_request_headers_with_deadline():
 
 
 @pytest.mark.asyncio
+async def test_request_headers_with_multi_value_binary_metadata():
+    cs = ClientStream(
+        send_type=DummyRequest,
+        recv_type=DummyReply,
+        metadata=MultiDict([
+            ('route-bin', b'a'),
+            ('route-bin', b'b'),
+            ('route-bin', b'c'),
+            ('note', 'x,y'),
+        ]),
+    )
+    async with cs.client_stream as stream:
+        await stream.send_request()
+        events = cs.client_conn.to_server_transport.events()
+        request_received = events[-1]
+        # outbound encoding is unchanged: one field per value, no padding
+        assert request_received.headers == [
+            (':method', 'POST'),
+            (':scheme', 'http'),
+            (':path', '/foo/bar'),
+            (':authority', 'test.com'),
+            ('te', 'trailers'),
+            ('content-type', 'application/grpc'),
+            ('user-agent', USER_AGENT),
+            ('route-bin', 'YQ'),
+            ('route-bin', 'Yg'),
+            ('route-bin', 'Yw'),
+            ('note', 'x,y'),
+        ]
+        await stream.cancel()
+
+
+@pytest.mark.asyncio
 async def test_no_messages_for_unary(loop, cs: ClientStream):
     with pytest.raises(ProtocolError, match='Unary request requires'):
         async with cs.client_stream as stream:
@@ -795,3 +829,280 @@ async def test_empty_trailers_only_response():
         reply = await stream.recv_message()
         assert reply is None
         await stream.recv_trailing_metadata()  # should be noop
+
+
+# a middleware can join values of the same binary metadata field into a
+# single header field using a comma as a separator, the client should still
+# receive the original multi-value metadata
+_MULTI_VALUE_HEADERS = [
+    ('route-bin', 'YQ,Yg'),
+    ('route-bin', 'Yw'),
+    ('note', 'x,y'),
+]
+
+_MULTI_VALUE_EXPECTED = [b'a', b'b', b'c']
+
+
+def _assert_multi_value_metadata(metadata):
+    assert metadata is not None
+    assert metadata.getall('route-bin') == _MULTI_VALUE_EXPECTED
+    assert metadata['note'] == 'x,y'
+
+
+@pytest.mark.asyncio
+async def test_initial_metadata_multi_value_binary(cs: ClientStream):
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    listen(cs.channel, RecvInitialMetadata, callback)
+
+    async with cs.client_stream as stream:
+        await stream.send_request()
+        events_ = cs.client_conn.to_server_transport.events()
+        stream_id = events_[-1].stream_id
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            (':status', '200'),
+            ('content-type', 'application/grpc+proto'),
+            *_MULTI_VALUE_HEADERS,
+        ])
+        cs.client_conn.server_flush()
+
+        await stream.recv_initial_metadata()
+
+        _assert_multi_value_metadata(stream.initial_metadata)
+        _assert_multi_value_metadata(events[0].metadata)
+
+        await stream.send_message(DummyRequest(value='ping'), end=True)
+        cs.client_conn.server_h2c.send_data(
+            stream_id,
+            grpc_encode(DummyReply(value='pong'), DummyReply),
+        )
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            ('grpc-status', str(Status.OK.value)),
+        ], end_stream=True)
+        cs.client_conn.server_flush()
+
+        assert await stream.recv_message() == DummyReply(value='pong')
+
+
+@pytest.mark.asyncio
+async def test_trailing_metadata_multi_value_binary(cs: ClientStream):
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    listen(cs.channel, RecvTrailingMetadata, callback)
+
+    async with cs.client_stream as stream:
+        await stream.send_message(DummyRequest(value='ping'), end=True)
+        events_ = cs.client_conn.to_server_transport.events()
+        stream_id = events_[-1].stream_id
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            (':status', '200'),
+            ('content-type', 'application/grpc+proto'),
+        ])
+        cs.client_conn.server_h2c.send_data(
+            stream_id,
+            grpc_encode(DummyReply(value='pong'), DummyReply),
+        )
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            ('grpc-status', str(Status.OK.value)),
+            *_MULTI_VALUE_HEADERS,
+        ], end_stream=True)
+        cs.client_conn.server_flush()
+
+        assert await stream.recv_message() == DummyReply(value='pong')
+        await stream.recv_trailing_metadata()
+
+        _assert_multi_value_metadata(stream.trailing_metadata)
+        _assert_multi_value_metadata(events[0].metadata)
+
+
+@pytest.mark.asyncio
+async def test_trailers_only_metadata_multi_value_binary(cs: ClientStream):
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    listen(cs.channel, RecvTrailingMetadata, callback)
+
+    async with cs.client_stream as stream:
+        await stream.send_message(DummyRequest(value='ping'), end=True)
+        events_ = cs.client_conn.to_server_transport.events()
+        stream_id = events_[-1].stream_id
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            (':status', '200'),
+            ('content-type', 'application/grpc+proto'),
+            ('grpc-status', str(Status.NOT_FOUND.value)),
+            *_MULTI_VALUE_HEADERS,
+        ], end_stream=True)
+        cs.client_conn.server_flush()
+
+        with pytest.raises(GRPCError) as err:
+            await stream.recv_initial_metadata()
+        assert err.value.status is Status.NOT_FOUND
+
+        _assert_multi_value_metadata(stream.trailing_metadata)
+        _assert_multi_value_metadata(events[0].metadata)
+        # protocol fields are not exposed as user metadata
+        assert 'grpc-status' not in stream.trailing_metadata
+
+
+@pytest.mark.asyncio
+async def test_invalid_binary_metadata_in_trailers_only_response(
+    cs: ClientStream,
+):
+    initial_events = []
+    trailing_events = []
+
+    async def initial_callback(event):
+        initial_events.append(event)
+
+    async def trailing_callback(event):
+        trailing_events.append(event)
+
+    listen(cs.channel, RecvInitialMetadata, initial_callback)
+    listen(cs.channel, RecvTrailingMetadata, trailing_callback)
+
+    with pytest.raises(GRPCError) as err:
+        async with cs.client_stream as stream:
+            await stream.send_message(DummyRequest(value='ping'), end=True)
+            events_ = cs.client_conn.to_server_transport.events()
+            stream_id = events_[-1].stream_id
+            cs.client_conn.server_h2c.send_headers(stream_id, [
+                (':status', '200'),
+                ('content-type', 'application/grpc+proto'),
+                ('grpc-status', str(Status.NOT_FOUND.value)),
+                ('route-bin', 'YQ,Yg'),
+                ('route-bin', 'Yw,not*base64'),
+            ], end_stream=True)
+            cs.client_conn.server_flush()
+
+            await stream.recv_initial_metadata()
+
+    # the malformed metadata wins over the original status
+    assert err.value.status is Status.INTERNAL
+    assert err.value.message == 'Invalid metadata'
+    # no partially decoded values or events were published
+    assert stream.trailing_metadata is None
+    assert not initial_events
+    assert not trailing_events
+
+
+@pytest.mark.asyncio
+async def test_receive_metadata_after_invalid_binary_metadata():
+    # a malformed metadata field should not break the next call on the same
+    # connection
+    cs = ClientStream(send_type=DummyRequest, recv_type=DummyReply)
+
+    with pytest.raises(GRPCError):
+        async with cs.client_stream as stream:
+            await stream.send_request()
+            events_ = cs.client_conn.to_server_transport.events()
+            stream_id = events_[-1].stream_id
+            cs.client_conn.server_h2c.send_headers(stream_id, [
+                (':status', '200'),
+                ('content-type', 'application/grpc+proto'),
+                ('route-bin', 'YQ,Yg'),
+                ('route-bin', 'Yw,not*base64'),
+            ])
+            cs.client_conn.server_flush()
+            await stream.recv_initial_metadata()
+
+    # the next call on the same connection is parsed normally
+    cs2 = ClientStream(client_conn=cs.client_conn,
+                       send_type=DummyRequest, recv_type=DummyReply)
+    async with cs2.client_stream as stream:
+        await stream.send_request()
+        events_ = cs.client_conn.to_server_transport.events()
+        stream_id = events_[-1].stream_id
+        cs.client_conn.server_h2c.send_headers(stream_id, [
+            (':status', '200'),
+            ('content-type', 'application/grpc+proto'),
+            ('route-bin', 'YQ,Yg'),
+            ('route-bin', 'Yw'),
+            ('note', 'x,y'),
+        ])
+        cs.client_conn.server_flush()
+
+        await stream.recv_initial_metadata()
+        _assert_multi_value_metadata(stream.initial_metadata)
+
+        await stream.cancel()
+
+
+@pytest.mark.asyncio
+async def test_invalid_binary_metadata_in_initial_headers(cs: ClientStream):
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    listen(cs.channel, RecvInitialMetadata, callback)
+
+    with pytest.raises(GRPCError) as err:
+        async with cs.client_stream as stream:
+            await stream.send_request()
+            events_ = cs.client_conn.to_server_transport.events()
+            stream_id = events_[-1].stream_id
+            cs.client_conn.server_h2c.send_headers(stream_id, [
+                (':status', '200'),
+                ('content-type', 'application/grpc+proto'),
+                ('route-bin', 'YQ,Yg'),
+                ('route-bin', 'Yw,not*base64'),
+            ])
+            cs.client_conn.server_flush()
+
+            await stream.recv_initial_metadata()
+
+    assert err.value.status is Status.INTERNAL
+    assert err.value.message == 'Invalid metadata'
+    # no partially decoded values or events should be published
+    assert not events
+
+
+@pytest.mark.asyncio
+async def test_invalid_binary_metadata_in_trailers(cs: ClientStream):
+    events = []
+
+    async def callback(event):
+        events.append(event)
+
+    listen(cs.channel, RecvTrailingMetadata, callback)
+
+    with pytest.raises(GRPCError) as err:
+        async with cs.client_stream as stream:
+            await stream.send_message(DummyRequest(value='ping'), end=True)
+            events_ = cs.client_conn.to_server_transport.events()
+            stream_id = events_[-1].stream_id
+            cs.client_conn.server_h2c.send_headers(stream_id, [
+                (':status', '200'),
+                ('content-type', 'application/grpc+proto'),
+            ])
+            cs.client_conn.server_h2c.send_data(
+                stream_id,
+                grpc_encode(DummyReply(value='pong'), DummyReply),
+            )
+            cs.client_conn.server_h2c.send_headers(stream_id, [
+                ('grpc-status', str(Status.OK.value)),
+                ('route-bin', 'YQ,Yg'),
+                ('route-bin', 'Yw,not*base64'),
+            ], end_stream=True)
+            cs.client_conn.server_flush()
+
+            await stream.recv_initial_metadata()
+            with pytest.raises(GRPCError) as err_:
+                await stream.recv_trailing_metadata()
+
+            # no partially decoded values should be published
+            assert stream.trailing_metadata is None
+            assert not events
+            raise err_.value
+
+    assert err.value.status is Status.INTERNAL
+    assert err.value.message == 'Invalid metadata'
+    assert not events

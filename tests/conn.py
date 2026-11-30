@@ -64,6 +64,7 @@ class ClientStream:
         self.client_conn = client_conn or ClientConn()
 
         channel = client.Channel(port=-1, codec=codec)
+        self.channel = channel
         self.client_stream = channel.request(
             path, cardinality, send_type, recv_type,
             timeout=timeout, deadline=deadline, metadata=metadata,

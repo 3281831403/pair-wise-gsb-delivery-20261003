@@ -130,3 +130,85 @@ def test_decode_metadata_regular(key, value, expected):
     ])
     assert metadata == MultiDict({key: expected})
     assert type(metadata[key]) is type(expected)
+
+
+@pytest.mark.parametrize('headers', [
+    # a single field with multiple values joined by a comma
+    [('route-bin', 'YQ,Yg'), ('route-bin', 'Yw')],
+    # value(s) in a single field
+    [('route-bin', 'YQ,Yg,Yw')],
+    # optional spaces around the separator
+    [('route-bin', ' YQ , Yg '), ('route-bin', 'Yw')],
+    # padded and unpadded fragments mixed together
+    [('route-bin', 'YQ==,Yg=='), ('route-bin', 'Yw==')],
+    [('route-bin', 'YQ=,Yg='), ('route-bin', 'Yw=')],
+    # old-style one field per value
+    [('route-bin', 'YQ'), ('route-bin', 'Yg'), ('route-bin', 'Yw')],
+])
+def test_decode_metadata_multi_value_binary(headers):
+    metadata = decode_metadata([
+        (':method', 'POST'),
+        ('te', 'trailers'),
+        ('content-type', 'application/grpc'),
+        ('grpc-status', '0'),
+        *headers,
+        ('note', 'x,y'),
+    ])
+    assert metadata.getall('route-bin') == [b'a', b'b', b'c']
+    assert metadata['note'] == 'x,y'
+    assert set(metadata.keys()) == {'route-bin', 'note'}
+
+
+def test_decode_metadata_multi_value_binary_empty():
+    metadata = decode_metadata([
+        ('route-bin', ''),
+        ('route-bin', 'YQ,,Yg'),
+    ])
+    # empty binary values are valid and their positions are preserved
+    assert metadata.getall('route-bin') == [b'', b'a', b'', b'b']
+
+
+def test_decode_metadata_does_not_split_text_values():
+    metadata = decode_metadata([
+        ('note', 'x,y'),
+        ('note', 'x, y'),
+    ])
+    assert metadata.getall('note') == ['x,y', 'x, y']
+
+
+@pytest.mark.parametrize('value', [
+    'YQ,not*base64',
+    'YQ,Yg,!!!!',
+    'YQ,Y',
+    'YQ====',
+])
+def test_decode_metadata_invalid_binary(value):
+    with pytest.raises(ValueError) as err:
+        decode_metadata([
+            ('route-bin', 'YQ'),
+            ('route-bin', value),
+        ])
+    err.match('Invalid binary metadata value')
+
+
+def test_decode_metadata_invalid_binary_is_atomic():
+    # a valid value in the same field must not be published when any of the
+    # fragments in this field is malformed
+    with pytest.raises(ValueError):
+        decode_metadata([
+            ('route-bin', 'YQ,Yg'),
+            ('route-bin', 'Yw,YQ!'),
+        ])
+
+
+def test_encode_metadata_binary_unchanged():
+    # outbound encoding still emits one header field per value
+    assert encode_metadata([
+        ('route-bin', b'a'),
+        ('route-bin', b'b'),
+        ('route-bin', b'c'),
+    ]) == [
+        ('route-bin', 'YQ'),
+        ('route-bin', 'Yg'),
+        ('route-bin', 'Yw'),
+    ]

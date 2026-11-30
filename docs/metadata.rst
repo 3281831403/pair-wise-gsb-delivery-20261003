@@ -40,6 +40,20 @@ Or it may contain binary data:
 Binary metadata keys should contain ``-bin`` suffix and values should be encoded
 using base64 encoding without padding.
 
+.. note:: Some proxies and other intermediaries can combine multiple values of
+    the same binary metadata key into a single HTTP header field, separating
+    them with a comma. ``grpclib`` understands this form too, including
+    optional spaces around the separators, and restores the original
+    multi-value metadata. Commas in ordinary (non-binary) metadata values are
+    always a part of the value.
+
+    If any part of such a combined value is not valid base64, the whole
+    metadata is considered malformed: on the server-side the request is
+    rejected with the ``INTERNAL`` status, and on the client-side a
+    :py:class:`~grpclib.exceptions.GRPCError` with the ``INTERNAL`` status is
+    raised, so no partially decoded values are ever exposed to your code or
+    to the event listeners.
+
 Keys with ``grpc-`` prefix are reserved for gRPC protocol. You can read more
 additional details here: `gRPC Wire Format`_.
 
