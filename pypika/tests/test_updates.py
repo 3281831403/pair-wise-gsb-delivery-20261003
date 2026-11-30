@@ -1,3 +1,4 @@
+import sqlite3
 import unittest
 
 from pypika import SYSTEM_TIME, AliasedQuery, MySQLQuery, PostgreSQLQuery, Query, SQLLiteQuery, Table
@@ -183,3 +184,189 @@ class SQLLiteUpdateTests(unittest.TestCase):
         q = SQLLiteQuery.update(self.table_abc).set(self.table_abc.foo, True)
 
         self.assertEqual('UPDATE "abc" SET "foo"=1', str(q))
+
+
+class UpdateFromReplaceTableTests(unittest.TestCase):
+    base = Table("base")
+    next_table = Table("next")
+    other = Table("other")
+    delta = Table("delta")
+
+    def template(self):
+        # The target partition ("base") appears on both sides of SET and in the
+        # join key, while the independent delta source keeps the same column names.
+        return (
+            Query.update(self.base)
+            .set(self.base.amount, self.base.amount + self.delta.amount)
+            .from_(self.delta)
+            .where(self.base.id == self.delta.id)
+        )
+
+    def test_replace_table_migrates_set_and_where_but_keeps_delta_source(self):
+        switched = self.template().replace_table(self.base, self.next_table)
+
+        self.assertEqual(
+            'UPDATE "next" SET "amount"="next"."amount"+"delta"."amount" FROM "delta" '
+            'WHERE "next"."id"="delta"."id"',
+            str(switched),
+        )
+
+    def test_original_template_still_renders_after_switch(self):
+        template = self.template()
+        before = str(template)
+
+        template.replace_table(self.base, self.next_table)
+
+        # Deriving a new target must not mutate the shared template.
+        self.assertEqual(before, str(template))
+        self.assertEqual(
+            'UPDATE "base" SET "amount"="base"."amount"+"delta"."amount" FROM "delta" '
+            'WHERE "base"."id"="delta"."id"',
+            str(template),
+        )
+
+    def test_two_distinct_targets_derive_from_one_template(self):
+        template = self.template()
+
+        switched_to_next = template.replace_table(self.base, self.next_table)
+        switched_to_other = template.replace_table(self.base, self.other)
+
+        self.assertEqual(
+            'UPDATE "next" SET "amount"="next"."amount"+"delta"."amount" FROM "delta" '
+            'WHERE "next"."id"="delta"."id"',
+            str(switched_to_next),
+        )
+        self.assertEqual(
+            'UPDATE "other" SET "amount"="other"."amount"+"delta"."amount" FROM "delta" '
+            'WHERE "other"."id"="delta"."id"',
+            str(switched_to_other),
+        )
+        # Rendering order must not leak a previous switch into the next derivation.
+        self.assertNotIn('"next"', str(switched_to_other))
+        self.assertNotIn('"other"', str(switched_to_next))
+
+
+class UpdateFromReplaceTableSQLiteTests(unittest.TestCase):
+    base = Table("base")
+    next_table = Table("next")
+    delta = Table("delta")
+    extra = Table("extra", alias="ex")
+
+    def connect_with_seed_data(self):
+        connection = sqlite3.connect(":memory:")
+        cursor = connection.cursor()
+        cursor.execute("CREATE TABLE base (id INTEGER, amount INTEGER)")
+        cursor.execute("CREATE TABLE next (id INTEGER, amount INTEGER)")
+        cursor.execute("CREATE TABLE delta (id INTEGER, amount INTEGER)")
+        cursor.execute("CREATE TABLE extra (id INTEGER, bump INTEGER)")
+        # Deliberately distinct values so predicates can only pass when they read
+        # the intended target table.
+        cursor.executemany("INSERT INTO base VALUES (?, ?)", [(1, 2), (2, 9)])
+        cursor.executemany("INSERT INTO next VALUES (?, ?)", [(1, 6), (2, 7)])
+        cursor.executemany("INSERT INTO delta VALUES (?, ?)", [(1, 3), (2, 30)])
+        cursor.executemany("INSERT INTO extra VALUES (?, ?)", [(1, 10), (2, 100)])
+        connection.commit()
+        return connection
+
+    def template(self):
+        return (
+            Query.update(self.base)
+            .set(self.base.amount, self.base.amount + self.delta.amount)
+            .from_(self.delta)
+            .where(self.base.id == self.delta.id)
+        )
+
+    def filtered_template(self):
+        # Only update rows whose target still holds the old value, joining an
+        # independent aliased source alongside the delta table.
+        return (
+            Query.update(self.base)
+            .set(self.base.amount, self.base.amount + self.delta.amount + self.extra.bump)
+            .from_(self.delta)
+            .from_(self.extra)
+            .where(
+                (self.base.id == self.delta.id)
+                & (self.extra.id == self.base.id)
+                & (self.base.amount < 5)
+            )
+        )
+
+    def test_switching_target_only_updates_next_partition(self):
+        switched = self.template().replace_table(self.base, self.next_table)
+        self.assertEqual(
+            'UPDATE "next" SET "amount"="next"."amount"+"delta"."amount" FROM "delta" '
+            'WHERE "next"."id"="delta"."id"',
+            str(switched),
+        )
+
+        connection = self.connect_with_seed_data()
+        try:
+            cursor = connection.cursor()
+            rowcount = cursor.execute(str(switched)).rowcount
+            connection.commit()
+
+            self.assertEqual(2, rowcount)
+            # next: 6 + 3 = 9 for id=1; the base partition keeps its old value 2.
+            self.assertEqual((9,), cursor.execute("SELECT amount FROM next WHERE id=1").fetchone())
+            self.assertEqual((2,), cursor.execute("SELECT amount FROM base WHERE id=1").fetchone())
+        finally:
+            connection.close()
+
+    def test_original_template_still_executes_against_base(self):
+        template = self.template()
+        # Render a switched variant first to prove the template is not carried over.
+        template.replace_table(self.base, self.next_table)
+
+        connection = self.connect_with_seed_data()
+        try:
+            cursor = connection.cursor()
+            rowcount = cursor.execute(str(template)).rowcount
+            connection.commit()
+
+            self.assertEqual(2, rowcount)
+            # base: 2 + 3 = 5 for id=1; next stays at its seed value 6.
+            self.assertEqual((5,), cursor.execute("SELECT amount FROM base WHERE id=1").fetchone())
+            self.assertEqual((6,), cursor.execute("SELECT amount FROM next WHERE id=1").fetchone())
+        finally:
+            connection.close()
+
+    def test_old_value_filter_reads_switched_target(self):
+        switched = self.filtered_template().replace_table(self.base, self.next_table)
+        self.assertEqual(
+            'UPDATE "next" SET "amount"="next"."amount"+"delta"."amount"+"ex"."bump" '
+            'FROM "delta","extra" "ex" WHERE "next"."id"="delta"."id" AND "ex"."id"="next"."id" '
+            'AND "next"."amount"<5',
+            str(switched),
+        )
+
+        connection = self.connect_with_seed_data()
+        try:
+            cursor = connection.cursor()
+            # Both next rows (6 and 7) fail the old-value check (< 5), so nothing moves.
+            rowcount = cursor.execute(str(switched)).rowcount
+            connection.commit()
+
+            self.assertEqual(0, rowcount)
+            self.assertEqual([(1, 6), (2, 7)], cursor.execute("SELECT * FROM next ORDER BY id").fetchall())
+        finally:
+            connection.close()
+
+    def test_old_value_filter_reads_base_and_keeps_delta_local_join(self):
+        template = self.filtered_template()
+
+        connection = self.connect_with_seed_data()
+        try:
+            cursor = connection.cursor()
+            rowcount = cursor.execute(str(template)).rowcount
+            connection.commit()
+
+            # Only base id=1 holds the old value (2 < 5): 2 + delta 3 + extra 10 = 15.
+            self.assertEqual(1, rowcount)
+            self.assertEqual((15,), cursor.execute("SELECT amount FROM base WHERE id=1").fetchone())
+            # base id=2 (amount 9) fails the old-value predicate, so delta's 30 and
+            # extra's 100 never leak into it through a cross-partition match.
+            self.assertEqual((9,), cursor.execute("SELECT amount FROM base WHERE id=2").fetchone())
+            # The next partition is never touched by a query targeting base.
+            self.assertEqual([(1, 6), (2, 7)], cursor.execute("SELECT * FROM next ORDER BY id").fetchall())
+        finally:
+            connection.close()
