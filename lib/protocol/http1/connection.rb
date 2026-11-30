@@ -629,12 +629,18 @@ module Protocol
 			#
 			# @parameter body [Object | Nil] the body to write.
 			def write_empty_body(body = nil)
-				write_stream("content-length: 0\r\n\r\n")
-				flush_stream
+				begin
+					write_stream("content-length: 0\r\n\r\n")
+					flush_stream
+					
+					# The response is fully written and flushed, so the send state advances exactly once, before any completion callbacks run:
+					self.send_end_stream!
+				rescue => error
+					# The response was not fully written, so the connection cannot be reused for another response:
+					@persistent = false
+				end
 				
-				body&.close
-			ensure
-				self.send_end_stream!
+				close_body(body, error)
 			end
 			
 			# Write a fixed length body to the connection.
@@ -646,39 +652,43 @@ module Protocol
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
 			# @raises [ContentLengthError] if the body length does not match the content length specified.
 			def write_fixed_length_body(body, length, head)
-				write_stream("content-length: #{length}\r\n\r\n")
-				
-				if head
-					flush_stream
-				else
-					flush_stream unless body.ready?
+				begin
+					write_stream("content-length: #{length}\r\n\r\n")
 					
-					chunk_length = 0
-					# Use a manual read loop (not body.each) so that body.close runs after the response is fully written and flushed. This ensures completion callbacks (e.g. rack.response_finished) don't delay the client.
-					while chunk = body.read
-						chunk_length += chunk.bytesize
+					if head
+						flush_stream
+					else
+						flush_stream unless body.ready?
 						
-						if chunk_length > length
-							raise ContentLengthError, "Trying to write #{chunk_length} bytes, but content length was #{length} bytes!"
+						chunk_length = 0
+						# Use a manual read loop (not body.each) so that body.close runs after the response is fully written and flushed. This ensures completion callbacks (e.g. rack.response_finished) don't delay the client.
+						while chunk = body.read
+							chunk_length += chunk.bytesize
+							
+							if chunk_length > length
+								raise ContentLengthError, "Trying to write #{chunk_length} bytes, but content length was #{length} bytes!"
+							end
+							
+							write_stream(chunk)
+							flush_stream unless body.ready?
 						end
 						
-						write_stream(chunk)
-						flush_stream unless body.ready?
+						flush_stream
+						
+						if chunk_length != length
+							raise ContentLengthError, "Wrote #{chunk_length} bytes, but content length was #{length} bytes!"
+						end
 					end
 					
-					flush_stream
-					
-					if chunk_length != length
-						raise ContentLengthError, "Wrote #{chunk_length} bytes, but content length was #{length} bytes!"
-					end
+					# The response is fully written and flushed, so the send state advances exactly once, before any completion callbacks run:
+					self.send_end_stream!
+				rescue => error
+					# The response was not fully written, so the connection cannot be reused for another response:
+					@persistent = false
 				end
-			rescue => error
-				raise
-			ensure
-				# Close the body after the response is fully flushed, so that completion callbacks run after the client has received the response:
-				body.close(error)
 				
-				self.send_end_stream!
+				# Close the body after the response is fully flushed, so that completion callbacks run after the client has received the response:
+				close_body(body, error)
 			end
 			
 			# Write a chunked body to the connection.
@@ -691,41 +701,45 @@ module Protocol
 			# @parameter head [Boolean] whether the request was a `HEAD` request.
 			# @parameter trailer [Hash | Nil] the trailers to write.
 			def write_chunked_body(body, head, trailer = nil)
-				write_stream("transfer-encoding: chunked\r\n\r\n")
-				
-				if head
-					flush_stream
-				else
-					flush_stream unless body.ready?
+				begin
+					write_stream("transfer-encoding: chunked\r\n\r\n")
 					
-					# Use a manual read loop (not body.each) so that body.close runs after the terminal chunk is written. With body.each, the ensure { close } fires before the terminal "0\r\n\r\n" is sent, delaying the client.
-					while chunk = body.read
-						next if chunk.size == 0
-						
-						write_stream("#{chunk.bytesize.to_s(16).upcase}\r\n")
-						write_stream(chunk)
-						write_stream(CRLF)
-						
-						flush_stream unless body.ready?
-					end
-					
-					if trailer&.any?
-						write_stream("0\r\n")
-						write_headers(trailer)
-						write_stream("\r\n")
+					if head
+						flush_stream
 					else
-						write_stream("0\r\n\r\n")
+						flush_stream unless body.ready?
+						
+						# Use a manual read loop (not body.each) so that body.close runs after the terminal chunk is written. With body.each, the ensure { close } fires before the terminal "0\r\n\r\n" is sent, delaying the client.
+						while chunk = body.read
+							next if chunk.size == 0
+							
+							write_stream("#{chunk.bytesize.to_s(16).upcase}\r\n")
+							write_stream(chunk)
+							write_stream(CRLF)
+							
+							flush_stream unless body.ready?
+						end
+						
+						if trailer&.any?
+							write_stream("0\r\n")
+							write_headers(trailer)
+							write_stream("\r\n")
+						else
+							write_stream("0\r\n\r\n")
+						end
+						
+						flush_stream
 					end
 					
-					flush_stream
+					# The complete chunked response (including the terminal chunk and any trailers) is flushed, so the send state advances exactly once, before any completion callbacks run:
+					self.send_end_stream!
+				rescue => error
+					# The response was not fully written, so the connection cannot be reused for another response:
+					@persistent = false
 				end
-			rescue => error
-				raise
-			ensure
-				# Close the body after the complete chunked response (including terminal chunk) is flushed, so that completion callbacks don't block the client from seeing the response as complete:
-				body.close(error)
 				
-				self.send_end_stream!
+				# Close the body after the complete chunked response (including terminal chunk) is flushed, so that completion callbacks don't block the client from seeing the response as complete:
+				close_body(body, error)
 			end
 			
 			# Write the body to the connection and close the connection.
@@ -736,27 +750,31 @@ module Protocol
 				# We can't be persistent because we don't know the data length:
 				@persistent = false
 				
-				write_stream("\r\n")
-				
-				unless head
-					flush_stream unless body.ready?
+				begin
+					write_stream("\r\n")
 					
-					while chunk = body.read
-						write_stream(chunk)
-						
+					unless head
 						flush_stream unless body.ready?
+						
+						while chunk = body.read
+							write_stream(chunk)
+							
+							flush_stream unless body.ready?
+						end
 					end
+					
+					flush_stream
+					close_write_stream
+					
+					# The response is fully written and the stream half-closed, so the send state advances exactly once, before any completion callbacks run:
+					self.send_end_stream!
+				rescue => error
+					# The response was not fully written, so the connection cannot be reused for another response:
+					@persistent = false
 				end
 				
-				flush_stream
-				close_write_stream
-			rescue => error
-				raise
-			ensure
 				# Close the body after the stream is fully written and half-closed, so that completion callbacks run after the client has received the full response:
-				body.close(error)
-				
-				self.send_end_stream!
+				close_body(body, error)
 			end
 			
 			# The connection (stream) was closed. It may now be in the idle state.
@@ -1070,6 +1088,37 @@ module Protocol
 			end
 			
 			private
+			
+			# Close the body after writing a response, preserving the primary error if one occurred.
+			#
+			# If the response was fully written, the send state has already advanced, and any error raised by the close callback is reported as-is.
+			#
+			# If writing the response failed, the primary error takes precedence: it is raised even if the close callback also fails, with the close error attached as its cause, so the cleanup failure remains locatable without masking the wire error.
+			#
+			# @parameter body [Object | Nil] the body to close.
+			# @parameter error [Exception | Nil] the error that occurred while writing the response, if any.
+			def close_body(body, error)
+				if body
+					begin
+						body.close(error)
+					rescue => close_error
+						if error
+							# The wire error is more important than the cleanup error, so don't let the latter mask the former. Avoid circular causes if the body re-raised the error it was closed with:
+							if close_error.equal?(error) or close_error.cause.equal?(error)
+								raise error
+							else
+								raise error, cause: close_error
+							end
+						else
+							raise
+						end
+					end
+				end
+				
+				if error
+					raise error
+				end
+			end
 			
 			def write_stream(data)
 				@stream.write(data)
