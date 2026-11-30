@@ -423,8 +423,191 @@ def test_register_verifies_spec_added_by_historic_replay(pm: PluginManager) -> N
         def late(self, qlwkje):
             pass  # pragma: no cover
 
+    plugin = hello()
+
     with pytest.raises(PluginValidationError, match="qlwkje"):
-        pm.register(hello())
+        pm.register(plugin)
+
+    # The failure also undoes the impls already replayed and installed, while
+    # the specification which became valid meanwhile is kept.
+    assert not pm.is_registered(plugin)
+    assert pm.get_plugins() == set()
+    assert pm.hook.configure.get_hookimpls() == []
+    assert pm.hook.late.has_spec()
+    assert pm.hook.late.get_hookimpls() == []
+
+
+def test_register_failure_during_historic_replay_leaves_no_trace(
+    pm: PluginManager,
+) -> None:
+    """A plugin that raises while its historic implementations are replayed
+    must not keep its name, nor appear in any other hook."""
+
+    class Hooks:
+        @hookspec
+        def a(self, arg):
+            pass  # pragma: no cover
+
+        @hookspec(historic=True)
+        def z(self, arg):
+            pass  # pragma: no cover
+
+    pm.add_hookspecs(Hooks)
+    pm.hook.z.call_historic(kwargs={"arg": 1})
+    pm.hook.z.call_historic(kwargs={"arg": 2})
+
+    seen: list[tuple[str, int]] = []
+
+    class Q:
+        @hookimpl
+        def a(self, arg):
+            return "q"
+
+        @hookimpl
+        def z(self, arg):
+            seen.append(("q", arg))
+
+    q = Q()
+
+    class P:
+        @hookimpl
+        def a(self, arg):
+            return "p"
+
+        @hookimpl
+        def z(self, arg):
+            if arg == 2:
+                # User code is allowed to register another plugin while the
+                # history is being replayed, and it must survive the rollback.
+                pm.register(q, "q")
+                raise RuntimeError("boom")
+            seen.append(("p", arg))
+
+    p = P()
+    with pytest.raises(RuntimeError, match="boom"):
+        pm.register(p, "p")
+
+    # Side effects already produced by the replay are kept, and the error is
+    # reported as the exception actually raised.
+    assert seen == [("p", 1), ("q", 1), ("q", 2)]
+
+    # P left neither its name nor its implementation of the ordinary hook.
+    assert pm.get_plugin("p") is None
+    assert not pm.is_registered(p)
+    assert pm.hook.a(arg=0) == ["q"]
+    assert [impl.plugin for impl in pm.hook.z.get_hookimpls()] == [q]
+
+    # Q, registered by the replay itself, stays usable.
+    assert pm.get_plugin("q") is q
+
+    # A new history record arrives before P is fixed and retried: the whole
+    # history is still read in the original order, and Q is not replayed for
+    # records it has already seen.
+    seen.clear()
+    pm.hook.z.call_historic(kwargs={"arg": 3})
+    assert seen == [("q", 3)]
+
+    seen.clear()
+
+    class FixedP(P):
+        @hookimpl
+        def z(self, arg):
+            seen.append(("fixed", arg))
+
+    fixed = FixedP()
+    assert pm.register(fixed, "p") == "p"
+    assert pm.get_plugin("p") is fixed
+    assert seen == [("fixed", 1), ("fixed", 2), ("fixed", 3)]
+    assert pm.hook.a(arg=0) == ["p", "q"]
+    assert [impl.plugin for impl in pm.hook.z.get_hookimpls()] == [q, fixed]
+
+
+def test_register_failure_rolls_back_only_its_own_increment(
+    pm: PluginManager,
+) -> None:
+    """A failed registration only undoes what it added: a hook caller it
+    created goes away only when nothing was left on it, so a caller retained
+    by the host keeps working and other plugins' work is preserved."""
+
+    class Hooks:
+        @hookspec(historic=True)
+        def z(self, arg):
+            pass  # pragma: no cover
+
+    pm.add_hookspecs(Hooks)
+    pm.hook.z.call_historic(kwargs={"arg": 1})
+
+    caller = pm.hook.z
+
+    class LateSpecs:
+        @hookspec
+        def late(self):
+            pass  # pragma: no cover
+
+    class Q:
+        @hookimpl
+        def orphan(self):
+            return "q"
+
+    q = Q()
+    retained = []
+
+    class P:
+        @hookimpl
+        def gone(self):
+            pass  # pragma: no cover
+
+        @hookimpl
+        def late(self):
+            pass  # pragma: no cover
+
+        @hookimpl
+        def orphan(self):
+            return "p"
+
+        @hookimpl
+        def z(self, arg):
+            # Make the new "late" caller valid, and give the new "orphan"
+            # caller another plugin's implementation. Keep a reference to the
+            # caller this very registration created.
+            pm.add_hookspecs(LateSpecs)
+            pm.register(q, "q")
+            retained.append(pm.hook.orphan)
+            raise RuntimeError("boom")
+
+    p = P()
+    with pytest.raises(RuntimeError, match="boom"):
+        pm.register(p, "p")
+
+    # The caller created solely for P is gone again...
+    assert not hasattr(pm.hook, "gone")
+    # ...while the ones which gained a spec or another plugin's impl stay,
+    # with none of P's implementations.
+    assert pm.hook.late() == []
+    assert pm.hook.orphan() == ["q"]
+    # The host's reference to the caller created during the failed
+    # registration is still the live one and keeps the other plugin's impl.
+    assert retained == [pm.hook.orphan]
+    assert retained[0]() == ["q"]
+    assert pm.get_plugin("p") is None
+    assert pm.get_plugin("q") is q
+
+    # The caller retained by the host is the very same one, still empty of P
+    # and still replaying the original history to plugins registered later.
+    assert pm.hook.z is caller
+    assert caller.get_hookimpls() == []
+
+    seen = []
+
+    class R:
+        @hookimpl
+        def z(self, arg):
+            seen.append(arg)
+
+    pm.register(R(), "r")
+    assert seen == [1]
+    caller.call_historic(kwargs={"arg": 2})
+    assert seen == [1, 2]
 
 
 def test_register_hookwrapper_not_a_generator_function(he_pm: PluginManager) -> None:

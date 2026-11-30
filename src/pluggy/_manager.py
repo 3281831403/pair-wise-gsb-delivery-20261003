@@ -239,19 +239,62 @@ class PluginManager:
                 hookimpls.append((hook_name, hookimpl, verified))
 
         self._name2plugin[plugin_name] = plugin
-        for hook_name, hookimpl, verified in hookimpls:
-            hook = getattr(self.hook, hook_name, None)
-            if hook is None:
-                hook = HookCaller(hook_name, self._hookexec)
-                setattr(self.hook, hook_name, hook)
-            elif not verified and hook.has_spec():
-                # An earlier impl's historic replay added this spec after the
-                # first pass. Failing here leaves the plugin partially
-                # registered, but only user code during replay can get here.
-                self._verify_hook(hook, hookimpl)
-            hook._maybe_apply_history(hookimpl)
-            hook._add_hookimpl(hookimpl)
+        # Track what this registration adds so it can be undone if replaying a
+        # historic call into one of the implementations raises. Such replay
+        # runs arbitrary user code, which may register other plugins or add
+        # hook specifications: those changes are not ours to undo.
+        touched_callers: dict[int, HookCaller] = {}
+        created_callers: list[tuple[str, HookCaller]] = []
+        try:
+            for hook_name, hookimpl, verified in hookimpls:
+                hook = getattr(self.hook, hook_name, None)
+                if hook is None:
+                    hook = HookCaller(hook_name, self._hookexec)
+                    setattr(self.hook, hook_name, hook)
+                    created_callers.append((hook_name, hook))
+                elif not verified and hook.has_spec():
+                    # An earlier impl's historic replay added this spec after
+                    # the first pass; check this impl against it too.
+                    self._verify_hook(hook, hookimpl)
+                hook._maybe_apply_history(hookimpl)
+                hook._add_hookimpl(hookimpl)
+                touched_callers[id(hook)] = hook
+        except BaseException:
+            self._rollback_registration(
+                plugin_name, plugin, list(touched_callers.values()), created_callers
+            )
+            raise
         return plugin_name
+
+    def _rollback_registration(
+        self,
+        plugin_name: str,
+        plugin: _Plugin,
+        touched_callers: Iterable[HookCaller],
+        created_callers: Iterable[tuple[str, HookCaller]],
+    ) -> None:
+        """Undo the state added by a :meth:`register` call which failed.
+
+        Only this registration's increment is removed: hook implementations
+        added for ``plugin`` and hook callers newly created for it. Anything
+        installed by other plugins -- including plugins registered by user code
+        while the failed plugin's historic calls were replayed -- as well as
+        hook specifications which became valid meanwhile, are kept.
+        """
+        for hook in touched_callers:
+            hook._hookimpls[:] = [
+                impl for impl in hook._hookimpls if impl.plugin is not plugin
+            ]
+        for hook_name, hook in created_callers:
+            # Drop a caller created for this registration once nothing is left
+            # on it. A specification added meanwhile, or implementations added
+            # by other plugins, make it a legitimate hook caller which stays.
+            if hook.has_spec() or hook.get_hookimpls():
+                continue
+            if getattr(self.hook, hook_name, None) is hook:
+                delattr(self.hook, hook_name)
+        if self._name2plugin.get(plugin_name) is plugin:
+            del self._name2plugin[plugin_name]
 
     def parse_hookimpl_opts(self, plugin: _Plugin, name: str) -> HookimplOpts | None:
         """Try to obtain a hook implementation from an item with the given name
