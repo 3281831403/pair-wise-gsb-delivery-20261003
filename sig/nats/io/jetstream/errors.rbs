@@ -13,6 +13,9 @@ module NATS
       class MsgAlreadyAckd < NATS::JetStream::Error
       end
 
+      class MsgAckInProgress < NATS::JetStream::Error
+      end
+
       class NotJSMessage < NATS::JetStream::Error
       end
 

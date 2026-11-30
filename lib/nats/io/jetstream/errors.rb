@@ -30,6 +30,13 @@ module NATS
       # When an ack has already been acked.
       class MsgAlreadyAckd < Error; end
 
+      # When the final ack of a message, ACK, NAK or TERM, is already being
+      # sent by another caller, so this one did not send a second one. Unlike
+      # MsgAlreadyAckd, it leaves the message unacknowledged: the attempt in
+      # flight may still fail, as on a timeout, and the final ack may then be
+      # sent again.
+      class MsgAckInProgress < Error; end
+
       # When the delivered message does not behave as a message delivered by JetStream,
       # for example when the ack reply has unrecognizable fields.
       class NotJSMessage < Error; end

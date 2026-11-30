@@ -29,6 +29,12 @@ module NATS
       # JS related
       @ackd = false
       @meta = nil
+
+      # The final ack, ACK, NAK or TERM, that a caller is sending, and the
+      # generation that identifies it, so that a receipt for an attempt that
+      # already gave the final ack back cannot acknowledge the message.
+      @ack_in_flight = false
+      @ack_generation = 0
     end
 
     def respond(data = "")

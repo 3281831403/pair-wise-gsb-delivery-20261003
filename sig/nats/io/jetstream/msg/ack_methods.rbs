@@ -12,9 +12,19 @@ module NATS
 
         def in_progress: (**Hash[Symbol, untyped]) -> NATS::JetStream::PubAck
 
+        def acked?: () -> bool
+
+        def ack_in_progress?: () -> bool
+
         def metadata: () -> NATS::JetStream::Msg::Metadata
 
         private
+
+        def final_ack: (String, **Hash[Symbol, untyped]) -> NATS::JetStream::PubAck
+
+        def claim_final_ack!: () -> Integer
+
+        def resolve_final_ack: (Integer, bool) -> void
 
         def ensure_is_acked_once!: () -> void
 
