@@ -94,19 +94,39 @@ class HookCaller:
     def has_spec(self) -> bool:
         return self.spec is not None
 
+    def _ensure_spec_absent(self) -> None:
+        """Raise if this caller already carries a specification.
+
+        Used to validate a batch of specs before any of them is published, so
+        a duplicate-spec conflict surfaces without mutating anything.
+        """
+        if self.spec is not None:
+            raise ValueError(
+                f"Hook {self.spec.name!r} is already registered "
+                f"within namespace {self.spec.namespace}"
+            )
+
     # TODO: Document, or make private.
     def set_specification(
         self,
         specmodule_or_class: _Namespace,
         spec_opts: HookspecOpts,
     ) -> None:
-        if self.spec is not None:
-            raise ValueError(
-                f"Hook {self.spec.name!r} is already registered "
-                f"within namespace {self.spec.namespace}"
-            )
-        self.spec = HookSpec(specmodule_or_class, self.name, spec_opts)
-        if spec_opts.get("historic"):
+        spec = HookSpec(specmodule_or_class, self.name, spec_opts)
+        self._ensure_spec_absent()
+        self._set_spec(spec)
+
+    def _set_spec(self, spec: HookSpec) -> None:
+        """Attach a specification that has already been fully validated.
+
+        Building the :class:`HookSpec` and checking every existing hookimpl
+        against it beforehand lets :meth:`PluginManager.add_hookspecs` publish a
+        whole batch of specs atomically: nothing is attached until the whole
+        batch has been validated, so a failing batch leaves this caller
+        untouched and can simply be retried after the problem is fixed.
+        """
+        self.spec = spec
+        if spec.opts.get("historic"):
             self._call_history = []
 
     def is_historic(self) -> bool:

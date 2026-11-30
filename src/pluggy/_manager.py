@@ -24,6 +24,7 @@ from ._hooks import HookCaller
 from ._hooks import HookImpl
 from ._hooks import HookimplOpts
 from ._hooks import HookRelay
+from ._hooks import HookSpec
 from ._hooks import HookspecOpts
 from ._hooks import normalize_hookimpl_opts
 from ._result import Result
@@ -351,26 +352,58 @@ class PluginManager:
 
         Functions are recognized as hook specifications if they have been
         decorated with a matching :class:`HookspecMarker`.
+
+        The whole batch is validated before any state changes: a specification
+        conflicting with an already registered hook implementation, or with a
+        specification published by an earlier call, makes the call fail without
+        publishing any of the batch's specifications. Hook callers created for
+        implementations registered ahead of their specs therefore keep their
+        identity and remain retryable once the conflict has been fixed.
         """
-        names = []
+        # First pass: build every spec and check it against the hookimpls
+        # already registered for its name, without touching the relay. A
+        # failure here leaves the manager exactly as it was on entry, so the
+        # corrected batch can simply be retried.
+        pending: list[tuple[HookCaller, HookSpec, bool]] = []
         for name in dir(module_or_class):
             spec_opts = self.parse_hookspec_opts(module_or_class, name)
-            if spec_opts is not None:
-                hc: HookCaller | None = getattr(self.hook, name, None)
-                if hc is None:
-                    hc = HookCaller(name, self._hookexec, module_or_class, spec_opts)
-                    setattr(self.hook, name, hc)
-                else:
-                    # Plugins registered this hook without knowing the spec.
-                    hc.set_specification(module_or_class, spec_opts)
-                    for hookfunction in hc.get_hookimpls():
-                        self._verify_hook(hc, hookfunction)
-                names.append(name)
+            if spec_opts is None:
+                continue
+            hc: HookCaller | None = getattr(self.hook, name, None)
+            spec = HookSpec(module_or_class, name, spec_opts)
+            is_new = hc is None
+            if hc is not None:
+                # A second spec for an already published hook is a conflict.
+                if hc.spec is not None:
+                    hc._ensure_spec_absent()  # Raises the diagnostic ValueError.
+                for hookfunction in hc.get_hookimpls():
+                    # Same signature checks as register(), and the historic
+                    # check has to account for a spec that is not attached
+                    # yet: a wrapper may never land on a historic caller.
+                    self._check_hook(hookfunction, hc, spec)
+            pending.append(
+                (
+                    hc if hc is not None else HookCaller(name, self._hookexec),
+                    spec,
+                    is_new,
+                )
+            )
 
-        if not names:
+        if not pending:
             raise ValueError(
                 f"did not find any {self.project_name!r} hooks in {module_or_class!r}"
             )
+
+        # Second pass: every spec passed validation, so publish the batch in
+        # one go. Spec-bearing callers keep their identity, which also keeps
+        # any references handed out (and their registered hookimpls) alive.
+        for hc, spec, is_new in pending:
+            if is_new:
+                setattr(self.hook, hc.name, hc)
+            hc._set_spec(spec)
+            # Emitted only now: a rolled-back batch must have no side effects.
+            for hookfunction in hc.get_hookimpls():
+                self._warn_for_hook(hookfunction, spec)
 
     def parse_hookspec_opts(
         self, module_or_class: _Namespace, name: str
@@ -434,35 +467,46 @@ class PluginManager:
         return None
 
     def _verify_hook(self, hook: HookCaller, hookimpl: HookImpl) -> None:
-        if hook.is_historic() and (hookimpl.hookwrapper or hookimpl.wrapper):
+        """Validate ``hookimpl`` against the caller's spec and emit any
+        spec-configured warnings. Used when a hookimpl is registered while its
+        spec is already published."""
+        assert hook.spec is not None
+        self._check_hook(hookimpl, hook, hook.spec)
+        self._warn_for_hook(hookimpl, hook.spec)
+
+    def _check_hook(
+        self,
+        hookimpl: HookImpl,
+        hook: HookCaller,
+        spec: HookSpec,
+    ) -> None:
+        """Raise on any incompatibility between ``hookimpl`` and ``spec``.
+
+        ``spec`` may belong to a caller other than ``hook`` (for example a
+        spec about to be attached by :meth:`add_hookspecs`), so it is passed
+        explicitly. Never emits warnings: a batch that later fails validation
+        must leave no side effects behind.
+        """
+        if (hook.is_historic() or spec.opts.get("historic")) and (
+            hookimpl.hookwrapper or hookimpl.wrapper
+        ):
             raise PluginValidationError(
                 hookimpl.plugin,
                 f"Plugin {hookimpl.plugin_name!r}\nhook {hook.name!r}\n"
                 "historic incompatible with yield/wrapper/hookwrapper",
             )
 
-        assert hook.spec is not None
-        if hook.spec.warn_on_impl:
-            _warn_for_function(hook.spec.warn_on_impl, hookimpl.function)
-
         # positional arg checking
-        notinspec = set(hookimpl.argnames) - (
-            set(hook.spec.argnames) | set(hook.spec.kwargnames)
-        )
+        notinspec = set(hookimpl.argnames) - (set(spec.argnames) | set(spec.kwargnames))
         if notinspec:
             raise PluginValidationError(
                 hookimpl.plugin,
                 f"Plugin {hookimpl.plugin_name!r} for hook {hook.name!r}\n"
+                f"hookspec definition: {_formatdef(spec.function)}\n"
                 f"hookimpl definition: {_formatdef(hookimpl.function)}\n"
                 f"Argument(s) {notinspec} are declared in the hookimpl but "
                 "can not be found in the hookspec",
             )
-
-        if hook.spec.warn_on_impl_args:
-            for hookimpl_argname in hookimpl.argnames + hookimpl.kwargnames:
-                argname_warning = hook.spec.warn_on_impl_args.get(hookimpl_argname)
-                if argname_warning is not None:
-                    _warn_for_function(argname_warning, hookimpl.function)
 
         if (
             hookimpl.wrapper or hookimpl.hookwrapper
@@ -482,6 +526,17 @@ class PluginManager:
                 f"hookimpl definition: {_formatdef(hookimpl.function)}\n"
                 "The wrapper=True and hookwrapper=True options are mutually exclusive",
             )
+
+    def _warn_for_hook(self, hookimpl: HookImpl, spec: HookSpec) -> None:
+        """Emit the warnings configured by a published spec for ``hookimpl``."""
+        if spec.warn_on_impl:
+            _warn_for_function(spec.warn_on_impl, hookimpl.function)
+
+        if spec.warn_on_impl_args:
+            for hookimpl_argname in hookimpl.argnames + hookimpl.kwargnames:
+                argname_warning = spec.warn_on_impl_args.get(hookimpl_argname)
+                if argname_warning is not None:
+                    _warn_for_function(argname_warning, hookimpl.function)
 
     def check_pending(self) -> None:
         """Verify that all hooks which have not been verified against a

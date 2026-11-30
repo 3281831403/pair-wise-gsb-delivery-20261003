@@ -1,0 +1,3 @@
+:meth:`PluginManager.add_hookspecs() <pluggy.PluginManager.add_hookspecs>` now publishes a batch of hook specifications atomically.
+A specification conflicting with an already registered hook implementation no longer leaves part of the batch applied -- which made the batch impossible to retry -- and hook callers created for implementations registered ahead of their specs keep their identity and remain callable after the failure.
+The signature-conflict error now also reports the hookspec definition alongside the conflicting hook implementation.

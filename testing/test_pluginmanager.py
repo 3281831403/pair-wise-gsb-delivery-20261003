@@ -6,6 +6,7 @@ import importlib.metadata
 import types
 from typing import Any
 from typing import cast
+import warnings
 
 import pytest
 
@@ -425,6 +426,308 @@ def test_register_verifies_spec_added_by_historic_replay(pm: PluginManager) -> N
 
     with pytest.raises(PluginValidationError, match="qlwkje"):
         pm.register(hello())
+
+
+class TestAddHookspecsAtomic:
+    """A batch of specs published through one ``add_hookspecs`` call must take
+    effect together: validation of every spec happens before any state changes,
+    so a failing batch leaves the manager retryable."""
+
+    @staticmethod
+    def _relay_names(pm: PluginManager) -> set[str]:
+        return {name for name in vars(pm.hook) if not name.startswith("_")}
+
+    def test_failed_batch_publishes_nothing_and_keeps_everything_usable(
+        self, pm: PluginManager
+    ) -> None:
+        """The headline scenario: an impl registered without a spec, a fresh
+        hook and an already published, unrelated hook coexist with a batch
+        whose late ``z`` spec conflicts with the pre-registered impl."""
+
+        class EarlySpec:
+            @hookspec
+            def existing(self, arg: object) -> object: ...
+
+        pm.add_hookspecs(EarlySpec)
+        existing_caller = pm.hook.existing
+        existing_spec = existing_caller.spec
+
+        class Plugin:
+            @hookimpl
+            def z(self, param: object) -> object:
+                return ("z", param)
+
+            @hookimpl
+            def m(self, arg: object) -> object:
+                return ("m", arg)
+
+        plugin = Plugin()
+        pm.register(plugin)
+        z_caller = pm.hook.z
+        m_caller = pm.hook.m
+        relay = pm.hook
+
+        assert not z_caller.has_spec()
+        assert not m_caller.has_spec()
+        # Hooks with no spec are still callable, and pending for check_pending.
+        assert z_caller(param=1) == [("z", 1)]
+        with pytest.raises(PluginValidationError):
+            pm.check_pending()
+
+        class BadBatch:
+            @hookspec
+            def a(self) -> None: ...
+
+            @hookspec
+            def z(self, other: object) -> None: ...
+
+            @hookspec
+            def m(self, arg: object) -> None: ...
+
+        with pytest.raises(PluginValidationError) as excinfo:
+            pm.add_hookspecs(BadBatch)
+        # The diagnostic names both the offending spec and the impl it clashes
+        # with, not just the argument name.
+        message = str(excinfo.value)
+        assert excinfo.value.plugin is plugin
+        assert "hook 'z'" in message
+        assert "hookspec definition: z(self, other" in message
+        assert "hookimpl definition: z(param" in message
+        assert "{'param'}" in message
+
+        # Whole-batch rollback: the brand-new hook never reaches the relay,
+        # while pre-existing callers keep their identity, impls and spec state.
+        assert not hasattr(relay, "a")
+        assert self._relay_names(pm) == {"existing", "m", "z"}
+        assert relay.z is z_caller
+        assert relay.m is m_caller
+        assert not z_caller.has_spec()
+        assert not m_caller.has_spec()
+        assert z_caller.get_hookimpls()[0].plugin is plugin
+        assert m_caller.get_hookimpls()[0].plugin is plugin
+
+        # The already published, unrelated hook is fully untouched.
+        assert relay.existing is existing_caller
+        assert existing_caller.spec is existing_spec
+        assert relay.existing.spec is existing_spec
+
+        # Spec-less hooks stay callable in their original retryable state.
+        assert z_caller(param=2) == [("z", 2)]
+        assert m_caller(arg=2) == [("m", 2)]
+        with pytest.raises(PluginValidationError):
+            pm.check_pending()
+
+        # After fixing the signature, the very same batch can be retried and
+        # both new specs are published in one go.
+        class GoodBatch:
+            @hookspec
+            def a(self) -> None: ...
+
+            @hookspec
+            def z(self, param: object) -> None: ...
+
+            @hookspec
+            def m(self, arg: object) -> None: ...
+
+        pm.add_hookspecs(GoodBatch)
+
+        assert self._relay_names(pm) == {"a", "existing", "m", "z"}
+        # Callers registered ahead of their specs are the same objects...
+        assert relay.z is z_caller
+        assert relay.m is m_caller
+        assert z_caller.has_spec()
+        assert m_caller.has_spec()
+        # ...and the pre-registered impls were never remounted.
+        assert z_caller.get_hookimpls()[0].plugin is plugin
+        assert m_caller.get_hookimpls()[0].plugin is plugin
+        assert z_caller(param=3) == [("z", 3)]
+        assert m_caller(arg=3) == [("m", 3)]
+        assert relay.a.get_hookimpls() == []
+        pm.check_pending()
+
+    def test_held_caller_and_relay_reader_observe_atomicity(
+        self, pm: PluginManager
+    ) -> None:
+        """Two observers see object-reference stability and all-or-nothing
+        visibility across the failure and the successful retry."""
+
+        class Plugin:
+            @hookimpl
+            def z(self, param: object) -> object:
+                return param
+
+        pm.register(Plugin())
+        held_z_caller = pm.hook.z
+
+        class RelayReader:
+            """Reads the public relay fresh on every observation."""
+
+            def __init__(self, pm: PluginManager) -> None:
+                self._pm = pm
+
+            def names(self) -> set[str]:
+                return {
+                    name for name in vars(self._pm.hook) if not name.startswith("_")
+                }
+
+        reader = RelayReader(pm)
+
+        class BadBatch:
+            @hookspec
+            def a(self) -> None: ...
+
+            @hookspec
+            def z(self, other: object) -> None: ...
+
+        before = reader.names()
+        with pytest.raises(PluginValidationError):
+            pm.add_hookspecs(BadBatch)
+        # The held reference is the live caller throughout, and the relay
+        # reader observes no partial publication.
+        assert pm.hook.z is held_z_caller
+        assert reader.names() == before
+        assert held_z_caller(param=4) == [4]
+
+        class GoodBatch:
+            @hookspec
+            def a(self) -> None: ...
+
+            @hookspec
+            def z(self, param: object) -> None: ...
+
+        pm.add_hookspecs(GoodBatch)
+        # Same caller object, now carrying its spec; the whole batch is visible
+        # to the relay reader at once.
+        assert pm.hook.z is held_z_caller
+        assert held_z_caller.has_spec()
+        assert reader.names() == before | {"a"}
+        assert held_z_caller(param=5) == [5]
+
+    def test_duplicate_spec_rolls_back_the_rest_of_the_batch(
+        self, pm: PluginManager
+    ) -> None:
+        """The existing duplicate-spec diagnostic is unchanged and still makes
+        the whole batch atomic."""
+
+        class Api1:
+            @hookspec
+            def conflict(self) -> None: ...
+
+        pm.add_hookspecs(Api1)
+        first_spec = pm.hook.conflict.spec
+
+        class Api2:
+            @hookspec
+            def brand_new(self) -> None: ...
+
+            @hookspec
+            def conflict(self) -> None: ...
+
+        with pytest.raises(ValueError, match="Hook 'conflict' is already registered"):
+            pm.add_hookspecs(Api2)
+
+        # The sibling spec from the same batch must not have leaked.
+        assert not hasattr(pm.hook, "brand_new")
+        assert self._relay_names(pm) == {"conflict"}
+        assert pm.hook.conflict.spec is first_spec
+
+    def test_optional_spec_warnings_only_fire_on_published_batches(
+        self, pm: PluginManager
+    ) -> None:
+        """``warn_on_impl``/``warn_on_impl_args`` are publication side effects:
+        a rolled-back batch emits nothing, a successful batch emits them once,
+        using the same checks as normal registration."""
+        warning = DeprecationWarning("a is deprecated")
+        arg_warning = DeprecationWarning("param is deprecated")
+
+        class Plugin:
+            @hookimpl
+            def a(self) -> None:
+                pass
+
+            @hookimpl
+            def z(self, param: object) -> object:
+                return param
+
+        pm.register(Plugin())
+
+        class BadBatch:
+            @hookspec(warn_on_impl=warning)
+            def a(self) -> None: ...
+
+            @hookspec(warn_on_impl_args={"param": arg_warning})
+            def z(self, other: object) -> None: ...
+
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter("always")
+            with pytest.raises(PluginValidationError):
+                pm.add_hookspecs(BadBatch)
+        assert records == []
+        assert not pm.hook.z.has_spec()
+        assert not pm.hook.a.has_spec()
+
+        class GoodBatch:
+            @hookspec(warn_on_impl=warning)
+            def a(self) -> None: ...
+
+            @hookspec(warn_on_impl_args={"param": arg_warning})
+            def z(self, param: object) -> None: ...
+
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter("always")
+            pm.add_hookspecs(GoodBatch)
+        assert {record.message for record in records} == {warning, arg_warning}
+
+        # A later impl still gets the normal registration-time diagnostics.
+        class LaterPlugin:
+            @hookimpl
+            def z(self, param: object) -> object:
+                return param
+
+        with pytest.warns(DeprecationWarning, match="param is deprecated"):
+            pm.register(LaterPlugin())
+
+    def test_historic_spec_in_batch_rejects_wrapper_and_rolls_back(
+        self, pm: PluginManager
+    ) -> None:
+        """A wrapper impl may never land on a historic hook, including when the
+        historic spec is only published later: the late-registration diagnostic
+        contract survives the batching, and the batch stays retryable."""
+
+        class Plugin:
+            @hookimpl(wrapper=True)
+            def hist(self):
+                return (yield)  # pragma: no cover
+
+        pm.register(Plugin())
+
+        class BadBatch:
+            @hookspec(historic=True)
+            def hist(self) -> None: ...
+
+            @hookspec
+            def other(self) -> None: ...
+
+        with pytest.raises(
+            PluginValidationError,
+            match="historic incompatible with yield/wrapper/hookwrapper",
+        ):
+            pm.add_hookspecs(BadBatch)
+        assert not pm.hook.hist.has_spec()
+        assert not pm.hook.hist.is_historic()
+        assert not hasattr(pm.hook, "other")
+
+        class GoodBatch:
+            @hookspec
+            def hist(self) -> None: ...
+
+            @hookspec
+            def other(self) -> None: ...
+
+        pm.add_hookspecs(GoodBatch)
+        assert pm.hook.hist.has_spec()
+        assert hasattr(pm.hook, "other")
+        pm.check_pending()
 
 
 def test_register_hookwrapper_not_a_generator_function(he_pm: PluginManager) -> None:
