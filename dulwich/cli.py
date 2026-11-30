@@ -4559,9 +4559,18 @@ class cmd_check_mailmap(Command):
         """
         parser = argparse.ArgumentParser()
         parser.add_argument("identities", nargs="+", help="Identities to check")
+        parser.add_argument(
+            "--case-insensitive",
+            "--ignore-case",
+            dest="case_insensitive",
+            action="store_true",
+            help="Match email addresses case-insensitively",
+        )
         parsed_args = parser.parse_args(args)
         for identity in parsed_args.identities:
-            canonical_identity = porcelain.check_mailmap(None, identity)
+            canonical_identity = porcelain.check_mailmap(
+                None, identity, case_insensitive=parsed_args.case_insensitive
+            )
             logger.info(canonical_identity)
 
 

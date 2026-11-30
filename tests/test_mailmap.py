@@ -26,7 +26,26 @@ import tempfile
 from io import BytesIO
 from unittest import TestCase
 
-from dulwich.mailmap import Mailmap, read_mailmap
+from dulwich.mailmap import (
+    Mailmap,
+    MailmapConflict,
+    MailmapConflictError,
+    MailmapError,
+    read_mailmap,
+)
+
+
+def _case_insensitive_scenario(**options: object) -> Mailmap:
+    """Build the ops@host / NightShift scenario used by the compat tests."""
+    return Mailmap(
+        read_mailmap(
+            BytesIO(
+                b"Ops <canonical@host> <ops@host>\n"
+                b"NightShift <night@host> Night <ops@host>\n"
+            )
+        ),
+        **options,
+    )
 
 
 class ReadMailmapTests(TestCase):
@@ -241,3 +260,229 @@ class MailmapTests(TestCase):
             )
         finally:
             os.unlink(mailmap_path)
+
+
+class MailmapCaseInsensitiveTests(TestCase):
+    """Tests for the optional case-insensitive email matching mode."""
+
+    def test_exact_mode_is_default_and_unchanged(self) -> None:
+        """Without the flag the historical exact behaviour is preserved."""
+        m = _case_insensitive_scenario()
+        self.assertFalse(m.case_insensitive)
+        self.assertFalse(m.ignore_email_case)
+        self.assertEqual(b"Night <OPS@HOST>", m.lookup(b"Night <OPS@HOST>"))
+        self.assertEqual(b"Day <OPS@HOST>", m.lookup(b"Day <OPS@HOST>"))
+
+    def test_compat_mode_combines_rules_case_insensitively(self) -> None:
+        """Combined rules still win over the generic rule after folding."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(
+            b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>")
+        )
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>"))
+
+    def test_names_remain_case_sensitive_in_compat_mode(self) -> None:
+        """Folding only applies to the email, never to the name."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        # "night" is not the configured "Night", so the combined rule misses
+        # and only the generic email rule applies.
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"night <OPS@HOST>"))
+        # The exact name still selects the combined NightShift rule.
+        self.assertEqual(
+            b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>")
+        )
+
+    def test_generic_rule_falls_back_to_canonical_name(self) -> None:
+        """A generic email rule returns the configured canonical name."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>"))
+
+    def test_canonical_bytes_are_preserved(self) -> None:
+        """Canonical names and emails are output as configured."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        result = m.lookup(b"Day <OPS@HOST>")
+        self.assertIsInstance(result, bytes)
+        self.assertTrue(result.startswith(b"Ops <canonical@host>"))
+
+    def test_accepts_mode_spellings(self) -> None:
+        """The compatibility mode can be enabled using several spellings."""
+        for options in (
+            {"mode": "compat"},
+            {"ignore_case": True},
+            {"ignore_email_case": True},
+            {"casefold_emails": True},
+            {"ignorecase": True},
+        ):
+            with self.subTest(options=options):
+                m = _case_insensitive_scenario(**options)
+                self.assertTrue(m.case_insensitive)
+                self.assertEqual(
+                    b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>")
+                )
+                self.assertEqual(
+                    b"Ops <canonical@host>", m.lookup(b"Day <OPS@HOST>")
+                )
+
+    def test_per_lookup_override(self) -> None:
+        """A single lookup can enable or disable the compatibility mode."""
+        m = _case_insensitive_scenario()
+        self.assertEqual(
+            b"NightShift <night@host>",
+            m.lookup(b"Night <OPS@HOST>", case_insensitive=True),
+        )
+        compat = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(
+            b"Night <OPS@HOST>",
+            compat.lookup(b"Night <OPS@HOST>", case_insensitive=False),
+        )
+
+    def test_exact_instance_unaffected_in_same_process(self) -> None:
+        """An exact-mode instance keeps exact results alongside a compat one."""
+        exact = _case_insensitive_scenario()
+        compat = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(b"Night <OPS@HOST>", exact.lookup(b"Night <OPS@HOST>"))
+        self.assertEqual(
+            b"NightShift <night@host>", compat.lookup(b"Night <OPS@HOST>")
+        )
+        # Re-check the exact instance after the compat lookups ran.
+        self.assertEqual(b"Day <OPS@HOST>", exact.lookup(b"Day <OPS@HOST>"))
+
+    def test_tuple_lookup_returns_tuple(self) -> None:
+        """Tuple inputs keep their shape and get canonical spelling."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(
+            (b"NightShift", b"night@host"),
+            m.lookup((b"Night", b"OPS@HOST")),
+        )
+        self.assertEqual(
+            (b"Ops", b"canonical@host"),
+            m.lookup((b"Day", b"OPS@HOST")),
+        )
+
+    def test_bytes_lookup_returns_bytes(self) -> None:
+        """Bytes inputs keep their shape and get canonical spelling."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        self.assertEqual(
+            b"NightShift <night@host>", m.lookup(b"Night <OPS@HOST>")
+        )
+        self.assertIsInstance(m.lookup(b"Day <OPS@HOST>"), bytes)
+
+    def test_partial_canonical_fields_fall_back(self) -> None:
+        """Fields absent from the canonical identity are taken from input."""
+        m = Mailmap(case_insensitive=True)
+        m.add_entry((None, b"real@example.com"), (b"Nick", b"NICK@Example.COM"))
+        # Email canonicalised, name kept from the query.
+        self.assertEqual(
+            b"Nick <real@example.com>", m.lookup(b"Nick <nick@example.com>")
+        )
+        m2 = Mailmap(case_insensitive=True)
+        m2.add_entry((b"Real Name", None), (b"Nick", b"NICK@Example.COM"))
+        # Name canonicalised, email kept from the query.
+        self.assertEqual(
+            b"Real Name <NICK@Example.COM>", m2.lookup(b"Nick <NICK@Example.COM>")
+        )
+        self.assertEqual(
+            b"Real Name <nick@example.com>", m2.lookup(b"Nick <nick@example.com>")
+        )
+
+    def test_conflict_type_hierarchy(self) -> None:
+        """The conflict is a discoverable MailmapError/ValueError."""
+        self.assertTrue(issubclass(MailmapConflict, MailmapError))
+        self.assertTrue(issubclass(MailmapError, ValueError))
+        self.assertIs(MailmapConflict, MailmapConflictError)
+
+    def test_equivalent_records_at_same_priority_accepted(self) -> None:
+        """Case-only variants of the same canonical person are not rejected."""
+        m = Mailmap(case_insensitive=True)
+        m.add_entry((b"Ops", b"canonical@host"), (None, b"ops@host"))
+        m.add_entry((b"Ops", b"canonical@host"), (None, b"OPS@HOST"))
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"Z <oPs@HoSt>"))
+
+    def test_file_conflict_is_rejected_with_location(self) -> None:
+        """Two same-priority records folding to different people are rejected."""
+        with tempfile.NamedTemporaryFile(
+            mode="wb", delete=False, suffix=".mailmap"
+        ) as f:
+            f.write(b"Ops <canonical@host> <ops@host>\n")
+            f.write(b"Day <day@host> <OPS@HOST>\n")
+            path = f.name
+        try:
+            with self.assertRaises(MailmapConflict) as ctx:
+                Mailmap.from_path(path, case_insensitive=True)
+            self.assertEqual(path, ctx.exception.path)
+            self.assertEqual(2, ctx.exception.line)
+            self.assertIn("line 2", str(ctx.exception))
+            self.assertIn(path, str(ctx.exception))
+        finally:
+            os.unlink(path)
+
+    def test_file_equivalent_records_accepted(self) -> None:
+        """Identical-target records that fold together load fine."""
+        with tempfile.NamedTemporaryFile(
+            mode="wb", delete=False, suffix=".mailmap"
+        ) as f:
+            f.write(b"Ops <canonical@host> <ops@host>\n")
+            f.write(b"Ops <canonical@host> <OPS@HOST>\n")
+            path = f.name
+        try:
+            m = Mailmap.from_path(path, case_insensitive=True)
+            self.assertEqual(b"Ops <canonical@host>", m.lookup(b"X <OPS@HOST>"))
+        finally:
+            os.unlink(path)
+
+    def test_conflict_reported_on_lookup_after_tolerant_load(self) -> None:
+        """A non-compat load stays inspectable; compat lookup locates it."""
+        with tempfile.NamedTemporaryFile(
+            mode="wb", delete=False, suffix=".mailmap"
+        ) as f:
+            f.write(b"Ops <canonical@host> <ops@host>\n")
+            f.write(b"Day <day@host> <OPS@HOST>\n")
+            path = f.name
+        try:
+            m = Mailmap.from_path(path)
+            # Exact mode is unaffected and deterministic.
+            self.assertEqual(b"Day <day@host>", m.lookup(b"Day <OPS@HOST>"))
+            with self.assertRaises(MailmapConflict) as ctx:
+                m.lookup(b"Day <OPS@HOST>", case_insensitive=True)
+            self.assertEqual(path, ctx.exception.path)
+            self.assertEqual(2, ctx.exception.line)
+        finally:
+            os.unlink(path)
+
+    def test_add_entry_accepts_compat_mode_keyword(self) -> None:
+        """add_entry follows the same rule as loading from a file."""
+        m = _case_insensitive_scenario()
+        m.add_entry(
+            (b"Ops", b"canonical@host"),
+            (None, b"OPS@HOST"),
+            case_insensitive=True,
+        )
+        self.assertEqual(b"Ops <canonical@host>", m.lookup(b"X <ops@host>"))
+        with self.assertRaises(MailmapConflict) as ctx:
+            m.add_entry(
+                (b"Day", b"day@host"),
+                (None, b"oPs@HoSt"),
+                case_insensitive=True,
+            )
+        self.assertEqual(b"ops@host", ctx.exception.email)
+
+    def test_conflict_is_atomic(self) -> None:
+        """A rejected entry leaves name, email and combined lookups intact."""
+        m = _case_insensitive_scenario(case_insensitive=True)
+        before = (
+            m.lookup(b"Ops <anything@host>"),  # name-only
+            m.lookup(b"Anyone <ops@host>"),  # email-only
+            m.lookup(b"Night <ops@host>"),  # combined
+        )
+        with self.assertRaises(MailmapConflict):
+            # A generic entry registers a name-only and an email-only key;
+            # its email key collides with the generic ops@host rule.
+            m.add_entry((b"Day", b"OPS@HOST"), None)
+        after = (
+            m.lookup(b"Ops <anything@host>"),
+            m.lookup(b"Anyone <ops@host>"),
+            m.lookup(b"Night <ops@host>"),
+        )
+        self.assertEqual(before, after)
+        # The name-only half of the rejected entry must not have leaked.
+        self.assertEqual(b"Day <other@host>", m.lookup(b"Day <other@host>"))

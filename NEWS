@@ -1,5 +1,16 @@
 1.2.22	UNRELEASED
 
+ * Add optional case-insensitive email matching to ``dulwich.mailmap`` for
+   exporting contributors. ``Mailmap``, ``check_mailmap`` and
+   ``git check-mailmap`` accept ``case_insensitive`` (also ``ignore_case``,
+   ``casefold_emails`` or ``mode="compat"``). The default stays exact, so
+   existing callers see no change. Name+email rules still win over generic
+   email-only rules, so one old address can map differently per old name.
+   Canonical output keeps the spelling configured in the mailmap, and two
+   same-priority rules whose addresses only differ in case but point at
+   different people raise ``MailmapConflict``, with file/line information
+   when loaded from a file. A rejected entry never partially applies.
+
  * Fix ``PanicException`` from the Rust ``sorted_tree_items`` on trees
    whose entry names contain '/'. (Jelmer Vernooĳ)
 

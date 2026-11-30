@@ -9321,6 +9321,42 @@ class ShortlogTests(PorcelainTestCase):
         ]
         self.assertCountEqual(output_summary, expected_summary)
 
+    def test_shortlog_case_insensitive_mailmap(self) -> None:
+        """The mailmap can be applied with case-insensitive email matching."""
+        with open(os.path.join(self.repo.path, ".mailmap"), "wb") as f:
+            f.write(
+                b"""\
+Ops <canonical@host> <ops@host>
+NightShift <night@host> Night <ops@host>
+"""
+            )
+        for index, author in enumerate(
+            [b"Night <OPS@HOST>", b"Day <OPS@HOST>"]
+        ):
+            path = os.path.join(self.repo.path, f"{index}.txt")
+            with open(path, "w") as f:
+                f.write(str(index))
+            porcelain.add(self.repo.path, paths=[path])
+            porcelain.commit(
+                repo=self.repo.path,
+                message=author,
+                author=author,
+            )
+
+        # Default grouping keeps the raw author strings.
+        default_authors = {
+            item["author"] for item in porcelain.shortlog(self.repo.path)
+        }
+        self.assertEqual(
+            {"Night <OPS@HOST>", "Day <OPS@HOST>"}, default_authors
+        )
+
+        resolved = {
+            item["author"]
+            for item in porcelain.shortlog(self.repo.path, case_insensitive=True)
+        }
+        self.assertEqual({"NightShift <night@host>", "Ops <canonical@host>"}, resolved)
+
 
 class UploadPackTests(PorcelainTestCase):
     """Tests for upload_pack."""
@@ -10637,6 +10673,32 @@ Jelmer Vernooij <jelmer@debian.org>
         self.assertEqual(
             b"Jelmer Vernooij <jelmer@debian.org>",
             porcelain.check_mailmap(self.repo, b"Jelmer Vernooij <jelmer@samba.org>"),
+        )
+
+    def test_mailmap_case_insensitive(self) -> None:
+        with open(os.path.join(self.repo.path, ".mailmap"), "wb") as f:
+            f.write(
+                b"""\
+Ops <canonical@host> <ops@host>
+NightShift <night@host> Night <ops@host>
+"""
+            )
+        self.assertEqual(
+            b"NightShift <night@host>",
+            porcelain.check_mailmap(
+                self.repo, b"Night <OPS@HOST>", case_insensitive=True
+            ),
+        )
+        self.assertEqual(
+            b"Ops <canonical@host>",
+            porcelain.check_mailmap(
+                self.repo, b"Day <OPS@HOST>", case_insensitive=True
+            ),
+        )
+        # The default remains exact.
+        self.assertEqual(
+            b"Night <OPS@HOST>",
+            porcelain.check_mailmap(self.repo, b"Night <OPS@HOST>"),
         )
 
 

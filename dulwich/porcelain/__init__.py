@@ -4101,6 +4101,7 @@ def shortlog(
     repo: str | os.PathLike[str] | Repo,
     summary_only: bool = False,
     sort_by_commits: bool = False,
+    case_insensitive: bool = False,
 ) -> list[dict[str, str]]:
     """Summarize commits by author, like git shortlog.
 
@@ -4108,6 +4109,9 @@ def shortlog(
         repo: Path to repository or Repo object.
         summary_only: If True, only show counts per author.
         sort_by_commits: If True, sort authors by number of commits.
+        case_insensitive: If True, apply the repository mailmap with
+            case-insensitive email matching when grouping authors. The
+            default keeps the historical grouping by raw author string.
 
     Returns:
         A list where each item is a dict containing:
@@ -4116,13 +4120,23 @@ def shortlog(
             - "messages": all commit messages concatenated into a single string
     """
     with open_repo_closing(repo) as r:
+        # Only opt-in compatibility mode consults the mailmap here; the
+        # historical grouping by raw author string is preserved otherwise.
+        mailmap = (
+            _load_mailmap(r, case_insensitive=True) if case_insensitive else None
+        )
         walker = r.get_walker()
         authors: dict[str, list[str]] = {}
 
         for entry in walker:
             commit = entry.commit
 
-            author = commit.author.decode(commit.encoding or "utf-8")
+            ident = commit.author
+            if mailmap is not None:
+                resolved = mailmap.lookup(ident)
+                assert isinstance(resolved, bytes)
+                ident = resolved
+            author = ident.decode(commit.encoding or "utf-8")
             message = commit.message.decode(commit.encoding or "utf-8").strip()
 
             authors.setdefault(author, []).append(message)
@@ -4138,6 +4152,19 @@ def shortlog(
             items.sort(key=lambda x: len(x["messages"].splitlines()), reverse=True)
 
         return items
+
+
+def _load_mailmap(
+    r: Repo, case_insensitive: bool = False, **options: object
+) -> "Mailmap | None":
+    """Load the repository mailmap, if any."""
+    from ..mailmap import Mailmap
+
+    mailmap_options = {**options, "case_insensitive": case_insensitive}
+    try:
+        return Mailmap.from_path(os.path.join(r.path, ".mailmap"), **mailmap_options)
+    except FileNotFoundError:
+        return None
 
 
 def _precompose_unicode_path(path: str) -> str:
@@ -7036,21 +7063,27 @@ def show_index(
             return [(offset, sha, crc32) for sha, offset, crc32 in idx.iterentries()]
 
 
-def check_mailmap(repo: RepoPath | None, contact: str | bytes) -> bytes:
+def check_mailmap(
+    repo: RepoPath | None,
+    contact: str | bytes,
+    case_insensitive: bool = False,
+    **options: object,
+) -> bytes:
     """Check canonical name and email of contact.
 
     Args:
       repo: Path to the repository
       contact: Contact name and/or email
+      case_insensitive: Match email addresses case-insensitively
+      options: Alternative spellings for the case-insensitivity flag
     Returns: Canonical contact data
     """
     with open_repo_closing(repo) as r:
         from ..mailmap import Mailmap
 
-        try:
-            mailmap = Mailmap.from_path(os.path.join(r.path, ".mailmap"))
-        except FileNotFoundError:
-            mailmap = Mailmap()
+        mailmap = _load_mailmap(r, case_insensitive=case_insensitive, **options)
+        if mailmap is None:
+            mailmap = Mailmap(case_insensitive=case_insensitive, **options)
         contact_bytes = (
             contact.encode(DEFAULT_ENCODING) if isinstance(contact, str) else contact
         )
