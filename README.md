@@ -110,6 +110,13 @@ connection.get(:headers => {'Authorization' => 'Basic 0123456789ABCDEF'})
 connection = Excon.new('http://geemus.com/')
 connection.get(:query => {:foo => 'bar'})
 
+# A Hash is sorted by key and escaped, and a String is sent unchanged.
+# An Array of [key, value] pairs is sent in order, so repeated keys keep
+# their position; nil sends the bare key and '' an empty value, and an
+# empty Array clears a connection default query for that request:
+connection.get(:query => [['tag', 'a'], ['mode', nil], ['tag', 'b'], ['q', '']])
+# sends ?tag=a&mode&tag=b&q=
+
 # POST body encoded with application/x-www-form-urlencoded
 Excon.post('http://geemus.com',
   :body => 'language=ruby&class=fog',

@@ -1,6 +1,7 @@
 Unreleased
 ==========
 
+- accept an Array of [key, value] pairs as `:query`, sent in order so repeated keys keep their position, with nil as a bare key (`mode`) and an empty string as an empty value (`q=`); an empty Array clears a connection default query for that request. The request entry point snapshots the list, so an idempotent retry resends the same pairs even if the caller mutates it after a failure, while a later request uses the changed list. Hash and String queries behave as before (sorted/escaped and sent byte for byte)
 - wait on sockets with IO#wait_readable and #wait_writable instead of IO.select, so a fiber scheduler handles the wait in its event loop (io_wait) instead of on a new thread (Async's io_select) or with a select that blocks every fiber
 - warn about an https:// request through a unix:// proxy, which excon sends to the socket in plain text with no TLS and no CONNECT (#996)
 

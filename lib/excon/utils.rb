@@ -74,6 +74,20 @@ module Excon
       case datum[:query]
       when String
         str << '?' << datum[:query]
+      when Array
+        # an ordered list of [key, value] pairs: entries keep their order
+        # (including repeated keys), a nil value sends the bare key and an
+        # empty string sends "key=", and an empty list sends no query at all
+        return str if datum[:query].empty?
+
+        str << '?'
+        datum[:query].each do |pair|
+          key, value = pair
+          str << CGI.escape(key.to_s)
+          str << '=' << CGI.escape(value.to_s) unless value.nil?
+          str << '&'
+        end
+        str.chop! # remove trailing '&'
       when Hash
         str << '?'
         datum[:query].sort_by { |k, _| k.to_s }.each do |key, values|

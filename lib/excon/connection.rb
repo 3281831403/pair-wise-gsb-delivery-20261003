@@ -51,7 +51,7 @@ module Excon
     # @option params [String] :hostname Same as host, but usable for socket connections. IPv6 addresses must not be wrapped (e.g. ::1).  See URI#hostname.
     # @option params [String] :path Default path; appears after 'scheme://host:port/'. Only used if params[:path] is not supplied to Connection#request
     # @option params [Fixnum] :port The port on which to connect, to the destination host
-    # @option params [Hash]   :query Default query; appended to the 'scheme://host:port/path/' in the form of '?key=value'. Will only be used if params[:query] is not supplied to Connection#request
+    # @option params [Hash]   :query Default query; appended to the 'scheme://host:port/path/' in the form of '?key=value'. Will only be used if params[:query] is not supplied to Connection#request. A Hash is sorted by key and escaped; a String is sent unchanged; an Array of [key, value] pairs is sent in order (repeated keys keep their relative position, nil values send the bare key and empty strings send 'key='), and an empty Array clears the query for that request.
     # @option params [String] :scheme The protocol; 'https' causes OpenSSL to be used
     # @option params [String] :socket The path to the unix socket (required for 'unix://' connections)
     # @option params [String] :ciphers Only use the specified SSL/TLS cipher suites; use OpenSSL cipher spec format e.g. 'HIGH:!aNULL:!3DES' or 'AES256-SHA:DES-CBC3-SHA'
@@ -247,7 +247,7 @@ module Excon
     # @option params [String] :body text to be sent over a socket
     # @option params [Hash<Symbol, String>] :headers The default headers to supply in a request
     # @option params [String] :path appears after 'scheme://host:port/'
-    # @option params [Hash]   :query appended to the 'scheme://host:port/path/' in the form of '?key=value'
+    # @option params [Hash]   :query appended to the 'scheme://host:port/path/' in the form of '?key=value'. A Hash is sorted by key and escaped, a String is sent unchanged, and an Array of [key, value] pairs is sent in order with nil as a bare key and '' as 'key='; an empty Array sends no query and clears a connection default
     def request(params={}, &block)
       # Set once the socket is left fit for the next request. Leaving early
       # without passing through the rescue below (Timeout.timeout,
@@ -257,6 +257,15 @@ module Excon
 
       # @data has defaults, merge in new params to override
       datum = @data.merge(params)
+
+      # An Array query is the caller's mutable, ordered list of [key, value]
+      # pairs. Snapshot it for this request so an idempotent retry resends the
+      # same pairs even if the caller changes the list in an error callback,
+      # and so the middleware stack and the request written to the socket see
+      # the same input. A later request reads the list again and picks up any
+      # change. An empty list is kept as a deliberate override that clears a
+      # connection default query.
+      datum[:query] = datum[:query].dup if datum[:query].is_a?(Array)
 
       # Set the deadline for the current request in order to determine when we have run out of time.
       # Only set when a request timeout has been defined.

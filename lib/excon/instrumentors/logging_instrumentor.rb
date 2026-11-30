@@ -31,15 +31,9 @@ module Excon
       if name.include?('request')
         info = "request: " + params[:scheme] + "://" + File.join(params[:host], params[:path])
 
-        if params[:query]
-          info << "?"
-
-          if params[:query].is_a?(Hash)
-            info << params[:query].to_a.map { |key,value| "#{key}=#{value}" }.join('&')
-          else
-            info << params[:query]
-          end
-        end
+        # match the query as it is written to the socket, including an empty
+        # Array query, which clears a connection default and sends no '?'
+        info << Excon::Utils.query_string(params)
       else
         response_type = name.split('.').last
         if params[:body]
