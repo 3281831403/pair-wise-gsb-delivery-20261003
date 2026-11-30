@@ -3,13 +3,15 @@ from __future__ import annotations
 import asyncio
 import queue
 import sys
+import threading
+import time
 import traceback
 import types
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from pykka import Future, Timeout, get_all
+from pykka import Future, ThreadingFuture, Timeout, get_all
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
@@ -382,3 +384,160 @@ def test_reduce_reuses_result_if_called_multiple_times(
     assert reduced.get(timeout=0) == 6
     assert reduced.get(timeout=0) == 6  # First result is reused
     assert reduced.get(timeout=0) == 6  # First result is reused
+
+
+def test_peek_returns_none_while_no_result_is_published() -> None:
+    future: ThreadingFuture[Any] = ThreadingFuture()
+
+    assert future.peek() is None
+    assert future.peek() is None
+
+
+def test_peek_distinguishes_none_value_from_missing_result() -> None:
+    future: ThreadingFuture[Any] = ThreadingFuture()
+
+    assert future.peek() is None
+
+    future.set(None)
+
+    state = future.peek()
+    assert state is not None
+    assert state.exc_info is None
+    assert state.value is None
+    assert future.get(timeout=0) is None
+
+
+def test_peek_observes_value_while_blocking_readers_wait_and_time_out() -> None:
+    future: ThreadingFuture[int] = ThreadingFuture()
+    started = threading.Barrier(3)
+    outcome: dict[str, Any] = {}
+
+    def short_wait() -> None:
+        started.wait()
+        with pytest.raises(Timeout):
+            future.get(timeout=0.1)
+        outcome["short_timed_out"] = True
+
+    def long_wait() -> None:
+        started.wait()
+        outcome["long"] = future.get(timeout=10)
+
+    short_reader = threading.Thread(target=short_wait)
+    long_reader = threading.Thread(target=long_wait)
+    short_reader.start()
+    long_reader.start()
+
+    # A third reader monitors repeatedly while both getters are blocked.
+    started.wait()
+    deadline = time.monotonic() + 5
+    while not outcome.get("short_timed_out"):
+        assert time.monotonic() < deadline
+        assert future.peek() is None
+        time.sleep(0.005)
+
+    # The short wait timed out first; that did not complete the future.
+    assert future.peek() is None
+
+    future.set(9)
+
+    short_reader.join(timeout=5)
+    long_reader.join(timeout=5)
+    assert not short_reader.is_alive()
+    assert not long_reader.is_alive()
+
+    # The long wait still got the value.
+    assert outcome["long"] == 9
+
+    # The state entry repeatedly sees the completed value.
+    for _ in range(3):
+        state = future.peek()
+        assert state is not None
+        assert state.exc_info is None
+        assert state.value == 9
+
+    # The previously timed-out reader can get the value too.
+    assert future.get(timeout=0) == 9
+
+
+def test_peek_observes_exception_publication_without_blocking_readers() -> None:
+    for _ in range(10):
+        future: ThreadingFuture[Any] = ThreadingFuture()
+        before_publish = threading.Barrier(2)
+        after_publish = threading.Barrier(2)
+        marker = ValueError("boom")
+
+        def publish() -> None:
+            before_publish.wait()
+            try:
+                raise marker
+            except ValueError:
+                future.set_exception()
+            after_publish.wait()
+
+        publisher = threading.Thread(target=publish)
+        publisher.start()
+
+        before_publish.wait()
+        # Monitor until the exceptional completion is visible.
+        deadline = time.monotonic() + 5
+        while (state := future.peek()) is None:
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
+        after_publish.wait()
+        publisher.join(timeout=5)
+        assert not publisher.is_alive()
+
+        assert state.exc_info is not None
+        assert state.exc_info[1] is marker
+
+        # Once the monitor saw the terminal state, another reader that
+        # reads immediately must see the same terminal state without
+        # blocking on the first materialization.
+        observed: list[BaseException] = []
+
+        def read() -> None:
+            try:
+                future.get(timeout=0)
+            except ValueError as exc:
+                observed.append(exc)
+
+        reader = threading.Thread(target=read)
+        reader.start()
+        reader.join(timeout=5)
+        assert not reader.is_alive()
+        assert observed == [marker]
+
+        # The state entry still reports the same exceptional completion.
+        assert future.peek() == state
+
+
+def test_peek_distinguishes_exception_value_from_exception_state() -> None:
+    exc = RuntimeError("failure")
+
+    # An exception object set as a plain value is a normal completion.
+    value_future: ThreadingFuture[Any] = ThreadingFuture()
+    value_future.set(exc)
+
+    assert value_future.get(timeout=0) is exc
+    value_state = value_future.peek()
+    assert value_state is not None
+    assert value_state.exc_info is None
+    assert value_state.value is exc
+
+    # The same exception object published via set_exception() is an
+    # exceptional completion.
+    error_future: ThreadingFuture[Any] = ThreadingFuture()
+    try:
+        raise exc
+    except RuntimeError:
+        error_future.set_exception()
+
+    with pytest.raises(RuntimeError) as exc_info:
+        error_future.get(timeout=0)
+    assert exc_info.value is exc
+
+    error_state = error_future.peek()
+    assert error_state is not None
+    assert error_state.value is None
+    assert error_state.exc_info is not None
+    assert error_state.exc_info[1] is exc

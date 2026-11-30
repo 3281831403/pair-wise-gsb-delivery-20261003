@@ -81,6 +81,31 @@ class ThreadingFuture(Future[T]):
 
             return self._result.value
 
+    def peek(self) -> ThreadingFutureResult | None:
+        """Observe the current result state without blocking.
+
+        This is a non-blocking read entry intended for monitoring readers
+        that need to distinguish "no result yet" from a normally set value
+        (including `None`) and from an exceptional completion. It only
+        observes the currently published state; it does not consume the
+        result, never waits for the result to be materialized, and does
+        not affect the waiting or exception contract of
+        [`get()`][pykka.ThreadingFuture.get] in any way. It may be called
+        any number of times, before and after the future completes.
+
+        Returns:
+            `None` if no result has been published yet. Otherwise a
+            `ThreadingFutureResult` where `exc_info` is not `None` if the
+            future completed with an exception, and where `value` holds
+            the published value otherwise (which may itself be `None`).
+
+        /// note | Version added: Pykka 4.4
+        ///
+
+        """
+        with self._condition:
+            return self._result
+
     def set(
         self,
         value: Any | None = None,
