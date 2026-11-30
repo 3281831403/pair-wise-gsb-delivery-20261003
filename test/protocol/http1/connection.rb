@@ -388,6 +388,26 @@ describe Protocol::HTTP1::Connection do
 			it "should ignore body for informational responses" do
 				expect(client.read_response_body("CONNECT", 200, {})).to be_a(Protocol::HTTP1::Body::Remainder)
 			end
+
+			it "should treat any successful response as a tunnel" do
+				[200, 201, 202, 204, 299].each do |status|
+					body = client.read_response_body("CONNECT", status, {"content-length" => "10"})
+					expect(body).to be_a(Protocol::HTTP1::Body::Remainder)
+					expect(client.persistent).to be == false
+				end
+			end
+
+			it "should read a normal body for unsuccessful responses" do
+				[302, 407, 500].each do |status|
+					body = client.read_response_body("CONNECT", status, {"content-length" => "10"})
+					expect(body).to be_a(Protocol::HTTP1::Body::Fixed)
+				end
+			end
+
+			it "should not treat a successful GET response as a tunnel" do
+				body = client.read_response_body("GET", 201, {"content-length" => "10"})
+				expect(body).to be_a(Protocol::HTTP1::Body::Fixed)
+			end
 		end
 	end
 	

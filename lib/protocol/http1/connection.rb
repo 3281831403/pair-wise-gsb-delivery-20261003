@@ -929,8 +929,8 @@ module Protocol
 			#
 			# - The `HEAD` method is used to retrieve the headers of the response without the body, so {read_head_body} is invoked if there is a content length, otherwise nil is returned.
 			# - A 101 status code indicates that the connection will be upgraded, so {read_upgrade_body} is invoked.
+			# - Any successful (2xx) response to a `CONNECT` request means the connection becomes a tunnel, so {read_tunnel_body} is invoked and any content length or transfer encoding is ignored; unsuccessful `CONNECT` responses keep an ordinary body.
 			# - Interim status codes (1xx), no content (204) and not modified (304) status codes do not have a body, so nil is returned.
-			# - The `CONNECT` method is used to establish a tunnel, so {read_tunnel_body} is invoked.
 			# - Otherwise, the body is read according to {read_body}.
 			#
 			# @parameter method [String] the HTTP method.
@@ -959,18 +959,25 @@ module Protocol
 				if status == 101
 					return read_upgrade_body
 				end
-				
-				if (status >= 100 and status < 200) or status == 204 or status == 304
-					return nil
-				end
-				
+
 				# 2.  Any 2xx (Successful) response to a CONNECT request implies that
 				# the connection will become a tunnel immediately after the empty
 				# line that concludes the header fields.  A client MUST ignore any
 				# Content-Length or Transfer-Encoding header fields received in
 				# such a message.
-				if method == HTTP::Methods::CONNECT and status == 200
+				#
+				# While 200 is the conventional status code, some proxies return
+				# other 2xx status codes (e.g. 201) for a successfully established
+				# tunnel, so every successful CONNECT response is handed over as a
+				# tunnel. The tunnel replaces any message body, which means this check
+				# runs before the 204/304 no-body handling below. Unsuccessful CONNECT
+				# responses still carry an ordinary body.
+				if method == HTTP::Methods::CONNECT and status >= 200 and status < 300
 					return read_tunnel_body
+				end
+
+				if (status >= 100 and status < 200) or status == 204 or status == 304
+					return nil
 				end
 				
 				return read_body(headers, true)
