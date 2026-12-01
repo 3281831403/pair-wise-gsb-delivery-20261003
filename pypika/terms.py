@@ -17,6 +17,7 @@ from pypika.utils import (
     CaseException,
     FunctionException,
     QueryException,
+    WindowException,
     builder,
     escape_backslashes,
     format_alias_sql,
@@ -1628,7 +1629,13 @@ class Function(Criterion):
         dialect = kwargs.pop("dialect", None)
 
         # FIXME escape
-        function_sql = self.get_function_sql(with_namespace=with_namespace, quote_char=quote_char, dialect=dialect)
+        function_sql = self.get_function_sql(
+            with_namespace=with_namespace,
+            quote_char=quote_char,
+            dialect=dialect,
+            _window_names=kwargs.get("_window_names"),
+            _window_ancestors=kwargs.get("_window_ancestors"),
+        )
 
         if self.schema is not None:
             function_sql = "{schema}.{function}".format(
@@ -1675,6 +1682,200 @@ class AggregateFunction(Function):
         return sql
 
 
+_MISSING = object()
+
+
+def _flatten_values(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return list(value)
+    return [value]
+
+
+def _is_order_pair(value: Any) -> bool:
+    return isinstance(value, tuple) and len(value) == 2 and (value[1] is None or isinstance(value[1], Order))
+
+
+class WindowFrame:
+    def __init__(self, frame: str, bound: Any, and_bound: Any = None) -> None:
+        self.frame = str(frame).upper()
+        self.bound = bound
+        self.and_bound = and_bound
+
+    def get_sql(self, **kwargs: Any) -> str:
+        if self.and_bound is not None:
+            return "{frame} BETWEEN {lower} AND {upper}".format(
+                frame=self.frame,
+                lower=self.bound,
+                upper=self.and_bound,
+            )
+        return "{frame} {bound}".format(frame=self.frame, bound=self.bound)
+
+
+class Window:
+    def __init__(
+        self,
+        name: str,
+        *terms: Any,
+        partition: Any = None,
+        partition_by: Any = None,
+        order_by: Any = None,
+        orderby: Any = None,
+        order: Order | None = None,
+        base: str | Window | None = None,
+        based_on: str | Window | None = None,
+        references: str | Window | None = None,
+        frame: WindowFrame | None = None,
+        rows: Any = None,
+        range: Any = None,
+    ) -> None:
+        self.name = str(name)
+        self._partition = []
+        for term in terms:
+            self._partition.extend(_flatten_values(term))
+        if partition is not None:
+            self._partition.extend(_flatten_values(partition))
+        if partition_by is not None:
+            self._partition.extend(_flatten_values(partition_by))
+
+        order_terms = []
+        order_terms.extend(self._normalize_order(order_by, order))
+        order_terms.extend(self._normalize_order(orderby, order))
+        self._orderbys = order_terms
+
+        base_window = base if base is not None else based_on if based_on is not None else references
+        self.base = base_window.name if isinstance(base_window, Window) else base_window
+        if self.base is not None:
+            self.base = str(self.base)
+
+        self.frame = frame
+        if rows is not None:
+            self._set_frame("ROWS", rows)
+        if range is not None:
+            self._set_frame("RANGE", range)
+
+    @staticmethod
+    def _normalize_order(value: Any, default_order: Order | None = None) -> list[tuple[Any, Order | None]]:
+        if value is None:
+            return []
+        if _is_order_pair(value):
+            item, orientation = value
+            return [(item, orientation if orientation is not None else default_order)]
+        if isinstance(value, (list, tuple)):
+            result = []
+            for item in value:
+                if _is_order_pair(item):
+                    term, orientation = item
+                    result.append((term, orientation if orientation is not None else default_order))
+                else:
+                    result.append((item, default_order))
+            return result
+        return [(value, default_order)]
+
+    def _set_frame(self, frame: str, value: Any) -> None:
+        if isinstance(value, WindowFrame):
+            self.frame = value
+            return
+        if isinstance(value, (list, tuple)):
+            if not 1 <= len(value) <= 2:
+                raise WindowException("Window frame must contain one or two bounds")
+            self.frame = WindowFrame(frame, value[0], value[1] if len(value) == 2 else None)
+            return
+        self.frame = WindowFrame(frame, value)
+
+    @builder
+    def partition_by(self, *terms: Any) -> None:
+        self._partition = self._partition + list(terms)
+
+    partitionby = partition_by
+
+    @builder
+    def orderby(self, *terms: Any, **kwargs: Any) -> None:
+        orientation = kwargs.get("order")
+        self._orderbys = self._orderbys + [(term, orientation) for term in terms]
+
+    order_by = orderby
+
+    @builder
+    def using(self, window: str | Window) -> None:
+        self.base = window.name if isinstance(window, Window) else str(window)
+
+    def based_on(self, window: str | Window) -> Window:
+        return self.using(window)
+
+    @builder
+    def replace_table(self, current_table: Table | None, new_table: Table | None) -> None:
+        self._partition = [
+            term.replace_table(current_table, new_table) if hasattr(term, "replace_table") else term
+            for term in self._partition
+        ]
+        self._orderbys = [
+            (
+                term.replace_table(current_table, new_table) if hasattr(term, "replace_table") else term,
+                orientation,
+            )
+            for term, orientation in self._orderbys
+        ]
+
+    @builder
+    def rows(self, bound: Any, and_bound: Any = None) -> None:
+        self.frame = WindowFrame("ROWS", bound, and_bound)
+
+    @builder
+    def range(self, bound: Any, and_bound: Any = None) -> None:
+        self.frame = WindowFrame("RANGE", bound, and_bound)
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.base or self._partition or self._orderbys or self.frame)
+
+    def _orderby_sql(self, term: Any, orientation: Order | None, **kwargs: Any) -> str:
+        term_sql = term.get_sql(**kwargs) if hasattr(term, "get_sql") else str(term)
+        if orientation is None:
+            return term_sql
+        return "{term} {orientation}".format(term=term_sql, orientation=orientation.value)
+
+    def get_sql(self, **kwargs: Any) -> str:
+        quote_char = kwargs.get("quote_char")
+        parts = []
+        if self.base is not None:
+            parts.append(format_quotes(self.base, quote_char))
+        if self._partition:
+            parts.append(
+                "PARTITION BY {terms}".format(
+                    terms=",".join(
+                        term.get_sql(**kwargs) if hasattr(term, "get_sql") else str(term)
+                        for term in self._partition
+                    )
+                )
+            )
+        if self._orderbys:
+            parts.append(
+                "ORDER BY {terms}".format(
+                    terms=",".join(
+                        self._orderby_sql(term, orientation, **kwargs)
+                        for term, orientation in self._orderbys
+                    )
+                )
+            )
+        if self.frame is not None:
+            parts.append(self.frame.get_sql(**kwargs))
+
+        return "{name} AS ({definition})".format(
+            name=format_quotes(self.name, quote_char),
+            definition=" ".join(parts),
+        )
+
+    def __str__(self) -> str:
+        return self.get_sql(quote_char='"', secondary_quote_char="'")
+
+
+WindowReference = Window
+NamedWindow = Window
+WindowDefinition = Window
+
+
 class AnalyticFunction(AggregateFunction):
     is_aggregate = False
     is_analytic = True
@@ -1686,6 +1887,7 @@ class AnalyticFunction(AggregateFunction):
         self._orderbys = []
         self._include_filter = False
         self._include_over = False
+        self._window_name = None
 
     @builder
     def replace_table(self, current_table: Table | None, new_table: Table | None) -> Self:
@@ -1700,9 +1902,29 @@ class AnalyticFunction(AggregateFunction):
         return analytic
 
     @builder
-    def over(self, *terms: Any) -> None:
+    def over(self, *terms: Any, **kwargs: Any) -> None:
         self._include_over = True
+
+        window = kwargs.get("window", kwargs.get("window_name", _MISSING))
+        named = kwargs.get("named", _MISSING)
+        if window is _MISSING and named is not _MISSING:
+            if isinstance(named, str):
+                window = named
+            elif named and terms:
+                window = terms[0]
+                terms = terms[1:]
+        if window is _MISSING and len(terms) == 1 and isinstance(terms[0], Window):
+            window = terms[0]
+            terms = ()
+
+        if window is not _MISSING:
+            self._window_name = window.name if isinstance(window, Window) else str(window)
         self._partition += terms
+
+    def over_window(self, window: str | Window, *terms: Any, **kwargs: Any) -> Self:
+        return self.over(*terms, window=window, **kwargs)
+
+    over_named = over_window
 
     @builder
     def orderby(self, *terms: Any, **kwargs: Any) -> None:
@@ -1718,12 +1940,12 @@ class AnalyticFunction(AggregateFunction):
             orient=orient.value,
         )
 
-    def get_partition_sql(self, **kwargs: Any) -> str:
+    def _partition_and_order_sql(self, partition: Sequence[Any], **kwargs: Any) -> str:
         terms = []
-        if self._partition:
+        if partition:
             terms.append(
                 "PARTITION BY {args}".format(
-                    args=",".join(p.get_sql(**kwargs) if hasattr(p, "get_sql") else str(p) for p in self._partition)
+                    args=",".join(p.get_sql(**kwargs) if hasattr(p, "get_sql") else str(p) for p in partition)
                 )
             )
 
@@ -1736,13 +1958,37 @@ class AnalyticFunction(AggregateFunction):
 
         return " ".join(terms)
 
+    def get_window_contents_sql(self, partition: Sequence[Any] | None = None, **kwargs: Any) -> str:
+        return self._partition_and_order_sql(self._partition if partition is None else partition, **kwargs)
+
+    def get_partition_sql(self, **kwargs: Any) -> str:
+        return self.get_window_contents_sql(**kwargs)
+
+    def _named_window(self, **kwargs: Any) -> tuple[str | None, Sequence[Any]]:
+        if self._window_name is not None:
+            return self._window_name, self._partition
+
+        window_names = kwargs.get("_window_names") or ()
+        if len(self._partition) == 1 and isinstance(self._partition[0], str) and self._partition[0] in window_names:
+            return self._partition[0], ()
+
+        return None, self._partition
+
     def get_function_sql(self, **kwargs: Any) -> str:
         function_sql = super().get_function_sql(**kwargs)
-        partition_sql = self.get_partition_sql(**kwargs)
 
         sql = function_sql
         if self._include_over:
-            sql += f" OVER({partition_sql})"
+            window_name, partition = self._named_window(**kwargs)
+            if window_name is None:
+                sql += " OVER({})".format(self.get_window_contents_sql(partition, **kwargs))
+            else:
+                window_sql = format_quotes(window_name, kwargs.get("quote_char"))
+                contents = self.get_window_contents_sql(partition, **kwargs)
+                if contents:
+                    sql += " OVER({window} {contents})".format(window=window_sql, contents=contents)
+                else:
+                    sql += " OVER {}".format(window_sql)
 
         return sql
 
@@ -1792,8 +2038,8 @@ class WindowFrameAnalyticFunction(AnalyticFunction):
             upper=upper,
         )
 
-    def get_partition_sql(self, **kwargs: Any) -> str:
-        partition_sql = super().get_partition_sql(**kwargs)
+    def get_window_contents_sql(self, partition: Sequence[Any] | None = None, **kwargs: Any) -> str:
+        partition_sql = super().get_window_contents_sql(partition, **kwargs)
 
         if not self.frame and not self.bound:
             return partition_sql

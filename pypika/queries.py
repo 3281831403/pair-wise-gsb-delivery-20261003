@@ -21,6 +21,7 @@ from pypika.terms import (
     Term,
     Tuple,
     ValueWrapper,
+    Window,
     _StarWithExclusions,
 )
 from pypika.utils import (
@@ -28,6 +29,7 @@ from pypika.utils import (
     QueryException,
     RollupException,
     SetOperationException,
+    WindowException,
     builder,
     format_alias_sql,
     format_quotes,
@@ -759,6 +761,10 @@ class QueryBuilder(Selectable, Term):
     ALIAS_QUOTE_CHAR = None
     QUERY_ALIAS_QUOTE_CHAR = None
     QUERY_CLS = Query
+    WINDOW_CLAUSE_SUPPORTED = True
+    WINDOW_INHERITANCE_SUPPORTED = True
+    WINDOW_CLAUSE_UNSUPPORTED_DIALECTS = frozenset({Dialects.MSSQL, Dialects.ORACLE, Dialects.JIRA})
+    WINDOW_AFTER_QUALIFY = False
 
     def __init__(
         self,
@@ -778,6 +784,7 @@ class QueryBuilder(Selectable, Term):
 
         self._with = []
         self._selects = []
+        self._windows = []
         self._force_indexes = []
         self._use_indexes = []
         self._columns = []
@@ -826,6 +833,7 @@ class QueryBuilder(Selectable, Term):
         newone._from = copy(self._from)
         newone._with = copy(self._with)
         newone._selects = copy(self._selects)
+        newone._windows = copy(self._windows)
         newone._columns = copy(self._columns)
         newone._values = copy(self._values)
         newone._groupbys = copy(self._groupbys)
@@ -883,6 +891,7 @@ class QueryBuilder(Selectable, Term):
 
         self._with = [alias_query.replace_table(current_table, new_table) for alias_query in self._with]
         self._selects = [select.replace_table(current_table, new_table) for select in self._selects]
+        self._windows = [window.replace_table(current_table, new_table) for window in self._windows]
         self._columns = [column.replace_table(current_table, new_table) for column in self._columns]
         self._values = [
             [value.replace_table(current_table, new_table) for value in value_list] for value_list in self._values
@@ -906,6 +915,25 @@ class QueryBuilder(Selectable, Term):
     def with_(self, selectable: Selectable, name: str) -> None:
         t = AliasedQuery(name, selectable)
         self._with.append(t)
+
+    @builder
+    def window(self, window: str | Window | None = None, *terms: Any, **kwargs: Any) -> None:
+        if window is None:
+            window = kwargs.pop("name", kwargs.pop("window_name", None))
+        if window is None:
+            raise WindowException("A window definition requires a name")
+
+        if isinstance(window, Window):
+            self._windows.append(copy(window))
+            for term in terms:
+                if not isinstance(term, Window):
+                    raise WindowException("Multiple window definitions must all be Window instances")
+                self._windows.append(copy(term))
+            return
+
+        self._windows.append(Window(window, *terms, **kwargs))
+
+    named_window = window
 
     @builder
     def into(self, table: str | Table) -> None:
@@ -1309,8 +1337,224 @@ class QueryBuilder(Selectable, Term):
         kwargs.setdefault("as_keyword", self.as_keyword)
         kwargs.setdefault("dialect", self.dialect)
 
+    def _window_terms(self) -> list[Any]:
+        terms = list(self._selects)
+        terms.extend(term for term, _ in self._orderbys)
+        if self._wheres:
+            terms.append(self._wheres)
+        if self._havings:
+            terms.append(self._havings)
+        if self._qualifys:
+            terms.append(self._qualifys)
+        return terms
+
+    @staticmethod
+    def _analytic_terms(term: Any) -> list[Any]:
+        from pypika.terms import AnalyticFunction
+
+        if isinstance(term, AnalyticFunction):
+            return [term]
+        nodes = getattr(term, "nodes_", None)
+        if nodes is None:
+            return []
+        return [node for node in nodes() if isinstance(node, AnalyticFunction)]
+
+    @staticmethod
+    def _window_reference(term: Any, window_names: set[str]) -> str | None:
+        if getattr(term, "_window_name", None) is not None:
+            return term._window_name
+        if (
+            len(term._partition) == 1
+            and isinstance(term._partition[0], str)
+            and term._partition[0] in window_names
+        ):
+            return term._partition[0]
+        return None
+
+    def _validate_window_terms(
+        self,
+        windows: dict[str, Window],
+        effective: dict[str, tuple[bool, bool, bool]],
+        ancestors: set[str],
+    ) -> None:
+        for term in self._window_terms():
+            for analytic in self._analytic_terms(term):
+                reference = self._window_reference(analytic, set(windows))
+                if reference is not None:
+                    definition = windows.get(reference)
+                    if definition is None:
+                        if reference in ancestors:
+                            raise WindowException(
+                                "Window '{name}' is referenced in a nested query but is defined by an outer query; "
+                                "window names are scoped to one SELECT".format(name=reference)
+                            )
+                        raise WindowException(
+                            "Window '{name}' is referenced before a definition exists in this query".format(
+                                name=reference
+                            )
+                        )
+
+                    if getattr(analytic, "_partition", None) and analytic._window_name is not None:
+                        raise WindowException(
+                            "Analytic expression cannot add PARTITION BY to named window '{name}'; "
+                            "declare the partition in the window definition".format(name=reference)
+                        )
+                    has_order, has_frame = effective[reference][1:]
+                    if has_order and analytic._orderbys:
+                        raise WindowException(
+                            "Analytic expression cannot override ORDER BY of window '{name}'".format(name=reference)
+                        )
+                    if has_frame and getattr(analytic, "frame", None) is not None:
+                        raise WindowException(
+                            "Analytic expression cannot override the frame of window '{name}'".format(name=reference)
+                        )
+                    if has_frame and analytic._orderbys:
+                        raise WindowException(
+                            "Analytic expression cannot add ORDER BY after the frame of window '{name}'".format(
+                                name=reference
+                            )
+                        )
+                elif analytic._window_name is not None:
+                    if analytic._window_name in ancestors:
+                        raise WindowException(
+                            "Window '{name}' is referenced in a nested query but is defined by an outer query; "
+                            "window names are scoped to one SELECT".format(name=analytic._window_name)
+                        )
+                    raise WindowException(
+                        "Window '{name}' is referenced before a definition exists in this query".format(
+                            name=analytic._window_name
+                        )
+                    )
+                elif len(analytic._partition) == 1 and isinstance(analytic._partition[0], str):
+                    inherited_name = analytic._partition[0]
+                    if inherited_name in ancestors:
+                        raise WindowException(
+                            "Window '{name}' is referenced in a nested query but is defined by an outer query; "
+                            "window names are scoped to one SELECT".format(name=inherited_name)
+                        )
+
+    def _validate_windows(self, ancestors: set[str], dialect: Dialects | None = None) -> None:
+        dialect = dialect if dialect is not None else self.dialect
+        windows = {}
+        window_indexes = {}
+        for index, window in enumerate(self._windows, start=1):
+            if not window.name:
+                raise WindowException("Window definition #{index} requires a non-empty name".format(index=index))
+            if window.name in windows:
+                raise WindowException(
+                    "Duplicate window name '{name}' in definitions #{first} and #{index}".format(
+                        name=window.name,
+                        first=window_indexes[window.name],
+                        index=index,
+                    )
+                )
+            windows[window.name] = window
+            window_indexes[window.name] = index
+
+        has_named_reference = any(
+            analytic._window_name is not None
+            for term in self._window_terms()
+            for analytic in self._analytic_terms(term)
+        )
+        window_clause_supported = (
+            self.WINDOW_CLAUSE_SUPPORTED
+            and dialect not in self.WINDOW_CLAUSE_UNSUPPORTED_DIALECTS
+        )
+        if (self._windows or has_named_reference) and not window_clause_supported:
+            dialect_name = dialect.value if dialect is not None else "this dialect"
+            raise WindowException("Named windows are not supported by {dialect}".format(dialect=dialect_name))
+
+        definitions = {}
+        effective = {}
+        for index, window in enumerate(self._windows, start=1):
+            if window.base is None:
+                definitions[window.name] = window
+                effective[window.name] = (
+                    bool(window._partition),
+                    bool(window._orderbys),
+                    window.frame is not None,
+                )
+                continue
+            if not self.WINDOW_INHERITANCE_SUPPORTED:
+                raise WindowException(
+                    "Window '{name}' attempts to inherit from '{base}', but window inheritance is not supported "
+                    "by {dialect}".format(
+                        name=window.name,
+                        base=window.base,
+                        dialect=dialect.value if dialect is not None else "this dialect",
+                    )
+                )
+            if window.base in ancestors and window.base not in windows:
+                raise WindowException(
+                    "Window '{name}' in definition #{index} references outer window '{base}'; "
+                    "window inheritance is scoped to one SELECT".format(
+                        name=window.name,
+                        index=index,
+                        base=window.base,
+                    )
+                )
+            base_window = definitions.get(window.base)
+            if base_window is None:
+                if window.base in windows:
+                    raise WindowException(
+                        "Window '{name}' in definition #{index} references '{base}' before its definition".format(
+                            name=window.name,
+                            index=index,
+                            base=window.base,
+                        )
+                    )
+                raise WindowException(
+                    "Window '{name}' in definition #{index} references unknown base window '{base}'".format(
+                        name=window.name,
+                        index=index,
+                        base=window.base,
+                    )
+                )
+            if window._partition:
+                raise WindowException(
+                    "Window '{name}' in definition #{index} cannot override PARTITION BY "
+                    "inherited from '{base}'".format(
+                        name=window.name,
+                        index=index,
+                        base=window.base,
+                    )
+                )
+            has_base_order, has_base_frame = effective[window.base][1:]
+            if window._orderbys and (has_base_order or has_base_frame):
+                raise WindowException(
+                    "Window '{name}' in definition #{index} cannot override ORDER BY inherited from '{base}'".format(
+                        name=window.name,
+                        index=index,
+                        base=window.base,
+                    )
+                )
+            if window.frame is not None and has_base_frame:
+                raise WindowException(
+                    "Window '{name}' in definition #{index} cannot override the frame inherited from '{base}'".format(
+                        name=window.name,
+                        index=index,
+                        base=window.base,
+                    )
+                )
+            definitions[window.name] = window
+            effective[window.name] = (
+                effective[window.base][0],
+                has_base_order or bool(window._orderbys),
+                has_base_frame or window.frame is not None,
+            )
+
+        self._validate_window_terms(windows, effective, ancestors)
+
+    def _window_sql(self, **kwargs: Any) -> str:
+        return " WINDOW " + ",".join(window.get_sql(**kwargs) for window in self._windows)
+
     def get_sql(self, with_alias: bool = False, subquery: bool = False, **kwargs: Any) -> str:
         self._set_kwargs_defaults(kwargs)
+        ancestors = set(kwargs.get("_window_ancestors") or ())
+        self._validate_windows(ancestors, kwargs.get("dialect"))
+        kwargs["_window_names"] = {window.name for window in self._windows}
+        kwargs["_window_ancestors"] = ancestors | kwargs["_window_names"]
+
         if not (self._selects or self._insert_table or self._delete_from or self._update_table):
             return ""
         if self._insert_table and not (self._selects or self._values):
@@ -1414,8 +1658,14 @@ class QueryBuilder(Selectable, Term):
         if self._havings:
             querystring += self._having_sql(**kwargs)
 
+        if self._windows and not self.WINDOW_AFTER_QUALIFY:
+            querystring += self._window_sql(**kwargs)
+
         if self._qualifys:
             querystring += self._qualify_sql(**kwargs)
+
+        if self._windows and self.WINDOW_AFTER_QUALIFY:
+            querystring += self._window_sql(**kwargs)
 
         if self._orderbys:
             querystring += self._orderby_sql(**kwargs)

@@ -4,6 +4,7 @@ Package for SQL analytic functions wrappers
 
 from __future__ import annotations
 
+from pypika import terms as _terms
 from pypika.terms import (
     AnalyticFunction,
     IgnoreNullsAnalyticFunction,
@@ -12,6 +13,12 @@ from pypika.terms import (
 
 __author__ = "Timothy Heys"
 __email__ = "theys@kayak.com"
+
+Window = _terms.Window
+WindowReference = _terms.WindowReference
+WindowDefinition = _terms.WindowDefinition
+NamedWindow = _terms.NamedWindow
+WindowFrame = _terms.WindowFrame
 
 
 class Preceding(WindowFrameAnalyticFunction.Edge):

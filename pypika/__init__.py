@@ -95,6 +95,7 @@ from pypika.terms import (
     FormatParameter,
     Index,
     Interval,
+    NamedWindow,
     NamedParameter,
     Not,
     NullValue,
@@ -105,6 +106,10 @@ from pypika.terms import (
     Rollup,
     SystemTimeValue,
     Tuple,
+    Window,
+    WindowDefinition,
+    WindowFrame,
+    WindowReference,
 )
 
 # noinspection PyUnresolvedReferences
@@ -116,6 +121,7 @@ from pypika.utils import (
     QueryException,
     RollupException,
     SetOperationException,
+    WindowException,
 )
 
 __author__ = "Timothy Heys"
@@ -168,6 +174,11 @@ __all__ = (
     'PyformatParameter',
     'Rollup',
     'Tuple',
+    'Window',
+    'WindowDefinition',
+    'WindowFrame',
+    'WindowReference',
+    'NamedWindow',
     'CustomFunction',
     'CaseException',
     'GroupingException',
@@ -177,6 +188,7 @@ __all__ = (
     'RollupException',
     'SetOperationException',
     'FunctionException',
+    'WindowException',
     'NULL',
     'SYSTEM_TIME',
 )

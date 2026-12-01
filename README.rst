@@ -1217,6 +1217,47 @@ Unbounded ranges use ``an.Preceding()`` or ``an.Following()`` without arguments.
 
     SELECT "date","amount",SUM("amount") OVER(PARTITION BY "account_id" ORDER BY "date" ROWS BETWEEN 7 PRECEDING AND CURRENT ROW) "rolling_7_day" FROM "transactions"
 
+Named Windows
+"""""""""""""
+
+A window definition can be declared once on the query builder and shared by multiple analytic expressions. Named
+windows are emitted as a ``WINDOW`` clause, while inline ``OVER(...)`` expressions can still be used in the same
+query. Window names are scoped to the query that declares them.
+
+.. code-block:: python
+
+    from pypika import Query, Table, Window, analytics as an
+
+    report = Table('report')
+    w = Window('w').partition_by(report.team).orderby(report.ts)
+
+    q = (
+        Query.from_(report)
+        .select(
+            report.team,
+            report.ts,
+            an.Sum(report.amount).over(w).as_('total'),
+            an.Count(report.amount).over(w).as_('cnt'),
+            an.Sum(report.amount).over(report.team).as_('team_total'),
+        )
+        .window(w)
+    )
+
+.. code-block:: sql
+
+    SELECT "team","ts",SUM("amount") OVER "w" "total",COUNT("amount") OVER "w" "cnt",SUM("amount") OVER(PARTITION BY "team") "team_total" FROM "report" WINDOW "w" AS (PARTITION BY "team" ORDER BY "ts")
+
+A derived window can inherit from an earlier window in the same query and add an order or frame. The definition order
+is significant, and invalid inheritance raises ``WindowException`` when SQL is generated.
+
+.. code-block:: python
+
+    rolling = Window('rolling', base='w').rows(an.Preceding(1), an.CURRENT_ROW)
+    q = q.window(rolling).select(an.Sum(report.amount).over_window('rolling').as_('rolling_total'))
+
+Named windows require a ``WINDOW`` clause in the target dialect. Unsupported dialects raise an error rather than
+silently rewriting the named window as an inline one.
+
 
 Parametrized Queries
 ^^^^^^^^^^^^^^^^^^^^

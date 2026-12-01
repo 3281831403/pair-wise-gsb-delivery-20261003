@@ -52,6 +52,7 @@ class SnowflakeQueryBuilder(QueryBuilder):
     ALIAS_QUOTE_CHAR = '"'
     QUERY_ALIAS_QUOTE_CHAR = ''
     QUERY_CLS = SnowflakeQuery
+    WINDOW_AFTER_QUALIFY = True
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(dialect=Dialects.SNOWFLAKE, **kwargs)
@@ -384,6 +385,7 @@ class OracleQuery(Query):
 class OracleQueryBuilder(FetchNextAndOffsetRowsQueryBuilder):
     QUOTE_CHAR = None
     QUERY_CLS = OracleQuery
+    WINDOW_CLAUSE_SUPPORTED = False
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(dialect=Dialects.ORACLE, **kwargs)
@@ -706,6 +708,7 @@ class MSSQLQuery(Query):
 
 class MSSQLQueryBuilder(FetchNextAndOffsetRowsQueryBuilder):
     QUERY_CLS = MSSQLQuery
+    WINDOW_CLAUSE_SUPPORTED = False
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(dialect=Dialects.MSSQL, **kwargs)
@@ -1017,6 +1020,7 @@ class JiraQueryBuilder(QueryBuilder):
     QUOTE_CHAR = ""
     SECONDARY_QUOTE_CHAR = '"'
     QUERY_CLS = JiraQuery
+    WINDOW_CLAUSE_SUPPORTED = False
 
     def __init__(self, **kwargs) -> None:
         super().__init__(dialect=Dialects.JIRA, **kwargs)

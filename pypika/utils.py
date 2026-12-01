@@ -49,6 +49,10 @@ class FunctionException(Exception):
     pass
 
 
+class WindowException(QueryException):
+    pass
+
+
 _Self = TypeVar("_Self")
 P = ParamSpec("P")
 R = TypeVar("R")
