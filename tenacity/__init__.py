@@ -270,6 +270,7 @@ class BaseRetrying(ABC):
         retry_error_callback: t.Callable[["RetryCallState"], t.Any] | None = None,
         name: str | None = None,
         enabled: bool = True,
+        propagate_cancellation: bool = False,
     ) -> None:
         self.sleep = sleep
         self.stop = stop
@@ -284,6 +285,7 @@ class BaseRetrying(ABC):
         self.retry_error_callback = retry_error_callback
         self._name = name
         self.enabled = enabled
+        self.propagate_cancellation = propagate_cancellation
 
     def copy(
         self,
@@ -301,6 +303,7 @@ class BaseRetrying(ABC):
         | None = _unset,
         name: str | object | None = _unset,
         enabled: bool | object = _unset,
+        propagate_cancellation: bool | object = _unset,
     ) -> "Self":
         """Copy this object with some parameters changed if needed."""
         return self.__class__(
@@ -318,6 +321,9 @@ class BaseRetrying(ABC):
             ),
             name=_first_set(name, self._name),
             enabled=_first_set(enabled, self.enabled),
+            propagate_cancellation=_first_set(
+                propagate_cancellation, self.propagate_cancellation
+            ),
         )
 
     # No @override: object.__getstate__ only exists from Python 3.11 on.
@@ -749,6 +755,7 @@ def retry(
     retry_error_callback: t.Callable[["RetryCallState"], t.Any | t.Awaitable[t.Any]]
     | None = ...,
     enabled: bool = ...,
+    propagate_cancellation: bool = ...,
 ) -> _AsyncRetryDecorator: ...
 
 
@@ -767,6 +774,7 @@ def retry(
     retry_error_callback: t.Callable[["RetryCallState"], t.Any | t.Awaitable[t.Any]]
     | None = None,
     enabled: bool = True,
+    propagate_cancellation: bool = False,
 ) -> t.Callable[[t.Callable[P, R]], _RetryDecorated[P, R]]: ...
 
 

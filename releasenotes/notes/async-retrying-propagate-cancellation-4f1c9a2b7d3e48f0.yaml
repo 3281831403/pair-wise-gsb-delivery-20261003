@@ -1,0 +1,17 @@
+---
+features:
+  - |
+    ``AsyncRetrying`` (and the ``retry`` decorator for async functions) now
+    accepts ``propagate_cancellation``. When enabled, an
+    ``asyncio.CancelledError`` produced while the current asyncio task has a
+    pending cancellation request ends the retry loop immediately -- while
+    awaiting the wrapped function, while running async retry callbacks, and
+    while sleeping between attempts -- instead of being reported to the
+    retry strategy as an ordinary failure. This lets workers keep a broad
+    retry rule (e.g. retrying ``BaseException``) without swallowing the
+    cancellation control signal. A ``CancelledError`` raised by the wrapped
+    function itself, without an actual cancellation request on the current
+    task, is still treated as an ordinary failure and retried according to
+    the configured strategy. On Python < 3.11 a pending cancellation is not
+    observable through the public API, so every ``asyncio.CancelledError``
+    is treated as a task cancellation when this option is enabled.

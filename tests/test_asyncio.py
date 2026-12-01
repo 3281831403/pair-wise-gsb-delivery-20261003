@@ -281,6 +281,295 @@ class TestAsyncEnabled(unittest.TestCase):
         assert call_count == 1
 
 
+class _CancellationProbe:
+    """Fixed probes recording retry-loop facts for cancellation tests."""
+
+    def __init__(self) -> None:
+        self.attempts = 0
+        self.after_calls = 0
+        self.predicate_seen: list[BaseException | None] = []
+
+    def retry_predicate(self, retry_state: RetryCallState) -> bool:
+        # Broad "retry everything" rule, like workers that retry BaseException
+        # and would otherwise swallow the cancellation control signal.
+        outcome = retry_state.outcome
+        exc = outcome.exception() if outcome is not None else None
+        self.predicate_seen.append(exc)
+        return exc is not None and isinstance(exc, BaseException)
+
+
+class TestAsyncioCancellationPropagation(unittest.TestCase):
+    """``propagate_cancellation=True`` ends retries on task cancellation."""
+
+    @asynctest
+    async def test_cancel_during_business_await_direct_and_iter(self) -> None:
+        # Barrier-park the worker inside the business await, cancel from this
+        # control task, and compare both entries on preserved facts.
+        async def run(entry: str) -> tuple[_CancellationProbe, str]:
+            probe = _CancellationProbe()
+            parked = asyncio.Event()
+
+            async def business() -> None:
+                probe.attempts += 1
+                parked.set()
+                await asyncio.sleep(3600)
+
+            retrying = AsyncRetrying(
+                retry=probe.retry_predicate,
+                propagate_cancellation=True,
+            )
+
+            async def via_direct() -> None:
+                await retrying(business)
+
+            async def via_iter() -> None:
+                async for attempt in retrying:
+                    async with attempt:
+                        await business()
+
+            worker = via_direct if entry == "direct" else via_iter
+            task = asyncio.create_task(worker())
+            await parked.wait()
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                exit_fact = "cancelled"
+            else:
+                exit_fact = "completed"
+            return probe, exit_fact
+
+        direct_probe, direct_exit = await run("direct")
+        iter_probe, iter_exit = await run("iter")
+
+        # The outer layer sees the cancellation through both entries.
+        assert direct_exit == iter_exit == "cancelled"
+        # No new attempt happened after the cancellation.
+        assert direct_probe.attempts == iter_probe.attempts == 1
+        # The retry predicate never mistook the exit signal for a failure.
+        assert direct_probe.predicate_seen == iter_probe.predicate_seen == []
+
+    @asynctest
+    async def test_cancel_during_after_callback(self) -> None:
+        probe = _CancellationProbe()
+        parked = asyncio.Event()
+
+        async def business() -> str:
+            probe.attempts += 1
+            raise ValueError("boom")
+
+        async def after_callback(retry_state: RetryCallState) -> None:
+            probe.after_calls += 1
+            parked.set()
+            await asyncio.sleep(3600)
+
+        retrying = AsyncRetrying(
+            retry=probe.retry_predicate,
+            after=after_callback,
+            propagate_cancellation=True,
+        )
+        task = asyncio.create_task(retrying(business))
+        await parked.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert probe.attempts == 1
+        assert probe.after_calls == 1
+        # The predicate only saw the business failure, not the exit signal.
+        assert [type(exc) for exc in probe.predicate_seen] == [ValueError]
+
+    @asynctest
+    async def test_cancel_during_retry_wait_direct(self) -> None:
+        probe = _CancellationProbe()
+        parked = asyncio.Event()
+
+        async def business() -> str:
+            probe.attempts += 1
+            raise ValueError("boom")
+
+        async def barrier_sleep(seconds: float) -> None:
+            parked.set()
+            await asyncio.sleep(seconds)
+
+        retrying = AsyncRetrying(
+            sleep=barrier_sleep,
+            wait=wait_fixed(3600),
+            retry=probe.retry_predicate,
+            propagate_cancellation=True,
+        )
+        task = asyncio.create_task(retrying(business))
+        await parked.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert probe.attempts == 1
+        assert [type(exc) for exc in probe.predicate_seen] == [ValueError]
+
+    @asynctest
+    async def test_cancel_during_retry_wait_async_iter(self) -> None:
+        probe = _CancellationProbe()
+        parked = asyncio.Event()
+
+        async def barrier_sleep(seconds: float) -> None:
+            parked.set()
+            await asyncio.sleep(seconds)
+
+        async def worker() -> None:
+            async for attempt in AsyncRetrying(
+                sleep=barrier_sleep,
+                wait=wait_fixed(3600),
+                retry=probe.retry_predicate,
+                propagate_cancellation=True,
+            ):
+                async with attempt:
+                    probe.attempts += 1
+                    raise ValueError("boom")
+
+        task = asyncio.create_task(worker())
+        await parked.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert probe.attempts == 1
+        assert [type(exc) for exc in probe.predicate_seen] == [ValueError]
+
+    @asynctest
+    async def test_self_raised_cancelled_error_retried_direct(self) -> None:
+        # The business raises CancelledError itself, with no cancellation
+        # request on the current task: still an ordinary, retryable failure.
+        attempts = 0
+
+        async def business() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise asyncio.CancelledError
+            return "ok"
+
+        retrying = AsyncRetrying(
+            retry=tenacity.retry_if_exception_type(asyncio.CancelledError),
+            stop=stop_after_attempt(3),
+            propagate_cancellation=True,
+        )
+        assert await retrying(business) == "ok"
+        assert attempts == 2
+        assert retrying.statistics["attempt_number"] == 2
+
+    @asynctest
+    async def test_self_raised_cancelled_error_retried_async_iter(self) -> None:
+        attempts = 0
+        retrying = AsyncRetrying(
+            retry=tenacity.retry_if_exception_type(asyncio.CancelledError),
+            stop=stop_after_attempt(3),
+            propagate_cancellation=True,
+        )
+        async for attempt in retrying:
+            with attempt:
+                attempts += 1
+                if attempts == 1:
+                    raise asyncio.CancelledError
+
+        assert attempts == 2
+        assert retrying.statistics["attempt_number"] == 2
+
+    @asynctest
+    async def test_cancellation_still_retryable_by_default(self) -> None:
+        # Without the opt-in, the existing behavior is preserved: a broad
+        # rule keeps retrying CancelledError like any other exception.
+        probe = _CancellationProbe()
+        parked = asyncio.Event()
+        parked_again = asyncio.Event()
+
+        async def business() -> str:
+            probe.attempts += 1
+            if probe.attempts == 1:
+                parked.set()
+            else:
+                parked_again.set()
+            await asyncio.sleep(3600)
+            return "unreachable"
+
+        retrying = AsyncRetrying(
+            retry=probe.retry_predicate,
+            stop=stop_after_attempt(2),
+        )
+        task = asyncio.create_task(retrying(business))
+        await parked.wait()
+        task.cancel()
+        # The broad rule swallowed the first cancellation and re-attempted.
+        await parked_again.wait()
+        task.cancel()
+        with pytest.raises(RetryError):
+            await task
+
+        assert probe.attempts == 2
+        assert [type(exc) for exc in probe.predicate_seen] == [
+            asyncio.CancelledError,
+            asyncio.CancelledError,
+        ]
+
+    @asynctest
+    async def test_parallel_calls_cancel_one_leaves_other_intact(self) -> None:
+        cancelled_probe = _CancellationProbe()
+        survivor_probe = _CancellationProbe()
+        cancelled_parked = asyncio.Event()
+        after_calls = {"cancelled": 0, "survivor": 0}
+        predicate_seen: list[BaseException | None] = []
+
+        async def cancelled_business() -> str:
+            cancelled_probe.attempts += 1
+            cancelled_parked.set()
+            await asyncio.sleep(3600)
+            return "unreachable"
+
+        async def survivor_business() -> str:
+            survivor_probe.attempts += 1
+            if survivor_probe.attempts == 1:
+                raise ValueError("boom")
+            return "survivor-ok"
+
+        async def after_callback(retry_state: RetryCallState) -> None:
+            key = "cancelled" if retry_state.fn is cancelled_business else "survivor"
+            after_calls[key] += 1
+
+        def retry_predicate(retry_state: RetryCallState) -> bool:
+            outcome = retry_state.outcome
+            exc = outcome.exception() if outcome is not None else None
+            predicate_seen.append(exc)
+            return exc is not None and isinstance(exc, BaseException)
+
+        # The same controller object serves two parallel calls.
+        retrying = AsyncRetrying(
+            wait=wait_fixed(0.01),
+            retry=retry_predicate,
+            after=after_callback,
+            propagate_cancellation=True,
+        )
+
+        cancelled_task = asyncio.create_task(retrying(cancelled_business))
+        await cancelled_parked.wait()
+
+        survivor_result = await retrying(survivor_business)
+        assert survivor_result == "survivor-ok"
+        stats_after_survivor = dict(retrying.statistics)
+
+        cancelled_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_task
+
+        # The cancelled call made no new attempt and ran no callback.
+        assert cancelled_probe.attempts == 1
+        assert after_calls == {"cancelled": 0, "survivor": 1}
+        # The survivor's run and statistics are untouched by the cancellation.
+        assert survivor_probe.attempts == 2
+        assert [type(exc) for exc in predicate_seen] == [ValueError, type(None)]
+        assert retrying.statistics == stats_after_survivor
+        assert retrying.statistics["attempt_number"] == 2
+
+
 @unittest.skipIf(not have_trio, "trio not installed")
 class TestTrio(unittest.TestCase):
     def test_trio_basic(self) -> None:

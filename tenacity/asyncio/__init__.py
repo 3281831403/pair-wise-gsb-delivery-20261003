@@ -72,7 +72,61 @@ def _portable_async_sleep(seconds: float) -> t.Awaitable[None]:
     return asyncio.sleep(seconds)
 
 
+def _is_task_cancellation(exc: BaseException) -> bool:
+    """Whether *exc* is a CancelledError from an actual task cancellation.
+
+    Returns True only when *exc* is an ``asyncio.CancelledError`` and the
+    current asyncio task has a pending cancellation request. A
+    ``CancelledError`` raised by the wrapped function itself, without any
+    cancellation request on the current task, does not qualify.
+
+    On Python < 3.11 a pending cancellation is not observable through the
+    public API, so every ``asyncio.CancelledError`` qualifies there.
+    """
+    # If asyncio isn't imported, no asyncio task can be running, and no
+    # asyncio.CancelledError instance can exist either.
+    if "asyncio" not in sys.modules:
+        return False
+    import asyncio
+
+    if not isinstance(exc, asyncio.CancelledError):
+        return False
+    try:
+        task = asyncio.current_task()
+    except RuntimeError:
+        # No running asyncio event loop (e.g. trio drives this controller).
+        return False
+    if task is None:
+        return False
+    cancelling = getattr(task, "cancelling", None)
+    if cancelling is None:
+        # Python < 3.11: cannot tell a requested cancellation apart from a
+        # manually raised CancelledError; assume a real cancellation.
+        return True
+    return bool(cancelling() > 0)
+
+
 class AsyncRetrying(BaseRetrying):
+    """Async retrying controller.
+
+    When ``propagate_cancellation`` is true, an ``asyncio.CancelledError``
+    produced while the current asyncio task has a pending cancellation
+    request ends the retry loop immediately instead of being reported to
+    the retry strategy as an ordinary failure:
+
+    - while awaiting the wrapped function (or inside an attempt context
+      manager when iterating), the error is re-raised without consulting
+      the retry strategy;
+    - while running async retry callbacks (``before``, ``after``,
+      ``before_sleep`` and strategy predicates) it propagates out of the
+      controller;
+    - while sleeping between attempts it aborts the wait.
+
+    A ``CancelledError`` raised by the wrapped function itself, without an
+    actual cancellation request on the current task, is still treated as
+    an ordinary failure and retried according to the configured strategy.
+    """
+
     def __init__(
         self,
         sleep: t.Callable[
@@ -93,6 +147,7 @@ class AsyncRetrying(BaseRetrying):
         | None = None,
         name: str | None = None,
         enabled: bool = True,
+        propagate_cancellation: bool = False,
     ) -> None:
         super().__init__(
             sleep=sleep,  # type: ignore[arg-type]
@@ -107,7 +162,11 @@ class AsyncRetrying(BaseRetrying):
             retry_error_callback=retry_error_callback,
             name=name,
             enabled=enabled,
+            propagate_cancellation=propagate_cancellation,
         )
+
+    def _should_propagate_cancellation(self, exc: BaseException) -> bool:
+        return self.propagate_cancellation and _is_task_cancellation(exc)
 
     @override
     async def __call__(  # type: ignore[override]
@@ -130,7 +189,9 @@ class AsyncRetrying(BaseRetrying):
                         result = await fn(*args, **kwargs)
                     else:
                         result = fn(*args, **kwargs)
-                except BaseException:
+                except BaseException as exc:
+                    if self._should_propagate_cancellation(exc):
+                        raise
                     retry_state.set_exception(sys.exc_info())  # type: ignore[arg-type]
                 else:
                     retry_state.set_result(result)
@@ -165,6 +226,14 @@ class AsyncRetrying(BaseRetrying):
 
     @override
     async def iter(self, retry_state: "RetryCallState") -> DoAttempt | DoSleep | t.Any:
+        outcome = retry_state.outcome
+        if outcome is not None and outcome.failed:
+            exc = outcome.exception()
+            # An attempt body may record a CancelledError through the
+            # AttemptManager context manager; end the retry here when it
+            # came from an actual cancellation of the current task.
+            if exc is not None and self._should_propagate_cancellation(exc):
+                raise exc
         self._begin_iter(retry_state)
         result = None
         for action in self.iter_state.actions:
