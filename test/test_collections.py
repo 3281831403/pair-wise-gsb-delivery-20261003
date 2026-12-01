@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import typing
+from threading import Event, Thread
 
 import pytest
 
@@ -55,6 +56,64 @@ class TestLRUContainer:
         assert list(d._container.keys()) == ["foo"]
         assert len(d) == 1
 
+    def test_setting_same_value_only_refreshes_order(self) -> None:
+        disposed: list[int] = []
+        d: Container[str, int] = Container(2, dispose_func=disposed.append)
+        a, b, c = 1, 2, 3
+
+        d["a"] = a
+        d["b"] = b
+        d["a"] = a
+
+        assert disposed == []
+        assert list(d._container.keys()) == ["b", "a"]
+
+        d["c"] = c
+
+        assert disposed == [b]
+        assert list(d._container.keys()) == ["a", "c"]
+        assert d["a"] is a
+
+    def test_replacement_uses_identity_and_disposes_outside_lock(self) -> None:
+        class EqualValue:
+            def __eq__(self, other: object) -> bool:
+                return isinstance(other, EqualValue)
+
+        entered = Event()
+        release = Event()
+        disposed: list[EqualValue] = []
+        retired = EqualValue()
+        replacement = EqualValue()
+
+        def dispose(value: EqualValue) -> None:
+            disposed.append(value)
+            if value is retired:
+                assert d.get("a") is replacement
+                entered.set()
+                assert release.wait(10)
+
+        d: Container[str, EqualValue] = Container(2, dispose_func=dispose)
+        other = EqualValue()
+        d["a"] = retired
+        d["b"] = other
+
+        replace_thread = Thread(target=d.__setitem__, args=("a", replacement))
+        replace_thread.start()
+        assert entered.wait(10)
+
+        assert d["a"] is replacement
+        d["c"] = EqualValue()
+
+        release.set()
+        replace_thread.join(10)
+
+        assert not replace_thread.is_alive()
+        assert len(disposed) == 2
+        assert disposed[0] is retired
+        assert disposed[1] is other
+        assert list(d._container.keys()) == ["a", "c"]
+        assert d["a"] is replacement
+
     def test_access_ordering(self) -> None:
         d: Container[int, bool] = Container(5)
 
@@ -80,6 +139,11 @@ class TestLRUContainer:
         d[equal_key]
 
         assert next(iter(d._container)) is stored_key
+
+        d[equal_key] = 2
+
+        assert next(iter(d._container)) is stored_key
+        assert d[stored_key] == 2
 
     def test_delete(self) -> None:
         d: Container[int, bool] = Container(5)

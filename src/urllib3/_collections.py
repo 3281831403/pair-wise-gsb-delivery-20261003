@@ -70,12 +70,15 @@ class RecentlyUsedContainer(typing.Generic[_KT, _VT], typing.MutableMapping[_KT,
         Maximum number of recent elements to retain.
 
     :param dispose_func:
-        Every time an item is evicted from the container,
-        ``dispose_func(value)`` is called.  Callback which will get called
+        Every time an item is evicted from the container and is not
+        registered again before disposal, ``dispose_func(value)`` is called.
+        The callback runs without holding the container lock.
     """
 
     _container: typing.OrderedDict[_KT, _VT]
     _maxsize: int
+    _pending_disposals: dict[int, tuple[int, _VT]]
+    _disposal_id: int
     dispose_func: typing.Callable[[_VT], None] | None
     lock: RLock
 
@@ -88,7 +91,51 @@ class RecentlyUsedContainer(typing.Generic[_KT, _VT], typing.MutableMapping[_KT,
         self._maxsize = maxsize
         self.dispose_func = dispose_func
         self._container = OrderedDict()
+        self._pending_disposals = {}
+        self._disposal_id = 0
         self.lock = RLock()
+
+    def _queue_disposal(
+        self, value: _VT, disposals: list[tuple[int, _VT]]
+    ) -> None:
+        if self.dispose_func is None:
+            return
+
+        # The same value may be reachable through another key or may have been
+        # re-added while an earlier disposal was waiting to run.
+        if any(cached is value for cached in self._container.values()):
+            return
+
+        self._disposal_id += 1
+        disposal = (self._disposal_id, value)
+        self._pending_disposals[id(value)] = disposal
+        disposals.append(disposal)
+
+    def _cancel_disposal(self, value: _VT) -> None:
+        disposal = self._pending_disposals.get(id(value))
+        if disposal is not None and disposal[1] is value:
+            del self._pending_disposals[id(value)]
+
+    def _run_disposals(self, disposals: list[tuple[int, _VT]]) -> None:
+        for disposal_id, value in disposals:
+            with self.lock:
+                pending = self._pending_disposals.get(id(value))
+                if (
+                    pending is None
+                    or pending[0] != disposal_id
+                    or pending[1] is not value
+                ):
+                    continue
+                del self._pending_disposals[id(value)]
+
+                # A concurrent registration may have made this value current
+                # again after it was queued for disposal.
+                if any(cached is value for cached in self._container.values()):
+                    continue
+
+            dispose_func = self.dispose_func
+            if dispose_func is not None:
+                dispose_func(value)
 
     def __getitem__(self, key: _KT) -> _VT:
         # Move the item to the end of the eviction line. move_to_end() keeps
@@ -99,36 +146,42 @@ class RecentlyUsedContainer(typing.Generic[_KT, _VT], typing.MutableMapping[_KT,
             return item
 
     def __setitem__(self, key: _KT, value: _VT) -> None:
-        evicted_item = None
+        disposals: list[tuple[int, _VT]] = []
         with self.lock:
-            # Possibly evict the existing value of 'key'
-            try:
-                # If the key exists, we'll overwrite it, which won't change the
-                # size of the pool. Because accessing a key should move it to
-                # the end of the eviction line, we pop it out first.
-                evicted_item = key, self._container.pop(key)
+            if key in self._container:
+                existing = self._container[key]
+                if existing is value:
+                    # Re-registering the same object only refreshes its position.
+                    self._container.move_to_end(key)
+                    self._cancel_disposal(value)
+                else:
+                    self._cancel_disposal(value)
+                    stored_key = next(
+                        stored_key
+                        for stored_key in self._container
+                        if stored_key == key
+                    )
+                    self._container.pop(stored_key)
+                    self._queue_disposal(existing, disposals)
+                    self._container[stored_key] = value
+            else:
+                self._cancel_disposal(value)
                 self._container[key] = value
-            except KeyError:
-                # When the key does not exist, we insert the value first so that
-                # evicting works in all cases, including when self._maxsize is 0
-                self._container[key] = value
-                if len(self._container) > self._maxsize:
-                    # If we didn't evict an existing value, and we've hit our maximum
-                    # size, then we have to evict the least recently used item from
-                    # the beginning of the container.
-                    evicted_item = self._container.popitem(last=False)
 
-        # After releasing the lock on the pool, dispose of any evicted value.
-        if evicted_item is not None and self.dispose_func:
-            _, evicted_value = evicted_item
-            self.dispose_func(evicted_value)
+            if len(self._container) > self._maxsize:
+                _, evicted_value = self._container.popitem(last=False)
+                self._queue_disposal(evicted_value, disposals)
+
+        # External callbacks must not run while holding the container lock.
+        self._run_disposals(disposals)
 
     def __delitem__(self, key: _KT) -> None:
+        disposals: list[tuple[int, _VT]] = []
         with self.lock:
             value = self._container.pop(key)
+            self._queue_disposal(value, disposals)
 
-        if self.dispose_func:
-            self.dispose_func(value)
+        self._run_disposals(disposals)
 
     def __len__(self) -> int:
         with self.lock:
@@ -140,14 +193,15 @@ class RecentlyUsedContainer(typing.Generic[_KT, _VT], typing.MutableMapping[_KT,
         )
 
     def clear(self) -> None:
+        disposals: list[tuple[int, _VT]] = []
         with self.lock:
             # Copy pointers to all values, then wipe the mapping
             values = list(self._container.values())
             self._container.clear()
-
-        if self.dispose_func:
             for value in values:
-                self.dispose_func(value)
+                self._queue_disposal(value, disposals)
+
+        self._run_disposals(disposals)
 
     def keys(self) -> set[_KT]:  # type: ignore[override]
         with self.lock:
