@@ -25,11 +25,14 @@ AllCops:
 # ...
 ----
 
-NOTE: When inspecting a certain directory (or file)
-given as RuboCop's command line arguments,
-patterns listed under `AllCops` / `Exclude` are also inspected.
+NOTE: A file given as RuboCop's command line argument is inspected even if it
+matches patterns listed under `AllCops` / `Exclude`.
 If you want to apply `AllCops` / `Exclude` rules in this circumstance,
 add `--force-exclusion` to the command line argument.
+Directories given as command line arguments are searched with the
+configuration that applies to them: a file found in such a directory is
+excluded when the configuration the file belongs to excludes it, and
+subdirectories are inspected according to their own configuration.
 
 Here is an example:
 

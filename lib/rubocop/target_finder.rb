@@ -48,7 +48,7 @@ module RuboCop
       base_dir_config = @config_store.for(base_dir)
 
       target_files = if hidden_dir?(base_dir)
-                       all_files.select { |file| ruby_file?(file) }
+                       all_files.select { |file| ruby_file?(file) && !excluded_by_own_config?(file) }
                      else
                        all_files.select { |file| to_inspect?(file, base_dir, base_dir_config) }
                      end
@@ -76,10 +76,25 @@ module RuboCop
     private
 
     def to_inspect?(file, base_dir, base_dir_config)
-      return false if base_dir_config.file_to_exclude?(file)
-      return true if !hidden_file_in_dir?(file, base_dir) && ruby_file?(file)
+      # The exclusion of the configuration the file belongs to is only
+      # consulted for files selected as candidates, so that configurations of
+      # trees the search merely passes through (e.g. hidden directories) are
+      # not loaded.
+      selected = if hidden_file_in_dir?(file, base_dir)
+                   base_dir_config.file_to_include?(file)
+                 else
+                   ruby_file?(file) || base_dir_config.file_to_include?(file)
+                 end
+      selected && !excluded_by_own_config?(file)
+    end
 
-      base_dir_config.file_to_include?(file)
+    # Whether the file is excluded by the configuration it belongs to. The
+    # configuration of the directory the search started from is deliberately
+    # not consulted: a file is subject to the Exclude settings of its own
+    # configuration, even when it was found by scanning an explicitly passed
+    # directory.
+    def excluded_by_own_config?(file)
+      @config_store.for(file).file_to_exclude?(file)
     end
 
     def hidden_dir?(dir)

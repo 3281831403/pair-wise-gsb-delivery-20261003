@@ -128,6 +128,90 @@ RSpec.describe RuboCop::TargetFinder, :isolated_environment do
       end
     end
 
+    context 'when an explicitly passed directory has its own configuration Exclude' do
+      before do
+        create_file('dir1/.rubocop.yml', <<~YAML)
+          AllCops:
+            Exclude:
+              - ruby1.rb
+        YAML
+      end
+
+      let(:args) { ['dir1'] }
+
+      it 'excludes the files the local configuration excludes' do
+        expect(found_basenames).to contain_exactly('ruby2.rb', 'executable')
+      end
+    end
+
+    context 'when an explicitly passed directory contains a subdirectory ' \
+            'with its own configuration Exclude' do
+      before do
+        create_empty_file('dir1/nested/ruby5.rb')
+        create_empty_file('dir1/nested/ruby6.rb')
+        create_file('dir1/nested/.rubocop.yml', <<~YAML)
+          AllCops:
+            Exclude:
+              - ruby6.rb
+        YAML
+      end
+
+      let(:args) { ['dir1'] }
+
+      it 'lets the subdirectory configuration decide' do
+        expect(found_basenames).to include('ruby5.rb')
+        expect(found_basenames).not_to include('ruby6.rb')
+      end
+
+      context 'and the subdirectory is also passed explicitly' do
+        let(:args) { ['dir1', 'dir1/nested'] }
+
+        it 'returns files reachable through both directories only once' do
+          count = found_files.count { |file| file.end_with?('ruby5.rb') }
+          expect(count).to eq(1)
+        end
+      end
+    end
+
+    context 'when a hidden directory path is passed and its configuration excludes a file' do
+      before do
+        create_file('.hidden/.rubocop.yml', <<~YAML)
+          AllCops:
+            Exclude:
+              - ruby4.rb
+        YAML
+      end
+
+      let(:args) { ['.hidden'] }
+
+      it 'applies the local exclusion' do
+        expect(found_files).to be_empty
+      end
+    end
+
+    context 'when scanning from the current directory and a subdirectory ' \
+            'has its own configuration Exclude' do
+      before do
+        create_file('.rubocop.yml', <<~YAML)
+          AllCops:
+            Exclude:
+              - 'dir1/**/*'
+        YAML
+        create_file('dir2/.rubocop.yml', <<~YAML)
+          AllCops:
+            Exclude:
+              - ruby3.rb
+        YAML
+      end
+
+      let(:args) { [] }
+
+      it 'applies both the root and the subdirectory exclusions' do
+        expect(found_basenames).not_to include('ruby1.rb')
+        expect(found_basenames).not_to include('ruby3.rb')
+      end
+    end
+
     context 'when some paths are specified in the configuration Exclude ' \
             'and they are explicitly passed as arguments' do
       before do
