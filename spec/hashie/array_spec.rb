@@ -1,0 +1,36 @@
+# frozen_string_literal: true
+
+require 'spec_helper'
+
+describe Array do
+  describe '#inspect' do
+    it 'pretty prints as a Hashie::Array' do
+      array = Hashie::Array.new(%i[a b c])
+      expect(array.inspect).to eq('#<Hashie::Array [:a, :b, :c]>')
+    end
+  end
+
+  describe '#dig' do
+    let(:array) { Hashie::Array.new(%i[a b c]) }
+
+    it 'works with a string index' do
+      expect(array.dig('0')).to eq(:a)
+    end
+
+    it 'works with a numeric index' do
+      expect(array.dig(1)).to eq(:b)
+    end
+
+    context 'when array is empty' do
+      let(:array) { Hashie::Array.new([]) }
+
+      it 'works with a first numeric and next string index' do
+        expect(array.dig(0, 'hello')).to be_nil
+      end
+
+      it 'throws an error with first string and next numeric index' do
+        expect { array.dig('hello', 0) }.to raise_error(TypeError)
+      end
+    end
+  end
+end

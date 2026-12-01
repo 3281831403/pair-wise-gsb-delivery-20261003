@@ -1,0 +1,14 @@
+*.sw?
+.DS_Store
+coverage
+rdoc
+pkg
+*.gem
+*.log
+.bundle
+vendor/bundle/
+.rvmrc
+Gemfile.lock
+log/
+gemfiles/*.lock
+tmp/
