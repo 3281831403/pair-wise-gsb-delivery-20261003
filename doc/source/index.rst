@@ -251,6 +251,7 @@ See also these methods:
 
     retry_if_exception
     retry_if_exception_type
+    retry_if_exception_group
     retry_if_not_exception_type
     retry_unless_exception_type
     retry_if_result

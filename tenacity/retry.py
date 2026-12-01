@@ -15,6 +15,7 @@
 # limitations under the License.
 
 import abc
+import builtins
 import re
 import typing
 
@@ -22,6 +23,14 @@ from tenacity._utils import override
 
 if typing.TYPE_CHECKING:
     from tenacity import RetryCallState
+
+# ``BaseExceptionGroup`` is a builtin only on Python 3.11+. On older
+# interpreters the tuple stays empty and ``isinstance`` never matches, which
+# is correct because exception groups cannot be raised there either.
+_base_exception_group = getattr(builtins, "BaseExceptionGroup", None)
+_EXCEPTION_GROUP_TYPES: tuple[type[BaseException], ...] = (
+    (_base_exception_group,) if _base_exception_group is not None else ()
+)
 
 
 class retry_base(abc.ABC):
@@ -194,6 +203,93 @@ class retry_if_exception_cause_type(retry_base):
                     return True
                 exc = exc.__cause__
 
+        return False
+
+
+def _iter_group_leaves(
+    exception: BaseException,
+) -> typing.Iterator[BaseException]:
+    """Yield the non-group members of ``exception``, depth-first.
+
+    A plain (non-group) exception is its own single leaf, so leaf rules keep
+    their usual meaning for failures that are not grouped.
+    """
+    if isinstance(exception, _EXCEPTION_GROUP_TYPES):
+        group = typing.cast(typing.Any, exception)
+        for sub_exception in group.exceptions:
+            yield from _iter_group_leaves(sub_exception)
+    else:
+        yield exception
+
+
+class retry_if_exception_group(retry_base):
+    """Retries if the leaves of an exception group satisfy a leaf rule.
+
+    The raised exception is walked depth-first; every ``ExceptionGroup`` /
+    ``BaseExceptionGroup`` (including nested ones) is unwrapped and the leaf
+    rule is applied to each plain exception found inside. The individual
+    verdicts are then combined according to ``aggregate``:
+
+    - ``"all"`` (default): retry only if *every* leaf is retryable. A single
+      non-retryable member vetoes the next attempt, and the original group
+      propagates untouched, preserving its members, nesting and tracebacks.
+    - ``"any"``: retry if *at least one* leaf is retryable.
+
+    The leaf rule may be a plain ``Callable[[BaseException], bool]``
+    predicate or an existing :class:`retry_if_exception` strategy (such as
+    ``retry_if_exception_type``), whose predicate is reused as-is, so callers
+    can keep their current single-exception rules.
+
+    A non-group exception is treated as a group of one leaf: the leaf rule
+    is applied to it directly, exactly as ``retry_if_exception`` would.
+
+    Evaluation short-circuits: as soon as the aggregated outcome is decided
+    (a non-retryable leaf under ``"all"``, a retryable leaf under ``"any"``),
+    the remaining members of the group are not inspected.
+    """
+
+    def __init__(
+        self,
+        leaf: "retry_if_exception | typing.Callable[[BaseException], bool]",
+        aggregate: typing.Literal["all", "any"] = "all",
+    ) -> None:
+        if isinstance(leaf, retry_if_exception):
+            self.predicate = leaf.predicate
+        elif isinstance(leaf, retry_base):
+            raise TypeError(
+                f"{self.__class__.__name__}() leaf must be a retry_if_exception "
+                f"strategy or a predicate, not {leaf.__class__.__name__}"
+            )
+        elif callable(leaf):
+            self.predicate = leaf
+        else:
+            raise TypeError(
+                f"{self.__class__.__name__}() leaf must be a retry_if_exception "
+                f"strategy or a callable predicate, got {leaf!r}"
+            )
+        if aggregate not in ("all", "any"):
+            raise ValueError(
+                f"{self.__class__.__name__}() aggregate must be 'all' or 'any', "
+                f"got {aggregate!r}"
+            )
+        self.aggregate = aggregate
+
+    @override
+    def __call__(self, retry_state: "RetryCallState") -> bool:
+        if retry_state.outcome is None:
+            raise RuntimeError("__call__() called before outcome was set")
+
+        if retry_state.outcome.failed:
+            exception = retry_state.outcome.exception()
+            if exception is None:
+                raise RuntimeError("outcome failed but the exception is None")
+            verdicts = (self.predicate(leaf) for leaf in _iter_group_leaves(exception))
+            # all()/any() stop consuming the generator as soon as the
+            # aggregated outcome is decided, so undecided members are never
+            # passed to the leaf rule.
+            if self.aggregate == "all":
+                return all(verdicts)
+            return any(verdicts)
         return False
 
 

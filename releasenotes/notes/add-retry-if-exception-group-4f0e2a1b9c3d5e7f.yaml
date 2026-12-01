@@ -1,0 +1,13 @@
+---
+features:
+  - |
+    Add a new `retry_base` class called `retry_if_exception_group` that
+    walks (possibly nested) ``ExceptionGroup``/``BaseExceptionGroup``
+    instances depth-first and applies an existing leaf rule -- a plain
+    predicate or any `retry_if_exception` strategy such as
+    `retry_if_exception_type` -- to each leaf exception. The leaf verdicts
+    are combined with an ``aggregate`` mode (``"all"`` by default, ``"any"``
+    optionally), evaluation short-circuits once the outcome is decided, and
+    non-group exceptions are settled by the leaf rule directly. When the
+    group is rejected, the original group object propagates untouched,
+    preserving its members, nesting and tracebacks.
