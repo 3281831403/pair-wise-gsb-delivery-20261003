@@ -5,6 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
+from websockets.client import ClientProtocol
 from websockets.datastructures import Headers
 from websockets.exceptions import (
     HeaderLineTooLong,
@@ -18,10 +19,16 @@ from websockets.exceptions import (
     RequestLineTooLong,
     TooManyHeaders,
 )
+from websockets.extensions.permessage_deflate import (
+    ClientPerMessageDeflateFactory,
+    PerMessageDeflate,
+    ServerPerMessageDeflateFactory,
+)
 from websockets.frames import TEXT, Frame
 from websockets.http11 import Request, Response
 from websockets.protocol import CONNECTING, OPEN
 from websockets.server import *
+from websockets.uri import parse_uri
 
 from .extensions.utils import (
     OpExtension,
@@ -964,6 +971,164 @@ class HandshakeTests(unittest.TestCase):
             response.headers["Sec-WebSocket-Extensions"], "x-rsv2, x-op; op"
         )
         self.assertEqual(server.extensions, [Rsv2Extension(), OpExtension()])
+
+    def make_compressed_connection(self, factory, offers):
+        """Open a connection through the handshake with compression offers."""
+        client = ClientProtocol(
+            parse_uri("ws://example.com/test"),
+            extensions=[
+                ClientPerMessageDeflateFactory(
+                    server_max_window_bits=12,
+                    client_max_window_bits=True,
+                )
+            ],
+        )
+        request = client.connect()
+        del request.headers["Sec-WebSocket-Extensions"]
+        request.headers["Sec-WebSocket-Extensions"] = offers
+        client.send_request(request)
+
+        server = ServerProtocol(extensions=[factory])
+        server.receive_data(b"".join(client.data_to_send()))
+        (request,) = server.events_received()
+        response = server.accept(request)
+        server.send_response(response)
+
+        client.receive_data(b"".join(server.data_to_send()))
+        client.events_received()
+
+        self.assertEqual(client.state, OPEN)
+        self.assertHandshakeSuccess(server)
+        return client, server, response
+
+    def assert_compressed_roundtrip(self, client, server):
+        """Check two messages round-trip while compression context is reused."""
+        for message in [
+            b"A" * 4096 + b"first message" + b"B" * 4096,
+            b"A" * 2048 + b"second message" + b"B" * 6144,
+        ]:
+            client.send_binary(message)
+            server.receive_data(b"".join(client.data_to_send()))
+            (frame,) = server.events_received()
+            self.assertEqual(frame.data, message)
+
+            server.send_binary(message)
+            client.receive_data(b"".join(server.data_to_send()))
+            (frame,) = client.events_received()
+            self.assertEqual(frame.data, message)
+
+    def test_permessage_deflate_select(self):
+        """Server selects the preferred acceptable compression parameters."""
+        selected_windows = []
+
+        def select(candidates):
+            selected_windows.append(
+                [candidate.local_max_window_bits for candidate in candidates]
+            )
+            return min(
+                candidates,
+                key=lambda candidate: candidate.local_max_window_bits,
+            )
+
+        factory = ServerPerMessageDeflateFactory(select=select)
+        offers = (
+            "permessage-deflate; server_max_window_bits=12; "
+            "client_max_window_bits, "
+            "permessage-deflate; server_max_window_bits=10; "
+            "server_max_window_bits=9; client_max_window_bits, "
+            "permessage-deflate; server_max_window_bits=9; "
+            "client_max_window_bits"
+        )
+
+        client, server, response = self.make_compressed_connection(factory, offers)
+
+        self.assertEqual(selected_windows, [[12, 9]])
+        self.assertEqual(
+            response.headers["Sec-WebSocket-Extensions"],
+            "permessage-deflate; server_max_window_bits=9",
+        )
+        self.assertIsInstance(server.extensions[0], PerMessageDeflate)
+        self.assertEqual(server.extensions[0].local_max_window_bits, 9)
+        self.assertEqual(client.extensions[0].remote_max_window_bits, 9)
+        self.assert_compressed_roundtrip(client, server)
+
+        client, server, response = self.make_compressed_connection(
+            factory,
+            "permessage-deflate; server_max_window_bits=12; "
+            "client_max_window_bits",
+        )
+
+        self.assertEqual(selected_windows, [[12, 9], [12]])
+        self.assertEqual(
+            response.headers["Sec-WebSocket-Extensions"],
+            "permessage-deflate; server_max_window_bits=12",
+        )
+        self.assertEqual(server.extensions[0].local_max_window_bits, 12)
+        self.assertEqual(client.extensions[0].remote_max_window_bits, 12)
+        self.assert_compressed_roundtrip(client, server)
+
+    def test_permessage_deflate_default(self):
+        """Server uses the first acceptable compression parameters by default."""
+        factory = ServerPerMessageDeflateFactory()
+        offers = (
+            "permessage-deflate; server_max_window_bits=12; "
+            "client_max_window_bits, "
+            "permessage-deflate; server_max_window_bits=10; "
+            "server_max_window_bits=9; client_max_window_bits, "
+            "permessage-deflate; server_max_window_bits=9; "
+            "client_max_window_bits"
+        )
+
+        _, server, response = self.make_compressed_connection(factory, offers)
+
+        self.assertEqual(
+            response.headers["Sec-WebSocket-Extensions"],
+            "permessage-deflate; server_max_window_bits=12",
+        )
+        self.assertEqual(server.extensions[0].local_max_window_bits, 12)
+
+    def test_permessage_deflate_select_no_result(self):
+        """Server declines compression if the selector returns None."""
+        factory = ServerPerMessageDeflateFactory(select=lambda candidates: None)
+        offers = (
+            "permessage-deflate; server_max_window_bits=12, "
+            "permessage-deflate; server_max_window_bits=9"
+        )
+
+        _, server, response = self.make_compressed_connection(factory, offers)
+
+        self.assertNotIn("Sec-WebSocket-Extensions", response.headers)
+        self.assertEqual(server.extensions, [])
+
+    def test_permessage_deflate_select_no_acceptable(self):
+        """Server declines compression if no offered parameters are acceptable."""
+        factory = ServerPerMessageDeflateFactory(select=lambda candidates: None)
+        offers = (
+            "permessage-deflate; server_max_window_bits=10; "
+            "server_max_window_bits=9, "
+            "permessage-deflate; server_max_window_bits=8"
+        )
+
+        _, server, response = self.make_compressed_connection(factory, offers)
+
+        self.assertNotIn("Sec-WebSocket-Extensions", response.headers)
+        self.assertEqual(server.extensions, [])
+
+    def test_permessage_deflate_select_error(self):
+        """Server declines compression if the selector raises an error."""
+
+        def select(candidates):
+            raise NegotiationError("no preference")
+
+        factory = ServerPerMessageDeflateFactory(select=select)
+
+        _, server, response = self.make_compressed_connection(
+            factory,
+            "permessage-deflate; server_max_window_bits=12",
+        )
+
+        self.assertNotIn("Sec-WebSocket-Extensions", response.headers)
+        self.assertEqual(server.extensions, [])
 
     def test_no_subprotocols(self):
         """Handshake succeeds without subprotocols."""

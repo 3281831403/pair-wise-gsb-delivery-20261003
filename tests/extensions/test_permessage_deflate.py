@@ -992,11 +992,118 @@ class ServerPerMessageDeflateFactoryTests(
                     expected = PerMessageDeflate(*result)
                     self.assertExtensionEqual(extension, expected)
 
+    def test_process_request_params_all(self):
+        offers = [
+            [("server_max_window_bits", "12")],
+            [
+                ("server_max_window_bits", "10"),
+                ("server_max_window_bits", "9"),
+            ],
+            [("server_max_window_bits", "9")],
+        ]
+        factory = ServerPerMessageDeflateFactory()
+
+        params, extension = factory.process_request_params_all(offers, [])
+
+        self.assertEqual(params, [("server_max_window_bits", "12")])
+        self.assertExtensionEqual(
+            extension,
+            PerMessageDeflate(False, False, 15, 12),
+        )
+
+    def test_process_request_params_all_select(self):
+        offers = [
+            [("server_max_window_bits", "12")],
+            [
+                ("server_max_window_bits", "10"),
+                ("server_max_window_bits", "9"),
+            ],
+            [("server_max_window_bits", "9")],
+        ]
+        candidates = []
+
+        def select(acceptable):
+            candidates.extend(acceptable)
+            return min(
+                acceptable,
+                key=lambda extension: extension.local_max_window_bits,
+            )
+
+        factory = ServerPerMessageDeflateFactory(select=select)
+
+        params, extension = factory.process_request_params_all(offers, [])
+
+        self.assertEqual(
+            [candidate.local_max_window_bits for candidate in candidates],
+            [12, 9],
+        )
+        self.assertEqual(params, [("server_max_window_bits", "9")])
+        self.assertExtensionEqual(
+            extension,
+            PerMessageDeflate(False, False, 15, 9),
+        )
+
+    def test_process_request_params_all_select_none(self):
+        offers = [
+            [("server_max_window_bits", "12")],
+            [("server_max_window_bits", "9")],
+        ]
+        factory = ServerPerMessageDeflateFactory(select=lambda acceptable: None)
+
+        self.assertIsNone(factory.process_request_params_all(offers, []))
+
+    def test_process_request_params_all_no_acceptable(self):
+        offers = [
+            [
+                ("server_max_window_bits", "10"),
+                ("server_max_window_bits", "9"),
+            ],
+            [("server_max_window_bits", "8")],
+        ]
+        factory = ServerPerMessageDeflateFactory(select=lambda acceptable: None)
+
+        self.assertIsNone(factory.process_request_params_all(offers, []))
+
+    def test_process_request_params_all_prefer(self):
+        offers = [
+            [("server_max_window_bits", "12")],
+            [("server_max_window_bits", "9")],
+        ]
+        factory = ServerPerMessageDeflateFactory(
+            prefer=lambda acceptable: acceptable[-1]
+        )
+
+        params, _ = factory.process_request_params_all(offers, [])
+
+        self.assertEqual(params, [("server_max_window_bits", "9")])
+
+    def test_process_request_params_all_unknown_selection(self):
+        factory = ServerPerMessageDeflateFactory(
+            select=lambda acceptable: PerMessageDeflate(False, False, 15, 15)
+        )
+
+        with self.assertRaises(NegotiationError):
+            factory.process_request_params_all(
+                [[("server_max_window_bits", "12")]],
+                [],
+            )
+
+    def test_init_select_and_prefer(self):
+        with self.assertRaises(ValueError):
+            ServerPerMessageDeflateFactory(
+                select=lambda acceptable: acceptable[0],
+                prefer=lambda acceptable: acceptable[0],
+            )
+
     def test_process_response_params_deduplication(self):
         factory = ServerPerMessageDeflateFactory(False, False, None, None)
         with self.assertRaises(NegotiationError):
             factory.process_request_params(
                 [], [PerMessageDeflate(False, False, 15, 15)]
+            )
+        with self.assertRaises(NegotiationError):
+            factory.process_request_params_all(
+                [[]], [PerMessageDeflate(False, False, 15, 15)]
             )
 
     def test_enable_server_permessage_deflate(self):

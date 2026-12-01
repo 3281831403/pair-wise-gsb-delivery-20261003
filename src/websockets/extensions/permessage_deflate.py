@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import zlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from ..exceptions import (
@@ -530,6 +530,11 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
             client doesn't advertise support for ``client_max_window_bits``;
             the default behavior is to enable compression without enforcing
             ``client_max_window_bits``.
+        select: Callback for selecting one of the acceptable configurations
+            when the client makes several offers. It receives a list of
+            :class:`PerMessageDeflate` instances and returns the selected
+            instance, or :obj:`None` to decline compression.
+        prefer: Alias for ``select``.
 
     .. _limitation of zlib: https://github.com/madler/zlib/issues/171
 
@@ -545,6 +550,14 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
         client_max_window_bits: int | None = None,
         compress_settings: dict[str, Any] | None = None,
         require_client_max_window_bits: bool = False,
+        select: (
+            Callable[[Sequence[PerMessageDeflate]], PerMessageDeflate | None]
+            | None
+        ) = None,
+        prefer: (
+            Callable[[Sequence[PerMessageDeflate]], PerMessageDeflate | None]
+            | None
+        ) = None,
     ) -> None:
         """
         Configure the Per-Message Deflate extension factory.
@@ -564,6 +577,8 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
                 "require_client_max_window_bits is enabled, "
                 "but client_max_window_bits isn't configured"
             )
+        if select is not None and prefer is not None:
+            raise ValueError("select and prefer are mutually exclusive")
 
         self.server_no_context_takeover = server_no_context_takeover
         self.client_no_context_takeover = client_no_context_takeover
@@ -571,6 +586,7 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
         self.client_max_window_bits = client_max_window_bits
         self.compress_settings = compress_settings
         self.require_client_max_window_bits = require_client_max_window_bits
+        self.select = select if select is not None else prefer
 
     def process_request_params(
         self,
@@ -586,6 +602,16 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
         if any(other.name == self.name for other in accepted_extensions):
             raise NegotiationError(f"skipped duplicate {self.name}")
 
+        return self._process_request_params(params)
+
+    def _process_request_params(
+        self,
+        params: Sequence[ExtensionParameter],
+    ) -> tuple[list[ExtensionParameter], PerMessageDeflate]:
+        """
+        Process one request without checking for duplicate extensions.
+
+        """
         # Load request parameters in local variables.
         (
             server_no_context_takeover,
@@ -687,6 +713,45 @@ class ServerPerMessageDeflateFactory(ServerExtensionFactory):
                 self.compress_settings,
             ),
         )
+
+    def process_request_params_all(
+        self,
+        params: Sequence[Sequence[ExtensionParameter]],
+        accepted_extensions: Sequence[Extension],
+    ) -> tuple[list[ExtensionParameter], PerMessageDeflate] | None:
+        """
+        Process all request params and select one acceptable configuration.
+
+        If no selector is configured, return the first acceptable
+        configuration. If a selector is configured, it receives only
+        acceptable configurations and may return :obj:`None` to decline them.
+
+        """
+        if any(other.name == self.name for other in accepted_extensions):
+            raise NegotiationError(f"skipped duplicate {self.name}")
+
+        candidates: list[
+            tuple[list[ExtensionParameter], PerMessageDeflate]
+        ] = []
+        for request_params in params:
+            try:
+                candidates.append(self._process_request_params(request_params))
+            except NegotiationError:
+                continue
+
+        if not candidates:
+            return None
+
+        if self.select is None:
+            return candidates[0]
+
+        extension = self.select([extension for _, extension in candidates])
+        if extension is None:
+            return None
+        for candidate in candidates:
+            if candidate[1] is extension:
+                return candidate
+        raise NegotiationError("selector returned an unknown extension")
 
 
 def enable_server_permessage_deflate(

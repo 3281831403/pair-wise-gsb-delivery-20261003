@@ -38,6 +38,7 @@ from .protocol import CONNECTING, OPEN, SERVER, Protocol, State
 from .typing import (
     ConnectionOption,
     ExtensionHeader,
+    ExtensionName,
     LoggerLike,
     Origin,
     StatusLike,
@@ -399,7 +400,46 @@ class ServerProtocol(Protocol):
                 [parse_extension(header_value) for header_value in header_values], []
             )
 
+            handled_extensions: set[ExtensionName] = set()
             for name, request_params in parsed_header_values:
+                if name in handled_extensions:
+                    continue
+
+                selecting_factories = [
+                    ext_factory
+                    for ext_factory in self.available_extensions
+                    if ext_factory.name == name
+                    and getattr(ext_factory, "select", None) is not None
+                    and hasattr(ext_factory, "process_request_params_all")
+                ]
+                if selecting_factories:
+                    all_request_params = [
+                        params
+                        for candidate_name, params in parsed_header_values
+                        if candidate_name == name
+                    ]
+                    for ext_factory in selecting_factories:
+                        try:
+                            process_all = getattr(
+                                ext_factory, "process_request_params_all"
+                            )
+                            result = process_all(
+                                all_request_params, accepted_extensions
+                            )
+                        except NegotiationError:
+                            continue
+
+                        if result is None:
+                            continue
+
+                        response_params, extension = result
+                        extension_headers.append((name, response_params))
+                        accepted_extensions.append(extension)
+                        break
+
+                    handled_extensions.add(name)
+                    continue
+
                 for ext_factory in self.available_extensions:
                     # Skip non-matching extensions based on their name.
                     if ext_factory.name != name:

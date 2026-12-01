@@ -32,6 +32,13 @@ notice.
 
 *In development*
 
+Improvements
+............
+
+* Added a ``select`` callback to
+  :class:`~extensions.permessage_deflate.ServerPerMessageDeflateFactory` for
+  choosing among multiple ``permessage-deflate`` offers from a client.
+
 Bug fixes
 .........
 
