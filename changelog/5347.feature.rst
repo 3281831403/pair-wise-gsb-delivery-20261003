@@ -1,0 +1,3 @@
+Added ``HTTPHeaderDict.raw_items()`` which returns header fields in their
+original insertion order and casing, including duplicate fields interleaved
+with other fields, to support auditing of forwarded requests.

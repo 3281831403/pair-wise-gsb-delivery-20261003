@@ -481,3 +481,114 @@ class TestHTTPHeaderDict:
     def test_inplace_union_with_unsupported_type(self, d: HTTPHeaderDict) -> None:
         with pytest.raises(TypeError, match="unsupported operand type.*'NoneType'"):
             d |= None
+
+
+class TestHTTPHeaderDictRawItems:
+    def test_insertion_order_and_casing_preserved(self) -> None:
+        h = HTTPHeaderDict()
+        for name, value in [("X", "a"), ("Y", "b"), ("x", "c"), ("Z", "d")]:
+            h.add(name, value)
+
+        # Duplicates may appear interleaved with other fields.
+        assert h.raw_items() == [("X", "a"), ("Y", "b"), ("x", "c"), ("Z", "d")]
+        # The grouped views keep their existing behavior.
+        assert h.getlist("x") == ["a", "c"]
+        assert list(h.items()) == [("X", "a"), ("X", "c"), ("Y", "b"), ("Z", "d")]
+
+    def test_copies_evolve_independently(self) -> None:
+        h = HTTPHeaderDict()
+        for name, value in [("X", "a"), ("Y", "b"), ("x", "c"), ("Z", "d")]:
+            h.add(name, value)
+
+        merged = h.copy()
+        merged.add("X", "a2", combine=True)
+        merged["Y"] = "b2"
+        # combine=True merges into the field's last entry: still 4 real entries.
+        assert merged.raw_items() == [
+            ("X", "a"),
+            ("Y", "b2"),
+            ("x", "c, a2"),
+            ("Z", "d"),
+        ]
+        assert merged.getlist("x") == ["a", "c, a2"]
+        assert list(merged.items()) == [
+            ("X", "a"),
+            ("X", "c, a2"),
+            ("Y", "b2"),
+            ("Z", "d"),
+        ]
+
+        trimmed = h.copy()
+        del trimmed["Z"]
+        other = HTTPHeaderDict()
+        other.add("W", "1")
+        other.add("x", "c2")
+        other.add("W", "2")
+        trimmed.extend(other)
+        # extend() imports the other container grouped by field name, and
+        # the raw view records exactly that sequence of insertions.
+        assert trimmed.raw_items() == [
+            ("X", "a"),
+            ("Y", "b"),
+            ("x", "c"),
+            ("W", "1"),
+            ("W", "2"),
+            ("x", "c2"),
+        ]
+        assert trimmed.getlist("x") == ["a", "c", "c2"]
+        assert list(trimmed.items()) == [
+            ("X", "a"),
+            ("X", "c"),
+            ("X", "c2"),
+            ("Y", "b"),
+            ("W", "1"),
+            ("W", "2"),
+        ]
+
+        # Editing copies never touches the source container.
+        assert h.raw_items() == [("X", "a"), ("Y", "b"), ("x", "c"), ("Z", "d")]
+        assert h.getlist("x") == ["a", "c"]
+
+    def test_combine_keeps_real_entry_count(self) -> None:
+        h = HTTPHeaderDict()
+        h.add("X", "a")
+        h.add("Y", "b")
+        h.add("x", "c", combine=True)
+
+        assert h.raw_items() == [("X", "a, c"), ("Y", "b")]
+        assert len(h.raw_items()) == 2
+        assert h.getlist("x") == ["a, c"]
+
+    def test_create_from_headerdict_preserves_raw_order(self) -> None:
+        org = HTTPHeaderDict()
+        org.add("X", "a")
+        org.add("Y", "b")
+        org.add("x", "c")
+
+        h = HTTPHeaderDict(org)
+        assert h.raw_items() == [("X", "a"), ("Y", "b"), ("x", "c")]
+
+        # The new container can be edited independently.
+        h.add("Z", "d")
+        assert h.raw_items() == [("X", "a"), ("Y", "b"), ("x", "c"), ("Z", "d")]
+        assert org.raw_items() == [("X", "a"), ("Y", "b"), ("x", "c")]
+
+    def test_mapping_import_uses_mapping_iteration_order(self) -> None:
+        h = HTTPHeaderDict({"A": "1", "B": "2"})
+        assert h.raw_items() == [("A", "1"), ("B", "2")]
+
+        h.extend({"C": "3"})
+        assert h.raw_items() == [("A", "1"), ("B", "2"), ("C", "3")]
+        # A single-valued Mapping carries no earlier multi-value history
+        # that could be reconstructed.
+        assert h.getlist("a") == ["1"]
+
+    def test_raw_items_returns_a_snapshot(self) -> None:
+        h = HTTPHeaderDict()
+        h.add("X", "a")
+
+        snapshot = h.raw_items()
+        snapshot.append(("Y", "b"))
+        h.add("Z", "d")
+
+        assert h.raw_items() == [("X", "a"), ("Z", "d")]

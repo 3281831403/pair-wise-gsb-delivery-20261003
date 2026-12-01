@@ -237,10 +237,12 @@ class HTTPHeaderDict(typing.MutableMapping[str, str]):
     """
 
     _container: typing.MutableMapping[str, list[str]]
+    _raw_entries: list[tuple[str, str]]
 
     def __init__(self, headers: ValidHTTPHeaderSource | None = None, **kwargs: str):
         super().__init__()
         self._container = {}  # 'dict' is insert-ordered
+        self._raw_entries = []
         if headers is not None:
             if isinstance(headers, HTTPHeaderDict):
                 self._copy_from(headers)
@@ -253,7 +255,22 @@ class HTTPHeaderDict(typing.MutableMapping[str, str]):
         # avoid a bytes/str comparison by decoding before httplib
         if isinstance(key, bytes):
             key = key.decode("latin-1")
-        self._container[key.lower()] = [key, val]
+        key_lower = key.lower()
+        self._container[key_lower] = [key, val]
+        # Overwriting replaces every previous raw entry for the field: the
+        # first occurrence keeps its position, later duplicates are dropped.
+        new_entries = []
+        replaced = False
+        for name, value in self._raw_entries:
+            if name.lower() == key_lower:
+                if not replaced:
+                    new_entries.append((key, val))
+                    replaced = True
+            else:
+                new_entries.append((name, value))
+        if not replaced:
+            new_entries.append((key, val))
+        self._raw_entries = new_entries
 
     def __getitem__(self, key: str) -> str:
         if isinstance(key, bytes):
@@ -264,7 +281,11 @@ class HTTPHeaderDict(typing.MutableMapping[str, str]):
     def __delitem__(self, key: str) -> None:
         if isinstance(key, bytes):
             key = key.decode("latin-1")
-        del self._container[key.lower()]
+        key_lower = key.lower()
+        del self._container[key_lower]
+        self._raw_entries = [
+            entry for entry in self._raw_entries if entry[0].lower() != key_lower
+        ]
 
     def __contains__(self, key: object) -> bool:
         if isinstance(key, bytes):
@@ -330,14 +351,24 @@ class HTTPHeaderDict(typing.MutableMapping[str, str]):
         new_vals = [key, val]
         # Keep the common case aka no item present as fast as possible
         vals = self._container.setdefault(key_lower, new_vals)
-        if new_vals is not vals:
-            # if there are values here, then there is at least the initial
-            # key/value pair
-            assert len(vals) >= 2
-            if combine:
-                vals[-1] = vals[-1] + ", " + val
-            else:
-                vals.append(val)
+        if new_vals is vals:
+            self._raw_entries.append((key, val))
+            return
+        # if there are values here, then there is at least the initial
+        # key/value pair
+        assert len(vals) >= 2
+        if combine:
+            vals[-1] = vals[-1] + ", " + val
+            # Merge into the most recent raw entry for this field so the
+            # raw view keeps reflecting the real number of entries.
+            for index in range(len(self._raw_entries) - 1, -1, -1):
+                name, value = self._raw_entries[index]
+                if name.lower() == key_lower:
+                    self._raw_entries[index] = (name, value + ", " + val)
+                    break
+        else:
+            vals.append(val)
+            self._raw_entries.append((key, val))
 
     def extend(self, *args: ValidHTTPHeaderSource, **kwargs: str) -> None:
         """Generic import function for any type of header-like object.
@@ -434,11 +465,30 @@ class HTTPHeaderDict(typing.MutableMapping[str, str]):
         for key in other:
             val = other.getlist(key)
             self._container[key.lower()] = [key, *val]
+        self._raw_entries = list(other._raw_entries)
 
     def copy(self) -> Self:
         clone = type(self)()
         clone._copy_from(self)
         return clone
+
+    def raw_items(self) -> list[tuple[str, str]]:
+        """Return all header lines in the order they were originally added.
+
+        Unlike :meth:`items`, which groups values by case-insensitive field
+        name, this view preserves the exact insertion order and spelling of
+        every field, so a repeated field may appear interleaved with other
+        fields. Values merged with ``add(..., combine=True)`` count as a
+        single entry, matching the real number of entries in the container.
+
+        When the container was (partially) populated from a plain
+        single-valued ``Mapping``, the relative order of those fields is the
+        mapping's own iteration order; no earlier history is reconstructed.
+
+        The returned list is a snapshot: mutating it does not affect the
+        container, and later container mutations do not affect it.
+        """
+        return list(self._raw_entries)
 
     def iteritems(self) -> typing.Iterator[tuple[str, str]]:
         """Iterate over all header lines, including duplicate ones."""

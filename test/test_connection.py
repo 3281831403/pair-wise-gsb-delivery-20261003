@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 
+from urllib3._collections import HTTPHeaderDict
 from urllib3.connection import (  # type: ignore[attr-defined]
     RECENT_DATE,
     CertificateError,
@@ -384,3 +385,48 @@ class TestConnection:
             conn.putheader("X-Test", "a", "b")
 
         http_client_putheader.assert_called_once_with("X-Test", "a", "b")
+
+    def test_duplicate_headers_recorded_on_the_wire(self) -> None:
+        """A forwarder can feed an HTTPHeaderDict with duplicate fields into
+        the normal request entry point and verify the exact header lines that
+        go out, in their original insertion order and casing."""
+
+        class RecordingSocket:
+            def __init__(self) -> None:
+                self.sent = bytearray()
+
+            def sendall(self, data: bytes) -> None:
+                self.sent.extend(data)
+
+            def settimeout(self, timeout: object) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        headers = HTTPHeaderDict()
+        headers.add("X-Forward", "one")
+        headers.add("Accept", "text/plain")
+        headers.add("x-forward", "two")
+
+        conn = HTTPConnection("example.com")
+        recorder = RecordingSocket()
+        conn.sock = typing.cast(socket.socket, recorder)
+        conn.request("GET", "/forward", headers=headers)
+
+        sent = bytes(recorder.sent).decode("latin-1")
+        forwarded_lines = [
+            line
+            for line in sent.split("\r\n")
+            if line.lower().startswith("x-forward")
+        ]
+        # Both duplicates go out as separate lines through the normal
+        # request entry point, with the values in insertion order.
+        assert forwarded_lines == ["X-Forward: one", "X-Forward: two"]
+        # The raw view is what lets the forwarder audit the original
+        # spelling and interleaving of those fields.
+        assert [line.split(": ", 1)[1] for line in forwarded_lines] == [
+            value
+            for name, value in headers.raw_items()
+            if name.lower() == "x-forward"
+        ]
