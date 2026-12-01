@@ -117,6 +117,12 @@ module RSpec
         id.match(/\A(.*?)(?:\[([\d\s:,]+)\])?\z/).captures
       end
 
+      # @private
+      def self.id_identity(id)
+        file, scoped_id = parse_id(id)
+        [File.expand_path(file), scoped_id]
+      end
+
       # Duplicates the example and overrides metadata with the provided
       # hash.
       #

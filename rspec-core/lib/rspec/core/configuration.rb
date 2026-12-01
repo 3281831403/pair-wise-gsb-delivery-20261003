@@ -995,14 +995,21 @@ module RSpec
 
       # @private
       def last_run_statuses
-        @last_run_statuses ||= Hash.new(UNKNOWN_STATUS).tap do |statuses|
+        @last_run_statuses ||= begin
+          statuses_by_identity = {}
+          statuses = Hash.new do |_hash, id|
+            statuses_by_identity.fetch(Example.id_identity(id), UNKNOWN_STATUS)
+          end
+
           if (path = example_status_persistence_file_path)
             begin
-              ExampleStatusPersister.load_from(path).inject(statuses) do |hash, example|
+              ExampleStatusPersister.load_from(path).each do |example|
                 status = example[:status]
                 status = UNKNOWN_STATUS unless VALID_STATUSES.include?(status)
-                hash[example.fetch(:example_id)] = status
-                hash
+                id = example.fetch(:example_id)
+
+                statuses[id] = status
+                statuses_by_identity[Example.id_identity(id)] = status
               end
             rescue SystemCallError => e
               RSpec.warning "Could not read from #{path.inspect} (configured as " \
@@ -1012,6 +1019,8 @@ module RSpec
                             "file path", :call_site => nil
             end
           end
+
+          statuses
         end
       end
 
@@ -1033,7 +1042,10 @@ module RSpec
       # @private
       def spec_files_with_failures
         @spec_files_with_failures ||= last_run_statuses.inject(Set.new) do |files, (id, status)|
-          files << Example.parse_id(id).first if status == FAILED_STATUS
+          if status == FAILED_STATUS
+            spec_file = Example.parse_id(id).first
+            files << Metadata.relative_path(File.expand_path(spec_file))
+          end
           files
         end.to_a
       end

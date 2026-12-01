@@ -1,5 +1,6 @@
 require 'rspec/core/example_status_persister'
 require 'tempfile'
+require 'fileutils'
 
 module RSpec::Core
   RSpec.describe "Example status persisting" do
@@ -204,6 +205,60 @@ module RSpec::Core
           merged = merge(:this_run => [], :from_previous_runs => from_previous_runs)
           expect(merged).to eq(from_previous_runs)
         end
+      end
+    end
+
+    context "when the spec file path contains square brackets", :isolated_directory => true do
+      let(:bracketed_file) { "spec/[fast]/worker_spec.rb" }
+      let(:legacy_file) { "spec/[fast]/legacy[not-scoped]" }
+
+      before do
+        FileUtils.mkdir_p(File.dirname(bracketed_file))
+        FileUtils.touch(bracketed_file)
+        FileUtils.touch(legacy_file)
+      end
+
+      it "keeps previous examples from the loaded file and removes missing examples in the same directory" do
+        this_run = [
+          example(bracketed_file, "1:2", "passed"),
+          example(bracketed_file, "1:10", Configuration::UNKNOWN_STATUS)
+        ]
+
+        from_previous_runs = [
+          example(bracketed_file, "1:2", "failed"),
+          example(bracketed_file, "1:10", "failed"),
+          example("spec/[fast]/deleted_spec.rb", "1:2", "failed"),
+          { :example_id => legacy_file, :status => "failed" }
+        ]
+
+        merged = merge(:this_run => this_run, :from_previous_runs => from_previous_runs)
+        expect(merged).to match_array([this_run.first, from_previous_runs[1], from_previous_runs[3]])
+      end
+
+      it "matches previous absolute paths to relative paths from this run" do
+        this_run = [
+          example(bracketed_file, "1:10", Configuration::UNKNOWN_STATUS)
+        ]
+
+        from_previous_runs = [
+          example(File.expand_path(bracketed_file), "1:10", "failed")
+        ]
+
+        merged = merge(:this_run => this_run, :from_previous_runs => from_previous_runs)
+        expect(merged).to eq(from_previous_runs)
+      end
+
+      it "keeps a path ending in an invalid scoped id without breaking sorting" do
+        this_run = [
+          example(bracketed_file, "1:2", "passed"),
+          { :example_id => legacy_file, :status => "failed" }
+        ]
+
+        merged = merge(:this_run => this_run, :from_previous_runs => [])
+
+        expect(merged.map { |ex| ex.fetch(:example_id) }).to eq([
+          legacy_file, "#{bracketed_file}[1:2]"
+        ])
       end
     end
 

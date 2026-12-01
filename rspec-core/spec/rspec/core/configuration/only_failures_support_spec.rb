@@ -38,6 +38,18 @@ module RSpec::Core
         end
       end
 
+      context "when persisted file paths use different representations" do
+        before do
+          simulate_persisted_examples(
+            { :example_id => "#{File.expand_path("spec/[fast]/worker_spec.rb")}[1:2]", :status => "failed" }
+          )
+        end
+
+        it 'matches them by file identity' do
+          expect(last_run_statuses["./spec/[fast]/worker_spec.rb[1:2]"]).to eq("failed")
+        end
+      end
+
       context "when `example_status_persistence_file_path` is not configured" do
         before do
           config.example_status_persistence_file_path = nil

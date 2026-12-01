@@ -85,7 +85,7 @@ module RSpec
       def merge
         delete_previous_examples_that_no_longer_exist
 
-        @this_run.merge(@from_previous_runs) do |_ex_id, new, old|
+        @this_run.merge(@from_previous_runs) do |_identity, new, old|
           new.fetch(:status) == Configuration::UNKNOWN_STATUS ? old : new
         end.values.sort_by(&method(:sort_value_from))
       end
@@ -94,22 +94,22 @@ module RSpec
 
       def hash_from(example_list)
         example_list.inject({}) do |hash, example|
-          hash[example.fetch(:example_id)] = example
+          hash[Example.id_identity(example.fetch(:example_id))] = example
           hash
         end
       end
 
       def delete_previous_examples_that_no_longer_exist
-        @from_previous_runs.delete_if do |ex_id, _|
-          example_must_no_longer_exist?(ex_id)
+        @from_previous_runs.delete_if do |identity, _|
+          example_must_no_longer_exist?(identity)
         end
       end
 
-      def example_must_no_longer_exist?(ex_id)
+      def example_must_no_longer_exist?(identity)
         # Obviously, it exists if it was loaded for this spec run...
-        return false if @this_run.key?(ex_id)
+        return false if @this_run.key?(identity)
 
-        spec_file = spec_file_from(ex_id)
+        spec_file = identity.first
 
         # `this_run` includes examples that were loaded but not executed.
         # Given that, if the spec file for this example was loaded,
@@ -122,16 +122,12 @@ module RSpec
       end
 
       def loaded_spec_files
-        @loaded_spec_files ||= Set.new(@this_run.keys.map(&method(:spec_file_from)))
-      end
-
-      def spec_file_from(ex_id)
-        ex_id.split("[").first
+        @loaded_spec_files ||= Set.new(@this_run.keys.map(&:first))
       end
 
       def sort_value_from(example)
         file, scoped_id = Example.parse_id(example.fetch(:example_id))
-        [file, *scoped_id.split(":").map(&method(:Integer))]
+        [File.expand_path(file), *scoped_id.to_s.scan(/\d+/).map(&method(:Integer))]
       end
     end
 
