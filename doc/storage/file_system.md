@@ -91,6 +91,27 @@ If you want to delete all files in some directory, you can use
 storage.delete_prefixed("some_directory/") # deletes all files in "some_directory/"
 ```
 
+## Prefix cleanup plans
+
+For an approver-reviewed cleanup, create an inspectable plan before deletion:
+
+```rb
+plan = storage.plan_prefix("run/")
+storage.execute_plan(plan)
+```
+
+The plan records the exact boundary-matched objects and backend generations.
+At execution time, an entry is deleted only when its generation still
+matches the preview; a same-id overwrite or a delete followed by an
+identical rewrite is reported as `:skipped`. New objects created after the
+plan, such as `run/new`, are not part of the batch and remain untouched.
+Generation tokens persist in `.shrine-prefix-cleanup.json` at the storage
+root and are excluded from object listings.
+
+See [Prefix Cleanup Plans](../prefix_cleanup.md) for JSON summaries, result
+counts, interruption, and resume behavior. The legacy `#delete` and
+`#delete_prefixed` methods keep their original immediate semantics.
+
 ## Clearing cache
 
 If you're using FileSystem as cache, you will probably want to periodically

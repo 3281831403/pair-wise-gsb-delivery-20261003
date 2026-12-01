@@ -1,11 +1,15 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "json"
 require "pathname"
+require "shrine/storage/prefix_cleanup"
 
 class Shrine
   module Storage
     class FileSystem
+      include PrefixCleanup
+
       attr_reader :directory, :prefix, :permissions, :directory_permissions
 
       # Initializes a storage for uploading to the filesystem.
@@ -39,6 +43,7 @@ class Shrine
         @permissions = permissions
         @directory_permissions = directory_permissions
         @clean = clean
+        @prefix_cleanup_registry = nil
 
         unless @directory.exist?
           @directory.mkpath
@@ -55,6 +60,7 @@ class Shrine
         end
 
         path(id).chmod(permissions) if permissions
+        prefix_cleanup_remember_generation(id)
       end
 
       # Opens the file on the given location in read mode. Accepts additional
@@ -87,6 +93,8 @@ class Shrine
         path.delete
         clean(path) if clean?
       rescue Errno::ENOENT
+      ensure
+        prefix_cleanup_forget_generation(id)
       end
 
       # Deletes the specified directory on the filesystem.
@@ -94,6 +102,7 @@ class Shrine
       #    file_system.delete_prefixed("somekey/derivatives/")
       def delete_prefixed(delete_prefix)
         FileUtils.rm_rf path(delete_prefix)
+        prefix_cleanup_prune_prefix(delete_prefix)
       end
 
       # Deletes all files from the #directory. If a block is passed in, deletes
@@ -107,9 +116,11 @@ class Shrine
             next unless condition.call(path)
             path.delete
             clean(path) if clean?
+            prefix_cleanup_forget_generation(prefix_cleanup_logical_id(path))
           end
         else
           directory.children.each(&:rmtree)
+          @prefix_cleanup_registry = nil
         end
       end
 
@@ -183,6 +194,84 @@ class Shrine
         Pathname("#{directory}/") # add trailing slash to make it work with symlinks
           .find
           .each { |path| yield path if path.file? }
+      end
+
+      def prefix_cleanup_all_ids
+        ids = []
+        list_files(@directory) do |pathname|
+          next if pathname.basename.to_s == PrefixCleanup::REGISTRY_FILENAME
+
+          ids << prefix_cleanup_logical_id(pathname)
+        end
+        ids
+      end
+
+      def prefix_cleanup_generation(id)
+        prefix_cleanup_registry["generations"][id]
+      end
+
+      def prefix_cleanup_remember_generation(id)
+        registry = prefix_cleanup_registry
+        registry["sequence"] += 1
+        registry["generations"][id] = registry["sequence"]
+        prefix_cleanup_save_registry
+        registry["generations"][id]
+      end
+
+      def prefix_cleanup_forget_generation(id)
+        registry = prefix_cleanup_registry
+        return unless registry["generations"].key?(id)
+
+        registry["generations"].delete(id)
+        prefix_cleanup_save_registry
+      end
+
+      def prefix_cleanup_registry
+        return @prefix_cleanup_registry if @prefix_cleanup_registry
+
+        registry = { "sequence" => 0, "generations" => {} }
+        if File.file?(prefix_cleanup_registry_path)
+          begin
+            data = JSON.parse(File.read(prefix_cleanup_registry_path))
+            generations = data["generations"]
+            registry = {
+              "sequence" => data["sequence"].to_i,
+              "generations" => generations.is_a?(Hash) ? generations : {}
+            }
+          rescue JSON::ParserError
+            # A corrupt sidecar cannot provide generations; start a new sequence.
+          end
+        end
+
+        @prefix_cleanup_registry = registry
+      end
+
+      def prefix_cleanup_save_registry
+        File.write(
+          prefix_cleanup_registry_path,
+          JSON.generate(
+            "version" => 1,
+            "sequence" => @prefix_cleanup_registry["sequence"],
+            "generations" => @prefix_cleanup_registry["generations"]
+          )
+        )
+      end
+
+      def prefix_cleanup_registry_path
+        @directory.join(PrefixCleanup::REGISTRY_FILENAME)
+      end
+
+      def prefix_cleanup_prune_prefix(delete_prefix)
+        normalized_prefix = PrefixCleanup.normalize_prefix(delete_prefix)
+        registry = prefix_cleanup_registry
+        registry["generations"].delete_if do |id, _generation|
+          PrefixCleanup.under_prefix?(id, normalized_prefix)
+        end
+        prefix_cleanup_save_registry
+      end
+
+      def prefix_cleanup_logical_id(pathname)
+        pathname.relative_path_from(@directory).to_s.tr(File::SEPARATOR, "/")
       end
     end
   end
