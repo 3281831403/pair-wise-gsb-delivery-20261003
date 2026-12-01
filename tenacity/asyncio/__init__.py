@@ -159,9 +159,18 @@ class AsyncRetrying(BaseRetrying):
     @override
     async def _run_stop(self, retry_state: "RetryCallState") -> None:  # type: ignore[override]
         self.statistics["delay_since_first_attempt"] = retry_state.seconds_since_start
+        retry_state.stop_reason = None
+        retry_state.category_stop_hit = False
+        self._observe_stop_categories(retry_state)
         self.iter_state.stop_run_result = await _utils.wrap_to_async_func(self.stop)(
             retry_state
         )
+        if self.iter_state.stop_run_result:
+            if retry_state.category_stop_hit:
+                retry_state.stop_reason = f"category:{retry_state.exhausted_category}"
+            else:
+                retry_state.stop_reason = "stop_condition"
+        self._sync_category_statistics(retry_state)
 
     @override
     async def iter(self, retry_state: "RetryCallState") -> DoAttempt | DoSleep | t.Any:

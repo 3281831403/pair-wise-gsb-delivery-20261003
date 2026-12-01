@@ -146,6 +146,48 @@ You can combine several stop conditions by using the `|` operator:
         print("Stopping after 10 seconds or 5 retries")
         raise Exception
 
+Some retryable outcomes are different kinds of work and deserve separate
+budgets.  :class:`~tenacity.stop_after_category` counts matching outcomes per
+call and stops when one category reaches its own limit.  Existing retry rules
+can be used as category predicates, and a fallback can catch anything the
+earlier categories did not.
+
+.. code-block:: python
+
+    from tenacity import (
+        Retrying,
+        retry_always,
+        retry_if_exception_type,
+        retry_if_result,
+        stop_after_attempt,
+        stop_after_category,
+    )
+
+    stop = stop_after_category(
+        ("os_error", retry_if_exception_type(OSError), 2),
+        ("pending", retry_if_result(lambda value: value == "pending"), 3),
+        fallback=("fallback", retry_always, 5),
+    ) | stop_after_attempt(10)
+
+    retrying = Retrying(stop=stop)
+
+Categories are checked in declaration order and only one category owns an
+attempt.  Consequently an OSError that also matches the fallback above is
+charged only to ``os_error``.  Pass ``match="last"`` to make the last matching
+category own the attempt instead.
+
+For a single category, ``stop_after_attempt`` accepts the same predicate via
+``retry=`` (or ``predicate=``/``when=``) and an optional ``category=`` name:
+``stop_after_attempt(2, retry=retry_if_exception_type(OSError))``.
+
+After a call, ``retrying.category_report`` (also available as
+``retry_state.category_report`` in callbacks) reports counts, limits, the
+category that owned each attempt, and ``exhausted_category``.  If a global stop
+condition such as ``stop_after_attempt`` ends the call first,
+``exhausted_category`` stays ``None`` and ``stop_reason`` is
+``"stop_condition"``.  Counts are stored on the call state, so reusing the same
+stop strategy for another call starts from zero.
+
 Waiting before retrying
 ~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -423,6 +465,8 @@ Its most useful attributes are:
 * ``seconds_since_start`` — total elapsed seconds from the first attempt to the last outcome (``None`` if no outcome yet)
 * ``idle_for`` — cumulative seconds spent sleeping between attempts
 * ``start_time`` — :func:`time.monotonic` timestamp of the first attempt
+* ``category_report`` — categorized stop counts and the category that
+  exhausted its budget, when a categorized stop strategy is used
 
 For example, to log the total elapsed time after all retries:
 

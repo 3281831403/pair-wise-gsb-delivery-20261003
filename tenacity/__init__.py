@@ -61,10 +61,21 @@ from .retry import (
 # Import all built-in stop strategies for easier usage.
 from .stop import (
     stop_after_attempt,
+    stop_after_attempt_by,
+    stop_after_attempt_for,
+    stop_after_attempt_if,
+    stop_after_attempt_per_category,
+    stop_after_attempt_when,
+    stop_after_categories,
+    stop_after_category,
     stop_after_delay,
+    stop_after_exception,
+    stop_after_outcome_category,
+    stop_after_result,
     stop_all,
     stop_any,
     stop_before_delay,
+    stop_by_category,
     stop_never,
     stop_when_event_set,
 )
@@ -378,6 +389,19 @@ class BaseRetrying(ABC):
             self._local.iter_state = IterState()
         return self._local.iter_state  # type: ignore[no-any-return]
 
+    @property
+    def category_report(self) -> dict[str, t.Any]:
+        """Per-call report from a categorized stop strategy, if one was used."""
+        report = self.statistics.get("category_report")
+        if isinstance(report, dict):
+            return report
+        return {}
+
+    @property
+    def report(self) -> dict[str, t.Any]:
+        """Alias for :attr:`category_report`."""
+        return self.category_report
+
     def wraps(self, f: t.Callable[P, R]) -> "_RetryDecorated[P, R]":
         """Wrap a function for retrying.
 
@@ -431,7 +455,41 @@ class BaseRetrying(ABC):
 
     def _run_stop(self, retry_state: "RetryCallState") -> None:
         self.statistics["delay_since_first_attempt"] = retry_state.seconds_since_start
+        retry_state.stop_reason = None
+        retry_state.category_stop_hit = False
+        self._observe_stop_categories(retry_state)
         self.iter_state.stop_run_result = self.stop(retry_state)
+        if self.iter_state.stop_run_result:
+            if retry_state.category_stop_hit:
+                retry_state.stop_reason = f"category:{retry_state.exhausted_category}"
+            else:
+                retry_state.stop_reason = "stop_condition"
+        self._sync_category_statistics(retry_state)
+
+    def _observe_stop_categories(self, retry_state: "RetryCallState") -> None:
+        observe = getattr(self.stop, "observe", None)
+        if observe is not None:
+            observe(retry_state)
+        finish_observe = getattr(self.stop, "finish_observe", None)
+        if finish_observe is not None:
+            finish_observe(retry_state)
+        self._sync_category_statistics(retry_state)
+
+    def _sync_category_statistics(self, retry_state: "RetryCallState") -> None:
+        report = retry_state.category_report
+        if not report:
+            return
+        self.statistics["category_report"] = report
+        self.statistics["category_stop"] = report
+        self.statistics["category_counts"] = report["counts"]
+        self.statistics["category_limits"] = report["limits"]
+        self.statistics["category_assignments"] = report["assignments"]
+        self.statistics["last_category"] = report["last_category"]
+        self.statistics["exhausted_category"] = report["exhausted_category"]
+        self.statistics["category_exhausted"] = report["exhausted_category"]
+        self.statistics["stop_category"] = report["exhausted_category"]
+        if report["stop_reason"] is not None:
+            self.statistics["stop_reason"] = report["stop_reason"]
 
     def iter(self, retry_state: "RetryCallState") -> DoAttempt | DoSleep | t.Any:
         self._begin_iter(retry_state)
@@ -461,6 +519,8 @@ class BaseRetrying(ABC):
         if not (self.iter_state.is_explicit_retry or self.iter_state.retry_run_result):
             self._add_action_func(lambda rs: rs.outcome.result())
             return
+
+        self._observe_stop_categories(retry_state)
 
         if self.after is not None:
             self._add_action_func(self.after)
@@ -620,6 +680,22 @@ class RetryCallState:
         self.next_action: RetryAction | None = None
         #: Next sleep time as decided by the retry manager.
         self.upcoming_sleep: float = 0.0
+        #: Number of matching outcomes seen by each category in a categorized stop.
+        self.category_counts: dict[str, int] = {}
+        #: Configured limits for each category.
+        self.category_limits: dict[str, int] = {}
+        #: Count of matching outcomes for each category.
+        self.category_matches: dict[str, int] = {}
+        #: Which category owned each retryable attempt, in order.
+        self.category_assignments: list[dict[str, t.Any]] = []
+        #: Most recently owned category.
+        self.last_category: str | None = None
+        #: Category whose limit was reached, if any.
+        self.exhausted_category: str | None = None
+        #: Why the retry loop finally stopped ("category:..." or "stop_condition").
+        self.stop_reason: str | None = None
+        #: Set by a category stop rule when it actually voted to stop.
+        self.category_stop_hit: bool = False
 
     def get_fn_name(self) -> str:
         """Get the name of the function being retried.
@@ -637,6 +713,50 @@ class RetryCallState:
         if self.outcome_timestamp is None:
             return None
         return self.outcome_timestamp - self.start_time
+
+    @property
+    def category_report(self) -> dict[str, t.Any]:
+        """Classification counters and the final category decision for this call."""
+        if not self.category_assignments and not self.category_limits:
+            return {}
+        categories = {
+            name: {
+                "count": count,
+                "limit": self.category_limits.get(name),
+                "remaining": max(self.category_limits.get(name, 0) - count, 0),
+                "exhausted": (
+                    self.category_limits.get(name) is not None
+                    and count >= self.category_limits[name]
+                ),
+            }
+            for name, count in self.category_counts.items()
+        }
+        exhausted_categories = [
+            name
+            for name, count in self.category_counts.items()
+            if self.category_limits.get(name) is not None
+            and count >= self.category_limits[name]
+        ]
+        return {
+            "counts": dict(self.category_counts),
+            "limits": dict(self.category_limits),
+            "matches": dict(self.category_matches),
+            "categories": categories,
+            "remaining": {
+                name: details["remaining"] for name, details in categories.items()
+            },
+            "assignments": [dict(item) for item in self.category_assignments],
+            "last_category": self.last_category,
+            "exhausted_category": self.exhausted_category,
+            "exhausted": self.exhausted_category is not None,
+            "exhausted_categories": exhausted_categories,
+            "stop_reason": self.stop_reason,
+        }
+
+    @property
+    def stop_report(self) -> dict[str, t.Any]:
+        """Alias for :attr:`category_report`."""
+        return self.category_report
 
     def prepare_for_next_attempt(self) -> None:
         self.outcome = None
@@ -852,10 +972,21 @@ __all__ = [
     "sleep",
     "sleep_using_event",
     "stop_after_attempt",
+    "stop_after_attempt_by",
+    "stop_after_attempt_for",
+    "stop_after_attempt_if",
+    "stop_after_attempt_per_category",
+    "stop_after_attempt_when",
+    "stop_after_categories",
+    "stop_after_category",
     "stop_after_delay",
+    "stop_after_exception",
+    "stop_after_outcome_category",
+    "stop_after_result",
     "stop_all",
     "stop_any",
     "stop_before_delay",
+    "stop_by_category",
     "stop_never",
     "stop_when_event_set",
     "wait_chain",

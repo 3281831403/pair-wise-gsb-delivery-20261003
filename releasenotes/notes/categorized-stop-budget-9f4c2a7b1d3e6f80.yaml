@@ -1,0 +1,8 @@
+---
+features:
+  - |
+    Add ``stop_after_category`` for per-outcome-category retry budgets.
+    Categories use existing retry predicates, compose with regular stop
+    conditions, assign overlapping outcomes to one category by declaration
+    order, and leave per-call counts and the exhausted category in
+    ``category_report``.
