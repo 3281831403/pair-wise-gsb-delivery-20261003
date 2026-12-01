@@ -34,6 +34,28 @@ class DequeueTimeout(Exception):
     """Raised when a blocking dequeue times out before any job arrives on the queues."""
 
 
+class StaleJobCleanupLimit(Exception):
+    """Raised when a dequeue call has cleaned up its full quota of stale job
+    references.
+
+    A stale reference is a job ID popped from a queue whose job hash no longer
+    exists (expired or deleted). RQ normally drops these references silently and
+    keeps dequeueing; when a ``dequeue_budget`` is passed to
+    :meth:`~rq.queue.Queue.dequeue_any`, this exception is raised as soon as the
+    budget has been spent, so callers can tell "this cleanup pass is done" apart
+    from "no work is available" (``None``) and ordinary dequeue errors.
+
+    Attributes:
+        removed: Number of stale references actually removed during the call.
+        queue_key: Key of the queue on which the budget was exhausted.
+    """
+
+    def __init__(self, removed: int, queue_key: str | None = None):
+        self.removed = removed
+        self.queue_key = queue_key
+        super().__init__(f'Stale job cleanup budget exhausted after removing {removed} reference(s)')
+
+
 class ShutDownImminentException(BaseException):
     """Raised in the work horse to cancel the running job before a forced stop.
 

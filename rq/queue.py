@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 from .callbacks import Callback, execute_failure_callback, execute_success_callback
 from .defaults import DEFAULT_RESULT_TTL, RQ_KEY_PREFIX
 from .dependency import Dependency
-from .exceptions import DequeueTimeout, NoSuchJobError
+from .exceptions import DequeueTimeout, NoSuchJobError, StaleJobCleanupLimit
 from .intermediate_queue import IntermediateQueue
 from .job import Job, JobStatus
 from .job_lifecycle import format_exc_info, record_job_failure
@@ -1753,6 +1753,7 @@ class Queue:
         job_class: type[Job] | None = None,
         serializer: Serializer | str | None = None,
         death_penalty_class: type[BaseDeathPenalty] | None = None,
+        dequeue_budget: int | None = None,
     ) -> tuple[Job, Queue] | None:
         """Class method returning the job_class instance at the front of the given
         set of Queues, where the order of the queues is important.
@@ -1764,6 +1765,22 @@ class Queue:
 
         See the documentation of cls.lpop for the interpretation of timeout.
 
+        Queue lists may contain stale references: job IDs whose hash has expired
+        or been deleted. These are silently dropped while dequeueing continues.
+        Pass ``dequeue_budget`` to cap how many stale references a single call
+        is allowed to drop. When the budget is spent, :class:`StaleJobCleanupLimit`
+        is raised instead of scanning further (lower-priority queues are not
+        consulted, so pending work on the current queue is not masked). The
+        exception reports how many references were actually removed and on which
+        queue key; callers can simply invoke ``dequeue_any`` again with a fresh
+        budget to continue.
+
+        Only references that were popped and confirmed missing count against the
+        budget. Blocking waits, valid jobs and read/fetch errors do not. With
+        ``dequeue_budget=None`` (the default) behavior is unchanged: stale
+        references are dropped without limit and the return value is either a
+        ``(job, queue)`` tuple or ``None`` when every queue is empty.
+
         Args:
             queues (Iterable[Queue]): Iterable of queue objects
             timeout (Optional[int]): Timeout for the LPOP
@@ -1771,14 +1788,21 @@ class Queue:
             job_class (Optional[Type[Job]], optional): The job class. Defaults to None.
             serializer (Optional[Union[Serializer, str]], optional): Serializer to use. Defaults to None.
             death_penalty_class (Optional[Type[BaseDeathPenalty]], optional): The death penalty class. Defaults to None.
+            dequeue_budget (Optional[int]): Maximum number of stale job references
+                removed during this call. ``None`` keeps the legacy, unlimited
+                behavior. A budget of ``0`` stops the call as soon as the first
+                stale head is confirmed (the head itself is already popped at
+                that point).
 
         Raises:
+            StaleJobCleanupLimit: The stale-reference budget was exhausted.
             e: Any exception
 
         Returns:
             job, queue (Tuple[Job, Queue]): A tuple of Job, Queue
         """
         queue_keys = [queue.key for queue in queues]
+        stale_removed = 0
         while True:
             if len(queue_keys) == 1 and get_version(connection) >= (6, 2, 0):
                 result = cls.lmove(connection, queue_keys[0], timeout)
@@ -1796,6 +1820,13 @@ class Queue:
                 death_penalty_class=death_penalty_class,
             )
             if job_fetch_result is None:
+                # The popped reference was confirmed stale, so it is the only
+                # event that spends the budget. Blocking timeouts, valid jobs
+                # and errors from Redis/Job.fetch are handled elsewhere and are
+                # never counted.
+                stale_removed += 1
+                if dequeue_budget is not None and stale_removed >= dequeue_budget:
+                    raise StaleJobCleanupLimit(stale_removed, queue_key)
                 continue
             return job_fetch_result
 
