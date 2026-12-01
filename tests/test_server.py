@@ -1083,6 +1083,133 @@ class HandshakeTests(unittest.TestCase):
         self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
         self.assertIsNone(server.subprotocol)
 
+    def test_select_subprotocol_overrides_priority(self):
+        """Server overrides the default priority with select_subprotocol."""
+        calls = []
+
+        def select_subprotocol(protocol, subprotocols):
+            # The connection doesn't expose a subprotocol while negotiating.
+            assert protocol.subprotocol is None
+            calls.append(subprotocols)
+            return "json.v1"
+
+        server = ServerProtocol(
+            subprotocols=["json.v2", "json.v1"],
+            select_subprotocol=select_subprotocol,
+        )
+        request = make_request()
+        request.headers["Sec-WebSocket-Protocol"] = "json.v2, json.v1"
+        response = server.accept(request)
+        server.send_response(response)
+
+        self.assertHandshakeSuccess(server)
+        self.assertEqual(response.headers["Sec-WebSocket-Protocol"], "json.v1")
+        self.assertEqual(server.subprotocol, "json.v1")
+        self.assertEqual(len(calls), 1)
+
+    def test_select_subprotocol_not_offered_by_client(self):
+        """Server rejects a subprotocol that the client didn't offer."""
+        calls = []
+
+        def select_subprotocol(protocol, subprotocols):
+            calls.append(subprotocols)
+            return "json.v2"
+
+        server = ServerProtocol(
+            subprotocols=["json.v2", "json.v1"],
+            select_subprotocol=select_subprotocol,
+        )
+        request = make_request()
+        request.headers["Sec-WebSocket-Protocol"] = "json.v1"
+        response = server.accept(request)
+        server.send_response(response)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
+        self.assertIsNone(server.subprotocol)
+        self.assertHandshakeError(
+            server,
+            NegotiationError,
+            "invalid subprotocol; client didn't offer json.v2",
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_select_subprotocol_not_supported_by_server(self):
+        """Server rejects a subprotocol that it doesn't support."""
+        calls = []
+
+        def select_subprotocol(protocol, subprotocols):
+            calls.append(subprotocols)
+            return "json.v3"
+
+        server = ServerProtocol(
+            subprotocols=["json.v2", "json.v1"],
+            select_subprotocol=select_subprotocol,
+        )
+        request = make_request()
+        request.headers["Sec-WebSocket-Protocol"] = "json.v3, json.v1"
+        response = server.accept(request)
+        server.send_response(response)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
+        self.assertIsNone(server.subprotocol)
+        self.assertHandshakeError(
+            server,
+            NegotiationError,
+            "invalid subprotocol; expected one of json.v2, json.v1",
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_select_subprotocol_declines(self):
+        """Server continues without a subprotocol when select_subprotocol says so."""
+        calls = []
+
+        def select_subprotocol(protocol, subprotocols):
+            calls.append(subprotocols)
+            return None
+
+        server = ServerProtocol(
+            subprotocols=["json.v2", "json.v1"],
+            select_subprotocol=select_subprotocol,
+        )
+        request = make_request()
+        request.headers["Sec-WebSocket-Protocol"] = "json.v2, json.v1"
+        response = server.accept(request)
+        server.send_response(response)
+
+        self.assertHandshakeSuccess(server)
+        self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
+        self.assertIsNone(server.subprotocol)
+        self.assertEqual(len(calls), 1)
+
+    def test_select_subprotocol_raises_negotiation_error(self):
+        """Server rejects the handshake when select_subprotocol fails."""
+        calls = []
+
+        def select_subprotocol(protocol, subprotocols):
+            calls.append(subprotocols)
+            raise NegotiationError("unsupported subprotocol policy")
+
+        server = ServerProtocol(
+            subprotocols=["json.v2", "json.v1"],
+            select_subprotocol=select_subprotocol,
+        )
+        request = make_request()
+        request.headers["Sec-WebSocket-Protocol"] = "json.v1"
+        response = server.accept(request)
+        server.send_response(response)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
+        self.assertIsNone(server.subprotocol)
+        self.assertHandshakeError(
+            server,
+            NegotiationError,
+            "unsupported subprotocol policy",
+        )
+        self.assertEqual(len(calls), 1)
+
 
 class MiscTests(unittest.TestCase):
     def test_bypass_handshake(self):

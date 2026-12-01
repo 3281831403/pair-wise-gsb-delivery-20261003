@@ -451,7 +451,24 @@ class ServerProtocol(Protocol):
             ],
             [],
         )
-        return self.select_subprotocol(subprotocols)
+        subprotocol = self.select_subprotocol(subprotocols)
+        if subprotocol is not None:
+            # The selected subprotocol must have been offered by the client.
+            if subprotocol not in subprotocols:
+                raise NegotiationError(
+                    f"invalid subprotocol; client didn't offer {subprotocol}"
+                )
+            # If the server declares supported subprotocols, the selected
+            # subprotocol must be one of them.
+            if (
+                self.available_subprotocols is not None
+                and subprotocol not in self.available_subprotocols
+            ):
+                raise NegotiationError(
+                    "invalid subprotocol; expected one of "
+                    + ", ".join(self.available_subprotocols)
+                )
+        return subprotocol
 
     def select_subprotocol(
         self,
@@ -487,6 +504,10 @@ class ServerProtocol(Protocol):
             Selected subprotocol, if a common subprotocol was found.
 
             :obj:`None` to continue without a subprotocol.
+
+            The return value must be a subprotocol offered by the client and,
+            if the server declares supported subprotocols, one of them; else
+            the handshake fails with an HTTP 400 error.
 
         Raises:
             NegotiationError: Custom implementations may raise this exception

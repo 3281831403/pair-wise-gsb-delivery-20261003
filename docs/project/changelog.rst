@@ -35,6 +35,11 @@ notice.
 Bug fixes
 .........
 
+* Validated the result of :attr:`~server.ServerProtocol.select_subprotocol`
+  during the opening handshake; a subprotocol that the client didn't offer or
+  that the server doesn't support now aborts the handshake with an HTTP 400
+  error instead of being sent to the client.
+
 * Fixed a regression in 17.3 where :meth:`~sync.connection.Connection.close` in
   the sync implementation could hang on Linux.
 

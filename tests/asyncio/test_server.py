@@ -123,6 +123,58 @@ class ServerTests(EvalShellMixin, LoggingTestCase, unittest.IsolatedAsyncioTestC
             "server rejected WebSocket connection: HTTP 500",
         )
 
+    async def test_select_no_subprotocol(self):
+        """Server continues without a subprotocol when select_subprotocol says so."""
+
+        def select_subprotocol(ws, subprotocols):
+            ws.select_subprotocol_ran = True
+            return None
+
+        async with serve(
+            *args,
+            subprotocols=["chat"],
+            select_subprotocol=select_subprotocol,
+        ) as server:
+            async with connect(get_uri(server), subprotocols=["chat"]) as client:
+                await self.assertEval(client, "ws.select_subprotocol_ran", "True")
+                await self.assertEval(client, "ws.subprotocol", "None")
+                self.assertIsNone(client.subprotocol)
+
+    async def test_select_subprotocol_returns_invalid_subprotocol(self):
+        """Server rejects handshake if select_subprotocol returns a bad result."""
+        selects = []
+        responses = []
+
+        def select_subprotocol(ws, subprotocols):
+            selects.append(list(subprotocols))
+            return "otherchat"
+
+        def process_response(ws, request, response):
+            # The connection isn't upgraded yet when the response is inspected.
+            responses.append((ws.protocol.state.name, response))
+
+        async with serve(
+            *args,
+            subprotocols=["chat"],
+            select_subprotocol=select_subprotocol,
+            process_response=process_response,
+        ) as server:
+            with self.assertRaises(InvalidStatus) as raised:
+                async with connect(get_uri(server), subprotocols=["chat"]):
+                    self.fail("did not raise")
+
+        self.assertEqual(
+            str(raised.exception),
+            "server rejected WebSocket connection: HTTP 400",
+        )
+        self.assertEqual(len(selects), 1)
+        self.assertEqual(len(responses), 1)
+        state_name, response = responses[0]
+        self.assertEqual(state_name, "CONNECTING")
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn("Sec-WebSocket-Protocol", response.headers)
+        self.assertNotIn("Sec-WebSocket-Accept", response.headers)
+
     async def test_compression_is_enabled(self):
         """Server enables compression by default."""
         async with serve(*args) as server:
