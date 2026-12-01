@@ -1,0 +1,491 @@
+{
+  "meta": {
+    "generated_at_utc": "2026-12-01T20:24:39+00:00",
+    "python": "3.12.14",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "websockets_version": "17.5.dev0+gunknown",
+    "websockets_file": "F:\\GSB\\workspaces\\midnight-personal-110-20261202\\native\\56619\\src\\websockets\\__init__.py",
+    "git_commit": "51809fc",
+    "topology": "client(websockets.connect/send) -> WireTap transparent relay + passive frame parser -> websockets.serve loopback server"
+  },
+  "wire_frames": [
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 1,
+      "fin": false,
+      "opcode": 2,
+      "opcode_name": "BINARY",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "b''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 2,
+      "fin": true,
+      "opcode": 0,
+      "opcode_name": "CONTINUATION",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "b''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 3,
+      "fin": false,
+      "opcode": 1,
+      "opcode_name": "TEXT",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 4,
+      "fin": true,
+      "opcode": 0,
+      "opcode_name": "CONTINUATION",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "b''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 5,
+      "fin": true,
+      "opcode": 2,
+      "opcode_name": "BINARY",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "b''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 6,
+      "fin": true,
+      "opcode": 1,
+      "opcode_name": "TEXT",
+      "masked": true,
+      "payload_len": 0,
+      "payload_preview": "''",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 7,
+      "fin": true,
+      "opcode": 1,
+      "opcode_name": "TEXT",
+      "masked": true,
+      "payload_len": 19,
+      "payload_preview": "'BOUNDARY-MARKER-001'",
+      "close_code": null
+    },
+    {
+      "conn": "main",
+      "direction": "c->s",
+      "seq": 8,
+      "fin": true,
+      "opcode": 8,
+      "opcode_name": "CLOSE",
+      "masked": true,
+      "payload_len": 2,
+      "payload_preview": "close code=1000 reason=''",
+      "close_code": 1000
+    },
+    {
+      "conn": "main",
+      "direction": "s->c",
+      "seq": 9,
+      "fin": true,
+      "opcode": 8,
+      "opcode_name": "CLOSE",
+      "masked": false,
+      "payload_len": 2,
+      "payload_preview": "close code=1000 reason=''",
+      "close_code": 1000
+    },
+    {
+      "conn": "failure",
+      "direction": "c->s",
+      "seq": 1,
+      "fin": false,
+      "opcode": 2,
+      "opcode_name": "BINARY",
+      "masked": true,
+      "payload_len": 25,
+      "payload_preview": "b'first-segment-before-boom'",
+      "close_code": null
+    },
+    {
+      "conn": "failure",
+      "direction": "c->s",
+      "seq": 2,
+      "fin": true,
+      "opcode": 8,
+      "opcode_name": "CLOSE",
+      "masked": true,
+      "payload_len": 29,
+      "payload_preview": "close code=1011 reason='error in fragmented message'",
+      "close_code": 1011
+    },
+    {
+      "conn": "failure",
+      "direction": "s->c",
+      "seq": 3,
+      "fin": true,
+      "opcode": 8,
+      "opcode_name": "CLOSE",
+      "masked": false,
+      "payload_len": 31,
+      "payload_preview": "close code=1002 reason='incomplete fragmented message'",
+      "close_code": 1002
+    }
+  ],
+  "sender_calls": [
+    {
+      "conn": "main",
+      "case": "stream-none",
+      "description": "async iterator that produces no items",
+      "input_kind": "AsyncIterable",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.07,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": []
+    },
+    {
+      "conn": "main",
+      "case": "stream-one-empty-bytes",
+      "description": "async iterator yielding exactly one b''",
+      "input_kind": "AsyncIterable",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.25,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": [
+        {
+          "seq": 1,
+          "direction": "c->s",
+          "fin": false,
+          "opcode": 2,
+          "opcode_name": "BINARY",
+          "payload_len": 0,
+          "payload_preview": "b''",
+          "close_code": null
+        },
+        {
+          "seq": 2,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 0,
+          "opcode_name": "CONTINUATION",
+          "payload_len": 0,
+          "payload_preview": "b''",
+          "close_code": null
+        }
+      ]
+    },
+    {
+      "conn": "main",
+      "case": "stream-one-empty-text",
+      "description": "async iterator yielding exactly one ''",
+      "input_kind": "AsyncIterable",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.18,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": [
+        {
+          "seq": 3,
+          "direction": "c->s",
+          "fin": false,
+          "opcode": 1,
+          "opcode_name": "TEXT",
+          "payload_len": 0,
+          "payload_preview": "''",
+          "close_code": null
+        },
+        {
+          "seq": 4,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 0,
+          "opcode_name": "CONTINUATION",
+          "payload_len": 0,
+          "payload_preview": "b''",
+          "close_code": null
+        }
+      ]
+    },
+    {
+      "conn": "main",
+      "case": "control-explicit-empty-bytes",
+      "description": "explicit control: await ws.send(b'')",
+      "input_kind": "bytes-like (unfragmented)",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.14,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": [
+        {
+          "seq": 5,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 2,
+          "opcode_name": "BINARY",
+          "payload_len": 0,
+          "payload_preview": "b''",
+          "close_code": null
+        }
+      ]
+    },
+    {
+      "conn": "main",
+      "case": "control-explicit-empty-text",
+      "description": "explicit control: await ws.send('')",
+      "input_kind": "str (unfragmented)",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.17,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": [
+        {
+          "seq": 6,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 1,
+          "opcode_name": "TEXT",
+          "payload_len": 0,
+          "payload_preview": "''",
+          "close_code": null
+        }
+      ]
+    },
+    {
+      "conn": "main",
+      "case": "boundary-marker",
+      "description": "ordinary boundary marker: await ws.send('BOUNDARY-MARKER-001')",
+      "input_kind": "str (unfragmented)",
+      "state_before": "OPEN",
+      "send_outcome": "returned",
+      "sender_exception_type": null,
+      "sender_exception": null,
+      "elapsed_ms": 0.16,
+      "state_after": "OPEN",
+      "close_code_after": null,
+      "close_reason_after": null,
+      "wire_frames": [
+        {
+          "seq": 7,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 1,
+          "opcode_name": "TEXT",
+          "payload_len": 19,
+          "payload_preview": "'BOUNDARY-MARKER-001'",
+          "close_code": null
+        }
+      ]
+    },
+    {
+      "conn": "failure",
+      "case": "stream-boom-after-first-segment",
+      "description": "async iterator yields one real segment then raises AppStreamError",
+      "input_kind": "AsyncIterable",
+      "state_before": "OPEN",
+      "send_outcome": "raised",
+      "sender_exception_type": "__main__.AppStreamError",
+      "sender_exception": "upstream application failed after first segment",
+      "elapsed_ms": 0.8,
+      "state_after": "CLOSED",
+      "close_code_after": 1006,
+      "close_reason_after": "",
+      "wire_frames": [
+        {
+          "seq": 1,
+          "direction": "c->s",
+          "fin": false,
+          "opcode": 2,
+          "opcode_name": "BINARY",
+          "payload_len": 25,
+          "payload_preview": "b'first-segment-before-boom'",
+          "close_code": null
+        },
+        {
+          "seq": 2,
+          "direction": "c->s",
+          "fin": true,
+          "opcode": 8,
+          "opcode_name": "CLOSE",
+          "payload_len": 29,
+          "payload_preview": "close code=1011 reason='error in fragmented message'",
+          "close_code": 1011
+        },
+        {
+          "seq": 3,
+          "direction": "s->c",
+          "fin": true,
+          "opcode": 8,
+          "opcode_name": "CLOSE",
+          "payload_len": 31,
+          "payload_preview": "close code=1002 reason='incomplete fragmented message'",
+          "close_code": 1002
+        }
+      ]
+    }
+  ],
+  "next_send_probe": {
+    "case": "next-send-after-application-exception",
+    "settled_closed": true,
+    "state_before_probe": "CLOSED",
+    "close_code_before_probe": 1006,
+    "close_reason_before_probe": "",
+    "outcome": "raised",
+    "exception_type": "websockets.exceptions.ConnectionClosedError",
+    "exception": "sent 1011 (internal error) error in fragmented message; no close frame received",
+    "exception_close_code": null,
+    "exception_sent_close_code": 1011,
+    "state_after_probe": "CLOSED",
+    "close_code_after_probe": 1006
+  },
+  "server_observations": {
+    "main": {
+      "case": "main",
+      "path": "/?case=main",
+      "messages": [
+        {
+          "seq": 0,
+          "repr": "b''",
+          "python_type": "bytes",
+          "length": 0
+        },
+        {
+          "seq": 1,
+          "repr": "''",
+          "python_type": "str",
+          "length": 0
+        },
+        {
+          "seq": 2,
+          "repr": "b''",
+          "python_type": "bytes",
+          "length": 0
+        },
+        {
+          "seq": 3,
+          "repr": "''",
+          "python_type": "str",
+          "length": 0
+        },
+        {
+          "seq": 4,
+          "repr": "'BOUNDARY-MARKER-001'",
+          "python_type": "str",
+          "length": 19
+        }
+      ],
+      "handler_ended_with": "clean-iteration-end",
+      "handler_error_type": null,
+      "handler_error": null,
+      "exception_close_code": null,
+      "close_code": 1000,
+      "close_reason": ""
+    },
+    "failure": {
+      "case": "failure",
+      "path": "/?case=failure",
+      "messages": [],
+      "handler_ended_with": "raised",
+      "handler_error_type": "websockets.exceptions.ConnectionClosedError",
+      "handler_error": "received 1011 (internal error) error in fragmented message; then sent 1002 (protocol error) incomplete fragmented message",
+      "exception_close_code": 1011,
+      "close_code": 1011,
+      "close_reason": "error in fragmented message"
+    }
+  },
+  "checks": [
+    {
+      "name": "main connection wire frame sequence matches the six sends",
+      "ok": true,
+      "detail": "data_frames=[(False, 2, 'BINARY', 0), (True, 0, 'CONTINUATION', 0), (False, 1, 'TEXT', 0), (True, 0, 'CONTINUATION', 0), (True, 2, 'BINARY', 0), (True, 1, 'TEXT', 0), (True, 1, 'TEXT', 19)]; trailing_close=[{'conn': 'main', 'direction': 'c->s', 'seq': 8, 'fin': True, 'opcode': 8, 'opcode_name': 'CLOSE', 'masked': True, 'payload_len': 2, 'payload_preview': \"close code=1000 reason=''\", 'close_code': 1000}]"
+    },
+    {
+      "name": "zero-yield iterator emits zero frames (no frame before the empty-bytes case)",
+      "ok": true,
+      "detail": "wire_frames=[]"
+    },
+    {
+      "name": "receiver completes five messages in order with Python types bytes,str,bytes,str,str",
+      "ok": true,
+      "detail": "reprs=[\"b''\", \"''\", \"b''\", \"''\", \"'BOUNDARY-MARKER-001'\"] types=['bytes', 'str', 'bytes', 'str', 'str']"
+    },
+    {
+      "name": "zero-yield case leaves the connection OPEN and the marker is delivered",
+      "ok": true,
+      "detail": "state=OPEN"
+    },
+    {
+      "name": "boom stream sends BINARY FIN=0 with the first segment then CLOSE 1011",
+      "ok": true,
+      "detail": "failure c->s frames=[{'conn': 'failure', 'direction': 'c->s', 'seq': 1, 'fin': False, 'opcode': 2, 'opcode_name': 'BINARY', 'masked': True, 'payload_len': 25, 'payload_preview': \"b'first-segment-before-boom'\", 'close_code': None}, {'conn': 'failure', 'direction': 'c->s', 'seq': 2, 'fin': True, 'opcode': 8, 'opcode_name': 'CLOSE', 'masked': True, 'payload_len': 29, 'payload_preview': \"close code=1011 reason='error in fragmented message'\", 'close_code': 1011}]"
+    },
+    {
+      "name": "server answers close-mid-fragment with CLOSE 1002 incomplete fragmented message",
+      "ok": true,
+      "detail": "failure s->c frames=[{'conn': 'failure', 'direction': 's->c', 'seq': 3, 'fin': True, 'opcode': 8, 'opcode_name': 'CLOSE', 'masked': False, 'payload_len': 31, 'payload_preview': \"close code=1002 reason='incomplete fragmented message'\", 'close_code': 1002}]"
+    },
+    {
+      "name": "sender sees the original application exception AppStreamError",
+      "ok": true,
+      "detail": "call=raised exc=__main__.AppStreamError: upstream application failed after first segment"
+    },
+    {
+      "name": "failure connection reaches CLOSED state",
+      "ok": true,
+      "detail": "before=CLOSED after=CLOSED client_close_code=1006"
+    },
+    {
+      "name": "next send after the application exception raises ConnectionClosedError",
+      "ok": true,
+      "detail": "outcome=raised exc=websockets.exceptions.ConnectionClosedError: sent 1011 (internal error) error in fragmented message; no close frame received"
+    },
+    {
+      "name": "server never completes the interrupted first segment as a message",
+      "ok": true,
+      "detail": "messages=[] handler_error=websockets.exceptions.ConnectionClosedError: received 1011 (internal error) error in fragmented message; then sent 1002 (protocol error) incomplete fragmented message"
+    }
+  ]
+}
