@@ -294,6 +294,63 @@ class TestLoadScheduling:
         assert isinstance(rep.longrepr, str)
         assert "Different tests were collected between" in rep.longrepr
 
+    def test_schedule_same_set_different_order(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        config = pytester.parseconfig("--tx=2*popen", "--load-sameset")
+        sched = LoadScheduling(config)
+        node1, node2 = MockNode(), MockNode()
+        sched.add_node(node1)
+        sched.add_node(node2)
+        collection = ["a.py::test_1", "a.py::test_2"]
+        sched.add_node_collection(node1, collection)
+        sched.add_node_collection(node2, list(reversed(collection)))
+        sched.schedule()
+
+        assert sched.collection == collection
+        # Both workers are asked to run the first item in their own collection.
+        assert node1.sent == [0]
+        assert node2.sent == [0]
+        # Internally, pending items are tracked by the canonical collection.
+        assert sched.node2pending[node1] == [0]
+        assert sched.node2pending[node2] == [1]
+
+        sched.mark_test_complete(node1, 0)
+        sched.mark_test_complete(node2, 0)
+        assert sched.node2pending[node1] == []
+        assert sched.node2pending[node2] == []
+        assert sched.tests_finished
+
+    def test_same_set_still_reports_missing_and_extra_tests(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        class CollectHook:
+            def __init__(self) -> None:
+                self.reports: list[pytest.CollectReport] = []
+
+            def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+                self.reports.append(report)
+
+        collect_hook = CollectHook()
+        config = pytester.parseconfig("--tx=2*popen", "--load-sameset")
+        config.pluginmanager.register(collect_hook, "collect_hook")
+        sched = LoadScheduling(config)
+        node1, node2 = MockNode(), MockNode()
+        sched.add_node(node1)
+        sched.add_node(node2)
+        sched.add_node_collection(node1, ["a.py::test_1", "a.py::test_2"])
+        sched.add_node_collection(node2, ["a.py::test_2", "a.py::test_3"])
+        sched.schedule()
+
+        assert not node1.sent
+        assert not node2.sent
+        assert len(collect_hook.reports) == 1
+        rep = collect_hook.reports[0]
+        assert isinstance(rep.longrepr, str)
+        assert "Different tests were collected between" in rep.longrepr
+        assert "-a.py::test_1" in rep.longrepr
+        assert "+a.py::test_3" in rep.longrepr
+
 
 class TestWorkStealingScheduling:
     def test_ideal_case(self, pytester: pytest.Pytester) -> None:

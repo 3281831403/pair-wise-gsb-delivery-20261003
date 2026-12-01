@@ -22,6 +22,59 @@ class TestDistribution:
         assert result.ret == 0
         result.stdout.fnmatch_lines(["*1 passed*"])
 
+    def test_load_sameset_with_reordered_collection(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        pytester.makeconftest(
+            """
+            def pytest_collection_modifyitems(config, items):
+                workerinput = getattr(config, "workerinput", None)
+                if workerinput is not None and workerinput["workerid"] == "gw1":
+                    items.reverse()
+            """
+        )
+        pytester.makepyfile(
+            """
+            def test_a():
+                pass
+            def test_b():
+                pass
+            """
+        )
+        result = pytester.runpytest("-n2", "--dist=load", "--load-sameset", "-v")
+        result.assert_outcomes(passed=2)
+        outcomes = parse_tests_and_workers_from_output(result.outlines)
+        assert {worker for worker, _, _ in outcomes} == {"gw0", "gw1"}
+        assert {nodeid.rsplit("::", 1)[-1] for _, _, nodeid in outcomes} == {
+            "test_a",
+            "test_b",
+        }
+
+    def test_load_sameset_with_missing_test_is_collection_error(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        pytester.makeconftest(
+            """
+            def pytest_collection_modifyitems(config, items):
+                workerinput = getattr(config, "workerinput", None)
+                if workerinput is not None and workerinput["workerid"] == "gw1":
+                    items.pop(0)
+            """
+        )
+        pytester.makepyfile(
+            """
+            def test_a():
+                pass
+            def test_b():
+                pass
+            """
+        )
+        result = pytester.runpytest("-n2", "--dist=load", "--load-sameset")
+        assert result.ret != 0
+        result.stdout.fnmatch_lines(
+            ["Different tests were collected between gw* and gw*"]
+        )
+
     def test_ramp_reports_ramp_period(self, pytester: pytest.Pytester) -> None:
         pytester.makepyfile(
             """

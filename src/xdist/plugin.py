@@ -340,6 +340,20 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "Unlimited if not set."
         ),
     )
+    group.addoption(
+        "--load-sameset",
+        "--load-same-set",
+        "--load-order-insensitive",
+        dest="loadsameset",
+        action="store_true",
+        default=False,
+        help=(
+            "Allow --dist=load workers to run even if they collected the same "
+            "tests in a different order.\n"
+            "Collection differences are still reported if any worker has "
+            "missing or extra tests."
+        ),
+    )
 
     parser.addini(
         "rsyncdirs",

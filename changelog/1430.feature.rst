@@ -1,0 +1,3 @@
+Add ``--load-sameset`` to allow ``--dist=load`` workers to run when they collect
+the same tests in a different order. Missing or extra tests are still reported as
+a collection difference.

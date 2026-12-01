@@ -68,7 +68,11 @@ The test distribution algorithm is configured with the ``--dist`` command-line o
 
 * ``--dist load`` **(default)**: Sends pending tests to any worker that is
   available, without any guaranteed order. Scheduling can be fine-tuned with
-  the `--maxschedchunk` option, see output of `pytest --help`.
+  the `--maxschedchunk` option, see output of `pytest --help`. By default,
+  workers must collect the tests in the same order. If local plugins can
+  reorder collection while keeping the same test set, pass
+  ``--load-sameset`` to let those workers run together. Missing or extra
+  tests are still reported as a collection difference.
 
 * ``--dist loadscope``: Tests are grouped by **module** for *test functions*
   and by **class** for *test methods*. Groups are distributed to available

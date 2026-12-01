@@ -24,10 +24,13 @@ The execution flow is:
 3. The **controller** receives the result of the collection from all
    nodes. At this point the **controller** performs some sanity check to
    ensure that all **workers** collected the same tests (including
-   order), bailing out otherwise. If all is well, it converts the list
-   of test-ids into a list of simple indexes, where each index
-   corresponds to the position of that test in the original collection
-   list. This works because all nodes have the same collection list, and
+   order, unless ``--load-sameset`` is given, in which case only the set
+   of tests must match), bailing out otherwise. If all is well, it
+   converts the list of test-ids into a list of simple indexes, where
+   each index corresponds to the position of that test in the
+   collection list. This works because all nodes have the same
+   collection list, or the controller translates canonical indexes to
+   each worker's local indexes when ``--load-sameset`` is used, and
    saves bandwidth because the **controller** can now tell one of the
    workers to just *execute test index 3* instead of passing the full
    test id.

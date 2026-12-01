@@ -37,16 +37,27 @@ class LoadScheduling:
        completed.
 
     :node2collection: Map of nodes and their test collection.  All
-       collections should always be identical.
+       collections should contain the same tests.  Their order must be
+       identical unless ``--load-sameset`` is used.
+
+    :node2localindex: Map of nodes to their mapping of canonical
+       collection indexes to node-local indexes.  Only used with
+       ``--load-sameset``.
+
+    :node2globalindex: Map of nodes to their mapping of node-local
+       indexes to canonical collection indexes.  Only used with
+       ``--load-sameset``.
 
     :node2pending: Map of nodes and the indices of their pending
-       tests.  The indices are an index into ``.pending`` (which is
-       identical to their own collection stored in
-       ``.node2collection``).
+       tests.  The indices are an index into ``.collection``.  When
+       ``--load-sameset`` is used, each node's own collection can have
+       the same items in a different order.
 
     :collection: The one collection once it is validated to be
-       identical between all the nodes.  It is initialised to None
-       until ``.schedule()`` is called.
+       the same set of tests between all the nodes.  It is initialised
+       to None until ``.schedule()`` is called.  With ``--load-sameset``
+       this is the collection of the first node and defines the
+       canonical ordering used for scheduling.
 
     :pending: List of indices of globally pending tests.  These are
        tests which have not yet been allocated to a chunk for a node
@@ -60,6 +71,8 @@ class LoadScheduling:
     def __init__(self, config: pytest.Config, log: Producer | None = None) -> None:
         self.numnodes = len(parse_tx_spec_config(config))
         self.node2collection: dict[WorkerController, list[str]] = {}
+        self.node2localindex: dict[WorkerController, dict[int, int]] = {}
+        self.node2globalindex: dict[WorkerController, dict[int, int]] = {}
         self.node2pending: dict[WorkerController, list[int]] = {}
         self.pending: list[int] = []
         self.collection: list[str] | None = None
@@ -69,6 +82,7 @@ class LoadScheduling:
             self.log = log.loadsched
         self.config = config
         self.maxschedchunk = self.config.getoption("maxschedchunk")
+        self.loadsameset = bool(self.config.getoption("loadsameset", False))
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -141,14 +155,19 @@ class LoadScheduling:
             # .schedule() should have
             # been called by now
             assert self.collection
-            if collection != self.collection:
+            if not self._collections_match(self.collection, collection):
                 other_node = next(iter(self.node2collection.keys()))
-                msg = report_collection_diff(
-                    self.collection, collection, other_node.gateway.id, node.gateway.id
+                msg = self._report_collection_diff(
+                    self.collection,
+                    collection,
+                    other_node.gateway.id,
+                    node.gateway.id,
                 )
                 self.log(msg)
                 return
         self.node2collection[node] = list(collection)
+        if self.loadsameset and self.collection is not None:
+            self._index_node(node)
 
     def mark_test_complete(
         self, node: WorkerController, item_index: int, duration: float = 0
@@ -160,7 +179,7 @@ class LoadScheduling:
 
         This is called by the ``DSession.worker_testreport`` hook.
         """
-        self.node2pending[node].remove(item_index)
+        self.node2pending[node].remove(self._to_global_index(node, item_index))
         self.check_schedule(node, duration=duration)
 
     def mark_test_pending(self, item: str) -> None:
@@ -227,6 +246,8 @@ class LoadScheduling:
 
         """
         pending = self.node2pending.pop(node)
+        self.node2localindex.pop(node, None)
+        self.node2globalindex.pop(node, None)
         if not pending:
             return None
 
@@ -267,6 +288,9 @@ class LoadScheduling:
         self.pending[:] = range(len(self.collection))
         if not self.collection:
             return
+        if self.loadsameset:
+            for node in self.node2collection:
+                self._index_node(node)
 
         if self.maxschedchunk is None:
             self.maxschedchunk = len(self.collection)
@@ -307,7 +331,55 @@ class LoadScheduling:
         if tests_per_node:
             del self.pending[:num]
             self.node2pending[node].extend(tests_per_node)
-            node.send_runtest_some(tests_per_node)
+            node.send_runtest_some(
+                [self._to_node_index(node, index) for index in tests_per_node]
+            )
+
+    def _collections_match(
+        self, from_collection: Sequence[str], to_collection: Sequence[str]
+    ) -> bool:
+        if self.loadsameset:
+            return sorted(from_collection) == sorted(to_collection)
+        return from_collection == to_collection
+
+    def _report_collection_diff(
+        self,
+        from_collection: Sequence[str],
+        to_collection: Sequence[str],
+        from_id: str,
+        to_id: str,
+    ) -> str | None:
+        if self.loadsameset:
+            from_collection = sorted(from_collection)
+            to_collection = sorted(to_collection)
+        return report_collection_diff(
+            from_collection, to_collection, from_id=from_id, to_id=to_id
+        )
+
+    def _to_node_index(self, node: WorkerController, global_index: int) -> int:
+        """Translate a canonical collection index to a node-local index."""
+        if self.loadsameset:
+            return self.node2localindex[node][global_index]
+        return global_index
+
+    def _to_global_index(self, node: WorkerController, node_index: int) -> int:
+        """Translate a node-local collection index to a canonical index."""
+        if self.loadsameset:
+            return self.node2globalindex[node][node_index]
+        return node_index
+
+    def _index_node(self, node: WorkerController) -> None:
+        """Build index translations for a node with a reordered collection."""
+        assert self.collection is not None
+        local_collection = self.node2collection[node]
+        local_by_id = {nodeid: i for i, nodeid in enumerate(local_collection)}
+        global_by_id = {nodeid: i for i, nodeid in enumerate(self.collection)}
+        self.node2localindex[node] = {
+            i: local_by_id[nodeid] for i, nodeid in enumerate(self.collection)
+        }
+        self.node2globalindex[node] = {
+            i: global_by_id[nodeid] for i, nodeid in enumerate(local_collection)
+        }
 
     def _check_nodes_have_same_collection(self) -> bool:
         """Return True if all nodes have collected the same items.
@@ -320,8 +392,11 @@ class LoadScheduling:
         first_node, col = node_collection_items[0]
         same_collection = True
         for node, collection in node_collection_items[1:]:
-            msg = report_collection_diff(
-                col, collection, first_node.gateway.id, node.gateway.id
+            msg = self._report_collection_diff(
+                col,
+                collection,
+                first_node.gateway.id,
+                node.gateway.id,
             )
             if msg:
                 same_collection = False
