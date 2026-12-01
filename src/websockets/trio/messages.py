@@ -220,6 +220,10 @@ class Assembler:
             # Convert to bytes when frame.data is a bytearray.
             yield bytes(frame.data)
 
+        # Count fragments of the message being assembled. The first frame
+        # was already yielded; control frames never reach the Assembler.
+        fragment_count = 1
+
         # Yield subsequent frames for fragmented messages.
         while not frame.fin:
             # We cannot handle trio.Cancelled because we don't buffer
@@ -232,6 +236,9 @@ class Assembler:
                 raise EOFError("stream of frames ended")
             self.maybe_resume()
             assert frame.opcode is CONT
+            if fragment_count >= MAX_FRAGMENTS:
+                raise TooManyFragments(MAX_FRAGMENTS)
+            fragment_count += 1
             if decode:
                 yield decoder.decode(frame.data, frame.fin)
             else:

@@ -39,7 +39,10 @@ environment variable.
 When a message exceeds this limit, websockets closes the connection with code
 1009 (message too big).
 
-:meth:`~asyncio.connection.Connection.recv_streaming` has no such limitation.
+:meth:`~asyncio.connection.Connection.recv_streaming` enforces the same limit.
+It yields the legal fragments to the application, then closes the connection
+with code 1009 when the next fragment would exceed the limit. The count is
+maintained independently for each message and includes empty fragments.
 
 Configuring a server to :doc:`optimize memory usage <memory>` will improve
 security in addition to improving performance.

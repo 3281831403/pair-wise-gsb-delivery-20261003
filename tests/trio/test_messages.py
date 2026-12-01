@@ -160,6 +160,27 @@ class AssemblerTests(IsolatedTrioTestCase):
         with self.assertRaises(TooManyFragments):
             await self.assembler.get()
 
+    @few_fragments()
+    async def test_get_iter_too_many_fragments(self):
+        """get_iter rejects a fragmented message with too many frames."""
+        self.assembler.put(Frame(BINARY, b"t", fin=False))
+        self.assembler.put(Frame(CONT, b"", fin=False))
+        self.assembler.put(Frame(CONT, b"a", fin=True))
+        with self.assertRaises(TooManyFragments):
+            await alist(self.assembler.get_iter())
+
+    @few_fragments()
+    async def test_get_iter_resets_fragment_count_per_message(self):
+        """get_iter counts fragments independently for each message."""
+        # The first message uses exactly the limit of two fragments.
+        self.assembler.put(Frame(BINARY, b"t", fin=False))
+        self.assembler.put(Frame(CONT, b"e", fin=True))
+        self.assertEqual(await alist(self.assembler.get_iter()), [b"t", b"e"])
+        # The next message gets a fresh fragment budget.
+        self.assembler.put(Frame(TEXT, b"a", fin=False))
+        self.assembler.put(Frame(CONT, b"b", fin=True))
+        self.assertEqual(await alist(self.assembler.get_iter()), ["a", "b"])
+
     async def test_get_encoded_text_message(self):
         """get returns a text message without UTF-8 decoding."""
         self.assembler.put(Frame(TEXT, b"caf\xc3\xa9"))

@@ -326,14 +326,102 @@ class ClientConnectionTests(LoggingTestCase, ThreadTestCase):
 
     @few_fragments()
     def test_recv_streaming_many_frames(self):
-        """recv_streaming accepts messages with more than the frame limit."""
+        """recv_streaming closes the connection when a message has too many frames."""
         self.connection.recv_messages.put(Frame(BINARY, b"t", fin=False))
         self.connection.recv_messages.put(Frame(CONT, b"e", fin=False))
         self.connection.recv_messages.put(Frame(CONT, b"a", fin=True))
+        with self.assertRaises(ConnectionClosedError) as raised:
+            list(self.connection.recv_streaming())
+        self.assertEqual(raised.exception.sent.code, CloseCode.MESSAGE_TOO_BIG)
+        self.assertIsInstance(raised.exception.__cause__, TooManyFragments)
+
+    def send_message_with_empty_fragment_and_ping(self):
+        """Send first fragment, an empty continuation, a ping, then the end."""
+        with self.remote_connection.send_context():
+            self.remote_connection.protocol.send_frame(Frame(BINARY, b"A", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(PING, b"ping"))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"end", fin=True))
+
+    @few_fragments()
+    def test_recv_too_many_frames_with_empty_fragment_and_ping(self):
+        """recv rejects the third fragment even when a ping is interleaved."""
+        self.send_message_with_empty_fragment_and_ping()
+
+        with self.assertRaises(ConnectionClosedError) as raised:
+            self.connection.recv()
+        self.assertEqual(raised.exception.sent.code, CloseCode.MESSAGE_TOO_BIG)
+        self.assertIsInstance(raised.exception.__cause__, TooManyFragments)
+        # The ping was answered and the connection failed with code 1009.
         self.assertEqual(
-            list(self.connection.recv_streaming()),
-            [b"t", b"e", b"a"],
+            self.remote_connection.protocol.get_frames_rcvd(),
+            [
+                Frame(PONG, b"ping"),
+                Frame(CLOSE, b"\x03\xf1too many fragments"),
+            ],
         )
+
+    @few_fragments()
+    def test_recv_streaming_too_many_frames_delivers_prefix(self):
+        """recv_streaming yields legal fragments then fails on the next one."""
+        self.send_message_with_empty_fragment_and_ping()
+
+        fragments = []
+        with self.assertRaises(ConnectionClosedError) as raised:
+            for fragment in self.connection.recv_streaming():
+                fragments.append(fragment)
+        # The first two fragments reached the application; the third didn't.
+        self.assertEqual(fragments, [b"A", b""])
+        self.assertEqual(raised.exception.sent.code, CloseCode.MESSAGE_TOO_BIG)
+        self.assertIsInstance(raised.exception.__cause__, TooManyFragments)
+        # The ping was answered and the connection failed with code 1009.
+        self.assertEqual(
+            self.remote_connection.protocol.get_frames_rcvd(),
+            [
+                Frame(PONG, b"ping"),
+                Frame(CLOSE, b"\x03\xf1too many fragments"),
+            ],
+        )
+
+    @few_fragments()
+    def test_fragment_limit_does_not_leak_between_messages(self):
+        """The fragment count resets once a message completes."""
+        # A legal two-fragment binary message uses the entire budget.
+        with self.remote_connection.send_context():
+            self.remote_connection.protocol.send_frame(Frame(BINARY, b"bin", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"ary", fin=True))
+        self.assertEqual(self.connection.recv(), b"binary")
+        # The next text message gets an independent budget.
+        with self.remote_connection.send_context():
+            self.remote_connection.protocol.send_frame(Frame(TEXT, b"te", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"xt", fin=True))
+        self.assertEqual(self.connection.recv(), "text")
+
+    @few_fragments()
+    def test_fragment_and_byte_budgets_are_settled_separately(self):
+        """The fragment and payload byte limits trigger distinct failures."""
+        # Two fragments are at the fragment limit, yet one byte exceeds the
+        # payload budget: the byte limit is the one that fires.
+        self.connection.protocol.max_message_size = 3
+        with self.remote_connection.send_context():
+            self.remote_connection.protocol.send_frame(Frame(BINARY, b"ab", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"cd", fin=True))
+        with self.assertRaises(ConnectionClosedError) as raised:
+            self.connection.recv()
+        self.assertEqual(raised.exception.sent.code, CloseCode.MESSAGE_TOO_BIG)
+        self.assertIsInstance(raised.exception.__cause__, PayloadTooBig)
+
+    @few_fragments()
+    def test_fragment_budget_fires_within_byte_budget(self):
+        """The fragment limit fires even when payloads are tiny."""
+        with self.remote_connection.send_context():
+            self.remote_connection.protocol.send_frame(Frame(BINARY, b"a", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"", fin=False))
+            self.remote_connection.protocol.send_frame(Frame(CONT, b"b", fin=True))
+        with self.assertRaises(ConnectionClosedError) as raised:
+            self.connection.recv()
+        self.assertEqual(raised.exception.sent.code, CloseCode.MESSAGE_TOO_BIG)
+        self.assertIsInstance(raised.exception.__cause__, TooManyFragments)
 
     def test_recv_streaming_non_utf8_text(self):
         """recv_streaming receives a non-UTF-8 text message."""

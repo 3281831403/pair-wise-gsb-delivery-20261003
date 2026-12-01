@@ -50,7 +50,8 @@ Security
 .. envvar:: WEBSOCKETS_MAX_FRAGMENTS
 
     Maximum number of frames in a fragmented message that
-    :meth:`~asyncio.connection.Connection.recv` reassembles.
+    :meth:`~asyncio.connection.Connection.recv` reassembles and that
+    :meth:`~asyncio.connection.Connection.recv_streaming` accepts.
 
     The default value is ``4096`` frames.
 

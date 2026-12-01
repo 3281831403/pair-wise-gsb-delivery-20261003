@@ -413,6 +413,11 @@ class Connection:
                 "cannot call recv_streaming while another thread "
                 "is already running recv or recv_streaming"
             ) from None
+        except TooManyFragments as exc:
+            with self.protocol_mutex:
+                self.set_connection_exc(exc)
+            with self.send_context():
+                self.protocol.fail(CloseCode.MESSAGE_TOO_BIG, "too many fragments")
         except UnicodeDecodeError as exc:
             with self.protocol_mutex:
                 self.set_connection_exc(exc)

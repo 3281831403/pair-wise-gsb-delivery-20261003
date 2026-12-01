@@ -38,6 +38,11 @@ Bug fixes
 * Fixed a regression in 17.3 where :meth:`~sync.connection.Connection.close` in
   the sync implementation could hang on Linux.
 
+* Enforced the :envvar:`WEBSOCKETS_MAX_FRAGMENTS` limit in
+  :meth:`~asyncio.connection.Connection.recv_streaming` as well as in
+  :meth:`~asyncio.connection.Connection.recv`, so that streaming reads cannot
+  bypass the limit on the number of fragments in a message.
+
 .. _17.4:
 
 17.4
