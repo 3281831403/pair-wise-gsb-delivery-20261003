@@ -109,7 +109,10 @@ class Connection:
         self.send_in_progress = False
 
         # Mapping of ping IDs to pong waiters, in chronological order.
-        self.pending_pings: dict[bytes, tuple[threading.Event, float, bool]] = {}
+        self.pending_pings: dict[
+            bytes,
+            tuple[threading.Event, float, bool, bool],
+        ] = {}
 
         self.latency: float = 0.0
         """
@@ -651,6 +654,7 @@ class Connection:
         data: DataLike | None = None,
         *,
         ack_on_close: bool = False,
+        ack_previous: bool = True,
     ) -> threading.Event:
         """
         Send a Ping_.
@@ -669,6 +673,12 @@ class Connection:
                 checking that the state of the connection is still ``OPEN`` to
                 confirm that a pong was received, rather than the connection
                 being closed.
+            ack_previous: when this option is :obj:`True`, a pong with a
+                payload sent in a later ping acknowledges this ping too.
+                When it is :obj:`False`, this ping is acknowledged only by a
+                pong with the same payload, and its pong doesn't acknowledge
+                previous pings. This allows each ping to be measured
+                separately.
 
         Returns:
             An event that will be set when the corresponding pong is received.
@@ -705,7 +715,12 @@ class Connection:
 
             pong_received = threading.Event()
             ping_timestamp = time.monotonic()
-            self.pending_pings[data] = (pong_received, ping_timestamp, ack_on_close)
+            self.pending_pings[data] = (
+                pong_received,
+                ping_timestamp,
+                ack_on_close,
+                ack_previous,
+            )
             self.protocol.send_ping(data)
             return pong_received
 
@@ -766,20 +781,26 @@ class Connection:
 
             pong_timestamp = time.monotonic()
 
+            acknowledge_previous = self.pending_pings[data][-1]
+
             # Sending a pong for only the most recent ping is legal.
-            # Acknowledge all previous pings too in that case.
+            # Acknowledge all previous pings that opted into this behavior.
             ping_id = None
             ping_ids = []
             for ping_id, (
                 pong_received,
                 ping_timestamp,
                 _ack_on_close,
+                ack_previous,
             ) in self.pending_pings.items():
-                ping_ids.append(ping_id)
-                pong_received.set()
                 if ping_id == data:
+                    ping_ids.append(ping_id)
+                    pong_received.set()
                     self.latency = pong_timestamp - ping_timestamp
                     break
+                if acknowledge_previous and ack_previous:
+                    ping_ids.append(ping_id)
+                    pong_received.set()
             else:
                 raise AssertionError("solicited pong not found in pings")
 
@@ -795,7 +816,12 @@ class Connection:
         assert self.protocol_mutex.locked()
         assert self.protocol.state is CLOSED
 
-        for pong_received, _ping_timestamp, ack_on_close in self.pending_pings.values():
+        for (
+            pong_received,
+            _ping_timestamp,
+            ack_on_close,
+            _ack_previous,
+        ) in self.pending_pings.values():
             if ack_on_close:
                 pong_received.set()
 

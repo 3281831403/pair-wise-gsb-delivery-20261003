@@ -32,6 +32,16 @@ notice.
 
 *In development*
 
+New features
+............
+
+* Added an ``ack_previous`` argument to
+  :meth:`~asyncio.connection.Connection.ping`,
+  :meth:`~sync.connection.Connection.ping`, and
+  :meth:`~trio.connection.Connection.ping`. It allows disabling the behavior
+  where a pong acknowledges all previous pings, in order to measure each ping
+  separately.
+
 Bug fixes
 .........
 

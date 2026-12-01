@@ -760,6 +760,23 @@ class ClientConnectionTests(LoggingTestCase, ThreadTestCase):
         self.remote_connection.pong("that")
         self.assertTrue(pong_received.wait(MS))
 
+    def test_measure_pings_individually(self):
+        """ping with ack_previous=False is acknowledged only by its pong."""
+        with self.drop_frames_rcvd():
+            pong_received_keepalive = self.connection.ping("keepalive")
+            pong_received_measure = self.connection.ping(
+                "measure", ack_previous=False
+            )
+            pong_received_default = self.connection.ping("default")
+
+        self.remote_connection.pong("default")
+        self.assertTrue(pong_received_keepalive.wait(MS))
+        self.assertFalse(pong_received_measure.is_set())
+        self.assertTrue(pong_received_default.wait(MS))
+
+        self.remote_connection.pong("measure")
+        self.assertTrue(pong_received_measure.wait(MS))
+
     def test_acknowledge_ping_on_close(self):
         """ping with ack_on_close is acknowledged when the connection is closed."""
         with self.drop_frames_rcvd():  # drop automatic response to ping

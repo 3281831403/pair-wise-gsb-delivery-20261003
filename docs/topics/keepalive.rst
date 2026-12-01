@@ -139,6 +139,13 @@ Alternatively, you can measure the latency at any time by calling
     pong_received = await websocket.ping()
     latency = await pong_received
 
+By default, a pong also acknowledges all previous pings. This is an
+optimization that avoids waiting for one pong per ping. If you need to measure
+each ping separately, set ``ack_previous=False``::
+
+    pong_received = await websocket.ping("probe", ack_previous=False)
+    latency = await pong_received
+
 Latency between a client and a server may increase for two reasons:
 
 * Network connectivity is poor. When network packets are lost, TCP attempts to

@@ -1022,12 +1022,191 @@ class ClientConnectionTests(LoggingTestCase, unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await pong_received
 
+    async def test_measure_pings_individually(self):
+        """ping with ack_previous=False is acknowledged only by its pong."""
+        clock = Mock(return_value=10.0)
+        with patch.object(self.loop, "time", clock):
+            async with self.drop_frames_rcvd():
+                pong_received_a = await self.connection.ping("A")
+                clock.return_value = 20.0
+                pong_received_b = await self.connection.ping(
+                    "B", ack_previous=False
+                )
+                clock.return_value = 30.0
+                pong_received_c = await self.connection.ping(
+                    "C", ack_previous=False
+                )
+                clock.return_value = 40.0
+                pong_received_d = await self.connection.ping("D")
+                for _ in range(100):
+                    if len(self.remote_connection.protocol.frames_rcvd) >= 4:
+                        break
+                    await asyncio.sleep(0)
+                await self.assertFramesSent(
+                    [
+                        Frame(PING, b"A"),
+                        Frame(PING, b"B"),
+                        Frame(PING, b"C"),
+                        Frame(PING, b"D"),
+                    ]
+                )
+
+            clock.return_value = 50.0
+            await self.remote_connection.pong("D")
+            await self.wait_for_remote_side()
+            self.assertTrue(pong_received_a.done())
+            self.assertEqual(pong_received_a.result(), 40.0)
+            self.assertFalse(pong_received_b.done())
+            self.assertFalse(pong_received_c.done())
+            self.assertTrue(pong_received_d.done())
+            self.assertEqual(pong_received_d.result(), 10.0)
+            self.assertEqual(self.connection.latency, 10.0)
+
+            clock.return_value = 60.0
+            await self.remote_connection.pong("C")
+            await self.wait_for_remote_side()
+            self.assertFalse(pong_received_b.done())
+            self.assertEqual(pong_received_c.result(), 30.0)
+            self.assertEqual(self.connection.latency, 30.0)
+
+            clock.return_value = 70.0
+            await self.remote_connection.pong("B")
+            await self.wait_for_remote_side()
+            self.assertEqual(pong_received_b.result(), 50.0)
+            self.assertEqual(self.connection.latency, 50.0)
+
+    async def test_canceled_measure_ping_reserves_payload(self):
+        """A late pong acknowledges a canceled ping without affecting others."""
+        clock = Mock(return_value=100.0)
+        with patch.object(self.loop, "time", clock):
+            async with self.drop_frames_rcvd():
+                pong_received_keepalive = await self.connection.ping("keepalive")
+                clock.return_value = 110.0
+                pong_received_measure = await self.connection.ping(
+                    "measure", ack_previous=False
+                )
+
+            pong_received_measure.cancel()
+            self.connection.latency = 0.125
+
+            # An unsolicited pong doesn't complete any waiter or update latency.
+            clock.return_value = 120.0
+            await self.remote_connection.pong("unknown")
+            await self.wait_for_remote_side()
+            self.assertFalse(pong_received_keepalive.done())
+            self.assertEqual(self.connection.latency, 0.125)
+
+            # The payload remains reserved until the pong arrives.
+            with self.assertRaises(ConcurrencyError):
+                await self.connection.ping("measure", ack_previous=False)
+
+            # A late pong acknowledges only the canceled measurement.
+            clock.return_value = 130.0
+            await self.remote_connection.pong("measure")
+            await self.wait_for_remote_side()
+            self.assertFalse(pong_received_keepalive.done())
+            self.assertEqual(self.connection.latency, 0.125)
+            with self.assertRaises(asyncio.CancelledError):
+                await pong_received_measure
+
+            # Once the late pong is consumed, a new round can reuse the payload.
+            clock.return_value = 140.0
+            pong_received_reused = await self.connection.ping(
+                "measure", ack_previous=False
+            )
+
+            # The keepalive probe isn't completed by the measurement pong.
+            clock.return_value = 150.0
+            await self.remote_connection.pong("keepalive")
+            await self.wait_for_remote_side()
+            self.assertEqual(pong_received_keepalive.result(), 50.0)
+            self.assertFalse(pong_received_reused.done())
+            self.assertEqual(self.connection.latency, 50.0)
+
+            clock.return_value = 160.0
+            await self.remote_connection.pong("measure")
+            await self.wait_for_remote_side()
+            self.assertEqual(pong_received_reused.result(), 20.0)
+            self.assertEqual(self.connection.latency, 20.0)
+
+    async def test_measure_ping_does_not_acknowledge_previous_ping(self):
+        """A measurement pong doesn't acknowledge an earlier keepalive ping."""
+        clock = Mock(return_value=100.0)
+        with patch.object(self.loop, "time", clock):
+            async with self.drop_frames_rcvd():
+                pong_received_keepalive = await self.connection.ping("keepalive")
+                clock.return_value = 110.0
+                pong_received_measure = await self.connection.ping(
+                    "measure", ack_previous=False
+                )
+                for _ in range(100):
+                    if len(self.remote_connection.protocol.frames_rcvd) >= 2:
+                        break
+                    await asyncio.sleep(0)
+
+            clock.return_value = 120.0
+            await self.remote_connection.pong("measure")
+            await self.wait_for_remote_side()
+            self.assertFalse(pong_received_keepalive.done())
+            self.assertEqual(pong_received_measure.result(), 10.0)
+            self.assertEqual(self.connection.latency, 10.0)
+
+            clock.return_value = 130.0
+            await self.remote_connection.pong("keepalive")
+            await self.wait_for_remote_side()
+            self.assertEqual(pong_received_keepalive.result(), 30.0)
+            self.assertEqual(self.connection.latency, 30.0)
+
+    async def test_canceled_ping_does_not_acknowledge_previous_ping(self):
+        """A pong doesn't acknowledge previous pings if its waiter was canceled."""
+        clock = Mock(return_value=100.0)
+        with patch.object(self.loop, "time", clock):
+            async with self.drop_frames_rcvd():
+                pong_received_keepalive = await self.connection.ping("keepalive")
+                clock.return_value = 110.0
+                pong_received_canceled = await self.connection.ping("canceled")
+
+            pong_received_canceled.cancel()
+            self.connection.latency = 0.125
+
+            clock.return_value = 120.0
+            await self.remote_connection.pong("canceled")
+            await self.wait_for_remote_side()
+            self.assertFalse(pong_received_keepalive.done())
+            self.assertEqual(self.connection.latency, 0.125)
+
+            clock.return_value = 130.0
+            await self.remote_connection.pong("keepalive")
+            await self.wait_for_remote_side()
+            self.assertEqual(pong_received_keepalive.result(), 30.0)
+            self.assertEqual(self.connection.latency, 30.0)
+
     async def test_terminate_ping_on_close(self):
         """ping is done with an exception when the connection is closed."""
         async with self.drop_frames_rcvd():  # drop automatic response to ping
             pong_received = await self.connection.ping("this")
         await self.connection.close()
         with self.assertRaises(ConnectionClosedOK):
+            await pong_received
+
+    async def test_terminate_measure_ping_on_close(self):
+        """Measurement ping is done with an exception on normal closure."""
+        async with self.drop_frames_rcvd():
+            pong_received = await self.connection.ping(
+                "this", ack_previous=False
+            )
+        await self.connection.close()
+        with self.assertRaises(ConnectionClosedOK):
+            await pong_received
+
+    async def test_terminate_measure_ping_on_connection_lost(self):
+        """Measurement ping is done with an exception on unexpected closure."""
+        async with self.drop_frames_rcvd():
+            pong_received = await self.connection.ping(
+                "this", ack_previous=False
+            )
+        self.transport.abort()
+        with self.assertRaises(ConnectionClosedError):
             await pong_received
 
     async def test_ping_duplicate_payload(self):

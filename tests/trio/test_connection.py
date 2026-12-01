@@ -940,6 +940,26 @@ class ClientConnectionTests(LoggingTestCase, IsolatedTrioTestCase):
         with trio.fail_after(MS):
             await pong_received.wait()
 
+    async def test_measure_pings_individually(self):
+        """ping with ack_previous=False is acknowledged only by its pong."""
+        async with self.drop_frames_rcvd():
+            pong_received_keepalive = await self.connection.ping("keepalive")
+            pong_received_measure = await self.connection.ping(
+                "measure", ack_previous=False
+            )
+            pong_received_default = await self.connection.ping("default")
+
+        await self.remote_connection.pong("default")
+        with trio.fail_after(MS):
+            await pong_received_keepalive.wait()
+        self.assertFalse(pong_received_measure.is_set())
+        with trio.fail_after(MS):
+            await pong_received_default.wait()
+
+        await self.remote_connection.pong("measure")
+        with trio.fail_after(MS):
+            await pong_received_measure.wait()
+
     async def test_acknowledge_ping_on_close(self):
         """ping with ack_on_close is acknowledged when the connection is closed."""
         async with self.drop_frames_rcvd():  # drop automatic response to ping

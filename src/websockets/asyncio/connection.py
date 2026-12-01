@@ -98,7 +98,10 @@ class Connection(asyncio.Protocol):
         self.send_in_progress: asyncio.Future[None] | None = None
 
         # Mapping of ping IDs to pong waiters, in chronological order.
-        self.pending_pings: dict[bytes, tuple[asyncio.Future[float], float]] = {}
+        self.pending_pings: dict[
+            bytes,
+            tuple[asyncio.Future[float], float, bool],
+        ] = {}
 
         self.latency: float = 0.0
         """
@@ -663,7 +666,12 @@ class Connection(asyncio.Protocol):
         """
         await asyncio.shield(self.connection_lost_waiter)
 
-    async def ping(self, data: DataLike | None = None) -> Awaitable[float]:
+    async def ping(
+        self,
+        data: DataLike | None = None,
+        *,
+        ack_previous: bool = True,
+    ) -> Awaitable[float]:
         """
         Send a Ping_.
 
@@ -675,6 +683,12 @@ class Connection(asyncio.Protocol):
         Args:
             data: Payload of the ping. A :class:`str` will be encoded to UTF-8.
                 If ``data`` is :obj:`None`, the payload is four random bytes.
+            ack_previous: when this option is :obj:`True`, a pong with a
+                payload sent in a later ping acknowledges this ping too.
+                When it is :obj:`False`, this ping is acknowledged only by a
+                pong with the same payload, and its pong doesn't acknowledge
+                previous pings. This allows each ping to be measured
+                separately.
 
         Returns:
             A future that will be completed when the corresponding pong is
@@ -686,6 +700,11 @@ class Connection(asyncio.Protocol):
                 pong_received = await ws.ping()
                 # only if you want to wait for the corresponding pong
                 latency = await pong_received
+
+            If you cancel the future, the payload remains reserved until a
+            pong with this payload is received or the connection is closed.
+            This prevents a late pong from being matched with a new ping that
+            reuses the payload.
 
         Raises:
             ConnectionClosed: When the connection is closed.
@@ -713,7 +732,11 @@ class Connection(asyncio.Protocol):
             ping_timestamp = self.loop.time()
             # The event loop's default clock is time.monotonic(). Its resolution
             # is a bit low on Windows (~16ms). This is improved in Python 3.13.
-            self.pending_pings[data] = (pong_received, ping_timestamp)
+            self.pending_pings[data] = (
+                pong_received,
+                ping_timestamp,
+                ack_previous,
+            )
             self.protocol.send_ping(data)
             return pong_received
 
@@ -769,18 +792,31 @@ class Connection(asyncio.Protocol):
 
         pong_timestamp = self.loop.time()
 
+        target_waiter, _target_timestamp, target_ack_previous = (
+            self.pending_pings[data]
+        )
+        acknowledge_previous = target_ack_previous and not target_waiter.done()
+
         # Sending a pong for only the most recent ping is legal.
-        # Acknowledge all previous pings too in that case.
+        # Acknowledge all previous pings that opted into this behavior.
         ping_id = None
         ping_ids = []
-        for ping_id, (pong_received, ping_timestamp) in self.pending_pings.items():
-            ping_ids.append(ping_id)
-            latency = pong_timestamp - ping_timestamp
-            if not pong_received.done():
-                pong_received.set_result(latency)
+        for ping_id, (
+            pong_received,
+            ping_timestamp,
+            ack_previous,
+        ) in self.pending_pings.items():
             if ping_id == data:
-                self.latency = latency
+                ping_ids.append(ping_id)
+                if not pong_received.done():
+                    latency = pong_timestamp - ping_timestamp
+                    pong_received.set_result(latency)
+                    self.latency = latency
                 break
+            if acknowledge_previous and ack_previous:
+                ping_ids.append(ping_id)
+                if not pong_received.done():
+                    pong_received.set_result(pong_timestamp - ping_timestamp)
         else:
             raise AssertionError("solicited pong not found in pings")
 
@@ -796,7 +832,9 @@ class Connection(asyncio.Protocol):
         assert self.protocol.state is CLOSED
         exc = self.protocol.close_exc
 
-        for pong_received, _ping_timestamp in self.pending_pings.values():
+        for pong_received, _ping_timestamp, _ack_previous in (
+            self.pending_pings.values()
+        ):
             if not pong_received.done():
                 pong_received.set_exception(exc)
             # If the exception is never retrieved, it will be logged when ping
