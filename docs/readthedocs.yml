@@ -1,0 +1,13 @@
+formats:
+  - none
+
+build:
+  image: latest
+
+python:
+  version: 3.11
+  pip_install: true
+  extra_requirements:
+    - redis
+    - memcached
+    - msgpack

@@ -1,0 +1,13 @@
+codecov:
+  notify:
+    after_n_builds: 4
+
+coverage:
+  status:
+    patch: no
+    changes: no
+
+comment:
+  layout: "reach, diff, flags, files, footer"
+  behavior: default
+  require_changes: yes
