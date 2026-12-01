@@ -546,7 +546,16 @@ class ReadyJobRegistry(BaseRegistry):
     key_template = FORMAT_KEY_PREFIX + ':ready:{0}'
 
     def cleanup(self, timestamp: float | None = None, exception_handlers: list | None = None) -> list[Job]:
-        """Recover any jobs that were left in the registry by enqueuing them onto the queue."""
+        """Recover jobs left in the registry by enqueuing them onto the queue.
+
+        Returns the jobs this scan actually enqueued. That return value is distinct
+        from the two Redis structures callers can inspect afterwards:
+          - the ready index (this sorted set) holds every registration still awaiting
+            a later scan, including new generations of an id this scan was not allowed
+            to touch;
+          - the queue list is the real enqueue result, where each id appears at most
+            once even when several scans overlap.
+        """
         job_ids = [self.parse_job_id(job_id) for job_id in self.connection.zrange(self.key, 0, -1)]
         return self.enqueue_jobs(job_ids)
 
@@ -578,16 +587,24 @@ class ReadyJobRegistry(BaseRegistry):
     def enqueue_jobs(self, job_ids: list[str]) -> list[Job]:
         """Move jobs from the ready registry onto the queue list.
 
-        Uses optimistic locking (WATCH/MULTI) per job: if another caller mutates the
-        registry entry or the job's status between read and commit, this method skips
-        that job for now — a later cleanup pass revisits it. This guarantees no
-        duplicate enqueues at the cost of occasionally conceding a contended job.
+        The batch read (``cleanup`` -> ``zrange`` -> ``fetch_many``) and the commit
+        below are separated by several round trips, so every removal is committed
+        inside its own WATCH/MULTI/EXEC. The transaction watches this ready index
+        and, when the job exists, the job hash. A decision therefore applies only to
+        the registration that was actually observed: if a producer replaces the
+        entry between read and commit — including reusing a deterministic job id for
+        a new generation at the exact same score — EXEC aborts and the new
+        registration is left untouched for a later scan. No score comparison is used
+        to tell generations apart.
 
         For each id:
-          - if the job no longer exists, drop the stale registry entry;
+          - if the entry vanished before commit, concede it;
+          - if the job no longer exists, drop the stale entry in the transaction;
           - if the job's status is no longer READY_TO_ENQUEUE under WATCH, remove the
             stale entry inside the watched transaction;
           - otherwise remove from the registry and enqueue atomically.
+        On WatchError the job is skipped for now, guaranteeing no duplicate enqueues
+        at the cost of occasionally conceding a contended job to the next pass.
         """
         if not job_ids:
             return []
@@ -597,19 +614,25 @@ class ReadyJobRegistry(BaseRegistry):
 
         enqueued: list[Job] = []
         for job_id, job in zip(job_ids, fetched):
-            if job is None:
-                self.connection.zrem(self.key, job_id)
-                continue
-            if job.get_status(refresh=False) != JobStatus.READY_TO_ENQUEUE:
-                self.connection.zrem(self.key, job_id)
-                continue
+            # Always watch the job hash, even when the read found no job: an
+            # equal-score ZADD that replaces an existing entry does not modify the
+            # sorted set, so the ready index alone cannot detect a reused
+            # deterministic id whose new job hash is created in the same cut.
+            job_key = job.key if job is not None else self.job_class.key_for(job_id)
+            watch_keys = [self.key, job_key]
             try:
                 with self.connection.pipeline() as pipe:
-                    pipe.watch(self.key, job.key)
+                    pipe.watch(*watch_keys)
 
                     # Claim check: this registry must still own the job id.
-                    if pipe.zscore(self.key, job.id) is None:
+                    if pipe.zscore(self.key, job_id) is None:
                         pipe.unwatch()
+                        continue
+
+                    if job is None:
+                        pipe.multi()
+                        self.remove(job_id, pipeline=pipe)
+                        pipe.execute()
                         continue
 
                     status = cast('bytes | str | None', pipe.hget(job.key, 'status'))
