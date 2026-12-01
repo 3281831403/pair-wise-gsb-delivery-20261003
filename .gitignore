@@ -1,0 +1,16 @@
+.yardoc
+doc
+attic
+spec/tmp
+*~
+*.swp
+*.rdb
+.#*
+script/benchmarks.tmp
+Gemfile.lock
+gemfiles/*.lock
+logs
+secure
+.bundle
+.ruby-version
+.byebug_history
