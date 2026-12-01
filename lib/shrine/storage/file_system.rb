@@ -2,6 +2,7 @@
 
 require "fileutils"
 require "pathname"
+require "tempfile"
 
 class Shrine
   module Storage
@@ -46,15 +47,18 @@ class Shrine
         end
       end
 
-      # Copies the file into the given location.
+      # Copies the file into the given location. The input is streamed into a
+      # temporary file in the destination directory and only moved onto the
+      # final location once it has been fully written, so a file that already
+      # exists at the location stays readable and unchanged until the new
+      # content is completely published.
       def upload(io, id, move: false, **)
         if move && movable?(io)
           move(io, path!(id))
+          path(id).chmod(permissions) if permissions
         else
-          IO.copy_stream(io, path!(id))
+          atomic_copy(io, id)
         end
-
-        path(id).chmod(permissions) if permissions
       end
 
       # Opens the file on the given location in read mode. Accepts additional
@@ -145,6 +149,41 @@ class Shrine
       end
 
       private
+
+      # Streams the IO in chunks into a uniquely named file in the destination
+      # directory, applies the configured file permissions and publishes the
+      # result with a single rename. The IO never has to be read fully into
+      # memory, and a failure while streaming or publishing leaves any
+      # previously published file untouched while the original exception is
+      # re-raised.
+      def atomic_copy(io, id)
+        destination = path!(id)
+
+        tempfile = Tempfile.new(["shrine-", File.extname(destination.to_s)], destination.dirname, binmode: true)
+        published = false
+        begin
+          IO.copy_stream(io, tempfile)
+          tempfile.chmod(permissions) if permissions
+          tempfile.close
+
+          File.rename(tempfile.path, destination)
+          published = true
+        rescue => exception
+          tempfile.close unless tempfile.closed?
+          # Only delete a candidate that never reached the destination. The
+          # `published` flag records our own rename rather than inspecting the
+          # location, which an external actor may have deleted or replaced.
+          remove_tempfile(tempfile.path) unless published
+          raise exception
+        end
+      end
+
+      # Removes a candidate file that never reached the destination, ignoring
+      # the case where it was already moved away (e.g. by a successful rename).
+      def remove_tempfile(path)
+        File.delete(path)
+      rescue Errno::ENOENT
+      end
 
       # Moves the file to the given location. This gets called by the `moving`
       # plugin.

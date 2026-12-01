@@ -164,6 +164,283 @@ describe Shrine::Storage::FileSystem do
     it "ignores extra options" do
       @storage.upload(fakeio, "foo.jpg", foo: "bar")
     end
+
+    describe "atomic streaming replacement" do
+      # IO that hands back one chunk, then blocks on the gate and fails on the
+      # next read, simulating a backend that breaks midway through streaming.
+      class GatedFailingIO
+        def initialize(first_chunk, gate)
+          @first_chunk = first_chunk
+          @gate   = gate
+          @reads  = 0
+          @max_read_length = 0
+        end
+
+        attr_reader :max_read_length, :read_count
+
+        def read(length = nil, outbuf = nil)
+          @max_read_length = length if length && length > @max_read_length
+          @reads += 1
+          @read_count = @reads
+
+          # After the first chunk has been handed off, block until the test
+          # releases the upload, then fail the very next read like a backend
+          # that breaks midway through a streamed upload.
+          if @reads == 2
+            @gate.signal_started
+            @gate.wait_until_released
+            raise "backend broke during streaming"
+          end
+
+          outbuf ? outbuf.replace(@first_chunk) : @first_chunk
+        end
+      end
+
+      class UploadGate
+        def initialize
+          @mutex     = Mutex.new
+          @condition = ConditionVariable.new
+          @started   = false
+          @released  = false
+        end
+
+        def signal_started
+          @mutex.synchronize { @started = true; @condition.broadcast }
+        end
+
+        def wait_until_started
+          @mutex.synchronize { @condition.wait(@mutex) until @started }
+        end
+
+        def release
+          @mutex.synchronize { @released = true; @condition.broadcast }
+        end
+
+        def wait_until_released
+          @mutex.synchronize { @condition.wait(@mutex) until @released }
+        end
+      end
+
+      it "keeps the existing file readable until a complete replacement is published" do
+        @storage.upload(fakeio("old content"), "id")
+
+        gate      = UploadGate.new
+        streaming = GatedFailingIO.new("first chunk", gate)
+        error     = nil
+
+        thread = Thread.new do
+          @storage.upload(streaming, "id")
+        rescue => exception
+          error = exception
+        end
+
+        gate.wait_until_started
+
+        # While the new input is still being streamed, opening the location
+        # must return the previously published, complete file.
+        paused_reader = @storage.open("id")
+        assert_equal "old content", paused_reader.read
+        paused_reader.close
+
+        gate.release
+        thread.join
+
+        assert_instance_of RuntimeError, error
+        assert_equal "backend broke during streaming", error.message
+        surviving = @storage.open("id")
+        assert_equal "old content", surviving.read
+        surviving.close
+
+        # copy_stream pulls bounded chunks (a finite read length, never a
+        # whole-buffer `read(nil)`), so callers need not load the entire IO
+        # into memory; the second read is where the backend failure surfaced.
+        assert streaming.max_read_length.positive?
+        assert_equal 2, streaming.read_count
+
+        # Only the published target remains; no staging candidate is left behind.
+        files = Dir.glob(File.join(@storage.directory, "**", "*")).select { |path| File.file?(path) }
+        assert_equal [@storage.path("id").to_s], files.map(&:to_s)
+      end
+
+      it "keeps an existing read handle at the old boundary across the failed attempt" do
+        @storage.upload(fakeio("old content"), "id")
+        existing = @storage.open("id")
+
+        assert_raises(RuntimeError) do
+          @storage.upload(GatedFailingIO.new("a", UploadGate.new.tap(&:release)), "id")
+        end
+
+        # The handle opened before the failed upload stays at the old boundary.
+        existing.rewind
+        assert_equal "old content", existing.read
+        existing.close
+      end
+
+      it "publishes a successful replacement and switches new opens to it" do
+        @storage.upload(fakeio("old content"), "id")
+
+        @storage.upload(fakeio("new content"), "id")
+
+        after_publish = @storage.open("id")
+        assert_equal "new content", after_publish.read
+        after_publish.close
+
+        if Gem.win_platform?
+          # Windows cannot rename over an open target; release the handle and
+          # confirm the failure surfaces the original Errno without changing
+          # the published file.
+          pinned = @storage.open("id")
+          assert_raises(Errno::EACCES) { @storage.upload(fakeio("other"), "id") }
+          pinned.close
+          check = @storage.open("id")
+          assert_equal "new content", check.read
+          check.close
+        else
+          # POSIX rename keeps the already-open stream pinned to the old inode.
+          before_publish = @storage.open("id")
+          @storage.upload(fakeio("even newer"), "id")
+          assert_equal "old content", before_publish.read
+          before_publish.close
+          check = @storage.open("id")
+          assert_equal "even newer", check.read
+          check.close
+        end
+      end
+
+      it "does not touch the target when publishing fails and removes only its own candidate" do
+        @storage.upload(fakeio("old content"), "id")
+
+        File.stubs(:rename).raises(Errno::EACCES.new("publish denied"))
+
+        error = assert_raises(Errno::EACCES) { @storage.upload(fakeio("new content"), "id") }
+        assert_includes error.message, "publish denied"
+        File.unstub(:rename)
+
+        check = @storage.open("id")
+        assert_equal "old content", check.read
+        check.close
+
+        files = Dir.glob(File.join(@storage.directory, "**", "*")).select { |path| File.file?(path) }
+        assert_equal [@storage.path("id").to_s], files.map(&:to_s)
+      end
+
+      it "leaves no target and no candidate when streaming fails without a previous file" do
+        refute @storage.exists?("missing/id")
+
+        assert_raises(RuntimeError) do
+          @storage.upload(GatedFailingIO.new("a", UploadGate.new.tap(&:release)), "missing/id")
+        end
+
+        refute @storage.exists?("missing/id")
+        assert_empty Dir.glob(File.join(@storage.directory, "**", "shrine-*"))
+      end
+
+      it "publishes empty and large streamed inputs through the same path" do
+        @storage.upload(fakeio(""), "empty")
+        empty = @storage.open("empty")
+        assert_equal "", empty.read
+        empty.close
+
+        large = "z" * 100_000
+        @storage.upload(fakeio(large), "large")
+        big = @storage.open("large")
+        assert_equal 100_000, big.size
+        assert_equal large, big.read
+        big.close
+
+        files = Dir.glob(File.join(@storage.directory, "**", "*")).select { |path| File.file?(path) }
+        assert_empty files.map { |path| File.basename(path) }.grep(/\Ashrine-/),
+                     "no staging candidates remain after successful uploads"
+      end
+
+      it "propagates permission initialization failures without creating the target" do
+        Tempfile.stubs(:new).raises(Errno::EACCES.new("cannot create tempfile"))
+
+        error = assert_raises(Errno::EACCES) { @storage.upload(fakeio("content"), "id") }
+        assert_includes error.message, "cannot create tempfile"
+        refute @storage.exists?("id")
+      end
+
+      it "never deletes a version another round published at the same location" do
+        @storage.upload(fakeio("published"), "id")
+
+        # A losing round fails to publish; its cleanup guard must not remove the
+        # file that now lives at the destination.
+        File.stubs(:rename).raises(Errno::EACCES.new("publish denied"))
+        assert_raises(Errno::EACCES) { @storage.upload(fakeio("candidate"), "id") }
+        File.unstub(:rename)
+
+        check = @storage.open("id")
+        assert_equal "published", check.read
+        check.close
+
+        # remove_tempfile only ever deletes the candidate path it is given.
+        tempfile = Tempfile.new(["shrine-", ".bin"], @storage.path("id").dirname)
+        candidate = tempfile.path
+        tempfile.close
+        @storage.send(:remove_tempfile, candidate)
+        refute File.exist?(candidate)
+        check = @storage.open("id")
+        assert_equal "published", check.read
+        check.close
+      end
+
+      it "does not resurrect a target that was deleted while a failing upload ran" do
+        @storage.upload(fakeio("old content"), "id")
+
+        gate      = UploadGate.new
+        streaming = GatedFailingIO.new("first", gate)
+        error     = nil
+
+        thread = Thread.new do
+          @storage.upload(streaming, "id")
+        rescue => exception
+          error = exception
+        end
+
+        gate.wait_until_started
+
+        # An external actor removes the location while the new input is only
+        # partially staged. The failed upload must not bring the old version
+        # back from any remembered state.
+        @storage.delete("id")
+        refute @storage.exists?("id")
+
+        gate.release
+        thread.join
+
+        assert_instance_of RuntimeError, error
+        refute @storage.exists?("id")
+        assert_empty Dir.glob(File.join(@storage.directory, "**", "shrine-*"))
+      end
+
+      it "does not revert a location an external actor replaced during a failing upload" do
+        @storage.upload(fakeio("old content"), "id")
+
+        gate      = UploadGate.new
+        streaming = GatedFailingIO.new("first", gate)
+        error     = nil
+
+        thread = Thread.new do
+          @storage.upload(streaming, "id")
+        rescue => exception
+          error = exception
+        end
+
+        gate.wait_until_started
+
+        # An external actor publishes a newer version at the same location.
+        @storage.upload(fakeio("external version"), "id")
+
+        gate.release
+        thread.join
+
+        assert_instance_of RuntimeError, error
+        check = @storage.open("id")
+        assert_equal "external version", check.read
+        check.close
+      end
+    end
   end
 
   describe "#open" do

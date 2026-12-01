@@ -1,3 +1,7 @@
+## HEAD
+
+* `file_system` – Stream uploads into a staging file and publish with an atomic rename, so replacing an existing id keeps the previous file readable until the new content is fully written; failed uploads re-raise the original exception, leave the previous file untouched and only clean up their own staging file
+
 ## 3.11.1 (2026-11-22)
 
 * Allow Down 6.x (@janko)
