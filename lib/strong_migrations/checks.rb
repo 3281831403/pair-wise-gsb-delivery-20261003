@@ -525,7 +525,12 @@ module StrongMigrations
 
       # escape % not followed by {
       message = message.gsub(/%(?!{)/, "%%") % vars if message.include?("%")
-      @migration.stop!(message, header: header || "Dangerous operation detected")
+      @migration.stop!(
+        message,
+        header: header || "Dangerous operation detected",
+        check_name: message_key,
+        check_type: "built-in"
+      )
     end
 
     def check_algorithm_option(method, *args, **options)

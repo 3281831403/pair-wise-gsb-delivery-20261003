@@ -1,3 +1,8 @@
+## Unreleased
+
+- Added optional names, database scopes, and version scopes for custom checks
+- Added matched check and migration source to custom check errors and warnings
+
 ## 2.8.0 (2026-05-14)
 
 - Added check for `rename_enum_value`

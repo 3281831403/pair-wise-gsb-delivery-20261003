@@ -8,6 +8,7 @@ require_relative "strong_migrations/adapters/mariadb_adapter"
 require_relative "strong_migrations/adapters/postgresql_adapter"
 
 # modules
+require_relative "strong_migrations/check"
 require_relative "strong_migrations/checks"
 require_relative "strong_migrations/safe_methods"
 require_relative "strong_migrations/checker"
@@ -21,7 +22,22 @@ require_relative "strong_migrations/railtie" if defined?(Rails)
 
 module StrongMigrations
   class Error < StandardError; end
-  class UnsafeMigration < Error; end
+  class UnsafeMigration < Error
+    attr_reader :check, :check_name, :check_type, :migration, :migration_version
+
+    alias_method :rule, :check
+    alias_method :rule_name, :check_name
+    alias_method :source, :migration
+
+    def initialize(message = nil, check: nil, check_name: nil, check_type: nil, migration: nil, migration_version: nil, **)
+      @check = check
+      @check_name = check_name
+      @check_type = check_type
+      @migration = migration
+      @migration_version = migration_version
+      super(message)
+    end
+  end
   class UnsupportedVersion < Error; end
 
   class << self
@@ -65,8 +81,42 @@ module StrongMigrations
     @lock_timeout_limit
   end
 
-  def self.add_check(&block)
-    checks << block
+  def self.add_check(name = nil, options = nil, **kwargs, &block)
+    if name.is_a?(Hash)
+      options = name.merge(kwargs)
+      name = nil
+    else
+      options =
+        if options.is_a?(Hash)
+          options.merge(kwargs)
+        elsif options
+          {database: options}.merge(kwargs)
+        else
+          kwargs
+        end
+    end
+
+    check = Check.new(name, **options, &block)
+    checks << check
+    check
+  end
+
+  def self.remove_check(check = nil, name: nil)
+    if check && checks.include?(check)
+      checks.delete(check)
+    else
+      key = name || check
+      removed = checks.select { |registered| registered.name.to_s == key.to_s }
+      checks.reject! { |registered| registered.name.to_s == key.to_s }
+      removed.size == 1 ? removed.first : removed
+    end
+  end
+  class << self
+    alias_method :delete_check, :remove_check
+  end
+
+  def self.applicable_checks(database:, version:)
+    checks.select { |check| check.applicable?(database: database, version: version) }
   end
 
   def self.enable_check(check, start_after: nil)

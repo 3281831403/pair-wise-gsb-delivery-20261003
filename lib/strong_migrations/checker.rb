@@ -4,6 +4,7 @@ module StrongMigrations
     include SafeMethods
 
     attr_accessor :direction, :transaction_disabled, :timeouts_set
+    attr_reader :current_check
 
     class << self
       attr_accessor :safe
@@ -96,12 +97,7 @@ module StrongMigrations
           @committed = true
         end
 
-        if !safe?
-          # custom checks
-          StrongMigrations.checks.each do |check|
-            @migration.instance_exec(method, args, &check)
-          end
-        end
+        run_custom_checks(method, args) unless safe?
       end
 
       result =
@@ -149,6 +145,17 @@ module StrongMigrations
       version && version <= StrongMigrations.start_after
     end
 
+    def migration_source
+      name = @migration.class.name
+      name = @migration.name if name.nil? && @migration.respond_to?(:name)
+      name = "(anonymous)" if name.nil? || name.empty?
+      version ? "#{name} (v#{version})" : name
+    end
+
+    def migration_version
+      version
+    end
+
     def skip?
       StrongMigrations.skipped_databases.map(&:to_s).include?(db_config_name)
     end
@@ -164,6 +171,42 @@ module StrongMigrations
     end
 
     private
+
+    def run_custom_checks(method, args)
+      previous_check = @current_check
+      StrongMigrations.checks.each do |check|
+        next unless check.applicable?(database: db_config_name, version: version)
+
+        @current_check = check
+        check.call(@migration, method, args)
+      end
+    rescue StandardError => e
+      annotate_custom_error(e, @current_check)
+      raise
+    ensure
+      @current_check = previous_check
+    end
+
+    def annotate_custom_error(error, check)
+      return unless check
+      return if error.is_a?(StrongMigrations::UnsafeMigration) && error.check_name
+
+      source = migration_source
+      migration_version = version
+      error.define_singleton_method(:check) { check }
+      error.define_singleton_method(:check_name) { check.name }
+      error.define_singleton_method(:check_type) { "custom" }
+      error.define_singleton_method(:migration) { source }
+      error.define_singleton_method(:migration_version) { migration_version }
+      error.define_singleton_method(:source) { source }
+
+      message = error.message
+      return if message.include?("strong_migrations rule:")
+
+      error.define_singleton_method(:message) do
+        "#{message}\n\n[strong_migrations rule: #{check.qualified_name}, migration: #{source}]"
+      end
+    end
 
     def check_adapter
       return if defined?(@adapter_checked)

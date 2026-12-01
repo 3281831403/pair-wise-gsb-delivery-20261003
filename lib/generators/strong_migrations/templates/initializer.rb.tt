@@ -18,6 +18,12 @@ StrongMigrations.auto_analyze = true
 #   if method == :add_index && args[0].to_s == "users"
 #     stop! "No more indexes on the users table"
 #   end
+# end
+#
+# Custom checks can be named and scoped to database configurations and
+# migration versions:
+# StrongMigrations.add_check :no_users_index, database: :primary, start_after: 100 do |method, args|
+#   stop! "No more indexes on the users table" if method == :add_index && args[0].to_s == "users"
 # end<% if postgresql? %>
 
 # Remove invalid indexes when rerunning migrations

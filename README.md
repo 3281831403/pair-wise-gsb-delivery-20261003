@@ -904,6 +904,25 @@ end
 
 Use the `stop!` method to stop migrations.
 
+Custom checks can also have a stable name and a database or version scope:
+
+```ruby
+StrongMigrations.add_check :no_users_index, database: :primary, start_after: 100 do |method, args|
+  if method == :add_index && args[0].to_s == "users"
+    stop! "No more indexes on the users table"
+  end
+end
+```
+
+Use `databases` to match multiple database configuration names. The version
+scope uses the same `start_after` semantics as built-in checks. Unnamed custom
+checks and checks without a scope remain global.
+
+Rule names are separate from built-in check names, so
+`StrongMigrations.disable_check(:add_index)` does not disable a custom check
+named `:add_index`. Errors and warnings from custom checks include the rule
+name and migration source.
+
 Note: Since `remove_column` always requires a `safety_assured` block, it’s not possible to add a custom check for `remove_column` operations.
 
 ## Opt-in Checks
