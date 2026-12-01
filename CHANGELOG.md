@@ -1,3 +1,7 @@
+## 2.8.1 (unreleased)
+
+- Fixed timeouts being skipped when the connection pool swaps the physical database session underneath the same adapter object
+
 ## 2.8.0 (2026-05-14)
 
 - Added check for `rename_enum_value`

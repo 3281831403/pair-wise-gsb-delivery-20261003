@@ -3,7 +3,7 @@ module StrongMigrations
     include Checks
     include SafeMethods
 
-    attr_accessor :direction, :transaction_disabled, :timeouts_set
+    attr_accessor :direction, :transaction_disabled
 
     class << self
       attr_accessor :safe
@@ -17,7 +17,8 @@ module StrongMigrations
     def reset
       @new_tables = []
       @new_columns = []
-      @timeouts_set = false
+      @timeouts_session = nil
+      @transaction_timeout_session = nil
       @committed = false
       @transaction_disabled = false
       @skip_retries = false
@@ -154,13 +155,13 @@ module StrongMigrations
     end
 
     def set_transaction_timeout
-      return if defined?(@transaction_timeout_set)
+      return if @transaction_timeout_session == current_session
 
       if StrongMigrations.transaction_timeout
         adapter.set_transaction_timeout(StrongMigrations.transaction_timeout)
       end
 
-      @transaction_timeout_set = true
+      @transaction_timeout_session = current_session
     end
 
     private
@@ -190,7 +191,7 @@ module StrongMigrations
     end
 
     def set_timeouts
-      return if @timeouts_set
+      return if @timeouts_session == current_session
 
       if StrongMigrations.statement_timeout
         adapter.set_statement_timeout(StrongMigrations.statement_timeout)
@@ -199,7 +200,14 @@ module StrongMigrations
         adapter.set_lock_timeout(StrongMigrations.lock_timeout)
       end
 
-      @timeouts_set = true
+      @timeouts_session = current_session
+    end
+
+    # the adapter wrapper can stay the same Ruby object while the
+    # connection pool swaps the physical session underneath it,
+    # so track the raw connection the timeouts were actually applied to
+    def current_session
+      connection.raw_connection
     end
 
     def check_lock_timeout
