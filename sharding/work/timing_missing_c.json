@@ -1,0 +1,5 @@
+{
+  "./spec/a_spec.rb[1:1]": 5.0,
+  "./spec/a_spec.rb[1:2]": 5.0,
+  "./spec/b_spec.rb[1:1]": 6.0
+}

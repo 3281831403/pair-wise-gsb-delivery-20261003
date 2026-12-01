@@ -1,0 +1,6 @@
+A before-context
+example ./spec/a_spec.rb[1:1]
+example ./spec/a_spec.rb[1:2]
+A after-context
+example ./spec/b_spec.rb[1:1]
+example ./spec/c_spec.rb[1:1]

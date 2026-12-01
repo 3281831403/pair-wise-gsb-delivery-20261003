@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "shard_count": 2,
+  "filter_fingerprint": {
+    "inclusions": "{shardable: true}",
+    "exclusions": "{}"
+  },
+  "generated_by": {
+    "schema_version": 1,
+    "generator_args": [
+      "spec",
+      "--require",
+      "spec_helper",
+      "-t",
+      "shardable"
+    ],
+    "generated_at": "2026-12-01T23:17:32Z"
+  },
+  "shards": [
+    {
+      "index": 0,
+      "total_estimated_seconds": 10.0,
+      "group_ids": [
+        "./spec/a_spec.rb[1]"
+      ],
+      "groups": [
+        {
+          "id": "./spec/a_spec.rb[1]",
+          "description": "Group A",
+          "file_path": "./spec/a_spec.rb",
+          "line_number": 3,
+          "example_ids": [
+            "./spec/a_spec.rb[1:1]",
+            "./spec/a_spec.rb[1:2]"
+          ],
+          "example_count": 2,
+          "estimated_seconds": 10.0,
+          "estimated": false
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "total_estimated_seconds": 7.0,
+      "group_ids": [
+        "./spec/b_spec.rb[1]",
+        "./spec/c_spec.rb[1]"
+      ],
+      "groups": [
+        {
+          "id": "./spec/b_spec.rb[1]",
+          "description": "Group B",
+          "file_path": "./spec/b_spec.rb",
+          "line_number": 3,
+          "example_ids": [
+            "./spec/b_spec.rb[1:1]"
+          ],
+          "example_count": 1,
+          "estimated_seconds": 6.0,
+          "estimated": false
+        },
+        {
+          "id": "./spec/c_spec.rb[1]",
+          "description": "Group C",
+          "file_path": "./spec/c_spec.rb",
+          "line_number": 3,
+          "example_ids": [
+            "./spec/c_spec.rb[1:1]"
+          ],
+          "example_count": 1,
+          "estimated_seconds": 1.0,
+          "estimated": true
+        }
+      ]
+    }
+  ]
+}
