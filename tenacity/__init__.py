@@ -42,6 +42,7 @@ from .nap import sleep, sleep_using_event
 
 # Import all built-in retry strategies for easier usage.
 from .retry import (
+    _run_retry_rule,
     retry_all,
     retry_always,
     retry_any,
@@ -532,6 +533,10 @@ class BaseRetrying(ABC):
 
 class Retrying(BaseRetrying):
     """Retrying controller."""
+
+    @override
+    def _run_retry(self, retry_state: "RetryCallState") -> None:
+        self.iter_state.retry_run_result = _run_retry_rule(self.retry, retry_state)
 
     @override
     def __call__(

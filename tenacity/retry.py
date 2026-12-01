@@ -15,10 +15,12 @@
 # limitations under the License.
 
 import abc
+import contextlib
+import inspect
 import re
 import typing
 
-from tenacity._utils import override
+from tenacity._utils import get_callback_name, override
 
 if typing.TYPE_CHECKING:
     from tenacity import RetryCallState
@@ -31,7 +33,7 @@ class retry_base(abc.ABC):
     def __call__(self, retry_state: "RetryCallState") -> bool:
         pass
 
-    def __and__(self, other: "RetryBaseT") -> "retry_all":
+    def __and__(self, other: "RetryRuleT") -> "retry_all":
         if isinstance(other, retry_base):
             return other.__rand__(self)
         # Plain callable: flatten if self is already a retry_all
@@ -39,13 +41,13 @@ class retry_base(abc.ABC):
             return retry_all(*self.retries, other)
         return retry_all(self, other)
 
-    def __rand__(self, other: "RetryBaseT") -> "retry_all":
+    def __rand__(self, other: "RetryRuleT") -> "retry_all":
         # Flatten if other is already a retry_all
         if isinstance(other, retry_all):
             return retry_all(*other.retries, self)
         return retry_all(other, self)
 
-    def __or__(self, other: "RetryBaseT") -> "retry_any":
+    def __or__(self, other: "RetryRuleT") -> "retry_any":
         if isinstance(other, retry_base):
             return other.__ror__(self)
         # Plain callable: flatten if self is already a retry_any
@@ -53,7 +55,7 @@ class retry_base(abc.ABC):
             return retry_any(*self.retries, other)
         return retry_any(self, other)
 
-    def __ror__(self, other: "RetryBaseT") -> "retry_any":
+    def __ror__(self, other: "RetryRuleT") -> "retry_any":
         # Flatten if other is already a retry_any
         if isinstance(other, retry_any):
             return retry_any(*other.retries, self)
@@ -61,6 +63,7 @@ class retry_base(abc.ABC):
 
 
 RetryBaseT = retry_base | typing.Callable[["RetryCallState"], bool]
+RetryRuleT = RetryBaseT | typing.Callable[["RetryCallState"], typing.Awaitable[bool]]
 
 
 class _retry_never(retry_base):
@@ -284,15 +287,15 @@ class retry_if_not_exception_message(retry_if_exception_message):
 class retry_any(retry_base):
     """Retries if any of the retries condition is valid."""
 
-    def __init__(self, *retries: "RetryBaseT") -> None:
+    def __init__(self, *retries: "RetryRuleT") -> None:
         self.retries = retries
 
     @override
     def __call__(self, retry_state: "RetryCallState") -> bool:
-        return any(r(retry_state) for r in self.retries)
+        return _run_retry_rule(self, retry_state)
 
     @override
-    def __ror__(self, other: "RetryBaseT") -> "retry_any":
+    def __ror__(self, other: "RetryRuleT") -> "retry_any":
         if isinstance(other, retry_any):
             return retry_any(*other.retries, *self.retries)
         return retry_any(other, *self.retries)
@@ -301,15 +304,65 @@ class retry_any(retry_base):
 class retry_all(retry_base):
     """Retries if all the retries condition are valid."""
 
-    def __init__(self, *retries: "RetryBaseT") -> None:
+    def __init__(self, *retries: "RetryRuleT") -> None:
         self.retries = retries
 
     @override
     def __call__(self, retry_state: "RetryCallState") -> bool:
-        return all(r(retry_state) for r in self.retries)
+        return _run_retry_rule(self, retry_state)
 
     @override
-    def __rand__(self, other: "RetryBaseT") -> "retry_all":
+    def __rand__(self, other: "RetryRuleT") -> "retry_all":
         if isinstance(other, retry_all):
             return retry_all(*other.retries, *self.retries)
         return retry_all(other, *self.retries)
+
+
+def _close_awaitable(awaitable: typing.Awaitable[typing.Any]) -> None:
+    """Close an awaitable that will never be awaited.
+
+    A synchronous retry strategy cannot consume an awaitable returned by a
+    child strategy. Closing a coroutine here keeps the inevitable TypeError
+    from being accompanied by a "coroutine was never awaited" warning.
+    """
+    close = getattr(awaitable, "close", None)
+    if close is not None:
+        with contextlib.suppress(Exception):
+            close()
+
+
+def _reject_async_retry(rule: typing.Any) -> typing.NoReturn:
+    raise TypeError(
+        "Retrying cannot evaluate an async retry strategy "
+        f"({get_callback_name(rule)}); use AsyncRetrying instead"
+    )
+
+
+def _run_retry_rule(
+    rule: "RetryRuleT",
+    retry_state: "RetryCallState",
+) -> bool:
+    """Evaluate a retry rule synchronously, preserving short-circuiting.
+
+    Composites are evaluated here rather than through their ``__call__`` so
+    that an async child is detected before its coroutine can be mistaken for
+    a truthy value. Ordinary synchronous rules keep exactly the same call
+    count and ordering as ``any``/``all``.
+    """
+    if isinstance(rule, retry_any):
+        for child in rule.retries:
+            if _run_retry_rule(child, retry_state):
+                return True
+        return False
+
+    if isinstance(rule, retry_all):
+        for child in rule.retries:
+            if not _run_retry_rule(child, retry_state):
+                return False
+        return True
+
+    result: typing.Any = rule(retry_state)
+    if inspect.isawaitable(result):
+        _close_awaitable(result)
+        _reject_async_retry(rule)
+    return bool(result)

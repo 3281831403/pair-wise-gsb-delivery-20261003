@@ -46,6 +46,7 @@ from .test_tenacity import (
     NoIOErrorAfterCount,
     NoneReturnUntilAfterCount,
     current_time_ms,
+    make_retry_state,
 )
 
 _F = TypeVar("_F", bound=Callable[..., Coroutine[Any, Any, Any]])
@@ -279,6 +280,192 @@ class TestAsyncEnabled(unittest.TestCase):
         )
         assert await retrying(succeeds) == "ok"
         assert call_count == 1
+
+
+class TestAsyncRetryComposition(unittest.TestCase):
+    @asynctest
+    async def test_nested_composition_short_circuits_in_order(self) -> None:
+        events: list[str] = []
+
+        async def inner_async(retry_state: RetryCallState) -> bool:
+            events.append("inner_async:call")
+            await asyncio.sleep(0)
+            events.append("inner_async:await")
+            return False
+
+        def inner_sync(retry_state: RetryCallState) -> bool:
+            events.append("inner_sync:call")
+            assert retry_state.outcome is not None
+            return retry_state.outcome.result() == "sync"
+
+        async def outer_async(retry_state: RetryCallState) -> bool:
+            events.append("outer_async:call")
+            await asyncio.sleep(0)
+            events.append("outer_async:await")
+            return False
+
+        def must_not_run(retry_state: RetryCallState) -> bool:
+            events.append("must_not_run:call")
+            return True
+
+        rule = tasyncio.retry_all(
+            tasyncio.retry_any(inner_async, inner_sync),
+            outer_async,
+            must_not_run,
+        )
+
+        sync_state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, "sync", False)
+        )
+        self.assertFalse(await rule(sync_state))
+        self.assertEqual(
+            [
+                "inner_async:call",
+                "inner_async:await",
+                "inner_sync:call",
+                "outer_async:call",
+                "outer_async:await",
+            ],
+            events,
+        )
+
+        events.clear()
+        false_state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, "other", False)
+        )
+        self.assertFalse(await rule(false_state))
+        self.assertEqual(
+            ["inner_async:call", "inner_async:await", "inner_sync:call"], events
+        )
+
+    @asynctest
+    async def test_sync_composite_with_async_children(self) -> None:
+        events: list[str] = []
+
+        async def async_false(retry_state: RetryCallState) -> bool:
+            events.append("async_false:call")
+            await asyncio.sleep(0)
+            events.append("async_false:await")
+            return False
+
+        def sync_true(retry_state: RetryCallState) -> bool:
+            events.append("sync_true:call")
+            return True
+
+        def returns_awaitable(retry_state: RetryCallState) -> Any:
+            events.append("returns_awaitable:call")
+
+            async def result() -> bool:
+                await asyncio.sleep(0)
+                events.append("returns_awaitable:await")
+                return True
+
+            return result()
+
+        inner = tenacity.retry_any(async_false, sync_true)
+        rule = tasyncio.retry_all(inner, returns_awaitable)
+        state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, None, False)
+        )
+
+        self.assertTrue(await rule(state))
+        self.assertEqual(
+            [
+                "async_false:call",
+                "async_false:await",
+                "sync_true:call",
+                "returns_awaitable:call",
+                "returns_awaitable:await",
+            ],
+            events,
+        )
+
+    @asynctest
+    async def test_async_rule_object_and_shared_rule_between_retryings(self) -> None:
+        seen: list[str] = []
+
+        class AsyncRule:
+            async def __call__(self, retry_state: RetryCallState) -> bool:
+                await asyncio.sleep(0)
+                assert retry_state.outcome is not None
+                seen.append(retry_state.outcome.result())
+                return False
+
+        rule = tasyncio.retry_all(AsyncRule())
+
+        async def identity(value: str) -> str:
+            await asyncio.sleep(0)
+            return value
+
+        first = AsyncRetrying(retry=rule, stop=stop_after_attempt(1))
+        second = AsyncRetrying(retry=rule, stop=stop_after_attempt(1))
+
+        self.assertEqual(
+            ["first", "second"],
+            await asyncio.gather(first(identity, "first"), second(identity, "second")),
+        )
+        self.assertCountEqual(["first", "second"], seen)
+
+    @asynctest
+    async def test_async_rule_error_skips_remaining_children(self) -> None:
+        events: list[str] = []
+
+        class Boom(Exception):
+            pass
+
+        async def boom(retry_state: RetryCallState) -> bool:
+            events.append("boom:call")
+            await asyncio.sleep(0)
+            raise Boom
+
+        def must_not_run(retry_state: RetryCallState) -> bool:
+            events.append("must_not_run:call")
+            return True
+
+        rule = tasyncio.retry_any(boom, must_not_run)
+        original = ValueError("original")
+        state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, original, True)
+        )
+
+        with pytest.raises(Boom):
+            await rule(state)
+
+        self.assertEqual(["boom:call"], events)
+        assert state.outcome is not None
+        self.assertIs(original, state.outcome.exception())
+
+    @asynctest
+    async def test_async_rule_cancellation_skips_remaining_children(self) -> None:
+        events: list[str] = []
+
+        async def cancelled(retry_state: RetryCallState) -> bool:
+            events.append("cancelled:call")
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError
+
+        def must_not_run(retry_state: RetryCallState) -> bool:
+            events.append("must_not_run:call")
+            return True
+
+        rule = tasyncio.retry_all(cancelled, must_not_run)
+        state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, None, False)
+        )
+
+        with pytest.raises(asyncio.CancelledError):
+            await rule(state)
+
+        self.assertEqual(["cancelled:call"], events)
+
+    @asynctest
+    async def test_sync_retrying_rejects_async_composite(self) -> None:
+        async def async_rule(retry_state: RetryCallState) -> bool:
+            return True
+
+        rule = tasyncio.retry_any(async_rule)
+        with pytest.raises(TypeError, match="AsyncRetrying"):
+            tenacity.Retrying(retry=rule)(lambda: None)
 
 
 @unittest.skipIf(not have_trio, "trio not installed")

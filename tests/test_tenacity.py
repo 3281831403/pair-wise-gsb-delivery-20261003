@@ -918,6 +918,49 @@ class TestRetryConditions(unittest.TestCase):
         self.assertIsInstance(combined, retry_all)
         self.assertEqual(len(combined.retries), 3)
 
+    def test_nested_sync_rules_keep_short_circuit_order(self) -> None:
+        calls = []
+
+        def rule(name: str, result: bool) -> typing.Callable[..., bool]:
+            def predicate(retry_state: RetryCallState) -> bool:
+                calls.append(name)
+                return result
+
+            return predicate
+
+        retry = retry_all(
+            retry_any(rule("a", False), rule("b", True)),
+            rule("c", False),
+            rule("d", True),
+        )
+        retry_state = make_retry_state(
+            1, 1.0, last_result=tenacity.Future.construct(1, None, False)
+        )
+
+        self.assertFalse(retry(retry_state))
+        self.assertEqual(["a", "b", "c"], calls)
+
+    def test_sync_retrying_rejects_async_rules(self) -> None:
+        async def async_rule(retry_state: RetryCallState) -> bool:
+            return True
+
+        with pytest.raises(TypeError, match="AsyncRetrying"):
+            Retrying(retry=async_rule)(lambda: None)
+
+        # A synchronous composite that contains an async child is equally
+        # invalid and must be reported rather than treating a coroutine as a
+        # truthy value.
+        with pytest.raises(TypeError, match="AsyncRetrying"):
+            Retrying(retry=retry_any(async_rule))(lambda: None)
+
+        # A synchronous callable may return an awaitable without being
+        # declared async; the result is still unusable by a sync retrier.
+        def returns_awaitable(retry_state: RetryCallState) -> typing.Any:
+            return async_rule(retry_state)
+
+        with pytest.raises(TypeError, match="AsyncRetrying"):
+            Retrying(retry=returns_awaitable)(lambda: None)
+
     def _raise_try_again(self) -> None:
         self._attempts += 1
         if self._attempts < 3:

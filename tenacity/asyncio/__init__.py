@@ -37,6 +37,7 @@ from tenacity._utils import override
 # Import all built-in retry strategies for easier usage.
 from .retry import (
     RetryBaseT,
+    _run_retry_rule,
     retry_all,
     retry_any,
     retry_if_exception,
@@ -146,8 +147,8 @@ class AsyncRetrying(BaseRetrying):
 
     @override
     async def _run_retry(self, retry_state: "RetryCallState") -> None:  # type: ignore[override]
-        self.iter_state.retry_run_result = await _utils.wrap_to_async_func(self.retry)(
-            retry_state
+        self.iter_state.retry_run_result = await _run_retry_rule(
+            self.retry, retry_state
         )
 
     @override
