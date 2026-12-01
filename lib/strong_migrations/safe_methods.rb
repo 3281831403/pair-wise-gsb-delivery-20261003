@@ -46,11 +46,26 @@ module StrongMigrations
     def safe_add_foreign_key(from_table, to_table, *args, **options)
       @migration.reversible do |dir|
         dir.up do
-          if !connection.foreign_key_exists?(from_table, to_table, **options.merge(validate: false))
+          requested = foreign_key_definition(from_table, to_table, options)
+          existing = connection.foreign_keys(from_table).find { |fk| fk.name.to_s == requested[:name] }
+
+          if existing
+            actual = foreign_key_definition_for(existing)
+            differences = foreign_key_differences(requested, actual)
+
+            if differences.any?
+              raise_foreign_key_conflict(from_table, requested, differences)
+            end
+
+            unless existing.options.fetch(:validate, true)
+              disable_transaction
+              @migration.validate_foreign_key(from_table, existing.to_table, name: existing.name)
+            end
+          else
             @migration.add_foreign_key(from_table, to_table, *args, **options.merge(validate: false))
+            disable_transaction
+            @migration.validate_foreign_key(from_table, to_table, **options.slice(:column, :name))
           end
-          disable_transaction
-          @migration.validate_foreign_key(from_table, to_table, **options.slice(:column, :name))
         end
         dir.down do
           @migration.remove_foreign_key(from_table, to_table, **options.slice(:column, :name))
@@ -143,6 +158,84 @@ module StrongMigrations
 
     def in_transaction?
       connection.open_transactions > 0
+    end
+
+    private
+
+    def foreign_key_definition(from_table, to_table, options)
+      options = connection.send(:foreign_key_options, from_table, to_table, options)
+
+      {
+        name: options[:name].to_s,
+        to_table: foreign_key_table_name(to_table),
+        column: Array(options[:column]).map(&:to_s),
+        primary_key: Array(options[:primary_key] || "id").map(&:to_s),
+        on_delete: normalize_foreign_key_action(options[:on_delete]),
+        on_update: normalize_foreign_key_action(options[:on_update]),
+        deferrable: normalize_foreign_key_deferrable(options[:deferrable])
+      }
+    end
+
+    def foreign_key_definition_for(foreign_key)
+      {
+        name: foreign_key.name.to_s,
+        to_table: foreign_key.to_table.to_s,
+        column: Array(foreign_key.column).map(&:to_s),
+        primary_key: Array(foreign_key.primary_key).map(&:to_s),
+        on_delete: normalize_foreign_key_action(foreign_key.on_delete),
+        on_update: normalize_foreign_key_action(foreign_key.on_update),
+        deferrable: normalize_foreign_key_deferrable(foreign_key.deferrable)
+      }
+    end
+
+    def foreign_key_table_name(table)
+      name = connection.select_value("SELECT #{connection.quote_table_name(table.to_s)}::regclass::text").to_s
+      ActiveRecord::ConnectionAdapters::PostgreSQL::Utils.extract_schema_qualified_name(name).to_s
+    rescue ActiveRecord::StatementInvalid
+      table.to_s
+    end
+
+    def normalize_foreign_key_action(action)
+      case action&.to_sym
+      when nil, :no_action
+        nil
+      when :nullify, :set_null
+        :nullify
+      when :set_default
+        :set_default
+      else
+        action.to_sym
+      end
+    end
+
+    def normalize_foreign_key_deferrable(deferrable)
+      case deferrable
+      when true
+        :immediate
+      when false, nil
+        nil
+      else
+        deferrable.to_sym
+      end
+    end
+
+    def foreign_key_differences(requested, actual)
+      [:to_table, :column, :primary_key, :on_delete, :on_update, :deferrable].filter_map do |key|
+        [key, requested[key], actual[key]] unless requested[key] == actual[key]
+      end
+    end
+
+    def raise_foreign_key_conflict(from_table, requested, differences)
+      details = differences.map do |key, expected, found|
+        "  #{key}: expected #{expected.inspect}, found #{found.inspect}"
+      end
+
+      @migration.stop!(
+        "Foreign key #{requested[:name].inspect} on table #{from_table.to_s.inspect} already exists with a different definition.\n\n" \
+        "#{details.join("\n")}\n\n" \
+        "The existing constraint was left in place. Resolve the difference in a separate migration instead of dropping and re-adding it.",
+        header: "Foreign key conflict"
+      )
     end
   end
 end

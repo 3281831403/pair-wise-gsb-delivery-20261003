@@ -182,10 +182,8 @@ class SafeByDefaultTest < Minitest::Test
 
     migrate AddForeignKey
 
-    # fail if trying to add the same foreign key in a future migration
-    assert_raises(ActiveRecord::StatementInvalid) do
-      migrate AddForeignKey
-    end
+    # equivalent, already-validated foreign keys are a no-op
+    migrate AddForeignKey
 
     migrate AddForeignKey, direction: :down
   ensure

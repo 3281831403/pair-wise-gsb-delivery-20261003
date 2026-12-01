@@ -47,6 +47,31 @@ class AddForeignKeyColumn < TestMigration
   end
 end
 
+class AddForeignKeyNamed < TestMigration
+  def change
+    add_foreign_key :users, :orders, name: "fk_orders"
+  end
+end
+
+class AddForeignKeyComposite < TestMigration
+  def change
+    add_foreign_key :composite_users, :composite_orders,
+      column: [:order_shop_id, :order_user_id],
+      primary_key: [:shop_id, :user_id],
+      name: "fk_composite"
+  end
+end
+
+class AddForeignKeyNormalized < TestMigration
+  def change
+    add_foreign_key :users, :orders,
+      name: "fk_normalized",
+      on_delete: :nullify,
+      on_update: :restrict,
+      deferrable: :immediate
+  end
+end
+
 class AddForeignKeyNoChecks < TestMigration
   def up
     safety_assured do
