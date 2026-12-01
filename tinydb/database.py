@@ -96,6 +96,7 @@ class TinyDB(TableBase):
 
         self._opened = True
         self._tables: dict[str, Table] = {}
+        self._table_views: dict[tuple, Table] = {}
 
     def __repr__(self):
 
@@ -112,9 +113,17 @@ class TinyDB(TableBase):
         """
         Get access to a specific table.
 
-        If the table hasn't been accessed yet, a new table instance will be
-        created using the :attr:`~tinydb.database.TinyDB.table_class` class.
-        Otherwise, the previously created table instance will be returned.
+        If the table hasn't been accessed yet with the specified settings, a
+        new table instance will be created using the
+        :attr:`~tinydb.database.TinyDB.table_class` class. Otherwise, the
+        previously created table instance with the same settings will be
+        returned.
+
+        Calling this method without additional keyword arguments returns the
+        default view of the table. Views with different settings (for example
+        a different ``cache_size``) refer to the same table data but keep
+        separate query caches. A view configured by another caller therefore
+        never replaces the default view.
 
         All further options besides the name are passed to the table class which
         by default is :class:`~tinydb.table.Table`. Check its documentation
@@ -124,13 +133,62 @@ class TinyDB(TableBase):
         :param kwargs: Keyword arguments to pass to the table class constructor
         """
 
-        if name in self._tables:
-            return self._tables[name]
+        if not kwargs or self._uses_default_table_settings(kwargs):
+            if name in self._tables:
+                return self._tables[name]
+
+            table = self.table_class(self.storage, name)
+            self._tables[name] = table
+
+            return table
+
+        key = self._table_view_key(name, kwargs)
+        if key in self._table_views:
+            return self._table_views[key]
 
         table = self.table_class(self.storage, name, **kwargs)
-        self._tables[name] = table
+        self._table_views[key] = table
 
         return table
+
+    def _table_view_key(self, name: str, kwargs: dict) -> tuple:
+        """
+        Build a stable key for a table view configuration.
+        """
+
+        config = dict(kwargs)
+
+        if hasattr(self.table_class, 'default_query_cache_capacity'):
+            config.setdefault(
+                'cache_size', self.table_class.default_query_cache_capacity
+            )
+            config.setdefault('persist_empty', False)
+
+        try:
+            items = tuple(sorted(config.items()))
+        except TypeError:
+            items = tuple(
+                sorted((key, repr(value)) for key, value in config.items())
+            )
+
+        return (name, items)
+
+    def _uses_default_table_settings(self, kwargs: dict) -> bool:
+        """
+        Check whether a set of table options matches the default view.
+        """
+
+        if not hasattr(self.table_class, 'default_query_cache_capacity'):
+            return False
+
+        default_cache_size = self.table_class.default_query_cache_capacity
+
+        return (
+            set(kwargs) <= {'cache_size', 'persist_empty'}
+            and kwargs.get('cache_size', default_cache_size)
+            == default_cache_size
+            and kwargs.get('persist_empty', False) is False
+        )
 
     def tables(self) -> set[str]:
         """
@@ -172,6 +230,7 @@ class TinyDB(TableBase):
         # After that we need to remember to empty the ``_tables`` dict, so we'll
         # create new table instances when a table is accessed again.
         self._tables.clear()
+        self._table_views.clear()
 
     def drop_table(self, name: str) -> None:
         """
@@ -184,6 +243,9 @@ class TinyDB(TableBase):
         # instance
         if name in self._tables:
             del self._tables[name]
+
+        for key in [key for key in self._table_views if key[0] == name]:
+            del self._table_views[key]
 
         data = self.storage.read()
 

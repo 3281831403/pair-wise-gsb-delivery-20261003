@@ -596,9 +596,12 @@ to the ``table(...)`` function:
    returned document (a key or a nested value) corrupts what a later
    identical search returns.
 
-.. hint:: It's not possible to open the same table multiple times with different
-   settings. After the first invocation, all the subsequent calls will return
-   the same table with the same settings as the first one.
+.. hint:: A table can be opened multiple times with different settings. Calls
+   without settings return the default view, while calls with the same settings
+   return the same view. The views share the table data, document IDs, and
+   cache invalidation, but each view has its own query cache. This allows, for
+   example, an export tool to use ``db.table(name, cache_size=0)`` without
+   changing the cache configuration of the default view.
 
 .. hint:: The TinyDB query cache doesn't check if the underlying storage
    that the database uses has been modified by an external process. In this

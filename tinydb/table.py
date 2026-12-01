@@ -3,6 +3,8 @@ This module implements tables, the central place for accessing and manipulating
 data in TinyDB.
 """
 
+import copy
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
 from typing import (
     NoReturn,
@@ -17,6 +19,43 @@ from .storages import Storage
 from .utils import LRUCache
 
 __all__ = ('Document', 'Table')
+
+
+class _TableViewGroup:
+    """
+    State shared by all views of one table in one storage.
+
+    Views may use different query cache configurations, but they still refer
+    to the same table data. Consequently they must share document ID
+    allocation and invalidate each other's caches after a successful write.
+    """
+
+    def __init__(self) -> None:
+        self.next_id: Optional[int] = None
+        self.views: weakref.WeakSet['Table'] = weakref.WeakSet()
+
+    def register(self, view: 'Table') -> None:
+        self.views.add(view)
+
+    def clear_caches(self) -> None:
+        for view in list(self.views):
+            view.clear_cache()
+
+
+_view_groups: weakref.WeakValueDictionary[
+    tuple[int, str], _TableViewGroup
+] = weakref.WeakValueDictionary()
+
+
+def _get_view_group(storage: Storage, name: str) -> _TableViewGroup:
+    key = (id(storage), name)
+    group = _view_groups.get(key)
+
+    if group is None:
+        group = _TableViewGroup()
+        _view_groups[key] = group
+
+    return group
 
 
 class Document(dict):
@@ -46,8 +85,8 @@ class Table:
         once a threshold is reached.
 
         The query cache is updated on every search operation. When writing
-        data, the whole cache is discarded as the query results may have
-        changed.
+        data, the caches of all views of this table are discarded as the
+        query results may have changed.
 
     .. admonition:: Customization
 
@@ -67,7 +106,7 @@ class Table:
 
     :param storage: The storage instance to use for this table
     :param name: The table name
-    :param cache_size: Maximum capacity of query cache
+    :param cache_size: Maximum capacity of this view's query cache
     :param persist_empty: Store new table even with no operations on it
     """
 
@@ -104,6 +143,8 @@ class Table:
 
         self._storage = storage
         self._name = name
+        self._view_group = _get_view_group(storage, name)
+        self._view_group.register(self)
         self._query_cache: LRUCache[QueryLike, list[Document]] \
             = self.query_cache_class(capacity=cache_size)
 
@@ -741,6 +782,22 @@ class Table:
             # Convert documents to the document class
             yield self.document_class(doc, self.document_id_class(doc_id))
 
+    @property
+    def _next_id(self) -> Optional[int]:
+        """
+        Get the next document ID shared by all views of this table.
+        """
+
+        return self._view_group.next_id
+
+    @_next_id.setter
+    def _next_id(self, value: Optional[int]) -> None:
+        """
+        Set the next document ID shared by all views of this table.
+        """
+
+        self._view_group.next_id = value
+
     def _get_next_id(self):
         """
         Return the ID for a newly inserted document.
@@ -820,6 +877,10 @@ class Table:
         if tables is None:
             # The database is empty
             tables = {}
+        else:
+            # Work on a shallow copy so a failed write cannot leave the
+            # storage's top-level mapping modified.
+            tables = dict(tables)
 
         try:
             raw_table = tables[self.name]
@@ -831,8 +892,12 @@ class Table:
         # This is required as the rest of TinyDB expects the document IDs
         # to be an instance of ``self.document_id_class`` but the storage
         # might convert dict keys to strings.
+        #
+        # The documents are copied as well so that a failed write leaves the
+        # data in the storage untouched even if the storage returns its
+        # internal objects.
         table = {
-            self.document_id_class(doc_id): doc
+            self.document_id_class(doc_id): copy.deepcopy(doc)
             for doc_id, doc in raw_table.items()
         }
 
@@ -850,5 +915,5 @@ class Table:
         # Write the newly updated data back to the storage
         self._storage.write(tables)
 
-        # Clear the query cache, as the table contents have changed
-        self.clear_cache()
+        # Invalidate all views' caches, as the table contents have changed
+        self._view_group.clear_caches()

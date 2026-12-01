@@ -2,7 +2,8 @@ import re
 
 import pytest
 
-from tinydb import where
+from tinydb import TinyDB, where
+from tinydb.storages import MemoryStorage
 
 
 def test_next_id(db):
@@ -54,6 +55,121 @@ def test_caching(db):
     table2 = db.table('table1')
 
     assert table1 is table2
+
+
+def test_table_views_are_cached_per_configuration(db):
+    table = db.table('table1')
+    uncached = db.table('table1', cache_size=0)
+
+    assert table is db.table('table1')
+    assert uncached is db.table('table1', cache_size=0)
+    assert db.table(
+        'table1', cache_size=0, persist_empty=False
+    ) is uncached
+    assert table is not uncached
+    assert db.table(
+        'table1', cache_size=db.table_class.default_query_cache_capacity
+    ) is table
+
+
+def test_table_views_share_data_and_invalidate_caches(db):
+    table = db.table('table1')
+    uncached = db.table('table1', cache_size=0)
+
+    doc_id = table.insert({'kind': 'old'})
+    old_query = where('kind') == 'old'
+    new_query = where('kind') == 'new'
+
+    assert [doc.doc_id for doc in table.search(old_query)] == [doc_id]
+    assert old_query in table._query_cache
+
+    new_doc_id = uncached.insert({'kind': 'new'})
+    uncached.update({'kind': 'new'}, doc_ids=[doc_id])
+
+    assert table.search(old_query) == []
+    assert [doc.doc_id for doc in table.search(new_query)] == [
+        doc_id, new_doc_id
+    ]
+
+    uncached.search(new_query)
+    table.remove(doc_ids=[new_doc_id])
+    assert [doc.doc_id for doc in uncached.search(new_query)] == [doc_id]
+
+    table.truncate()
+    assert table.all() == []
+    assert uncached.all() == []
+
+
+def test_table_views_share_document_ids(db):
+    table = db.table('table1')
+    uncached = db.table('table1', cache_size=0)
+
+    assert table.insert({'int': 1}) == 1
+    assert uncached.insert({'int': 2}) == 2
+    assert table.insert({'int': 3}) == 3
+
+    assert [doc.doc_id for doc in uncached.all()] == [1, 2, 3]
+
+
+def test_failed_write_keeps_query_cache_and_storage():
+    class FailingStorage(MemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.fail = False
+
+        def write(self, data):
+            if self.fail:
+                raise IOError('write failed')
+
+            super().write(data)
+
+    db = TinyDB(storage=FailingStorage)
+    table = db.table('table1')
+    uncached = db.table('table1', cache_size=0)
+
+    doc_id = table.insert({'int': 1})
+    table.insert({'int': 2})
+    query = where('int') == 1
+
+    assert [doc.doc_id for doc in table.search(query)] == [doc_id]
+
+    db.storage.fail = True
+    with pytest.raises(IOError):
+        uncached.update({'int': 9}, doc_ids=[doc_id])
+
+    assert [doc.doc_id for doc in table.search(query)] == [doc_id]
+    assert table.search(where('int') == 9) == []
+    assert table.get(doc_id=doc_id)['int'] == 1
+
+
+def test_table_views_have_independent_cache_capacities():
+    class CountingStorage(MemoryStorage):
+        def __init__(self):
+            super().__init__()
+            self.reads = 0
+
+        def read(self):
+            self.reads += 1
+            return super().read()
+
+    db = TinyDB(storage=CountingStorage)
+    small = db.table('table1', cache_size=1)
+    large = db.table('table1', cache_size=2)
+
+    small.insert_multiple({'int': i} for i in range(3))
+
+    small.search(where('int') == 0)
+    small.search(where('int') == 1)
+    assert len(small._query_cache) == 1
+
+    large.search(where('int') == 0)
+    large.search(where('int') == 1)
+    large.search(where('int') == 2)
+    assert len(large._query_cache) == 2
+
+    small.update({'int': 3}, doc_ids=[0])
+    assert len(small._query_cache) == 0
+    assert len(large._query_cache) == 0
 
 
 def test_query_cache(db):
