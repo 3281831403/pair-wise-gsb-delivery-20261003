@@ -1,4 +1,21 @@
 module StrongMigrations
+  class SafetyScope
+    attr_reader :owner
+
+    def initialize(owner)
+      @owner = owner
+      @active = true
+    end
+
+    def active?
+      @active
+    end
+
+    def deactivate
+      @active = false
+    end
+  end
+
   class Checker
     include Checks
     include SafeMethods
@@ -6,12 +23,74 @@ module StrongMigrations
     attr_accessor :direction, :transaction_disabled, :timeouts_set
 
     class << self
-      attr_accessor :safe
+      attr_writer :safe
+
+      def safe
+        class_safety_assured? || @safe
+      end
+
+      def safety_assured
+        scope = class_safety_scope
+        scope[:depth] += 1
+        begin
+          yield
+        ensure
+          scope[:depth] -= 1
+          remove_class_safety_scope if scope[:depth].zero?
+        end
+      end
+
+      def with_propagated_scope(scope)
+        stack = propagation_stack
+        stack.push(scope)
+        yield
+      ensure
+        stack.pop
+        remove_propagation_stack if stack.empty?
+      end
+
+      def propagated_scope
+        propagation_stack&.last
+      end
+
+      private
+
+      def class_safety_assured?
+        scope = Thread.current[:strong_migrations_class_safety_scopes]&.[](Fiber.current)
+        (scope && scope[:depth]&.positive?) || false
+      end
+
+      def class_safety_scope
+        scopes = Thread.current[:strong_migrations_class_safety_scopes] ||= {}
+        scopes[Fiber.current] ||= { depth: 0 }
+      end
+
+      def remove_class_safety_scope
+        scopes = Thread.current[:strong_migrations_class_safety_scopes]
+        return unless scopes
+
+        scopes.delete(Fiber.current)
+        Thread.current[:strong_migrations_class_safety_scopes] = nil if scopes.empty?
+      end
+
+      def propagation_stack
+        scopes = Thread.current[:strong_migrations_propagation_scopes] ||= {}
+        scopes[Fiber.current] ||= []
+      end
+
+      def remove_propagation_stack
+        scopes = Thread.current[:strong_migrations_propagation_scopes]
+        return unless scopes
+
+        scopes.delete(Fiber.current)
+        Thread.current[:strong_migrations_propagation_scopes] = nil if scopes.empty?
+      end
     end
 
     def initialize(migration)
       @migration = migration
       reset
+      @inherited_safety_scope = self.class.propagated_scope
     end
 
     def reset
@@ -21,16 +100,32 @@ module StrongMigrations
       @committed = false
       @transaction_disabled = false
       @skip_retries = false
+      @safety_assured_depth = 0
+      @safety_scopes = []
+      @inherited_safety_scope = nil
     end
 
-    def self.safety_assured
-      previous_value = safe
+    def safety_assured
+      scope = SafetyScope.new(self)
+      @safety_scopes << scope
+      @safety_assured_depth += 1
       begin
-        self.safe = true
         yield
       ensure
-        self.safe = previous_value
+        @safety_assured_depth -= 1
+        scope.deactivate
+        @safety_scopes.delete(scope)
       end
+    end
+
+    def safety_assured?
+      return true if @safety_assured_depth.positive?
+
+      @inherited_safety_scope&.active? || false
+    end
+
+    def active_safety_scope
+      @safety_scopes.last || @inherited_safety_scope
     end
 
     def perform(method, *args, &block)
@@ -213,7 +308,13 @@ module StrongMigrations
     end
 
     def safe?
-      self.class.safe || ENV["SAFETY_ASSURED"] || (direction == :down && !StrongMigrations.check_down) || version_safe? || @migration.reverting?
+      return true if safety_assured?
+
+      self.class.safe ||
+        ENV["SAFETY_ASSURED"] ||
+        (direction == :down && !StrongMigrations.check_down) ||
+        version_safe? ||
+        @migration.reverting?
     end
 
     def version

@@ -18,6 +18,17 @@ module StrongMigrations
     # same as ActiveRecord::Migration
     ruby2_keywords(:method_missing)
 
+    def run(*args, &block)
+      scope = strong_migrations_checker.active_safety_scope
+      if scope
+        StrongMigrations::Checker.with_propagated_scope(scope) do
+          super(*args, &block)
+        end
+      else
+        super(*args, &block)
+      end
+    end
+
     def revert(*)
       if strong_migrations_checker.version_safe?
         safety_assured { super }
@@ -27,7 +38,7 @@ module StrongMigrations
     end
 
     def safety_assured
-      strong_migrations_checker.class.safety_assured do
+      strong_migrations_checker.safety_assured do
         yield
       end
     end
