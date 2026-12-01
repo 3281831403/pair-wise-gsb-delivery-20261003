@@ -1,0 +1,5563 @@
+{
+  "command": "python diagnostics/callback_timeline.py",
+  "tenacity_version": "0.1.dev1+gb48bac1f6",
+  "tenacity_file": "F:\\GSB\\workspaces\\midnight-personal-110-20261202\\native\\56598\\tenacity\\__init__.py",
+  "python_version": "3.12.14 (main, Aug 25 2026, 14:01:42) [MSC v.1944 64 bit (AMD64)]",
+  "clock_start": 1000.0,
+  "event_count": 150,
+  "checks": [
+    {
+      "name": "使用仓库当前公开 Tenacity 源码",
+      "passed": true,
+      "detail": "F:\\GSB\\workspaces\\midnight-personal-110-20261202\\native\\56598\\tenacity\\__init__.py"
+    },
+    {
+      "name": "场景一回调编号与时序符合源码实际顺序",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "场景一发生两次真实业务调用和一次记录 sleep",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "场景一 before_sleep 的状态编号与统计准备值不同",
+      "passed": true,
+      "detail": {
+        "callback_attempt": 1,
+        "statistics_attempt": 2,
+        "planned_sleep": 0.1
+      }
+    },
+    {
+      "name": "场景一 sleep 时状态已进入第二次尝试且 outcome 已清空",
+      "passed": true,
+      "detail": {
+        "seq": 10,
+        "scenario": "success_after_one_failure",
+        "owner": "primary",
+        "kind": "sleep",
+        "action": "sleep",
+        "callback": "sleep",
+        "clock": 1000.14,
+        "virtual_elapsed": 0.14,
+        "planned_sleep": 0.1,
+        "clock_before": 1000.04,
+        "call_id": "direct-call-A",
+        "state_id": 2595700178144,
+        "attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "outcome": null,
+        "outcome_timestamp": null,
+        "seconds_since_start": null,
+        "idle_for": 0.1,
+        "upcoming_sleep": 0.1,
+        "next_action_sleep": null,
+        "state_args": [
+          {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        ],
+        "state_kwargs": {}
+      }
+    },
+    {
+      "name": "场景一调用方收到第二次业务调用的成功值",
+      "passed": true,
+      "detail": {
+        "value": {
+          "status": "success",
+          "business_call": 2,
+          "payload": {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        },
+        "statistics": {
+          "start_time": 1000.0,
+          "attempt_number": 2,
+          "idle_for": 0.1,
+          "delay_since_first_attempt": 0.03999999999996362
+        }
+      }
+    },
+    {
+      "name": "场景一没有错误回调，也没有最终成功 attempt 2 的 after",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "场景二耗尽路径保留两次 after 和一次错误回调",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ],
+        [
+          "after",
+          2,
+          2,
+          null
+        ],
+        [
+          "retry_error_callback",
+          2,
+          2,
+          0.2
+        ]
+      ]
+    },
+    {
+      "name": "场景二最后一次失败仍产生 0.2 计划等待，但没有对应睡前事件或 sleep",
+      "passed": true,
+      "detail": [
+        0.1,
+        0.2
+      ]
+    },
+    {
+      "name": "场景二错误回调观察到候选等待但 next_action 为空，返回值成为最终传出",
+      "passed": true,
+      "detail": {
+        "error_event": {
+          "seq": 33,
+          "scenario": "both_fail_then_error_callback",
+          "owner": "primary",
+          "kind": "callback",
+          "action": "retry_error_callback",
+          "callback": "retry_error_callback",
+          "clock": 1000.36,
+          "virtual_elapsed": 0.36,
+          "call_id": "direct-call-B",
+          "state_id": 2595737840112,
+          "attempt_number": 2,
+          "statistics_attempt_number": 2,
+          "outcome": {
+            "status": "exception",
+            "attempt_number": 2,
+            "error": {
+              "type": "DiagnosticError",
+              "message": "exhausted-B real business call 2 failed",
+              "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+            }
+          },
+          "outcome_timestamp": 1000.3599999999999,
+          "seconds_since_start": 0.17999999999994998,
+          "idle_for": 0.1,
+          "upcoming_sleep": 0.2,
+          "next_action_sleep": null,
+          "state_args": [
+            {
+              "request_id": "exhausted-B",
+              "max_attempts": 2
+            }
+          ],
+          "state_kwargs": {},
+          "callback_mode": "fallback",
+          "callback_return": {
+            "kind": "retry_error_callback_final_value",
+            "owner": "primary",
+            "label": "exhausted-B",
+            "callback_attempt_number": 2,
+            "statistics_attempt_number": 2,
+            "last_outcome_attempt_number": 2,
+            "last_error": {
+              "type": "DiagnosticError",
+              "message": "exhausted-B real business call 2 failed",
+              "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+            },
+            "observed_upcoming_sleep": 0.2,
+            "observed_next_action_sleep": null
+          },
+          "planned_sleep": 0.2
+        },
+        "final_value": {
+          "kind": "retry_error_callback_final_value",
+          "owner": "primary",
+          "label": "exhausted-B",
+          "callback_attempt_number": 2,
+          "statistics_attempt_number": 2,
+          "last_outcome_attempt_number": 2,
+          "last_error": {
+            "type": "DiagnosticError",
+            "message": "exhausted-B real business call 2 failed",
+            "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+          },
+          "observed_upcoming_sleep": 0.2,
+          "observed_next_action_sleep": null
+        }
+      }
+    },
+    {
+      "name": "场景三迭代结果重试序列正确",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ],
+        [
+          "after",
+          2,
+          2,
+          null
+        ],
+        [
+          "before_sleep",
+          2,
+          3,
+          0.2
+        ],
+        [
+          "before",
+          3,
+          3,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "场景三入口候选结果被上下文退出写入的 None 覆盖，随后显式结果生效",
+      "passed": true,
+      "detail": {
+        "entry_values": [
+          10,
+          20,
+          30
+        ],
+        "context_values": [
+          null,
+          null,
+          null
+        ],
+        "manual_values": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "场景三两次可控 sleep 的状态编号分别为 2 和 3",
+      "passed": true,
+      "detail": [
+        [
+          2,
+          0.1
+        ],
+        [
+          3,
+          0.2
+        ]
+      ]
+    },
+    {
+      "name": "嵌套场景外层只记录两次外层动作的回调",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "嵌套场景同一内层实例的第二次调用重置状态与统计",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ],
+        [
+          "after",
+          2,
+          2,
+          null
+        ],
+        [
+          "retry_error_callback",
+          2,
+          2,
+          0.2
+        ],
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "嵌套计数不串层：外层业务 2 次、内层业务 4 次、外层 sleep 1 次、内层 sleep 2 次",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "嵌套状态按调用拥有：内层两次调用两个 state，外层一次调用一个 state",
+      "passed": true,
+      "detail": {
+        "inner_state_ids": [
+          2595737844528,
+          2595737844768
+        ],
+        "outer_state_ids": [
+          2595737844336
+        ],
+        "inner_call_exits": [
+          {
+            "call_id": "inner-invocation-1",
+            "final_outcome": "exception",
+            "error": {
+              "type": "NestedInnerError",
+              "message": "inner invocation 1 real call 2 fails",
+              "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+            }
+          },
+          {
+            "call_id": "inner-invocation-2",
+            "final_outcome": "value",
+            "error": null
+          }
+        ],
+        "outer_final": {
+          "owner": "inner-business",
+          "global_business_call": 4,
+          "payload": {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "同一重试实例两次独立调用的编号各自从 1 开始",
+      "passed": true,
+      "detail": [
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ],
+        [
+          "before",
+          1,
+          1,
+          null
+        ],
+        [
+          "after",
+          1,
+          1,
+          null
+        ],
+        [
+          "before_sleep",
+          1,
+          2,
+          0.1
+        ],
+        [
+          "before",
+          2,
+          2,
+          null
+        ],
+        [
+          "after",
+          2,
+          2,
+          null
+        ],
+        [
+          "retry_error_callback",
+          2,
+          2,
+          0.1
+        ]
+      ]
+    },
+    {
+      "name": "同一 Retrying 实例被复用，但两次调用拥有不同 RetryCallState",
+      "passed": true,
+      "detail": {
+        "retrying_id": 2595738108800,
+        "call_enter_retrying_ids": [
+          2595738108800,
+          2595738108800
+        ],
+        "state_ids": [
+          2595738108896,
+          2595738108992
+        ]
+      }
+    }
+  ],
+  "scenarios": [
+    {
+      "key": "success_after_one_failure",
+      "title": "场景一：成功前失败一次",
+      "description": "第一次真实业务调用抛出 DiagnosticError；第一次失败后执行 after、等待计划、before_sleep 和记录式 sleep；第二次真实调用成功。成功结果不再进入 after、wait、stop、before_sleep 或错误回调。",
+      "final_value": {
+        "status": "success",
+        "business_call": 2,
+        "payload": {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      },
+      "outcomes": [
+        {
+          "owner": "primary",
+          "call_id": "direct-call-A",
+          "returned": true,
+          "value": {
+            "status": "success",
+            "business_call": 2,
+            "payload": {
+              "request_id": "success-A",
+              "pattern": "fail-once-then-success"
+            }
+          },
+          "exception": null,
+          "state_id": 2595700178144,
+          "statistics": {
+            "start_time": 1000.0,
+            "attempt_number": 2,
+            "idle_for": 0.1,
+            "delay_since_first_attempt": 0.03999999999996362
+          }
+        }
+      ]
+    },
+    {
+      "key": "both_fail_then_error_callback",
+      "title": "场景二：两次均失败并耗尽",
+      "description": "两次真实业务调用都失败。第二次失败后仍计算 wait 计划并运行 after；stop 判定耗尽后不再增加统计准备值，也不运行 before_sleep/sleep，而是运行 retry_error_callback；该回调的返回值成为公开调用的最终传出值。",
+      "final_value": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "primary",
+        "label": "exhausted-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        },
+        "observed_upcoming_sleep": 0.2,
+        "observed_next_action_sleep": null
+      },
+      "outcomes": [
+        {
+          "owner": "primary",
+          "call_id": "direct-call-B",
+          "returned": true,
+          "value": {
+            "kind": "retry_error_callback_final_value",
+            "owner": "primary",
+            "label": "exhausted-B",
+            "callback_attempt_number": 2,
+            "statistics_attempt_number": 2,
+            "last_outcome_attempt_number": 2,
+            "last_error": {
+              "type": "DiagnosticError",
+              "message": "exhausted-B real business call 2 failed",
+              "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+            },
+            "observed_upcoming_sleep": 0.2,
+            "observed_next_action_sleep": null
+          },
+          "exception": null,
+          "state_id": 2595737840112,
+          "statistics": {
+            "start_time": 1000.18,
+            "attempt_number": 2,
+            "idle_for": 0.1,
+            "delay_since_first_attempt": 0.17999999999994998
+          }
+        }
+      ]
+    },
+    {
+      "key": "iterator_entry_active_result",
+      "title": "场景三：迭代入口主动设定结果",
+      "description": "使用公开迭代器入口。业务块在入口写入候选结果；AttemptManager 正常退出时会写入 None，因此在 with 块后按公开模式再次 set_result，重试谓词看到的是后者。",
+      "final_value": {
+        "source": "result_set_after_context",
+        "value": 3
+      },
+      "outcomes": [
+        {
+          "owner": "iterator",
+          "call_id": "iterator-active-result",
+          "returned": true,
+          "value": {
+            "source": "result_set_after_context",
+            "value": 3
+          },
+          "exception": null,
+          "state_id": 2595737841552,
+          "statistics": {
+            "start_time": 1000.3599999999999,
+            "attempt_number": 3,
+            "idle_for": 0.30000000000000004,
+            "delay_since_first_attempt": 0.1999999999999318
+          }
+        }
+      ]
+    },
+    {
+      "key": "nested_retryers",
+      "title": "对照 A：两个互相嵌套的重试器",
+      "description": "外层每次真实动作调用一次内层 Retrying。第一次外层动作中的内层耗尽并由其错误回调抛出最后异常，外层因此重试；第二次外层动作再次调用同一个内层实例。内层 4 次业务调用属于两个内层调用，不能计入外层动作；外层真实业务动作只有 2 次。",
+      "final_value": {
+        "owner": "inner-business",
+        "global_business_call": 4,
+        "payload": {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      },
+      "outcomes": [
+        {
+          "owner": "outer",
+          "call_id": "outer-top-call",
+          "returned": true,
+          "value": {
+            "owner": "inner-business",
+            "global_business_call": 4,
+            "payload": {
+              "request_id": "nested-1",
+              "depth": 2
+            }
+          },
+          "exception": null,
+          "state_id": 2595737844336,
+          "statistics": {
+            "start_time": 1000.8099999999998,
+            "attempt_number": 2,
+            "idle_for": 0.1,
+            "delay_since_first_attempt": 0.17999999999994998
+          }
+        }
+      ]
+    },
+    {
+      "key": "same_instance_two_independent_calls",
+      "title": "对照 B：同一重试实例的两次独立调用",
+      "description": "同一个 Retrying 对象顺序执行两次公开调用。每次 __call__ 都新建 RetryCallState 并由 begin() 清空统计；业务函数的全局调用序号继续增长，但回调看到的 attempt_number 和统计在第二次调用开始时重新从 1 开始。",
+      "final_value": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "shared",
+        "label": "shared-call-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        },
+        "observed_upcoming_sleep": 0.1,
+        "observed_next_action_sleep": null
+      },
+      "outcomes": [
+        {
+          "owner": "shared",
+          "call_id": "shared-call-A",
+          "returned": true,
+          "value": {
+            "call": "A",
+            "local_attempt": 2,
+            "global_business_call": 2
+          },
+          "exception": null,
+          "state_id": 2595738108896,
+          "statistics": {
+            "start_time": 1001.2699999999998,
+            "attempt_number": 2,
+            "idle_for": 0.1,
+            "delay_since_first_attempt": 0.03999999999996362
+          }
+        },
+        {
+          "owner": "shared",
+          "call_id": "shared-call-B",
+          "returned": true,
+          "value": {
+            "kind": "retry_error_callback_final_value",
+            "owner": "shared",
+            "label": "shared-call-B",
+            "callback_attempt_number": 2,
+            "statistics_attempt_number": 2,
+            "last_outcome_attempt_number": 2,
+            "last_error": {
+              "type": "SharedInstanceError",
+              "message": "same instance call B local attempt 2 fails",
+              "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+            },
+            "observed_upcoming_sleep": 0.1,
+            "observed_next_action_sleep": null
+          },
+          "exception": null,
+          "state_id": 2595738108992,
+          "statistics": {
+            "start_time": 1001.4499999999997,
+            "attempt_number": 2,
+            "idle_for": 0.1,
+            "delay_since_first_attempt": 0.17999999999994998
+          }
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1000.0,
+      "virtual_elapsed": 0.0,
+      "call_id": "direct-call-A",
+      "retrying_id": 2595737838480,
+      "input": {
+        "args": [
+          {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 2,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.0,
+      "virtual_elapsed": 0.0,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 3,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.0,
+      "virtual_elapsed": 0.0,
+      "business_call_number": 1,
+      "input": {
+        "args": [
+          {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 4,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "business_call_number": 1,
+      "exception": {
+        "type": "DiagnosticError",
+        "message": "first real business call fails once",
+        "repr": "DiagnosticError('first real business call fails once')"
+      },
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 5,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "first real business call fails once",
+          "repr": "DiagnosticError('first real business call fails once')"
+        }
+      },
+      "outcome_timestamp": 1000.04,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 6,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "first real business call fails once",
+          "repr": "DiagnosticError('first real business call fails once')"
+        }
+      },
+      "outcome_timestamp": 1000.04,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 7,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "first real business call fails once",
+          "repr": "DiagnosticError('first real business call fails once')"
+        }
+      },
+      "outcome_timestamp": 1000.04,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 8,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "first real business call fails once",
+          "repr": "DiagnosticError('first real business call fails once')"
+        }
+      },
+      "outcome_timestamp": 1000.04,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 9,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.04,
+      "virtual_elapsed": 0.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "first real business call fails once",
+          "repr": "DiagnosticError('first real business call fails once')"
+        }
+      },
+      "outcome_timestamp": 1000.04,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 10,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1000.14,
+      "virtual_elapsed": 0.14,
+      "planned_sleep": 0.1,
+      "clock_before": 1000.04,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 11,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.14,
+      "virtual_elapsed": 0.14,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 12,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.14,
+      "virtual_elapsed": 0.14,
+      "business_call_number": 2,
+      "input": {
+        "args": [
+          {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 13,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_return",
+      "callback": null,
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "business_call_number": 2,
+      "value": {
+        "status": "success",
+        "business_call": 2,
+        "payload": {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      },
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 14,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "call_id": "direct-call-A",
+      "state_id": 2595700178144,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "status": "success",
+          "business_call": 2,
+          "payload": {
+            "request_id": "success-A",
+            "pattern": "fail-once-then-success"
+          }
+        }
+      },
+      "outcome_timestamp": 1000.18,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 15,
+      "scenario": "success_after_one_failure",
+      "owner": "primary",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "call_id": "direct-call-A",
+      "retrying_id": 2595737838480,
+      "final_outcome": "value",
+      "final_value": {
+        "status": "success",
+        "business_call": 2,
+        "payload": {
+          "request_id": "success-A",
+          "pattern": "fail-once-then-success"
+        }
+      },
+      "state_id": 2595700178144,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 16,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "call_id": "direct-call-B",
+      "retrying_id": 2595737840016,
+      "input": {
+        "args": [
+          {
+            "request_id": "exhausted-B",
+            "max_attempts": 2
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 17,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 18,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.18,
+      "virtual_elapsed": 0.18,
+      "business_call_number": 1,
+      "input": {
+        "args": [
+          {
+            "request_id": "exhausted-B",
+            "max_attempts": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 19,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "business_call_number": 1,
+      "exception": {
+        "type": "DiagnosticError",
+        "message": "exhausted-B real business call 1 failed",
+        "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+      },
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 20,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 1 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.2199999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 21,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 1 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.2199999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 22,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 1 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.2199999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 23,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 1 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.2199999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 24,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.22,
+      "virtual_elapsed": 0.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 1 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 1 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.2199999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 25,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1000.32,
+      "virtual_elapsed": 0.32,
+      "planned_sleep": 0.1,
+      "clock_before": 1000.22,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 26,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.32,
+      "virtual_elapsed": 0.32,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 27,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.32,
+      "virtual_elapsed": 0.32,
+      "business_call_number": 2,
+      "input": {
+        "args": [
+          {
+            "request_id": "exhausted-B",
+            "max_attempts": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 28,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "business_call_number": 2,
+      "exception": {
+        "type": "DiagnosticError",
+        "message": "exhausted-B real business call 2 failed",
+        "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+      },
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 29,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.3599999999999,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 30,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.3599999999999,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 31,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.3599999999999,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.2,
+      "strategy": "function"
+    },
+    {
+      "seq": 32,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.3599999999999,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 33,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "callback",
+      "action": "retry_error_callback",
+      "callback": "retry_error_callback",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "state_id": 2595737840112,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        }
+      },
+      "outcome_timestamp": 1000.3599999999999,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "exhausted-B",
+          "max_attempts": 2
+        }
+      ],
+      "state_kwargs": {},
+      "callback_mode": "fallback",
+      "callback_return": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "primary",
+        "label": "exhausted-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        },
+        "observed_upcoming_sleep": 0.2,
+        "observed_next_action_sleep": null
+      },
+      "planned_sleep": 0.2
+    },
+    {
+      "seq": 34,
+      "scenario": "both_fail_then_error_callback",
+      "owner": "primary",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "direct-call-B",
+      "retrying_id": 2595737840016,
+      "final_outcome": "value",
+      "final_value": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "primary",
+        "label": "exhausted-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "DiagnosticError",
+          "message": "exhausted-B real business call 2 failed",
+          "repr": "DiagnosticError('exhausted-B real business call 2 failed')"
+        },
+        "observed_upcoming_sleep": 0.2,
+        "observed_next_action_sleep": null
+      },
+      "state_id": 2595737840112,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 35,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "iterator-active-result",
+      "retrying_id": 2595737841456,
+      "input": {
+        "payload": {
+          "request_id": "active-C",
+          "mode": "iterator-block"
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 37,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "attempt_yield",
+      "callback": null,
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 38,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.36,
+      "virtual_elapsed": 0.36,
+      "business_call_number": 1,
+      "input": {
+        "round": 1,
+        "payload": {
+          "request_id": "active-C",
+          "mode": "iterator-block"
+        }
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 39,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "active_set_result_inside_context",
+      "callback": null,
+      "clock": 1000.4,
+      "virtual_elapsed": 0.4,
+      "set_value": {
+        "source": "entry_active_set",
+        "value": 10
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "entry_active_set",
+          "value": 10
+        }
+      },
+      "outcome_timestamp": 1000.3999999999999,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 40,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "context_exit_observation",
+      "callback": null,
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": null
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "observed_after_context": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": null
+      }
+    },
+    {
+      "seq": 41,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "manual_set_result_after_context",
+      "callback": null,
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "set_value": {
+        "source": "result_set_after_context",
+        "value": 1
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 42,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_result"
+    },
+    {
+      "seq": 43,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 44,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 45,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 46,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.41,
+      "virtual_elapsed": 0.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 1,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 1
+        }
+      },
+      "outcome_timestamp": 1000.4099999999999,
+      "seconds_since_start": 0.049999999999954525,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 47,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1000.51,
+      "virtual_elapsed": 0.51,
+      "planned_sleep": 0.1,
+      "clock_before": 1000.41,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 48,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.51,
+      "virtual_elapsed": 0.51,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 49,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "attempt_yield",
+      "callback": null,
+      "clock": 1000.51,
+      "virtual_elapsed": 0.51,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 50,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.51,
+      "virtual_elapsed": 0.51,
+      "business_call_number": 2,
+      "input": {
+        "round": 2,
+        "payload": {
+          "request_id": "active-C",
+          "mode": "iterator-block"
+        }
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 51,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "active_set_result_inside_context",
+      "callback": null,
+      "clock": 1000.55,
+      "virtual_elapsed": 0.55,
+      "set_value": {
+        "source": "entry_active_set",
+        "value": 20
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "entry_active_set",
+          "value": 20
+        }
+      },
+      "outcome_timestamp": 1000.5499999999998,
+      "seconds_since_start": 0.18999999999994088,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 52,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "context_exit_observation",
+      "callback": null,
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": null
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "observed_after_context": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": null
+      }
+    },
+    {
+      "seq": 53,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "manual_set_result_after_context",
+      "callback": null,
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "set_value": {
+        "source": "result_set_after_context",
+        "value": 2
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 54,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_result"
+    },
+    {
+      "seq": 55,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 56,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "planned_sleep": 0.2,
+      "strategy": "function"
+    },
+    {
+      "seq": 57,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 58,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.56,
+      "virtual_elapsed": 0.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 2,
+      "statistics_attempt_number": 3,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 2
+        }
+      },
+      "outcome_timestamp": 1000.5599999999998,
+      "seconds_since_start": 0.1999999999999318,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": 0.2,
+      "state_args": [],
+      "state_kwargs": {},
+      "planned_sleep": 0.2
+    },
+    {
+      "seq": 59,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1000.76,
+      "virtual_elapsed": 0.76,
+      "planned_sleep": 0.2,
+      "clock_before": 1000.56,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 60,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.76,
+      "virtual_elapsed": 0.76,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 61,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "attempt_yield",
+      "callback": null,
+      "clock": 1000.76,
+      "virtual_elapsed": 0.76,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 62,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.76,
+      "virtual_elapsed": 0.76,
+      "business_call_number": 3,
+      "input": {
+        "round": 3,
+        "payload": {
+          "request_id": "active-C",
+          "mode": "iterator-block"
+        }
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 63,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "active_set_result_inside_context",
+      "callback": null,
+      "clock": 1000.8,
+      "virtual_elapsed": 0.8,
+      "set_value": {
+        "source": "entry_active_set",
+        "value": 30
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 3,
+        "value": {
+          "source": "entry_active_set",
+          "value": 30
+        }
+      },
+      "outcome_timestamp": 1000.7999999999998,
+      "seconds_since_start": 0.4399999999999409,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 64,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "iteration",
+      "action": "context_exit_observation",
+      "callback": null,
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 3,
+        "value": null
+      },
+      "outcome_timestamp": 1000.8099999999998,
+      "seconds_since_start": 0.4499999999999318,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "observed_after_context": {
+        "status": "result",
+        "attempt_number": 3,
+        "value": null
+      }
+    },
+    {
+      "seq": 65,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "business",
+      "action": "manual_set_result_after_context",
+      "callback": null,
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "set_value": {
+        "source": "result_set_after_context",
+        "value": 3
+      },
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 3,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 3
+        }
+      },
+      "outcome_timestamp": 1000.8099999999998,
+      "seconds_since_start": 0.4499999999999318,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 66,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "call_id": "iterator-active-result",
+      "state_id": 2595737841552,
+      "attempt_number": 3,
+      "statistics_attempt_number": 3,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 3,
+        "value": {
+          "source": "result_set_after_context",
+          "value": 3
+        }
+      },
+      "outcome_timestamp": 1000.8099999999998,
+      "seconds_since_start": 0.4499999999999318,
+      "idle_for": 0.30000000000000004,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "retry_if_result"
+    },
+    {
+      "seq": 67,
+      "scenario": "iterator_entry_active_result",
+      "owner": "iterator",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "call_id": "iterator-active-result",
+      "retrying_id": 2595737841456,
+      "final_outcome": "value",
+      "final_value": {
+        "source": "result_set_after_context",
+        "value": 3
+      },
+      "state_id": 2595737841552,
+      "statistics_attempt_number": 3
+    },
+    {
+      "seq": 68,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "call_id": "outer-top-call",
+      "retrying_id": 2595737844240,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 69,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 70,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.81,
+      "virtual_elapsed": 0.81,
+      "business_call_number": 1,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 71,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1000.83,
+      "virtual_elapsed": 0.83,
+      "call_id": "inner-invocation-1",
+      "retrying_id": 2595737842848,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 72,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.83,
+      "virtual_elapsed": 0.83,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 73,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.83,
+      "virtual_elapsed": 0.83,
+      "business_call_number": 1,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 74,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "business_call_number": 1,
+      "exception": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 1 real call 1 fails",
+        "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+      },
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 75,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 1 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.8599999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 76,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 1 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.8599999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 77,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 1 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.8599999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 78,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 1 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.8599999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 79,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.86,
+      "virtual_elapsed": 0.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 1 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.8599999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 80,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1000.96,
+      "virtual_elapsed": 0.96,
+      "planned_sleep": 0.1,
+      "clock_before": 1000.86,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 81,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1000.96,
+      "virtual_elapsed": 0.96,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 82,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1000.96,
+      "virtual_elapsed": 0.96,
+      "business_call_number": 2,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 83,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "business_call_number": 2,
+      "exception": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 1 real call 2 fails",
+        "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+      },
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 84,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 85,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 86,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.2,
+      "strategy": "function"
+    },
+    {
+      "seq": 87,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 88,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "retry_error_callback",
+      "callback": "retry_error_callback",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "state_id": 2595737844528,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.2,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "callback_mode": "raise_last",
+      "callback_return": null,
+      "callback_raises": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 1 real call 2 fails",
+        "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+      },
+      "planned_sleep": 0.2
+    },
+    {
+      "seq": 89,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "inner-invocation-1",
+      "retrying_id": 2595737842848,
+      "final_outcome": "exception",
+      "final_exception": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 1 real call 2 fails",
+        "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+      },
+      "state_id": 2595737844528,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 90,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "business_call_number": 1,
+      "exception": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 1 real call 2 fails",
+        "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+      },
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 91,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 92,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 93,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 94,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 95,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1000.99,
+      "virtual_elapsed": 0.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 1 real call 2 fails",
+          "repr": "NestedInnerError('inner invocation 1 real call 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1000.9899999999998,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 96,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1001.09,
+      "virtual_elapsed": 1.09,
+      "planned_sleep": 0.1,
+      "clock_before": 1000.99,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 97,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.09,
+      "virtual_elapsed": 1.09,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 98,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.09,
+      "virtual_elapsed": 1.09,
+      "business_call_number": 2,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 99,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1001.11,
+      "virtual_elapsed": 1.11,
+      "call_id": "inner-invocation-2",
+      "retrying_id": 2595737842848,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 100,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.11,
+      "virtual_elapsed": 1.11,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 101,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.11,
+      "virtual_elapsed": 1.11,
+      "business_call_number": 3,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 102,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "business_call_number": 3,
+      "exception": {
+        "type": "NestedInnerError",
+        "message": "inner invocation 2 first real call fails (global business call 3)",
+        "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+      },
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 103,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 2 first real call fails (global business call 3)",
+          "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+        }
+      },
+      "outcome_timestamp": 1001.1399999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 104,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 2 first real call fails (global business call 3)",
+          "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+        }
+      },
+      "outcome_timestamp": 1001.1399999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 105,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 2 first real call fails (global business call 3)",
+          "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+        }
+      },
+      "outcome_timestamp": 1001.1399999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "function"
+    },
+    {
+      "seq": 106,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 2 first real call fails (global business call 3)",
+          "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+        }
+      },
+      "outcome_timestamp": 1001.1399999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 107,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1001.14,
+      "virtual_elapsed": 1.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "NestedInnerError",
+          "message": "inner invocation 2 first real call fails (global business call 3)",
+          "repr": "NestedInnerError('inner invocation 2 first real call fails (global business call 3)')"
+        }
+      },
+      "outcome_timestamp": 1001.1399999999998,
+      "seconds_since_start": 0.029999999999972715,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 108,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1001.24,
+      "virtual_elapsed": 1.24,
+      "planned_sleep": 0.1,
+      "clock_before": 1001.14,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 109,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.24,
+      "virtual_elapsed": 1.24,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 110,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.24,
+      "virtual_elapsed": 1.24,
+      "business_call_number": 4,
+      "input": {
+        "args": [
+          {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 111,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "business",
+      "action": "business_call_return",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "business_call_number": 4,
+      "value": {
+        "owner": "inner-business",
+        "global_business_call": 4,
+        "payload": {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      },
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 112,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "inner-invocation-2",
+      "state_id": 2595737844768,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "owner": "inner-business",
+          "global_business_call": 4,
+          "payload": {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        }
+      },
+      "outcome_timestamp": 1001.2699999999998,
+      "seconds_since_start": 0.15999999999996817,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 113,
+      "scenario": "nested_retryers",
+      "owner": "inner",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "inner-invocation-2",
+      "retrying_id": 2595737842848,
+      "final_outcome": "value",
+      "final_value": {
+        "owner": "inner-business",
+        "global_business_call": 4,
+        "payload": {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      },
+      "state_id": 2595737844768,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 114,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "business",
+      "action": "business_call_return",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "business_call_number": 2,
+      "value": {
+        "owner": "inner-business",
+        "global_business_call": 4,
+        "payload": {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      },
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 115,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "outer-top-call",
+      "state_id": 2595737844336,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "owner": "inner-business",
+          "global_business_call": 4,
+          "payload": {
+            "request_id": "nested-1",
+            "depth": 2
+          }
+        }
+      },
+      "outcome_timestamp": 1001.2699999999998,
+      "seconds_since_start": 0.4599999999999227,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 116,
+      "scenario": "nested_retryers",
+      "owner": "outer",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "outer-top-call",
+      "retrying_id": 2595737844240,
+      "final_outcome": "value",
+      "final_value": {
+        "owner": "inner-business",
+        "global_business_call": 4,
+        "payload": {
+          "request_id": "nested-1",
+          "depth": 2
+        }
+      },
+      "state_id": 2595737844336,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 117,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "shared-call-A",
+      "retrying_id": 2595738108800,
+      "input": {
+        "args": [
+          {
+            "call": "A"
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 118,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 119,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.27,
+      "virtual_elapsed": 1.27,
+      "business_call_number": 1,
+      "input": {
+        "args": [
+          {
+            "call": "A"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 120,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "business_call_number": 1,
+      "exception": {
+        "type": "SharedInstanceError",
+        "message": "same instance call A local attempt 1 fails",
+        "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+      },
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 121,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call A local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.3099999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 122,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call A local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.3099999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 123,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call A local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.3099999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "wait_fixed"
+    },
+    {
+      "seq": 124,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call A local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.3099999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 125,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1001.31,
+      "virtual_elapsed": 1.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call A local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call A local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.3099999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 126,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1001.41,
+      "virtual_elapsed": 1.41,
+      "planned_sleep": 0.1,
+      "clock_before": 1001.31,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 127,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.41,
+      "virtual_elapsed": 1.41,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 128,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.41,
+      "virtual_elapsed": 1.41,
+      "business_call_number": 2,
+      "input": {
+        "args": [
+          {
+            "call": "A"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 129,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_return",
+      "callback": null,
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "business_call_number": 2,
+      "value": {
+        "call": "A",
+        "local_attempt": 2,
+        "global_business_call": 2
+      },
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 130,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "call_id": "shared-call-A",
+      "state_id": 2595738108896,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "result",
+        "attempt_number": 2,
+        "value": {
+          "call": "A",
+          "local_attempt": 2,
+          "global_business_call": 2
+        }
+      },
+      "outcome_timestamp": 1001.4499999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "A"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 131,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "call_id": "shared-call-A",
+      "retrying_id": 2595738108800,
+      "final_outcome": "value",
+      "final_value": {
+        "call": "A",
+        "local_attempt": 2,
+        "global_business_call": 2
+      },
+      "state_id": 2595738108896,
+      "statistics_attempt_number": 2
+    },
+    {
+      "seq": 132,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "call",
+      "action": "call_enter",
+      "callback": null,
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "call_id": "shared-call-B",
+      "retrying_id": 2595738108800,
+      "input": {
+        "args": [
+          {
+            "call": "B"
+          }
+        ],
+        "kwargs": {}
+      }
+    },
+    {
+      "seq": 133,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 134,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.45,
+      "virtual_elapsed": 1.45,
+      "business_call_number": 3,
+      "input": {
+        "args": [
+          {
+            "call": "B"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 135,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "business_call_number": 3,
+      "exception": {
+        "type": "SharedInstanceError",
+        "message": "same instance call B local attempt 1 fails",
+        "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+      },
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 136,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.4899999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 137,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.4899999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 138,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.4899999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.0,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "wait_fixed"
+    },
+    {
+      "seq": 139,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 1,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.4899999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.0,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": false,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 140,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before_sleep",
+      "callback": "before_sleep",
+      "clock": 1001.49,
+      "virtual_elapsed": 1.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 1,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 1,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 1 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 1 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.4899999999997,
+      "seconds_since_start": 0.03999999999996362,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": 0.1,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 141,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "sleep",
+      "action": "sleep",
+      "callback": "sleep",
+      "clock": 1001.59,
+      "virtual_elapsed": 1.59,
+      "planned_sleep": 0.1,
+      "clock_before": 1001.49,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 142,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "before",
+      "callback": "before",
+      "clock": 1001.59,
+      "virtual_elapsed": 1.59,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 143,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_enter",
+      "callback": null,
+      "clock": 1001.59,
+      "virtual_elapsed": 1.59,
+      "business_call_number": 4,
+      "input": {
+        "args": [
+          {
+            "call": "B"
+          }
+        ],
+        "kwargs": {}
+      },
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 144,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "business",
+      "action": "business_call_raise",
+      "callback": null,
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "business_call_number": 4,
+      "exception": {
+        "type": "SharedInstanceError",
+        "message": "same instance call B local attempt 2 fails",
+        "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+      },
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": null,
+      "outcome_timestamp": null,
+      "seconds_since_start": null,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 145,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "retry_strategy",
+      "callback": "retry",
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.6299999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "retry_if_exception_type"
+    },
+    {
+      "seq": 146,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "after",
+      "callback": "after",
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.6299999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {}
+    },
+    {
+      "seq": 147,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "wait_strategy",
+      "callback": "wait",
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.6299999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "planned_sleep": 0.1,
+      "strategy": "wait_fixed"
+    },
+    {
+      "seq": 148,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "strategy",
+      "action": "stop_strategy",
+      "callback": "stop",
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.6299999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "decision": true,
+      "strategy": "stop_after_attempt"
+    },
+    {
+      "seq": 149,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "callback",
+      "action": "retry_error_callback",
+      "callback": "retry_error_callback",
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "state_id": 2595738108992,
+      "attempt_number": 2,
+      "statistics_attempt_number": 2,
+      "outcome": {
+        "status": "exception",
+        "attempt_number": 2,
+        "error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        }
+      },
+      "outcome_timestamp": 1001.6299999999997,
+      "seconds_since_start": 0.17999999999994998,
+      "idle_for": 0.1,
+      "upcoming_sleep": 0.1,
+      "next_action_sleep": null,
+      "state_args": [
+        {
+          "call": "B"
+        }
+      ],
+      "state_kwargs": {},
+      "callback_mode": "fallback",
+      "callback_return": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "shared",
+        "label": "shared-call-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        },
+        "observed_upcoming_sleep": 0.1,
+        "observed_next_action_sleep": null
+      },
+      "planned_sleep": 0.1
+    },
+    {
+      "seq": 150,
+      "scenario": "same_instance_two_independent_calls",
+      "owner": "shared",
+      "kind": "call",
+      "action": "call_exit",
+      "callback": null,
+      "clock": 1001.63,
+      "virtual_elapsed": 1.63,
+      "call_id": "shared-call-B",
+      "retrying_id": 2595738108800,
+      "final_outcome": "value",
+      "final_value": {
+        "kind": "retry_error_callback_final_value",
+        "owner": "shared",
+        "label": "shared-call-B",
+        "callback_attempt_number": 2,
+        "statistics_attempt_number": 2,
+        "last_outcome_attempt_number": 2,
+        "last_error": {
+          "type": "SharedInstanceError",
+          "message": "same instance call B local attempt 2 fails",
+          "repr": "SharedInstanceError('same instance call B local attempt 2 fails')"
+        },
+        "observed_upcoming_sleep": 0.1,
+        "observed_next_action_sleep": null
+      },
+      "state_id": 2595738108992,
+      "statistics_attempt_number": 2
+    }
+  ]
+}
