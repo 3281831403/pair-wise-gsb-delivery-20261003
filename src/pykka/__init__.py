@@ -2,11 +2,11 @@
 
 import logging as _logging
 
-from pykka._exceptions import ActorDeadError, Timeout
+from pykka._exceptions import ActorDeadError, ActorRegistryDependencyError, Timeout
 from pykka._future import Future, get_all
 from pykka._proxy import ActorProxy, CallableProxy, traversable
 from pykka._ref import ActorRef
-from pykka._registry import ActorRegistry
+from pykka._registry import ActorRegistry, ActorRegistryStopResult
 
 # The following must be imported late, in this specific order.
 from pykka._actor import Actor  # isort:skip
@@ -19,6 +19,8 @@ __all__ = [
     "ActorProxy",
     "ActorRef",
     "ActorRegistry",
+    "ActorRegistryDependencyError",
+    "ActorRegistryStopResult",
     "CallableProxy",
     "Future",
     "ThreadingActor",

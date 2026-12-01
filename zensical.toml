@@ -22,6 +22,7 @@ nav = [
         "guides/index.md",
         "guides/logging.md",
         "guides/testing.md",
+        "guides/shutdown-order.md",
         "guides/deadlocks.md",
         "guides/proxy-typing.md",
     ]},
