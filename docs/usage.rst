@@ -679,6 +679,34 @@ The ``CachingMiddleware`` improves speed by reducing disk I/O. It caches all
 read operations and writes data to disk after a configured number of
 write operations.
 
+Only the tables that a ``CachingMiddleware`` instance actually modified are
+written back. On ``flush()`` (or ``close()``, or when
+``WRITE_CACHE_SIZE`` is reached) the middleware reads the current storage
+state and merges its modified tables into it, so multiple processes or
+database instances can share one storage file as long as they modify
+different tables.
+
+If another instance modified a table that this cache has uncommitted changes
+for, the flush raises a
+:class:`~tinydb.middlewares.CachingMiddlewareConflictError` *before* writing
+anything. The exception's ``conflicts`` attribute maps each conflicting table
+name to its ``local`` (cached) and ``remote`` (storage) state, with ``None``
+meaning the table was removed on that side. All local changes stay cached, so
+you can resolve the conflict and flush again:
+
+.. code-block:: python
+
+    try:
+        db.storage.flush()
+    except CachingMiddlewareConflictError as error:
+        # Inspect error.conflicts, then accept the storage state...
+        db.storage.resolve_conflict(error.table_name)
+        # ...or pass a merged table: resolve_conflict(name, merged_table)
+        db.storage.flush()
+
+The names of tables with uncommitted changes are available through the
+``db.storage.dirty_tables`` property.
+
 To make sure that all data is safely written when closing the table, use one
 of these ways:
 

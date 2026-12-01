@@ -19,6 +19,21 @@ see `semver.org <http://semver.org/>`_
           syntax (``Query()['some']['nested']['field']``) that will
           not break even when new methods are added to the ``Query`` API.
 
+Unreleased
+^^^^^^^^^^
+
+- ``CachingMiddleware`` now tracks which tables it actually modified and
+  writes only those tables back on flush, allowing multiple instances to
+  share one storage while editing different tables
+- A flush that would overwrite a table changed concurrently in the storage
+  now raises ``CachingMiddlewareConflictError`` atomically: nothing is
+  written and all uncommitted local changes remain cached. The error exposes
+  the conflicting table names together with the local and remote table
+  states, and ``CachingMiddleware.resolve_conflict`` can be used to rebase a
+  table before retrying the flush
+- Add ``CachingMiddleware.dirty_tables`` to inspect which tables have
+  uncommitted changes
+
 v4.9.0 (2026-08-06)
 ^^^^^^^^^^^^^^^^^^^
 
