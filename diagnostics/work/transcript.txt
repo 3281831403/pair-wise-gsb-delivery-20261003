@@ -1,0 +1,251 @@
+Shrine 3.11.1 (loaded from F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/lib)
+Ruby 4.0.7 (x64-mingw-ucrt)
+Working directory for artifacts: F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/diagnostics/work
+This script never edits Shrine sources and never enables/changes storage versioning.
+
+====================================================================================
+ROUND 1 | FileSystem in-place same-ID replacement: abc -> xyzxyz
+====================================================================================
+  -> upload 'abc' with location: delayed-persistence/shared-id.bin (public Shrine#upload entry)
+
+[Carrier A] construction-time attributes - what the UploadedFile object itself holds
+     old1.inspect                       #<Shrine::UploadedFile storage=:diag_fs1 id="delayed-persistence/shared-id.bin" metadata={"filename" => "old-abc.txt", "size" => 3, "mime_type" => nil}>
+     class                              Shrine::UploadedFile
+     id                                 "delayed-persistence/shared-id.bin"
+     storage_key                        :diag_fs1
+     metadata (extracted at upload)     {"filename":"old-abc.txt","size":3,"mime_type":null}
+     old1.size (no stream yet -> metadata) 3
+     old1.data                          {"id":"delayed-persistence/shared-id.bin","storage":"diag_fs1","metadata":{"filename":"old-abc.txt","size":3,"mime_type":null}}
+     attachment serialized value (to_json) {"id":"delayed-persistence/shared-id.bin","storage":"diag_fs1","metadata":{"filename":"old-abc.txt","size":3,"mime_type":null}}
+     serialized value sha256            065385ce33b4f68f01934308a8e67370da74ea019761878d9ca18fabc515aa16
+     storage path on disk               F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/diagnostics/work/round1/public/store/delayed-persistence/shared-id.bin
+     disk content right after upload    "abc" | 3 bytes | sha256=ba7816bf8f01cfea
+     fs1.exists?(id)                    true
+     old1.url                           "/store/delayed-persistence/shared-id.bin"
+
+[Carrier B] same-process read stream - open once and read exactly one byte
+     opener class                       File
+     opener.path                        "F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/diagnostics/work/round1/public/store/delayed-persistence/shared-id.bin"
+     opener.read(1)                     "a" | 1 bytes | sha256=ca978112ca1bbdca
+     opener.pos after one byte          1
+     opener.size (fstat)                3
+     old1.opened?                       true
+     old1.to_io == opener1              true
+
+[Carrier C] description-only reference - restore the saved JSON BEFORE the swap
+     Shrine.uploaded_file(json) class   Shrine::UploadedFile
+     distinct object from old1          true
+     desc1.id / storage_key             "delayed-persistence/shared-id.bin" / :diag_fs1
+     desc1.metadata                     {"filename":"old-abc.txt","size":3,"mime_type":null}
+     desc1.opened? (no IO ever opened)  false
+     desc1 == old1 (Shrine identity is id+storage) true
+     desc1.url                          "/store/delayed-persistence/shared-id.bin"
+
+  -> REPLACE: upload 'xyzxyz' with the SAME location: delayed-persistence/shared-id.bin
+     replacement object inspect         #<Shrine::UploadedFile storage=:diag_fs1 id="delayed-persistence/shared-id.bin" metadata={"filename" => "new-xyzxyz.txt", "size" => 6, "mime_type" => nil}>
+     new1.metadata (new extraction)     {"filename":"new-xyzxyz.txt","size":6,"mime_type":null}
+     new1.to_json                       {"id":"delayed-persistence/shared-id.bin","storage":"diag_fs1","metadata":{"filename":"new-xyzxyz.txt","size":6,"mime_type":null}}
+     disk content after replacement     "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     disk File.size                     6
+     old1.metadata after swap (cached)  {"filename":"old-abc.txt","size":3,"mime_type":null}
+     desc1.metadata after swap (cached) {"filename":"old-abc.txt","size":3,"mime_type":null}
+     the preserved saved JSON is byte-identical true
+     new1 == old1 despite different bytes/metadata true
+     new1.url == old1.url               true
+
+[Check 1] opener continues reading the SAME open stream after the replacement
+     opener.read (remaining, no length) "yzxyz" | 5 bytes | sha256=625f723dd38ad113
+     opener.pos after read              6
+     opener.size (live fstat on handle) 6
+     stitched bytes if app concatenates prefix+tail "ayzxyz" | 6 bytes | sha256=595895eb713ce0e2
+     opener.rewind then opener.read     "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     old1.size while its stream is open (live IO size) 6
+     old1.metadata['size'] (construction cache) 3
+
+[Check 2] reopen the OLD description-only reference through the public #open entry
+     freshly opened io class            File
+     desc1.open { |io| io.read }        "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     desc1.size INSIDE open block (delegates to live IO) 6
+     desc1.metadata['size'] INSIDE block (still cached) 3
+     desc1.opened? after block (auto-closed) false
+     desc1.size AFTER block (falls back to metadata) 3
+     desc1.metadata after reopen (never refreshed) {"filename":"old-abc.txt","size":3,"mime_type":null}
+
+[Check 3] the NEW reference returned by the replacement upload
+     new1.open { |io| io.read }         "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     new1.size (metadata of new upload) 6
+     new1.metadata                      {"filename":"new-xyzxyz.txt","size":6,"mime_type":null}
+     read bytes equal current disk bytes true
+     new1.url (same URL as old reference) "/store/delayed-persistence/shared-id.bin"
+
+[Check 4] DELAYED RESOLVE: parse the preserved abc JSON only AFTER the target changed
+     delayed restored object            #<Shrine::UploadedFile storage=:diag_fs1 id="delayed-persistence/shared-id.bin" metadata={"filename" => "old-abc.txt", "size" => 3, "mime_type" => nil}>
+     delayed1.metadata (abc-era snapshot) {"filename":"old-abc.txt","size":3,"mime_type":null}
+     delayed1.size before opening (metadata value) 3
+     delayed1.open full read            "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     cached metadata size vs actual read length 3 vs 6
+     app-style read(metadata['size']=3) "xyz" | 3 bytes | sha256=3608bca1e44ea6c4
+     stale-length read has expected length? true
+     sha(stale 3 bytes) == sha256('abc')? false
+     sha(full delayed read) == sha256('abc')? false
+     sha(full delayed read) == sha256('xyzxyz')? true
+
+====================================================================================
+ROUND 1b | application retry / reopen effects on existing references (same process)
+====================================================================================
+     retry_ref.read(3) (memoized @io, first use) "xyz" | 3 bytes | sha256=3608bca1e44ea6c4
+     retry_ref.read again (same cached stream) "xyz" | 3 bytes | sha256=3608bca1e44ea6c4
+     retry_ref.rewind + read (same handle, re-reads current file) "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     first no-block open IO object_id   48
+     second no-block open IO object_id  56
+     UploadedFile#open creates a fresh stream true
+     previous IO closed by the second #open true
+     fresh stream full read             "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     Note: UploadedFile#read uses a memoized @io and never re-opens;
+           UploadedFile#open always calls storage.open(id) again and replaces @io.
+
+====================================================================================
+ROUND 2A | FileSystem remove-old-then-recreate (same id), real OS file handles
+====================================================================================
+     uploaded                           abc at round2/asset.bin
+     opener.read(1)                     "a" | 1 bytes | sha256=ca978112ca1bbdca
+     opener pos/size                    1 / 3
+     fs2.exists?(id) before removal     true
+  -> attempt fs2.delete(round2/asset.bin) while the one-byte stream is still open
+     delete while open RAISED           Errno::EACCES: Permission denied @ apply2files - F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/diagnostics/work/round2/public/store/round2/asset.bin
+     opener continues after the delete attempt; read rest "bc" | 2 bytes | sha256=1e0bbd6c686ba050
+     opener pos/size                    3 / 3
+  -> application closes the existing reference (UploadedFile#close) and retries delete
+     retry delete after close           OK
+     fs2.exists?(id) after delete       false
+     disk path exists?                  false
+     empty nested dir removed by FileSystem clean? (true = gone) true
+     gap reference exists? (public #exists?) false
+     read during delete gap raised      Shrine::FileNotFound: file "round2/asset.bin" not found on storage
+  -> recreate same id with xyzxyz through public upload(location:)
+     recreated disk content             "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     new2.metadata                      {"filename":"round2-new.txt","size":6,"mime_type":null}
+  -> application retries the SAME gap reference after recreate (same object, no re-save)
+     gap2 retry #open read              "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     gap2.metadata after retry (stale)  {"filename":"round2-old.txt","size":3,"mime_type":null}
+     gap2.size after retry (metadata fallback once closed) 3
+     desc2 description-only reference reopen "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     old2 original T0 reference reopen  "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     old2.metadata after reopen (stale) {"filename":"round2-old.txt","size":3,"mime_type":null}
+
+====================================================================================
+ROUND 2B | local SwapStorage stand-in: swap between successful reads
+====================================================================================
+     stand-in storage key               :diag_swap (SwapStorage, defined in this script)
+     read #1 on restored reference BEFORE swap "abc" | 3 bytes | sha256=ba7816bf8f01cfea
+  -> swap.swap_content!(swap/read-boundary, 'xyzxyz') between read #1 and read #2
+     read #2 via reopen of the SAME reference "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     sw_ref.metadata after swap (cached) {"filename":"swap-old.txt","size":3,"mime_type":null}
+     preserved sw_json still equals original serialization true
+     long-lived stream read(1) before swap "a" | 1 bytes | sha256=ca978112ca1bbdca
+     same stream next read after swap (position 1 into mutated buffer) "yzxyz" | 5 bytes | sha256=625f723dd38ad113
+     live_stream.size after swap        6
+     same stream rewind + read          "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     pinned stream read(1) before removal "a" | 1 bytes | sha256=ca978112ca1bbdca
+  -> swap.delete(swap/recreate-pin) - remove the old object only
+     restored reference read during gap raised Shrine::FileNotFound: file "swap/recreate-pin" not found on storage
+  -> recreate same id with 'xyzxyz' through public upload(location:)
+     pinned old-buffer stream continues from pos 1 "bc" | 2 bytes | sha256=1e0bbd6c686ba050
+     pinned_stream.size (still the OLD buffer) 3
+     fresh reopen of original reference after recreate "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     retry SAME gap reference after recreate "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     gap_swap.metadata after retry (stale) {"filename":"swap-pin.txt","size":3,"mime_type":null}
+
+====================================================================================
+ROUND 2B CALL TRACE | every storage/stream call recorded by the stand-in
+====================================================================================
+  call SwapStorage#upload        id=swap/read-boundary   stored="abc"(3B)
+  call SwapStorage#open          id=swap/read-boundary   buffer_bytes=3
+        stream.read id=swap/read-boundary requested=all  chunk="abc"(3B) pos_now=3 buffer_size_now=3
+  call SwapStorage#swap_content! id=swap/read-boundary   now="xyzxyz"(6B) [same buffer object]
+  call SwapStorage#open          id=swap/read-boundary   buffer_bytes=6
+        stream.read id=swap/read-boundary requested=all  chunk="xyzxyz"(6B) pos_now=6 buffer_size_now=6
+  call SwapStorage#upload        id=swap/stream-stitch   stored="abc"(3B)
+  call SwapStorage#open          id=swap/stream-stitch   buffer_bytes=3
+        stream.read id=swap/stream-stitch requested=1    chunk="a"(1B) pos_now=1 buffer_size_now=3
+  call SwapStorage#swap_content! id=swap/stream-stitch   now="xyzxyz"(6B) [same buffer object]
+        stream.read id=swap/stream-stitch requested=all  chunk="yzxyz"(5B) pos_now=6 buffer_size_now=6
+        stream.read id=swap/stream-stitch requested=all  chunk="xyzxyz"(6B) pos_now=6 buffer_size_now=6
+  call SwapStorage#upload        id=swap/recreate-pin    stored="abc"(3B)
+  call SwapStorage#open          id=swap/recreate-pin    buffer_bytes=3
+        stream.read id=swap/recreate-pin  requested=1    chunk="a"(1B) pos_now=1 buffer_size_now=3
+  call SwapStorage#delete        id=swap/recreate-pin    existed=true
+  call SwapStorage#open          id=swap/recreate-pin    -> no buffer, raising Shrine::FileNotFound
+  call SwapStorage#upload        id=swap/recreate-pin    stored="xyzxyz"(6B)
+        stream.read id=swap/recreate-pin  requested=all  chunk="bc"(2B) pos_now=3 buffer_size_now=3
+  call SwapStorage#open          id=swap/recreate-pin    buffer_bytes=6
+        stream.read id=swap/recreate-pin  requested=all  chunk="xyzxyz"(6B) pos_now=6 buffer_size_now=6
+  call SwapStorage#open          id=swap/recreate-pin    buffer_bytes=6
+        stream.read id=swap/recreate-pin  requested=all  chunk="xyzxyz"(6B) pos_now=6 buffer_size_now=6
+
+====================================================================================
+BONUS | official refresh_metadata plugin on the stale restored reference
+====================================================================================
+     metadata before refresh_metadata!  {"filename":"old-abc.txt","size":3,"mime_type":null}
+     metadata after refresh_metadata!   {"filename":"old-abc.txt","size":6,"mime_type":null}
+     read after refresh                 "xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+     (refresh re-extracts size from the live stream; filename stays the old
+      cached name and no content hash/version is verified by core metadata.)
+
+====================================================================================
+FINAL MATRIX | what each carrier records and whether it reveals the same-ID swap
+====================================================================================
+  * Construction attributes
+      records : id + storage_key + metadata snapshot (filename/size/mime) at upload
+      observed: old1.metadata stays {"filename":"old-abc.txt","size":3,"mime_type":null} after replacement
+      verdict : No - stale until refreshed
+  * Serialized attachment JSON
+      records : The exact string persisted to the column/queue; contains identity+description, no bytes/checksum/version
+      observed: saved JSON unchanged; delayed restore metadata size=3
+      verdict : No by itself - restore resolves the CURRENT object
+  * Same-process open stream (1 byte read)
+      records : A live IO handle + its position; reads bytes on demand from storage
+      observed: in-place overwrite: next read="yzxyz" | 5 bytes | sha256=625f723dd38ad113; rewind read="xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+      verdict : Yes via bytes/handle size, but a prefix-only consumer can miss the stitch
+  * Reopened object (#open / retry)
+      records : A brand-new storage.open stream on the same reference; cached metadata untouched
+      observed: desc1 reopen="xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+      verdict : Yes - fresh full bytes expose xyzxyz (6B) vs cached abc (3B)
+  * New replacement reference
+      records : Fresh upload metadata and bytes for the same id
+      observed: new1.metadata size=6; read="xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa
+      verdict : Yes - new metadata + bytes disagree with the saved snapshot
+  * Delete-gap retry on existing ref
+      records : Failed #open raised Shrine::FileNotFound; same object retried after recreate
+      observed: gap2 retry="xyzxyz" | 6 bytes | sha256=2730e8a5f0b535aa (metadata still size 3)
+      verdict : Yes on retry bytes; the reference/serialization never needed updating
+  * Stand-in pinned stream across recreate
+      records : Stream keeps the buffer it opened; delete+recreate makes a new buffer
+      observed: pinned tail after recreate="bc" | 2 bytes | sha256=1e0bbd6c686ba050 (handle size 3)
+      verdict : Old stream keeps old bytes; only a fresh reopen sees the recreation
+
+====================================================================================
+CONCLUSION
+====================================================================================
+  1. Shrine serialization/restore is a faithful reference round-trip for
+     (storage, id) plus the upload-time metadata description. It does NOT
+     capture file bytes, checksums, etags or object versions.
+  2. When two references share storage+id and the object is replaced at that
+     key, the old cached attributes, the serialized value, UploadedFile#==
+     and #exists?/#url all keep looking consistent with 'abc'.
+  3. The swap is observable only through actual data-path calls: a fresh full
+     read yields xyzxyz (6 bytes) instead of abc (3);
+     the replacement upload's metadata size=6 also disagrees with cached size=3.
+  4. A long-lived stream behaves by replacement mechanism: in-place overwrite
+     lets the same handle read new bytes at its old offset (stitch risk);
+     delete+recreate pins an already-open stream to the old object on
+     POSIX/stand-in semantics, and on Windows an open handle blocks delete
+     with Errno::EACCES until the reference is closed.
+  5. Application retry/reopen matters: UploadedFile#open always re-opens;
+     UploadedFile#read reuses the memoized @io. Retrying #open on the same
+     restored reference after a delete gap transparently picks up the
+     recreated object, while its cached metadata stays stale unless the
+     optional refresh_metadata plugin is used.
+
+Transcript saved to: F:/GSB/workspaces/midnight-personal-110-20261202/native/56587/diagnostics/work/transcript.txt
+DIAGNOSTIC_DONE
