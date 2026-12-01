@@ -154,6 +154,21 @@ If your service finishes its job, you can stop it and drain all its subscription
 service.stop
 ```
 
+`stop` drains every monitoring subscription on its own, so one that fails to
+drain does not leave the others running. It returns a Hash of the drains that
+did not finish, keyed by their monitor subscription and holding each error:
+
+```ruby
+unfinished = service.stop
+# {#<NATS::Subscription(subject: "$SRV.STATS.calc", ...)> => #<IOError: ...>}
+```
+
+Calling `stop` again drains only the monitors that are still unfinished, without
+sending another command to a subscription that already drained, so the Hash is
+empty once every subscription has been closed. A `stop` that runs while another
+`stop` is still draining waits for that round and returns its result instead of
+draining the same subscriptions a second time.
+
 The service is automatically stopped whenever a NATS-related error occurs during service work. 
 You can use `on_stop` callback to handle the error and gracefully finish the service work:
 

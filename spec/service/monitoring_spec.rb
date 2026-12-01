@@ -155,15 +155,34 @@ RSpec.describe NATS::Service::Monitoring do
       end
 
       it "does not raise any errors" do
-        subject.stop
-
         expect { subject.stop }.not_to raise_error
       end
 
-      it "marks monitoring as stopped" do
+      it "still attempts every monitor in the same round" do
+        subject.stop
+
+        expect(client).to have_received(:drain_sub).exactly(9).times
+      end
+
+      it "reports each unfinished monitor with its own error" do
+        result = subject.stop
+
+        expect(result.keys).to match_array(subs.values)
+        expect(result.values).to all(have_attributes(message: "Error during drain"))
+        expect(subject.errors.keys).to match_array(subs.values)
+      end
+
+      it "keeps monitoring unfinished and retries only the unfinished monitors" do
+        subject.stop
+
+        expect(subject.stopped?).to be(false)
+
+        allow(client).to receive(:drain_sub).and_call_original
         subject.stop
 
         expect(subject.stopped?).to be(true)
+        expect(subject.errors).to eq({})
+        expect(subs.values).to all(have_attributes(drained: true))
       end
     end
   end

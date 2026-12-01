@@ -81,6 +81,10 @@ module NATS
       end
 
       def stop
+        # A retried service stop must not send another UNSUB for a handler
+        # whose subscription already drained.
+        return if @stopped
+
         service.client.send(:drain_sub, @handler)
       rescue
         # nothing we can do here

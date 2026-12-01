@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `Service#stop` drains every monitoring subscription independently instead of aborting at the first failure, so one monitor whose drain raises no longer leaves the others untouched. It returns a Hash of the drains that did not finish, keyed by their monitor subscription and each holding its own error, so two failures cannot overwrite one another. Calling `stop` again retries only the unfinished monitors, without sending another command to a subscription that already drained, and a `stop` that runs while another is still draining waits for that round and observes the same result instead of draining the same subscriptions twice. The `:stop` callback runs once, with the error the caller passed, and remains available after a failed round. Endpoint drain is idempotent across repeated stops too.
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
 
 ## v2.7.0
