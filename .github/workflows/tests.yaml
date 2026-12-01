@@ -1,0 +1,145 @@
+name: Tests
+on:
+  pull_request:
+    paths-ignore: ['docs/**', 'README.md', 'CHANGES.rst']
+  push:
+    branches: [main, stable]
+    paths-ignore: ['docs/**', 'README.md', 'CHANGES.rst']
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    name: ${{ matrix.name || matrix.python }}
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: '3.15'}
+          - {python: '3.14'}
+          - {python: '3.13'}
+          - {python: '3.12'}
+          - {python: '3.11'}
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.0
+        ports:
+          - 8000:8000
+        # health checks
+        options: >-
+          --health-cmd "bash -c 'echo > /dev/tcp/localhost/8000'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      memcached:
+        image: memcached:1.6.41
+        ports:
+          - 11212:11211
+        # health checks
+        options: >-
+          --health-cmd "timeout 5 bash -c 'echo > /dev/tcp/127.0.0.1/11211'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mongodb:
+        image: mongo:7.0.45
+        ports:
+          - 27017:27017
+        # health checks
+        options: >-
+          --health-cmd "mongosh --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:8.6.3
+        ports:
+          - 6360:6379
+        # health checks
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      valkey:
+        image: valkey/valkey:9.0.4
+        ports:
+          - 6370:6379
+        # health checks
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          allow-prereleases: true
+      - name: install external dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install libmemcached-dev libsasl2-modules
+      # service containers can't override the command, which is needed for http
+      - name: start fake-gcs-server
+        run: |
+          docker run -d --name fake-gcs-server -p 4443:4443 \
+            fsouza/fake-gcs-server:1.56.1 \
+            -scheme http -port 4443 \
+            -public-host localhost:4443 -external-url http://localhost:4443
+          for _ in $(seq 30); do
+            curl -sf http://localhost:4443/storage/v1/b > /dev/null && exit 0
+            sleep 1
+          done
+          docker logs fake-gcs-server
+          exit 1
+      # service containers can't run a command, which is needed to write the
+      # SASL config files and start memcached with -S
+      - name: start memcached with SASL
+        run: |
+          docker run -d --name memcached-sasl --hostname memcached-sasl \
+            -p 11213:11211 --entrypoint sh memcached:1.6.41 -c '
+              mkdir -p /tmp/sasl2 &&
+              echo "mech_list: plain" > /tmp/sasl2/memcached.conf &&
+              echo "cachelib@memcached-sasl:cachelib" > /tmp/memcached-sasl-pwdb &&
+              SASL_CONF_PATH=/tmp/sasl2 MEMCACHED_SASL_PWDB=/tmp/memcached-sasl-pwdb \
+              exec memcached -S'
+          for _ in $(seq 30); do
+            timeout 1 bash -c 'echo > /dev/tcp/127.0.0.1/11213' 2> /dev/null && exit 0
+            sleep 1
+          done
+          docker logs memcached-sasl
+          exit 1
+      - run: uv run --locked --no-default-groups --group dev tox run -e ${{ matrix.tox || format('py{0}', matrix.python) }}
+  typing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: pyproject.toml
+      - name: install external dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install libmemcached-dev
+      - name: cache mypy
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ./.mypy_cache
+          key: mypy|${{ hashFiles('pyproject.toml') }}
+      - run: uv run --locked --no-default-groups --group dev tox run -e typing
