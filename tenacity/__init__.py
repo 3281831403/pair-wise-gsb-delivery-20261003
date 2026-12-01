@@ -38,7 +38,13 @@ from .before import before_log, before_nothing
 from .before_sleep import before_sleep_log, before_sleep_nothing
 
 # Import all nap strategies for easier usage.
-from .nap import sleep, sleep_using_event
+from .nap import (
+    SleepOutcome,
+    SleepResult,
+    sleep,
+    sleep_interruptible,
+    sleep_using_event,
+)
 
 # Import all built-in retry strategies for easier usage.
 from .retry import (
@@ -115,6 +121,11 @@ WrappedFnReturnT = t.TypeVar("WrappedFnReturnT")
 WrappedFn = t.TypeVar("WrappedFn", bound=t.Callable[..., t.Any])
 P = t.ParamSpec("P")
 R = t.TypeVar("R")
+
+#: A sleep callable takes the planned duration. Legacy strategies return
+#: ``None``; a strategy following the optional interruptible convention
+#: returns a :class:`SleepResult`.
+SleepCallableT = t.Callable[[int | float], t.Any]
 
 
 @dataclasses.dataclass(slots=True)
@@ -258,7 +269,7 @@ class AttemptManager:
 class BaseRetrying(ABC):
     def __init__(
         self,
-        sleep: t.Callable[[int | float], None] = sleep,
+        sleep: SleepCallableT = sleep,
         stop: "StopBaseT" = stop_never,
         wait: "WaitBaseT" = wait_none(),
         retry: "RetryBaseT" = retry_if_exception_type(),
@@ -287,7 +298,7 @@ class BaseRetrying(ABC):
 
     def copy(
         self,
-        sleep: t.Callable[[int | float], None] | object = _unset,
+        sleep: SleepCallableT | object = _unset,
         stop: "StopBaseT | object" = _unset,
         wait: "WaitBaseT | object" = _unset,
         retry: retry_base | object = _unset,
@@ -499,6 +510,61 @@ class BaseRetrying(ABC):
 
         self._add_action_func(lambda rs: DoSleep(rs.upcoming_sleep))
 
+    def _process_sleep_result(
+        self, retry_state: "RetryCallState", sleep_result: t.Any
+    ) -> bool:
+        """Apply the optional interruptible-sleep convention.
+
+        A legacy sleep callable returns ``None``: the planned duration was
+        waited in full and the next attempt proceeds as usual. An
+        interruptible callable returns a :class:`SleepResult` describing why
+        the wait ended.
+
+        Returns ``True`` when the sleep ended with a stop signal, in which
+        case the pending (not yet started) attempt must not run. Returns
+        ``False`` for a completed wait or an early wake that merely asks for
+        a re-evaluation.
+        """
+        if not isinstance(sleep_result, SleepResult):
+            return False
+
+        planned = sleep_result.planned
+        elapsed = sleep_result.elapsed
+        # The action pipeline optimistically counted the full planned wait.
+        # Record the time actually spent sleeping instead, for both the
+        # controller statistics and the per-call state.
+        self.statistics["idle_for"] += elapsed - planned
+        retry_state.idle_for += elapsed - planned
+        self.statistics["sleep_planned"] = planned
+        self.statistics["sleep_elapsed"] = elapsed
+
+        if sleep_result.is_stopped:
+            self.statistics["sleep_stopped"] = True
+            self.statistics["sleep_outcome"] = SleepOutcome.STOPPED.value
+            return True
+
+        if sleep_result.was_interrupted:
+            self.statistics["sleep_stopped"] = False
+            self.statistics["sleep_outcome"] = SleepOutcome.INTERRUPTED.value
+        else:
+            self.statistics["sleep_stopped"] = False
+            self.statistics["sleep_outcome"] = SleepOutcome.COMPLETED.value
+        return False
+
+    def _raise_after_stopped_sleep(self, retry_state: "RetryCallState") -> t.Any:
+        """Settle a retry call whose wait was ended by a stop signal.
+
+        The last attempt remains the attempt that actually ran; the next one
+        was planned but never started.
+        """
+        if self.retry_error_callback is not None:
+            return self.retry_error_callback(retry_state)
+        fut = t.cast("Future", retry_state.outcome)
+        retry_exc = self.retry_error_cls(fut)
+        if self.reraise:
+            retry_exc.reraise()
+        raise retry_exc from fut.exception()
+
     def __iter__(self) -> t.Generator[AttemptManager, None, None]:
         if not self.enabled:
             retry_state = RetryCallState(self, fn=None, args=(), kwargs={})
@@ -515,8 +581,11 @@ class BaseRetrying(ABC):
             if isinstance(do, DoAttempt):
                 yield AttemptManager(retry_state=retry_state)
             elif isinstance(do, DoSleep):
+                sleep_result = self.sleep(do)
+                if self._process_sleep_result(retry_state, sleep_result):
+                    self._raise_after_stopped_sleep(retry_state)
+                    return
                 retry_state.prepare_for_next_attempt()
-                self.sleep(do)
             else:
                 break
 
@@ -556,8 +625,10 @@ class Retrying(BaseRetrying):
                 else:
                     retry_state.set_result(result)
             elif isinstance(do, DoSleep):
+                sleep_result = self.sleep(do)
+                if self._process_sleep_result(retry_state, sleep_result):
+                    return self._raise_after_stopped_sleep(retry_state)
                 retry_state.prepare_for_next_attempt()
-                self.sleep(do)
             else:
                 return do  # type: ignore[no-any-return]
 
@@ -754,7 +825,7 @@ def retry(
 
 @t.overload
 def retry(
-    sleep: t.Callable[[int | float], None] = sleep,
+    sleep: SleepCallableT = sleep,
     stop: "StopBaseT" = stop_never,
     wait: "WaitBaseT" = wait_none(),
     retry: "RetryBaseT | tasyncio.retry.RetryBaseT" = retry_if_exception_type(),
@@ -826,6 +897,8 @@ __all__ = [
     "RetryCallState",
     "RetryError",
     "Retrying",
+    "SleepOutcome",
+    "SleepResult",
     "TryAgain",
     "WrappedFn",
     "after_log",
@@ -850,6 +923,7 @@ __all__ = [
     "retry_never",
     "retry_unless_exception_type",
     "sleep",
+    "sleep_interruptible",
     "sleep_using_event",
     "stop_after_attempt",
     "stop_after_delay",

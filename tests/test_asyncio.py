@@ -42,6 +42,9 @@ from tenacity import (
 from tenacity import asyncio as tasyncio
 from tenacity.wait import wait_fixed
 
+from tenacity.nap import SleepOutcome
+
+from .test_interruptible_sleep import FakeClock, make_events
 from .test_tenacity import (
     NoIOErrorAfterCount,
     NoneReturnUntilAfterCount,
@@ -656,6 +659,57 @@ class TestSyncFunctionWithAsyncSleep(unittest.TestCase):
         result = await sync_function()
         assert result is True
         assert mock_sleep.await_count == 2
+
+
+class TestAsyncInterruptibleSleep(unittest.TestCase):
+    @asynctest
+    async def test_early_wake_starts_second_attempt(self) -> None:
+        clock = FakeClock()
+        _, _, sync_sleeper = make_events(clock, wake_at=2.0)
+
+        async def async_sleep(seconds: float) -> Any:
+            return sync_sleeper(seconds)
+
+        attempts: list[int] = []
+
+        async def flaky() -> str:
+            attempts.append(len(attempts) + 1)
+            if len(attempts) == 1:
+                raise IOError("boom")
+            return "ok"
+
+        retrying = AsyncRetrying(wait=wait_fixed(5), sleep=async_sleep)
+        result = await retrying(flaky)
+        assert result == "ok"
+        assert attempts == [1, 2]
+        assert retrying.statistics["idle_for"] == 2.0
+        assert retrying.statistics["sleep_planned"] == 5.0
+        assert retrying.statistics["sleep_elapsed"] == 2.0
+        assert (
+            retrying.statistics["sleep_outcome"] == SleepOutcome.INTERRUPTED.value
+        )
+
+    @asynctest
+    async def test_stop_skips_next_attempt_and_keeps_failure(self) -> None:
+        clock = FakeClock()
+        _, _, sync_sleeper = make_events(clock, wake_at=4.9, stop_at=4.9)
+
+        async def async_sleep(seconds: float) -> Any:
+            return sync_sleeper(seconds)
+
+        attempts: list[int] = []
+
+        async def always_fail() -> None:
+            attempts.append(len(attempts) + 1)
+            raise IOError("boom")
+
+        retrying = AsyncRetrying(wait=wait_fixed(5), sleep=async_sleep)
+        with pytest.raises(RetryError) as exc_info:
+            await retrying(always_fail)
+        assert attempts == [1]
+        assert isinstance(exc_info.value.last_attempt.exception(), IOError)
+        assert retrying.statistics["sleep_stopped"] is True
+        assert retrying.statistics["sleep_outcome"] == SleepOutcome.STOPPED.value
 
 
 if __name__ == "__main__":

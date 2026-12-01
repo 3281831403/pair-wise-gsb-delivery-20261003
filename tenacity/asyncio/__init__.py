@@ -76,7 +76,9 @@ class AsyncRetrying(BaseRetrying):
     def __init__(
         self,
         sleep: t.Callable[
-            [int | float], t.Awaitable[None] | None
+            # Mirrors BaseRetrying.SleepCallableT; the await itself is covered
+            # by the `# type: ignore[misc]` at each call site.
+            [int | float], t.Any
         ] = _portable_async_sleep,
         stop: "StopBaseT" = tenacity.stop.stop_never,
         wait: "WaitBaseT" = tenacity.wait.wait_none(),
@@ -135,8 +137,10 @@ class AsyncRetrying(BaseRetrying):
                 else:
                     retry_state.set_result(result)
             elif isinstance(do, DoSleep):
+                sleep_result = await self.sleep(do)  # type: ignore[misc]
+                if self._process_sleep_result(retry_state, sleep_result):
+                    return self._raise_after_stopped_sleep(retry_state)
                 retry_state.prepare_for_next_attempt()
-                await self.sleep(do)  # type: ignore[misc]
             else:
                 return do  # type: ignore[no-any-return]
 
@@ -202,8 +206,10 @@ class AsyncRetrying(BaseRetrying):
             if isinstance(do, DoAttempt):
                 return AttemptManager(retry_state=self._retry_state)
             if isinstance(do, DoSleep):
+                sleep_result = await self.sleep(do)  # type: ignore[misc]
+                if self._process_sleep_result(self._retry_state, sleep_result):
+                    raise self._raise_after_stopped_sleep(self._retry_state)
                 self._retry_state.prepare_for_next_attempt()
-                await self.sleep(do)  # type: ignore[misc]
             else:
                 raise StopAsyncIteration
 

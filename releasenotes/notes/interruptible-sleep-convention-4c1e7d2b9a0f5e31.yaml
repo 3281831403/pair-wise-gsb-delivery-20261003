@@ -1,0 +1,19 @@
+---
+features:
+  - |
+    Added an optional interruptible sleep convention. A ``sleep`` callable may
+    now return a :class:`tenacity.SleepResult` describing why the wait ended:
+    :class:`tenacity.SleepOutcome.COMPLETED` for a wait that ran the full
+    planned duration, ``INTERRUPTED`` for an early wake that only asks for a
+    re-evaluation, and ``STOPPED`` for a stop signal. The new
+    :class:`tenacity.sleep_interruptible` strategy implements the convention
+    using a wake event and a stop event.
+fixes:
+  - |
+    When an interruptible sleep is stopped, the next (not yet started)
+    business attempt is no longer invoked. The retry statistics now record the
+    time actually slept (``sleep_elapsed``) alongside the originally planned
+    duration (``sleep_planned``), plus ``sleep_outcome`` and
+    ``sleep_stopped``. Legacy single-argument sleep callables returning
+    ``None``, fully completed waits, and the existing statistics keys keep
+    working unchanged.
