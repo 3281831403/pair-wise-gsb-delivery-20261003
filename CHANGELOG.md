@@ -1,3 +1,7 @@
+## Unreleased
+
+* `mirroring` – Add `:restorable` option for generation-aware mirroring: it tracks per-mirror confirmed writes, exposes pending mirrors via `UploadedFile#mirroring_info`, and retries only pending mirrors with `UploadedFile#mirror_restore`, raising `Shrine::MirrorChanged` when the main object has been replaced by a newer generation; sequential (non-rewindable) input streams are buffered so every mirror receives the full content
+
 ## 3.11.1 (2026-11-22)
 
 * Allow Down 6.x (@janko)
