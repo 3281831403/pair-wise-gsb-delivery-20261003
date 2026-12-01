@@ -1,0 +1,16 @@
+﻿
+Io work family
+  io-parent-direct example
+  plain Io subgroup
+    plain io example one
+    plain io example two
+  slow-cancelled Io subgroup
+    opted-out io example
+
+Cpu control family
+  plain Cpu subgroup
+    cpu example one
+
+Finished in 0.01997 seconds (files took 0.62491 seconds to load)
+5 examples, 0 failures
+

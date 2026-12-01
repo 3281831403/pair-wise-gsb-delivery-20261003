@@ -1,0 +1,11 @@
+{
+    "case":  "R1_slow",
+    "exit_code":  0,
+    "tag_args":  "--tag slow",
+    "timing":  "parent",
+    "preread":  "0",
+    "require":  "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_recorder.rb|F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb|F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb|F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb",
+    "spec":  "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/io_work_groups_spec.rb",
+    "command":  "ruby --disable-gems F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/exe/rspec --order defined --no-color --format documentation -r F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_recorder.rb -r F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb -r F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb -r F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/io_work_groups_spec.rb --tag slow",
+    "recorded_at":  "2026-12-02T00:48:58"
+}

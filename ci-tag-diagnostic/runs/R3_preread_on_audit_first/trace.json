@@ -1,0 +1,1402 @@
+{
+  "events": [
+    {
+      "seq": 1,
+      "stage": "context_registration",
+      "type": "shared_context_registered",
+      "pid": 28248,
+      "name": "io_shared",
+      "metadata": {
+        "slow": true,
+        "io_ctx": true
+      },
+      "file": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb"
+    },
+    {
+      "seq": 2,
+      "stage": "spec_load",
+      "type": "spec_file_loaded",
+      "pid": 28248,
+      "file": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/io_work_groups_spec.rb",
+      "timing": "parent"
+    },
+    {
+      "seq": 3,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "group",
+      "description": "Io work family",
+      "work": "io",
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 4,
+      "stage": "derived",
+      "type": "slow_tag_derived_from_work_io",
+      "pid": 28248,
+      "description": "Io work family",
+      "slow_after": true
+    },
+    {
+      "seq": 5,
+      "stage": "context_registration",
+      "type": "shared_context_block_evaluated",
+      "pid": 28248,
+      "name": "io_shared",
+      "host_group": "RSpec::ExampleGroups::IoWorkFamily"
+    },
+    {
+      "seq": 6,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "Io work family io-parent-direct example",
+      "work": "io",
+      "slow_before": true,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 7,
+      "stage": "derived",
+      "type": "slow_tag_derived_from_work_io",
+      "pid": 28248,
+      "description": "Io work family io-parent-direct example",
+      "slow_after": true
+    },
+    {
+      "seq": 8,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "group",
+      "description": "Io work family plain Io subgroup",
+      "work": "io",
+      "slow_before": true,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 9,
+      "stage": "derived",
+      "type": "slow_tag_derived_from_work_io",
+      "pid": 28248,
+      "description": "Io work family plain Io subgroup",
+      "slow_after": true
+    },
+    {
+      "seq": 10,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "Io work family plain Io subgroup plain io example one",
+      "work": "io",
+      "slow_before": true,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 11,
+      "stage": "derived",
+      "type": "slow_tag_derived_from_work_io",
+      "pid": 28248,
+      "description": "Io work family plain Io subgroup plain io example one",
+      "slow_after": true
+    },
+    {
+      "seq": 12,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "Io work family plain Io subgroup plain io example two",
+      "work": "io",
+      "slow_before": true,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 13,
+      "stage": "derived",
+      "type": "slow_tag_derived_from_work_io",
+      "pid": 28248,
+      "description": "Io work family plain Io subgroup plain io example two",
+      "slow_after": true
+    },
+    {
+      "seq": 14,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "group",
+      "description": "Io work family slow-cancelled Io subgroup",
+      "work": "io",
+      "slow_before": false,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 15,
+      "stage": "derived",
+      "type": "slow_derivation_respects_explicit_false",
+      "pid": 28248,
+      "description": "Io work family slow-cancelled Io subgroup"
+    },
+    {
+      "seq": 16,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "Io work family slow-cancelled Io subgroup opted-out io example",
+      "work": "io",
+      "slow_before": false,
+      "explicit_slow_key": true
+    },
+    {
+      "seq": 17,
+      "stage": "derived",
+      "type": "slow_derivation_respects_explicit_false",
+      "pid": 28248,
+      "description": "Io work family slow-cancelled Io subgroup opted-out io example"
+    },
+    {
+      "seq": 18,
+      "stage": "definition",
+      "type": "group_defined",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::IoWorkFamily",
+      "user_metadata": {
+        "work": "io"
+      },
+      "group_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      },
+      "location": "./spec/io_work_groups_spec.rb:25"
+    },
+    {
+      "seq": 19,
+      "stage": "preread",
+      "type": "read_group_final_metadata",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::IoWorkFamily",
+      "group_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 20,
+      "stage": "preread",
+      "type": "read_example_final_metadata",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 21,
+      "stage": "preread",
+      "type": "read_group_final_metadata",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::IoWorkFamily::PlainIoSubgroup",
+      "group_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 22,
+      "stage": "preread",
+      "type": "read_example_final_metadata",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 23,
+      "stage": "preread",
+      "type": "read_example_final_metadata",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 24,
+      "stage": "preread",
+      "type": "read_group_final_metadata",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::IoWorkFamily::SlowCancelledIoSubgroup",
+      "group_tags": {
+        "work": "io",
+        "slow": false,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 25,
+      "stage": "preread",
+      "type": "read_example_final_metadata",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": false,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 26,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "group",
+      "description": "Cpu control family",
+      "work": "cpu",
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 27,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "group",
+      "description": "Cpu control family plain Cpu subgroup",
+      "work": "cpu",
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 28,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "Cpu control family plain Cpu subgroup cpu example one",
+      "work": "cpu",
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 29,
+      "stage": "definition",
+      "type": "group_defined",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::CpuControlFamily",
+      "user_metadata": {
+        "work": "cpu"
+      },
+      "group_tags": {
+        "work": "cpu"
+      },
+      "location": "./spec/io_work_groups_spec.rb:82"
+    },
+    {
+      "seq": 30,
+      "stage": "preread",
+      "type": "read_group_final_metadata",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::CpuControlFamily",
+      "group_tags": {
+        "work": "cpu"
+      }
+    },
+    {
+      "seq": 31,
+      "stage": "preread",
+      "type": "read_group_final_metadata",
+      "pid": 28248,
+      "group": "RSpec::ExampleGroups::CpuControlFamily::PlainCpuSubgroup",
+      "group_tags": {
+        "work": "cpu"
+      }
+    },
+    {
+      "seq": 32,
+      "stage": "preread",
+      "type": "read_example_final_metadata",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Cpu control family plain Cpu subgroup cpu example one",
+        "scoped_id": "2:1:1",
+        "location": "./spec/io_work_groups_spec.rb:84",
+        "tags": {
+          "work": "cpu"
+        }
+      },
+      "example_tags": {
+        "work": "cpu"
+      }
+    },
+    {
+      "seq": 33,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "a `before(:suite)` hook",
+      "work": null,
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 34,
+      "stage": "audit",
+      "type": "suite_before_audit_start",
+      "pid": 28248
+    },
+    {
+      "seq": 35,
+      "stage": "audit",
+      "type": "suite_before_audit_built",
+      "pid": 28248,
+      "groups": 5,
+      "installed_hook_entries": 21
+    },
+    {
+      "seq": 36,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:before_context",
+      "target": {
+        "kind": "group",
+        "full_description": "Io work family",
+        "scoped_id": "1",
+        "location": "./spec/io_work_groups_spec.rb:25",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 37,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:before_context",
+      "target": {
+        "kind": "group",
+        "full_description": "Io work family",
+        "scoped_id": "1",
+        "location": "./spec/io_work_groups_spec.rb:25",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 38,
+      "stage": "execution",
+      "type": "observer_before_each",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 39,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 40,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:io_ctx:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 41,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 42,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:tagged_io_ctx_before",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 43,
+      "stage": "example_body",
+      "type": "example_executed",
+      "pid": 28248,
+      "identity": "Io work family / io-parent-direct",
+      "tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 44,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 45,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family io-parent-direct example",
+        "scoped_id": "1:1",
+        "location": "./spec/io_work_groups_spec.rb:33",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 46,
+      "stage": "execution",
+      "type": "observer_before_each",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 47,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 48,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:io_ctx:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 49,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 50,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:tagged_io_ctx_before",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 51,
+      "stage": "example_body",
+      "type": "example_executed",
+      "pid": 28248,
+      "identity": "plain Io subgroup / one",
+      "tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 52,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 53,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example one",
+        "scoped_id": "1:2:1",
+        "location": "./spec/io_work_groups_spec.rb:41",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 54,
+      "stage": "execution",
+      "type": "observer_before_each",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 55,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 56,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:io_ctx:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 57,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 58,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:tagged_io_ctx_before",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 59,
+      "stage": "example_body",
+      "type": "example_executed",
+      "pid": 28248,
+      "identity": "plain Io subgroup / two",
+      "tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 60,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 61,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:slow:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family plain Io subgroup plain io example two",
+        "scoped_id": "1:2:2",
+        "location": "./spec/io_work_groups_spec.rb:48",
+        "tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 62,
+      "stage": "execution",
+      "type": "observer_before_each",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      },
+      "example_tags": {
+        "work": "io",
+        "slow": false,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 63,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "cfg:io_ctx:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 64,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:before_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 65,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:tagged_io_ctx_before",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 66,
+      "stage": "example_body",
+      "type": "example_executed",
+      "pid": 28248,
+      "identity": "slow-cancelled Io subgroup / opted-out",
+      "tags": {
+        "work": "io",
+        "slow": false,
+        "io_ctx": true
+      }
+    },
+    {
+      "seq": 67,
+      "stage": "execution",
+      "type": "hook_fire",
+      "pid": 28248,
+      "hook": "ctx:io:after_each",
+      "target": {
+        "kind": "example",
+        "full_description": "Io work family slow-cancelled Io subgroup opted-out io example",
+        "scoped_id": "1:3:1",
+        "location": "./spec/io_work_groups_spec.rb:65",
+        "tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        }
+      }
+    },
+    {
+      "seq": 68,
+      "stage": "execution",
+      "type": "observer_before_each",
+      "pid": 28248,
+      "example": {
+        "kind": "example",
+        "full_description": "Cpu control family plain Cpu subgroup cpu example one",
+        "scoped_id": "2:1:1",
+        "location": "./spec/io_work_groups_spec.rb:84",
+        "tags": {
+          "work": "cpu"
+        }
+      },
+      "example_tags": {
+        "work": "cpu"
+      }
+    },
+    {
+      "seq": 69,
+      "stage": "example_body",
+      "type": "example_executed",
+      "pid": 28248,
+      "identity": "Cpu control family / one",
+      "tags": {
+        "work": "cpu"
+      }
+    },
+    {
+      "seq": 70,
+      "stage": "derived",
+      "type": "derived_metadata_block_run",
+      "pid": 28248,
+      "scope": "example",
+      "description": "an `after(:suite)` hook",
+      "work": null,
+      "slow_before": null,
+      "explicit_slow_key": false
+    },
+    {
+      "seq": 71,
+      "stage": "flush",
+      "type": "suite_after_flush",
+      "pid": 28248
+    }
+  ],
+  "audit": {
+    "ruby": "4.0.7",
+    "rspec_core": "4.0.0.beta1",
+    "argv": [
+      "--order",
+      "defined",
+      "--no-color",
+      "--format",
+      "documentation",
+      "-r",
+      "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_recorder.rb",
+      "-r",
+      "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb",
+      "-r",
+      "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb",
+      "-r",
+      "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb",
+      "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/io_work_groups_spec.rb"
+    ],
+    "timing_mode": "parent",
+    "preread": true,
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "context_inclusions": [
+      {
+        "name": "io_shared",
+        "host_group": "RSpec::ExampleGroups::IoWorkFamily"
+      }
+    ],
+    "config_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "groups": [
+      {
+        "description": "Io work family",
+        "scoped_id": "1",
+        "location": "./spec/io_work_groups_spec.rb:25",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "included_shared_contexts": [],
+        "examples": [
+          {
+            "scoped_id": "1:1",
+            "description": "Io work family io-parent-direct example",
+            "location": "./spec/io_work_groups_spec.rb:33",
+            "example_tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected_by_filter": true
+          }
+        ],
+        "descendant_selected": [
+          "Io work family io-parent-direct example",
+          "Io work family plain Io subgroup plain io example one",
+          "Io work family plain Io subgroup plain io example two",
+          "Io work family slow-cancelled Io subgroup opted-out io example"
+        ],
+        "hooks": [
+          {
+            "scope": "before_example",
+            "owner": "Io work family",
+            "filter": {},
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Io work family",
+            "filter": {
+              "slow": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Io work family",
+            "filter": {
+              "io_ctx": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Io work family",
+            "filter": {},
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Io work family",
+            "filter": {
+              "io_ctx": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+          },
+          {
+            "scope": "after_example",
+            "owner": "Io work family",
+            "filter": {},
+            "hook_class": "RSpec::Core::Hooks::AfterHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+          },
+          {
+            "scope": "after_example",
+            "owner": "Io work family",
+            "filter": {
+              "slow": true
+            },
+            "hook_class": "RSpec::Core::Hooks::AfterHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+          },
+          {
+            "scope": "around_example",
+            "owner": "Io work family",
+            "filter": {
+              "aggregate_failures": true
+            },
+            "hook_class": "RSpec::Core::Hooks::AroundHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+          },
+          {
+            "scope": "before_context",
+            "owner": "Io work family",
+            "filter": {
+              "slow": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+          },
+          {
+            "scope": "before_context",
+            "owner": "Io work family",
+            "filter": {},
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+          }
+        ]
+      },
+      {
+        "description": "Io work family plain Io subgroup",
+        "scoped_id": "1:2",
+        "location": "./spec/io_work_groups_spec.rb:40",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "included_shared_contexts": [],
+        "examples": [
+          {
+            "scoped_id": "1:2:1",
+            "description": "Io work family plain Io subgroup plain io example one",
+            "location": "./spec/io_work_groups_spec.rb:41",
+            "example_tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected_by_filter": true
+          },
+          {
+            "scoped_id": "1:2:2",
+            "description": "Io work family plain Io subgroup plain io example two",
+            "location": "./spec/io_work_groups_spec.rb:48",
+            "example_tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected_by_filter": true
+          }
+        ],
+        "descendant_selected": [
+          "Io work family plain Io subgroup plain io example one",
+          "Io work family plain Io subgroup plain io example two"
+        ],
+        "hooks": []
+      },
+      {
+        "description": "Io work family slow-cancelled Io subgroup",
+        "scoped_id": "1:3",
+        "location": "./spec/io_work_groups_spec.rb:64",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "included_shared_contexts": [],
+        "examples": [
+          {
+            "scoped_id": "1:3:1",
+            "description": "Io work family slow-cancelled Io subgroup opted-out io example",
+            "location": "./spec/io_work_groups_spec.rb:65",
+            "example_tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected_by_filter": true
+          }
+        ],
+        "descendant_selected": [
+          "Io work family slow-cancelled Io subgroup opted-out io example"
+        ],
+        "hooks": []
+      },
+      {
+        "description": "Cpu control family",
+        "scoped_id": "2",
+        "location": "./spec/io_work_groups_spec.rb:82",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "included_shared_contexts": [],
+        "examples": [],
+        "descendant_selected": [
+          "Cpu control family plain Cpu subgroup cpu example one"
+        ],
+        "hooks": [
+          {
+            "scope": "before_example",
+            "owner": "Cpu control family",
+            "filter": {},
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Cpu control family",
+            "filter": {
+              "slow": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+          },
+          {
+            "scope": "before_example",
+            "owner": "Cpu control family",
+            "filter": {
+              "io_ctx": true
+            },
+            "hook_class": "RSpec::Core::Hooks::BeforeHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+          },
+          {
+            "scope": "after_example",
+            "owner": "Cpu control family",
+            "filter": {
+              "slow": true
+            },
+            "hook_class": "RSpec::Core::Hooks::AfterHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+          },
+          {
+            "scope": "around_example",
+            "owner": "Cpu control family",
+            "filter": {
+              "aggregate_failures": true
+            },
+            "hook_class": "RSpec::Core::Hooks::AroundHook",
+            "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+          }
+        ]
+      },
+      {
+        "description": "Cpu control family plain Cpu subgroup",
+        "scoped_id": "2:1",
+        "location": "./spec/io_work_groups_spec.rb:83",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "included_shared_contexts": [],
+        "examples": [
+          {
+            "scoped_id": "2:1:1",
+            "description": "Cpu control family plain Cpu subgroup cpu example one",
+            "location": "./spec/io_work_groups_spec.rb:84",
+            "example_tags": {
+              "work": "cpu"
+            },
+            "selected_by_filter": true
+          }
+        ],
+        "descendant_selected": [
+          "Cpu control family plain Cpu subgroup cpu example one"
+        ],
+        "hooks": []
+      }
+    ]
+  }
+}

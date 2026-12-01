@@ -1,0 +1,26 @@
+Run options: exclude {slow: true}
+CI_AUDIT| phase=suite_before inclusion={} exclusion={slow: true}
+CI_AUDIT| shared_context_registered scope=main name=io_shared metadata={slow: true, io_ctx: true} at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21
+CI_AUDIT| group Io work family user_metadata={"work" => "io"} group_tags={"work" => :io, "slow" => true, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:25
+CI_AUDIT|   example Io work family io-parent-direct example selected=false tags={"work" => :io, "slow" => true, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:33
+CI_AUDIT|   hook before_example owner=Io work family filter={} class=RSpec::Core::Hooks::BeforeHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30
+CI_AUDIT|   hook before_example owner=Io work family filter={"io_ctx" => true} class=RSpec::Core::Hooks::BeforeHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40
+CI_AUDIT|   hook after_example owner=Io work family filter={} class=RSpec::Core::Hooks::AfterHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34
+CI_AUDIT|   hook around_example owner=Io work family filter={"aggregate_failures" => true} class=RSpec::Core::Hooks::AroundHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119
+CI_AUDIT|   hook before_context owner=Io work family filter={} class=RSpec::Core::Hooks::BeforeHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26
+CI_AUDIT| group Io work family plain Io subgroup user_metadata={} group_tags={"work" => :io, "slow" => true, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:40
+CI_AUDIT|   example Io work family plain Io subgroup plain io example one selected=false tags={"work" => :io, "slow" => true, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:41
+CI_AUDIT|   example Io work family plain Io subgroup plain io example two selected=false tags={"work" => :io, "slow" => true, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:48
+CI_AUDIT| group Io work family slow-cancelled Io subgroup user_metadata={"slow" => false} group_tags={"work" => :io, "slow" => false, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:64
+CI_AUDIT|   example Io work family slow-cancelled Io subgroup opted-out io example selected=true tags={"work" => :io, "slow" => false, "io_ctx" => true} location=./spec/io_work_groups_spec.rb:65
+CI_AUDIT| group Cpu control family user_metadata={"work" => "cpu"} group_tags={"work" => :cpu} location=./spec/io_work_groups_spec.rb:82
+CI_AUDIT|   hook around_example owner=Cpu control family filter={"aggregate_failures" => true} class=RSpec::Core::Hooks::AroundHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119
+CI_AUDIT| group Cpu control family plain Cpu subgroup user_metadata={} group_tags={"work" => :cpu} location=./spec/io_work_groups_spec.rb:83
+CI_AUDIT|   example Cpu control family plain Cpu subgroup cpu example one selected=true tags={"work" => :cpu} location=./spec/io_work_groups_spec.rb:84
+CI_AUDIT| config_hook around_example owner=RSpec.configuration filter={"aggregate_failures" => true} class=RSpec::Core::Hooks::AroundHook at=F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119
+CI_AUDIT| JSON snapshot written to F:\GSB\workspaces\midnight-personal-110-20261202\native\56570\ci-tag-diagnostic\runs\writeback_smoke\audit.json
+..
+
+Finished in 0.31197 seconds (files took 19.03 seconds to load)
+2 examples, 0 failures
+

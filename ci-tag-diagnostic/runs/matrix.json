@@ -1,0 +1,3415 @@
+[
+  {
+    "case": "R1_exclude_slow",
+    "exit_code": 0,
+    "tag_args": "--tag ~slow",
+    "timing": "parent",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {
+        "slow": true
+      },
+      "inclusion_description": "{}",
+      "exclusion_description": "{slow: true}"
+    },
+    "selected_examples": [
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 1,
+      "cfg:slow:before_context": 1,
+      "ctx:io:after_each": 1,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 1,
+      "ctx:io:tagged_io_ctx_before": 1
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "27: ctx:io:before_context -> Io work family",
+      "29: cfg:io_ctx:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "30: ctx:io:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "31: ctx:io:tagged_io_ctx_before -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "33: ctx:io:after_each -> Io work family slow-cancelled Io subgroup opted-out io example"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": false
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 37,
+    "has_trace": true
+  },
+  {
+    "case": "R1_none",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "parent",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 4,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 4,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 4,
+      "ctx:io:tagged_io_ctx_before": 4
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "27: ctx:io:before_context -> Io work family",
+      "29: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:io_ctx:before_each -> Io work family io-parent-direct example",
+      "31: ctx:io:before_each -> Io work family io-parent-direct example",
+      "32: ctx:io:tagged_io_ctx_before -> Io work family io-parent-direct example",
+      "34: ctx:io:after_each -> Io work family io-parent-direct example",
+      "35: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "37: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "38: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "39: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "40: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "42: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "43: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "45: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "46: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "47: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "48: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "50: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "51: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two",
+      "53: cfg:io_ctx:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "54: ctx:io:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "55: ctx:io:tagged_io_ctx_before -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "57: ctx:io:after_each -> Io work family slow-cancelled Io subgroup opted-out io example"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 61,
+    "has_trace": true
+  },
+  {
+    "case": "R1_slow",
+    "exit_code": 0,
+    "tag_args": "--tag slow",
+    "timing": "parent",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {
+        "slow": true
+      },
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{slow: true}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 3,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 3,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 3,
+      "ctx:io:tagged_io_ctx_before": 3
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "27: ctx:io:before_context -> Io work family",
+      "29: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:io_ctx:before_each -> Io work family io-parent-direct example",
+      "31: ctx:io:before_each -> Io work family io-parent-direct example",
+      "32: ctx:io:tagged_io_ctx_before -> Io work family io-parent-direct example",
+      "34: ctx:io:after_each -> Io work family io-parent-direct example",
+      "35: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "37: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "38: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "39: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "40: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "42: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "43: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "45: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "46: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "47: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "48: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "50: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "51: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": false
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 53,
+    "has_trace": true
+  },
+  {
+    "case": "R2_exclude_slow",
+    "exit_code": 0,
+    "tag_args": "--tag ~slow",
+    "timing": "late_child",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {
+        "slow": true
+      },
+      "inclusion_description": "{}",
+      "exclusion_description": "{slow: true}"
+    },
+    "selected_examples": [
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:slow:before_context": 1
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": false
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 32,
+    "has_trace": true
+  },
+  {
+    "case": "R2_none",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "late_child",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 2,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 2,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 2,
+      "ctx:io:tagged_io_ctx_before": 2
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "28: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "31: ctx:io:before_context -> Io work family plain Io subgroup",
+      "33: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "34: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "35: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "36: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "38: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "39: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "41: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "42: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "43: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "44: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "46: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "47: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 53,
+    "has_trace": true
+  },
+  {
+    "case": "R2_slow",
+    "exit_code": 0,
+    "tag_args": "--tag slow",
+    "timing": "late_child",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {
+        "slow": true
+      },
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{slow: true}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 2,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 2,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 2,
+      "ctx:io:tagged_io_ctx_before": 2
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "28: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "31: ctx:io:before_context -> Io work family plain Io subgroup",
+      "33: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "34: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "35: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "36: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "38: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "39: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "41: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "42: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "43: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "44: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "46: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "47: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false
+            },
+            "selected": false
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": false
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family plain Io subgroup",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 49,
+    "has_trace": true
+  },
+  {
+    "case": "R3_preread_off_audit_first",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "parent",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 4,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 4,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 4,
+      "ctx:io:tagged_io_ctx_before": 4
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "27: ctx:io:before_context -> Io work family",
+      "29: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:io_ctx:before_each -> Io work family io-parent-direct example",
+      "31: ctx:io:before_each -> Io work family io-parent-direct example",
+      "32: ctx:io:tagged_io_ctx_before -> Io work family io-parent-direct example",
+      "34: ctx:io:after_each -> Io work family io-parent-direct example",
+      "35: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "37: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "38: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "39: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "40: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "42: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "43: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "45: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "46: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "47: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "48: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "50: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "51: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two",
+      "53: cfg:io_ctx:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "54: ctx:io:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "55: ctx:io:tagged_io_ctx_before -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "57: ctx:io:after_each -> Io work family slow-cancelled Io subgroup opted-out io example"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 61,
+    "has_trace": true
+  },
+  {
+    "case": "R3_preread_on_audit_first",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "parent",
+    "preread": "1",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 4,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 4,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 4,
+      "ctx:io:tagged_io_ctx_before": 4
+    },
+    "hook_fire_sequence": [
+      "36: cfg:slow:before_context -> Io work family",
+      "37: ctx:io:before_context -> Io work family",
+      "39: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "40: cfg:io_ctx:before_each -> Io work family io-parent-direct example",
+      "41: ctx:io:before_each -> Io work family io-parent-direct example",
+      "42: ctx:io:tagged_io_ctx_before -> Io work family io-parent-direct example",
+      "44: ctx:io:after_each -> Io work family io-parent-direct example",
+      "45: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "47: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "48: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "49: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "50: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "52: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "53: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "55: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "56: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "57: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "58: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "60: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "61: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two",
+      "63: cfg:io_ctx:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "64: ctx:io:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "65: ctx:io:tagged_io_ctx_before -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "67: ctx:io:after_each -> Io work family slow-cancelled Io subgroup opted-out io example"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 71,
+    "has_trace": true
+  },
+  {
+    "case": "R3_preread_on_audit_last",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "parent",
+    "preread": "1",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:io_ctx:before_each": 4,
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3,
+      "ctx:io:after_each": 4,
+      "ctx:io:before_context": 1,
+      "ctx:io:before_each": 4,
+      "ctx:io:tagged_io_ctx_before": 4
+    },
+    "hook_fire_sequence": [
+      "36: cfg:slow:before_context -> Io work family",
+      "37: ctx:io:before_context -> Io work family",
+      "38: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "39: cfg:io_ctx:before_each -> Io work family io-parent-direct example",
+      "41: ctx:io:before_each -> Io work family io-parent-direct example",
+      "42: ctx:io:tagged_io_ctx_before -> Io work family io-parent-direct example",
+      "44: ctx:io:after_each -> Io work family io-parent-direct example",
+      "45: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "46: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "47: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example one",
+      "49: ctx:io:before_each -> Io work family plain Io subgroup plain io example one",
+      "50: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example one",
+      "52: ctx:io:after_each -> Io work family plain Io subgroup plain io example one",
+      "53: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "54: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "55: cfg:io_ctx:before_each -> Io work family plain Io subgroup plain io example two",
+      "57: ctx:io:before_each -> Io work family plain Io subgroup plain io example two",
+      "58: ctx:io:tagged_io_ctx_before -> Io work family plain Io subgroup plain io example two",
+      "60: ctx:io:after_each -> Io work family plain Io subgroup plain io example two",
+      "61: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two",
+      "62: cfg:io_ctx:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "64: ctx:io:before_each -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "65: ctx:io:tagged_io_ctx_before -> Io work family slow-cancelled Io subgroup opted-out io example",
+      "67: ctx:io:after_each -> Io work family slow-cancelled Io subgroup opted-out io example"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false,
+          "io_ctx": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false,
+              "io_ctx": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 71,
+    "has_trace": true
+  },
+  {
+    "case": "R4_context_skipped",
+    "exit_code": 0,
+    "tag_args": "",
+    "timing": "skip",
+    "preread": "0",
+    "filter": {
+      "cli_inclusion_rules": {},
+      "cli_exclusion_rules": {},
+      "inclusion_description": "{}",
+      "exclusion_description": "{}"
+    },
+    "selected_examples": [
+      "Io work family io-parent-direct example",
+      "Io work family plain Io subgroup plain io example one",
+      "Io work family plain Io subgroup plain io example two",
+      "Io work family slow-cancelled Io subgroup opted-out io example",
+      "Cpu control family plain Cpu subgroup cpu example one"
+    ],
+    "hook_fire_counts": {
+      "cfg:slow:after_each": 3,
+      "cfg:slow:before_context": 1,
+      "cfg:slow:before_each": 3
+    },
+    "hook_fire_sequence": [
+      "26: cfg:slow:before_context -> Io work family",
+      "28: cfg:slow:before_each -> Io work family io-parent-direct example",
+      "30: cfg:slow:after_each -> Io work family io-parent-direct example",
+      "32: cfg:slow:before_each -> Io work family plain Io subgroup plain io example one",
+      "34: cfg:slow:after_each -> Io work family plain Io subgroup plain io example one",
+      "36: cfg:slow:before_each -> Io work family plain Io subgroup plain io example two",
+      "38: cfg:slow:after_each -> Io work family plain Io subgroup plain io example two"
+    ],
+    "groups": [
+      {
+        "group": "Io work family",
+        "user_metadata": {
+          "work": "io"
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family io-parent-direct example",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family plain Io subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "io",
+          "slow": true
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family plain Io subgroup plain io example one",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": true
+          },
+          {
+            "name": "work family plain Io subgroup plain io example two",
+            "tags": {
+              "work": "io",
+              "slow": true
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Io work family slow-cancelled Io subgroup",
+        "user_metadata": {
+          "slow": false
+        },
+        "group_tags": {
+          "work": "io",
+          "slow": false
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "work family slow-cancelled Io subgroup opted-out io example",
+            "tags": {
+              "work": "io",
+              "slow": false
+            },
+            "selected": true
+          }
+        ]
+      },
+      {
+        "group": "Cpu control family",
+        "user_metadata": {
+          "work": "cpu"
+        },
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": []
+      },
+      {
+        "group": "Cpu control family plain Cpu subgroup",
+        "user_metadata": {},
+        "group_tags": {
+          "work": "cpu"
+        },
+        "context_modules": [],
+        "examples": [
+          {
+            "name": "control family plain Cpu subgroup cpu example one",
+            "tags": {
+              "work": "cpu"
+            },
+            "selected": true
+          }
+        ]
+      }
+    ],
+    "installed_hooks": [
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Io work family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Io work family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "Io work family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "Cpu control family",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {},
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/diag_audit.rb:176"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:45"
+      },
+      {
+        "scope": "before_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "io_ctx": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:56"
+      },
+      {
+        "scope": "after_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AfterHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:49"
+      },
+      {
+        "scope": "around_example",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "aggregate_failures": true
+        },
+        "hook_class": "RSpec::Core::Hooks::AroundHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119"
+      },
+      {
+        "scope": "before_context",
+        "owner": "RSpec.configuration",
+        "filter": {
+          "slow": true
+        },
+        "hook_class": "RSpec::Core::Hooks::BeforeHook",
+        "source_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/ci_slow_filter.rb:62"
+      }
+    ],
+    "shared_registry": [
+      {
+        "context_scope": "main",
+        "name": "io_shared",
+        "metadata": {
+          "slow": true,
+          "io_ctx": true
+        },
+        "definition_location": "F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:21"
+      }
+    ],
+    "event_count": 44,
+    "has_trace": true
+  },
+  {
+    "case": "R5_context_missing",
+    "exit_code": 1,
+    "tag_args": "",
+    "timing": "missing_registration",
+    "preread": "0",
+    "filter": null,
+    "selected_examples": [],
+    "hook_fire_counts": {},
+    "hook_fire_sequence": [],
+    "groups": [],
+    "installed_hooks": [],
+    "shared_registry": null,
+    "event_count": 0,
+    "has_trace": false
+  }
+]

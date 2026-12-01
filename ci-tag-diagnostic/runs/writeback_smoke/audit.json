@@ -1,0 +1,135 @@
+{
+  "filter": {
+    "inclusion": {},
+    "exclusion": {
+      "slow": true
+    }
+  },
+  "groups": [
+    {
+      "group": "Io work family",
+      "location": "./spec/io_work_groups_spec.rb:25",
+      "user_metadata": {
+        "work": "io"
+      },
+      "group_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      },
+      "examples": [
+        {
+          "example": "Io work family io-parent-direct example",
+          "location": "./spec/io_work_groups_spec.rb:33",
+          "tags": {
+            "work": "io",
+            "slow": true,
+            "io_ctx": true
+          },
+          "selected": false
+        }
+      ],
+      "hooks": [
+        "#<struct CiMetadataAudit::Entry scope=\"before_example\", owner=\"Io work family\", filter={}, hook_class=\"RSpec::Core::Hooks::BeforeHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:30\">",
+        "#<struct CiMetadataAudit::Entry scope=\"before_example\", owner=\"Io work family\", filter={\"io_ctx\" => true}, hook_class=\"RSpec::Core::Hooks::BeforeHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:40\">",
+        "#<struct CiMetadataAudit::Entry scope=\"after_example\", owner=\"Io work family\", filter={}, hook_class=\"RSpec::Core::Hooks::AfterHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:34\">",
+        "#<struct CiMetadataAudit::Entry scope=\"around_example\", owner=\"Io work family\", filter={\"aggregate_failures\" => true}, hook_class=\"RSpec::Core::Hooks::AroundHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119\">",
+        "#<struct CiMetadataAudit::Entry scope=\"before_context\", owner=\"Io work family\", filter={}, hook_class=\"RSpec::Core::Hooks::BeforeHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/ci-tag-diagnostic/project/spec/support/io_shared_context.rb:26\">"
+      ]
+    },
+    {
+      "group": "Io work family plain Io subgroup",
+      "location": "./spec/io_work_groups_spec.rb:40",
+      "user_metadata": {},
+      "group_tags": {
+        "work": "io",
+        "slow": true,
+        "io_ctx": true
+      },
+      "examples": [
+        {
+          "example": "Io work family plain Io subgroup plain io example one",
+          "location": "./spec/io_work_groups_spec.rb:41",
+          "tags": {
+            "work": "io",
+            "slow": true,
+            "io_ctx": true
+          },
+          "selected": false
+        },
+        {
+          "example": "Io work family plain Io subgroup plain io example two",
+          "location": "./spec/io_work_groups_spec.rb:48",
+          "tags": {
+            "work": "io",
+            "slow": true,
+            "io_ctx": true
+          },
+          "selected": false
+        }
+      ],
+      "hooks": []
+    },
+    {
+      "group": "Io work family slow-cancelled Io subgroup",
+      "location": "./spec/io_work_groups_spec.rb:64",
+      "user_metadata": {
+        "slow": false
+      },
+      "group_tags": {
+        "work": "io",
+        "slow": false,
+        "io_ctx": true
+      },
+      "examples": [
+        {
+          "example": "Io work family slow-cancelled Io subgroup opted-out io example",
+          "location": "./spec/io_work_groups_spec.rb:65",
+          "tags": {
+            "work": "io",
+            "slow": false,
+            "io_ctx": true
+          },
+          "selected": true
+        }
+      ],
+      "hooks": []
+    },
+    {
+      "group": "Cpu control family",
+      "location": "./spec/io_work_groups_spec.rb:82",
+      "user_metadata": {
+        "work": "cpu"
+      },
+      "group_tags": {
+        "work": "cpu"
+      },
+      "examples": [],
+      "hooks": [
+        "#<struct CiMetadataAudit::Entry scope=\"around_example\", owner=\"Cpu control family\", filter={\"aggregate_failures\" => true}, hook_class=\"RSpec::Core::Hooks::AroundHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119\">"
+      ]
+    },
+    {
+      "group": "Cpu control family plain Cpu subgroup",
+      "location": "./spec/io_work_groups_spec.rb:83",
+      "user_metadata": {},
+      "group_tags": {
+        "work": "cpu"
+      },
+      "examples": [
+        {
+          "example": "Cpu control family plain Cpu subgroup cpu example one",
+          "location": "./spec/io_work_groups_spec.rb:84",
+          "tags": {
+            "work": "cpu"
+          },
+          "selected": true
+        }
+      ],
+      "hooks": []
+    }
+  ],
+  "config_hooks": [
+    "#<struct CiMetadataAudit::Entry scope=\"around_example\", owner=\"RSpec.configuration\", filter={\"aggregate_failures\" => true}, hook_class=\"RSpec::Core::Hooks::AroundHook\", source_location=\"F:/GSB/workspaces/midnight-personal-110-20261202/native/56570/rspec-core/lib/rspec/core/configuration.rb:2119\">"
+  ]
+}

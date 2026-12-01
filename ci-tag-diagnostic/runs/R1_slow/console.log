@@ -1,0 +1,11 @@
+﻿Run options: include {slow: true}
+
+Io work family
+  io-parent-direct example
+  plain Io subgroup
+    plain io example one
+    plain io example two
+
+Finished in 0.01818 seconds (files took 0.25527 seconds to load)
+3 examples, 0 failures
+
