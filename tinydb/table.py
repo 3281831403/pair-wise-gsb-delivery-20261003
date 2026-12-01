@@ -3,6 +3,7 @@ This module implements tables, the central place for accessing and manipulating
 data in TinyDB.
 """
 
+import copy
 from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping
 from typing import (
     NoReturn,
@@ -251,26 +252,30 @@ class Table:
         Search for all documents matching a 'where' cond.
 
         Note: a repeated search with the same ``cond`` is served from an
-        internal cache. The returned list is a fresh copy, but its
-        documents are the same objects held by the cache -- treat them as
-        read-only, since mutating one (a key or a nested value) corrupts
-        what a later identical search returns.
+        internal cache. Both the returned list and the documents inside it
+        are owned by the caller: mutating a document (a key or a nested
+        value) affects neither the cache nor the stored data, and later
+        writes to the table don't change already returned documents.
 
         :param cond: the condition to check against
         :returns: list of matching documents
         """
 
         # First, we check the query cache to see if it has results for this
-        # query
+        # query. The cached documents belong to the cache, so every caller
+        # receives its own independent copies.
         cached_results = self._query_cache.get(cond)
         if cached_results is not None:
-            return cached_results[:]
+            return [self._copy_document(doc) for doc in cached_results]
 
         # Perform the search by applying the query to all documents.
         # Then, only if the document matches the query, convert it
-        # to the document class and document ID class.
+        # to the document class and document ID class. Each document
+        # deep-copies the raw data so the caller cannot mutate the
+        # storage's state through the returned document.
         docs = [
-            self.document_class(doc, self.document_id_class(doc_id))
+            self.document_class(copy.deepcopy(doc),
+                                self.document_id_class(doc_id))
             for doc_id, doc in self._read_table().items()
             if cond(doc)
         ]
@@ -291,8 +296,11 @@ class Table:
         is_cacheable: Callable[[], bool] = getattr(cond, 'is_cacheable',
                                                    lambda: True)
         if is_cacheable():
-            # Update the query cache
-            self._query_cache[cond] = docs[:]
+            # Update the query cache. The cache keeps its own copies so
+            # that mutations of the returned documents cannot corrupt
+            # what a later identical search returns.
+            self._query_cache[cond] = [self._copy_document(doc)
+                                       for doc in docs]
 
         return docs
 
@@ -365,8 +373,10 @@ class Table:
             if raw_doc is None:
                 return None
 
-            # Convert the raw data to the document class
-            return self.document_class(raw_doc, doc_id)
+            # Convert the raw data to the document class, deep-copying it
+            # so the caller cannot mutate the storage's state through the
+            # returned document
+            return self.document_class(copy.deepcopy(raw_doc), doc_id)
 
         elif doc_ids is not None:
             # Filter the table by extracting out all those documents which
@@ -378,7 +388,8 @@ class Table:
 
             # Now return the filtered documents in form of list
             return [
-                self.document_class(doc, self.document_id_class(doc_id))
+                self.document_class(copy.deepcopy(doc),
+                                    self.document_id_class(doc_id))
                 for doc_id, doc in table.items()
                 if doc_id in doc_ids_set
             ]
@@ -392,7 +403,7 @@ class Table:
             for doc_id_, doc in self._read_table().items():
                 if cond(doc):
                     return self.document_class(
-                        doc,
+                        copy.deepcopy(doc),
                         self.document_id_class(doc_id_)
                     )
 
@@ -738,8 +749,21 @@ class Table:
 
         # Iterate all documents and their IDs
         for doc_id, doc in self._read_table().items():
-            # Convert documents to the document class
-            yield self.document_class(doc, self.document_id_class(doc_id))
+            # Convert documents to the document class, deep-copying the
+            # raw data so the caller cannot mutate the storage's state
+            # through the returned document
+            yield self.document_class(copy.deepcopy(doc),
+                                      self.document_id_class(doc_id))
+
+    def _copy_document(self, document: Document) -> Document:
+        """
+        Create a copy of a document that owns its data independently of
+        the original, preserving the document class and the ``doc_id``
+        (including subclasses of both).
+        """
+
+        return self.document_class(copy.deepcopy(dict(document)),
+                                   document.doc_id)
 
     def _get_next_id(self):
         """
