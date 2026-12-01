@@ -148,20 +148,28 @@ class Table:
         if not isinstance(document, Mapping):
             raise ValueError('Document is not a Mapping')
 
-        # First, we get the document ID for the new document
-        if isinstance(document, self.document_class):
-            # For a `Document` object we use the specified ID
-            doc_id = document.doc_id
-
-            # We also reset the stored next ID so the next insert won't
-            # re-use document IDs by accident when storing an old value
-            self._next_id = None
+        # Explicit IDs are fixed by the caller. Auto IDs get a preliminary
+        # reservation that is reconciled with the table snapshot inside the
+        # write transaction below.
+        previous_next_id = self._next_id
+        auto_id = not isinstance(document, self.document_class)
+        if auto_id:
+            doc_id: Optional[int] = self._get_next_id()
         else:
-            # In all other cases we use the next free ID
-            doc_id = self._get_next_id()
+            doc_id = document.doc_id
 
         # Now, we update the table and add the document
         def updater(table: dict):
+            nonlocal doc_id
+
+            if auto_id:
+                # Keep the preallocated ID as a lower bound, but reconcile it
+                # with the table snapshot read for this write.
+                doc_id = max(
+                    cast(int, doc_id),
+                    self._get_next_id_from_table(table)
+                )
+
             if doc_id in table:
                 raise ValueError(f'Document with ID {str(doc_id)} '
                                  f'already exists')
@@ -172,9 +180,24 @@ class Table:
             table[doc_id] = dict(document)
 
         # See below for details on ``Table._update``
-        self._update_table(updater)
+        try:
+            self._update_table(updater)
+        except Exception:
+            # A preallocated ID is only a reservation. If the transaction is
+            # rejected it must not influence the next insert.
+            if auto_id:
+                self._next_id = previous_next_id
+            raise
 
-        return doc_id
+        # Only remember the allocation after the storage accepted the write.
+        # An explicit ID invalidates the cached allocation, just like before.
+        result_doc_id = cast(int, doc_id)
+        if auto_id:
+            self._next_id = result_doc_id + 1
+        else:
+            self._next_id = None
+
+        return result_doc_id
 
     def insert_multiple(self, documents: Iterable[Mapping]) -> list[int]:
         """
@@ -183,7 +206,7 @@ class Table:
         :param documents: an Iterable of documents to insert
         :returns: a list containing the inserted documents' IDs
         """
-        doc_ids = []
+        doc_ids: list[int] = []
 
         def updater(table: dict):
             for document in documents:
@@ -206,29 +229,22 @@ class Table:
                     doc_id = document.doc_id
                     doc_ids.append(doc_id)
                     table[doc_id] = dict(document)
-                    # Same as insert(): don't reuse this ID for later
-                    # auto-assigned documents in this batch.
-                    self._next_id = None
                     continue
 
-                # Generate new document ID for this document.
-                # Allocate from the in-progress table, not storage, so a
-                # Document inserted earlier in this batch is visible.
-                next_id = self._next_id
-                if next_id is None:
-                    if table:
-                        next_id = max(
-                            self.document_id_class(i) for i in table.keys()
-                        ) + 1
-                    else:
-                        next_id = 1
-                self._next_id = next_id
-                doc_id = self._get_next_id()
+                # Generate new document ID for this document. Allocate from
+                # the in-progress table, not storage, so a Document inserted
+                # earlier in this batch is visible.
+                doc_id = self._get_next_id_from_table(table)
                 doc_ids.append(doc_id)
                 table[doc_id] = dict(document)
 
         # See below for details on ``Table._update``
         self._update_table(updater)
+
+        # Do not carry IDs from a failed batch into later inserts. On success
+        # the next allocation will read the table again, so there is no need
+        # to cache an ID that may already be stale for another handle.
+        self._next_id = None
 
         return doc_ids
 
@@ -746,35 +762,33 @@ class Table:
         Return the ID for a newly inserted document.
         """
 
-        # If we already know the next ID
+        # Never fall behind IDs that another handle wrote to the shared
+        # storage. A previously cached allocation still acts as a lower bound
+        # so repeated calls reserve successive IDs.
+        table_next_id = self._get_next_id_from_table(self._read_table())
+        next_id = table_next_id
         if self._next_id is not None:
-            next_id = self._next_id
-            self._next_id = next_id + 1
-
-            return next_id
-
-        # Determine the next document ID by finding out the max ID value
-        # of the current table documents
-
-        # Read the table documents
-        table = self._read_table()
-
-        # If the table is empty, set the initial ID
-        if not table:
-            next_id = 1
-            self._next_id = next_id + 1
-
-            return next_id
-
-        # Determine the next ID based on the maximum ID that's currently in use
-        max_id = max(self.document_id_class(i) for i in table.keys())
-        next_id = max_id + 1
+            next_id = max(next_id, self._next_id)
 
         # The next ID we will return AFTER this call needs to be larger than
         # the current next ID we calculated
         self._next_id = next_id + 1
 
         return next_id
+
+    def _get_next_id_from_table(self, table: Mapping) -> int:
+        """
+        Return the next free ID for the given table snapshot.
+
+        This is deliberately independent of ``self._next_id``: another
+        ``Table`` handle may have written to the same storage since this
+        handle last read it.
+        """
+
+        if not table:
+            return 1
+
+        return max(self.document_id_class(i) for i in table.keys()) + 1
 
     def _read_table(self) -> dict[str, Mapping]:
         """
@@ -820,6 +834,11 @@ class Table:
         if tables is None:
             # The database is empty
             tables = {}
+        else:
+            # Some storages (notably ``MemoryStorage``) return their internal
+            # data object from ``read``. Work on a copy so a rejected
+            # ``write`` cannot leave a partially applied transaction behind.
+            tables = dict(tables)
 
         try:
             raw_table = tables[self.name]

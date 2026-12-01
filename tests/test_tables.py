@@ -3,6 +3,8 @@ import re
 import pytest
 
 from tinydb import where
+from tinydb.storages import MemoryStorage
+from tinydb.table import Document, Table
 
 
 def test_next_id(db):
@@ -197,3 +199,127 @@ def test_persist_empty_does_not_wipe_existing_data(tmpdir):
     assert len(table) == 1
     assert table.all() == [{'a': 1}]
     db.close()
+
+
+def test_auto_ids_are_shared_between_table_handles():
+    storage = MemoryStorage()
+    table_a = Table(storage, 'shared')
+    table_b = Table(storage, 'shared')
+    other = Table(storage, 'other')
+
+    assert table_a.insert({'value': 'a1'}) == 1
+    assert table_b.insert({'value': 'b2'}) == 2
+    assert table_b.insert(Document({'value': 'explicit'}, 20)) == 20
+    assert other.insert(Document({'value': 'other100'}, 100)) == 100
+    assert other.insert(Document({'value': 'other2'}, 2)) == 2
+
+    # The high ID in ``other`` must not affect this table's allocation range.
+    assert table_a.insert_multiple([
+        {'value': 'auto21'},
+        {'value': 'auto22'},
+    ]) == [21, 22]
+
+    assert table_b.insert({'value': 'b23'}) == 23
+    assert table_a.insert_multiple([
+        Document({'value': 'explicit30'}, 30),
+        {'value': 'auto31'},
+    ]) == [30, 31]
+
+    # IDs are scoped to a table even when both tables use the same storage.
+    assert other.insert({'value': 'other101'}) == 101
+
+    assert {
+        doc.doc_id: doc['value'] for doc in table_a.all()
+    } == {
+        1: 'a1',
+        2: 'b2',
+        20: 'explicit',
+        21: 'auto21',
+        22: 'auto22',
+        23: 'b23',
+        30: 'explicit30',
+        31: 'auto31',
+    }
+    assert {
+        doc.doc_id: doc['value'] for doc in other.all()
+    } == {
+        2: 'other2',
+        100: 'other100',
+        101: 'other101',
+    }
+
+    with pytest.raises(ValueError, match='Document with ID 20 already exists'):
+        table_a.insert(Document({'value': 'duplicate'}, 20))
+
+
+def test_failed_batch_ids_are_not_confirmed_or_leaked():
+    class RejectingStorage(MemoryStorage):
+        reject_writes = False
+
+        def write(self, data):
+            if self.reject_writes:
+                raise OSError('write rejected')
+            super().write(data)
+
+    storage = RejectingStorage()
+    table_a = Table(storage, 'shared')
+    table_b = Table(storage, 'shared')
+
+    assert table_a.insert({'value': 'a1'}) == 1
+    assert table_b.insert({'value': 'b2'}) == 2
+    assert table_b.insert(Document({'value': 'explicit10'}, 10)) == 10
+
+    def failing_documents():
+        yield {'value': 'uncommitted11'}
+        yield {'value': 'uncommitted12'}
+        raise RuntimeError('iterator failed')
+
+    with pytest.raises(RuntimeError, match='iterator failed'):
+        table_a.insert_multiple(failing_documents())
+
+    assert {
+        doc.doc_id: doc['value'] for doc in table_a.all()
+    } == {
+        1: 'a1',
+        2: 'b2',
+        10: 'explicit10',
+    }
+    assert table_a.get(doc_id=2) == {'value': 'b2'}
+
+    storage.reject_writes = True
+    with pytest.raises(OSError, match='write rejected'):
+        table_a.insert_multiple([
+            {'value': 'uncommitted11'},
+            {'value': 'uncommitted12'},
+        ])
+    with pytest.raises(OSError, match='write rejected'):
+        table_a.insert({'value': 'uncommitted11'})
+    storage.reject_writes = False
+
+    assert {
+        doc.doc_id: doc['value'] for doc in table_a.all()
+    } == {
+        1: 'a1',
+        2: 'b2',
+        10: 'explicit10',
+    }
+    assert table_a.get(doc_id=2) == {'value': 'b2'}
+
+    assert table_b.insert({'value': 'b11'}) == 11
+    assert table_a.insert_multiple([
+        {'value': 'auto12'},
+        Document({'value': 'explicit20'}, 20),
+        {'value': 'auto21'},
+    ]) == [12, 20, 21]
+
+    assert {
+        doc.doc_id: doc['value'] for doc in table_a.all()
+    } == {
+        1: 'a1',
+        2: 'b2',
+        10: 'explicit10',
+        11: 'b11',
+        12: 'auto12',
+        20: 'explicit20',
+        21: 'auto21',
+    }
