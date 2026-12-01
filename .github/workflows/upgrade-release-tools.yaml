@@ -1,0 +1,20 @@
+name: "🔒 Upgrade release tools"
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 8 * * 2"
+permissions: {}
+concurrency:
+  group: upgrade-release-tools
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    name: "🔀 Upgrade release tools"
+    uses: tox-dev/github-workflows/.github/workflows/upgrade-release-tools.yaml@15c2457ffbf7454a2fd61eb51cade8f11f0c251c # 6.8.7
+    permissions:
+      contents: read
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    with:
+      pull-request-body: |-
+        Relock `pylock.toml` after the seven-day cooldown.
