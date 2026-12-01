@@ -1,0 +1,2 @@
+Fix ``--dist=loadscope`` (and the ``loadfile``/``loadgroup`` scopes built on it) when the same nodeid is collected more than once, for example by a CI configuration that collects the same items twice.
+Each collected occurrence is now treated as its own dispatch position and tracked independently, so completing one occurrence no longer marks a duplicate occurrence as finished or drops it from the schedule.

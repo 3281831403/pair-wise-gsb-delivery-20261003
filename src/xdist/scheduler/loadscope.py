@@ -40,16 +40,22 @@ class LoadScopeScheduling:
        None until ``.schedule()`` is called.
 
     :workqueue: Ordered dictionary that maps all available scopes with their
-       associated tests (nodeid). Nodeids are in turn associated with their
-       completion status. One entry of the workqueue is called a work unit.
-       In turn, a collection of work unit is called a workload.
+       associated tests. Each work unit maps the position (index) of a test
+       in ``.collection`` (which is identical to every worker's collection)
+       to its completion status. Positions, rather than nodeids, are used as
+       keys so that a nodeid collected more than once (for example because a
+       CI configuration collects the same items twice) is represented by
+       separate entries and tracked independently. One entry of the
+       workqueue is called a work unit. In turn, a collection of work unit
+       is called a workload.
 
        ::
 
             workqueue = {
                 '<full>/<path>/<to>/test_module.py': {
-                    '<full>/<path>/<to>/test_module.py::test_case1': False,
-                    '<full>/<path>/<to>/test_module.py::test_case2': False,
+                    0: False,
+                    1: False,
+                    2: False,
                     (...)
                 },
                 (...)
@@ -63,8 +69,9 @@ class LoadScopeScheduling:
             assigned_work = {
                 '<worker node A>': {
                     '<full>/<path>/<to>/test_module.py': {
-                        '<full>/<path>/<to>/test_module.py::test_case1': False,
-                        '<full>/<path>/<to>/test_module.py::test_case2': False,
+                        0: False,
+                        1: False,
+                        2: False,
                         (...)
                     },
                     (...)
@@ -94,8 +101,9 @@ class LoadScopeScheduling:
         self.numnodes = len(parse_tx_spec_config(config))
         self.collection: list[str] | None = None
 
-        self.workqueue: OrderedDict[str, dict[str, bool]] = OrderedDict()
-        self.assigned_work: dict[WorkerController, dict[str, dict[str, bool]]] = {}
+        # A work unit maps a collection position (index) to its completed flag.
+        self.workqueue: OrderedDict[str, dict[int, bool]] = OrderedDict()
+        self.assigned_work: dict[WorkerController, dict[str, dict[int, bool]]] = {}
         self.registered_collections: dict[WorkerController, list[str]] = {}
 
         if log is None:
@@ -183,15 +191,16 @@ class LoadScopeScheduling:
             return None
 
         # The node crashed, identify test that crashed
+        assert self.collection is not None
+        crashitem: str | None = None
         for work_unit in workload.values():
-            for nodeid, completed in work_unit.items():
+            for index, completed in work_unit.items():
                 if not completed:
-                    crashitem = nodeid
+                    crashitem = self.collection[index]
                     break
-            else:
-                continue
-            break
-        else:
+            if crashitem is not None:
+                break
+        if crashitem is None:
             raise RuntimeError(
                 "Unable to identify crashitem on a workload with pending items"
             )
@@ -261,7 +270,9 @@ class LoadScopeScheduling:
         nodeid = self.registered_collections[node][item_index]
         scope = self._split_scope(nodeid)
 
-        self.assigned_work[node][scope][nodeid] = True
+        # The item index identifies the exact collected occurrence, so a
+        # repeated nodeid is only marked complete at its own position.
+        self.assigned_work[node][scope][item_index] = True
         self._reschedule(node)
 
     def mark_test_pending(self, item: str) -> NoReturn:
@@ -286,10 +297,12 @@ class LoadScopeScheduling:
         assigned_to_node[scope] = work_unit
 
         # Ask the node to execute the workload
-        worker_collection = self.registered_collections[node]
+        # Work unit keys are positions into the collection, which is identical
+        # for every registered worker, so each occurrence (including repeated
+        # nodeids) gets its own dispatch index.
         nodeids_indexes = [
-            worker_collection.index(nodeid)
-            for nodeid, completed in work_unit.items()
+            index
+            for index, completed in work_unit.items()
             if not completed
         ]
         if not nodeids_indexes:
@@ -325,7 +338,7 @@ class LoadScopeScheduling:
         """
         return nodeid.rsplit("::", 1)[0]
 
-    def _pending_of(self, workload: dict[str, dict[str, bool]]) -> int:
+    def _pending_of(self, workload: dict[str, dict[int, bool]]) -> int:
         """Return the number of pending tests in a workload."""
         pending = sum(list(scope.values()).count(False) for scope in workload.values())
         return pending
@@ -396,11 +409,11 @@ class LoadScopeScheduling:
             return
 
         # Determine chunks of work (scopes)
-        unsorted_workqueue: dict[str, dict[str, bool]] = {}
-        for nodeid in self.collection:
+        unsorted_workqueue: dict[str, dict[int, bool]] = {}
+        for index, nodeid in enumerate(self.collection):
             scope = self._split_scope(nodeid)
             work_unit = unsorted_workqueue.setdefault(scope, {})
-            work_unit[nodeid] = False
+            work_unit[index] = False
 
         if self.config.option.loadscopereorder:
             # Insert tests scopes into work queue ordered by number of tests.

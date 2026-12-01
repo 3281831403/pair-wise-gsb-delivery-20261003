@@ -553,6 +553,85 @@ class TestLoadScopeScheduling:
         assert isinstance(reports[0].longrepr, str)
         assert "Different tests were collected between" in reports[0].longrepr
 
+    def test_duplicate_nodeids_are_separate_positions(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        """Repeated nodeids in one scope are tracked as separate positions.
+
+        Some CI configurations collect the same nodeid more than once.
+        LoadScope keeps grouping by class/scope, but every occurrence must be
+        dispatched as its own collection index and report completion
+        independently: completing the first ``test_a`` at position 0 must not
+        mark the second ``test_a`` at position 1 as completed.
+        """
+        config = pytester.parseconfig("--tx=popen")
+        sched = LoadScopeScheduling(config)
+        node = MockNode()
+        sched.add_node(node)
+        collection = [
+            "t.py::C::test_a",
+            "t.py::C::test_a",
+            "t.py::C::test_b",
+        ]
+        sched.add_node_collection(node, collection)
+        sched.schedule()
+
+        # The class is a single work unit, but all three occurrences are
+        # dispatched as positions 0, 1 and 2 to the same worker.
+        assert node.sent == [0, 1, 2]
+        work_unit = sched.assigned_work[node]["t.py::C"]
+        assert work_unit == {0: False, 1: False, 2: False}
+
+        # Completing position 0 only completes the first test_a occurrence.
+        sched.mark_test_complete(node, 0)
+        assert work_unit[0] is True
+        assert work_unit[1] is False
+        assert work_unit[2] is False
+        assert not sched.tests_finished
+
+        # The second test_a occurrence completes at its own position.
+        sched.mark_test_complete(node, 1)
+        assert work_unit[1] is True
+        assert work_unit[2] is False
+
+        sched.mark_test_complete(node, 2)
+        assert work_unit[2] is True
+        assert sched.tests_finished
+
+    def test_duplicate_nodeids_requeued_with_remaining_positions(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        """A crashed worker requeues only the unfinished duplicate positions."""
+        config = pytester.parseconfig("--tx=popen")
+        sched = LoadScopeScheduling(config)
+        node1 = MockNode()
+        sched.add_node(node1)
+        collection = [
+            "t.py::C::test_a",
+            "t.py::C::test_a",
+            "t.py::C::test_b",
+        ]
+        sched.add_node_collection(node1, collection)
+        sched.schedule()
+        assert node1.sent == [0, 1, 2]
+
+        # The first test_a (position 0) finished; the worker then crashes while
+        # running the second test_a (position 1).
+        sched.mark_test_complete(node1, 0)
+        crashitem = sched.remove_node(node1)
+        assert crashitem == "t.py::C::test_a"
+
+        work_unit = sched.workqueue["t.py::C"]
+        assert work_unit == {0: True, 1: False, 2: False}
+
+        # A replacement worker gets only the still-pending positions.
+        node2 = MockNode()
+        sched.add_node(node2)
+        sched.add_node_collection(node2, collection)
+        sched.schedule()
+        assert node2.sent == [1, 2]
+        assert sched.assigned_work[node2]["t.py::C"] is work_unit
+
 
 class TestDistReporter:
     @pytest.mark.parametrize("isatty", [False, True])
