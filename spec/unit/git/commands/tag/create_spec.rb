@@ -1,0 +1,364 @@
+# frozen_string_literal: true
+
+require 'spec_helper'
+require 'git/commands/tag/create'
+
+RSpec.describe Git::Commands::Tag::Create do
+  let(:execution_context) { execution_context_double }
+  let(:command) { described_class.new(execution_context) }
+
+  describe '#call' do
+    context 'with tag name only (lightweight tag)' do
+      it 'creates a lightweight tag' do
+        expect_command_capturing('tag', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with commit target' do
+      it 'adds the commit after the tag name' do
+        expect_command_capturing('tag', '--', 'v1.0.0', 'abc123').and_return(command_result)
+
+        result = command.call('v1.0.0', 'abc123')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts a branch as target' do
+        expect_command_capturing('tag', '--', 'v1.0.0', 'main').and_return(command_result)
+
+        result = command.call('v1.0.0', 'main')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts HEAD as target' do
+        expect_command_capturing('tag', '--', 'v1.0.0', 'HEAD').and_return(command_result)
+
+        result = command.call('v1.0.0', 'HEAD')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :annotate option' do
+      it 'includes --annotate flag' do
+        expect_command_capturing('tag', '--annotate', '--message=Release', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', annotate: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :a alias' do
+        expect_command_capturing('tag', '--annotate', '--message=Release', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', a: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'does not add flag when false' do
+        expect_command_capturing('tag', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', annotate: false)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :sign option' do
+      it 'includes --sign flag' do
+        expect_command_capturing('tag', '--sign', '--message=Release', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', sign: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :s alias' do
+        expect_command_capturing('tag', '--sign', '--message=Release', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', s: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      context 'when :no_sign is true' do
+        it 'includes --no-sign' do
+          expect_command_capturing('tag', '--no-sign', '--', 'v1.0.0').and_return(command_result)
+
+          result = command.call('v1.0.0', no_sign: true)
+
+          expect(result).to be_a(Git::CommandLine::Result)
+        end
+      end
+    end
+
+    context 'with :local_user option' do
+      it 'includes --local-user flag with key' do
+        expect_command_capturing('tag', '--local-user=ABCD1234', '--message=Release',
+                                 '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', local_user: 'ABCD1234', message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :u alias' do
+        expect_command_capturing('tag', '--local-user=ABCD1234', '--message=Release',
+                                 '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', u: 'ABCD1234', message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :force option' do
+      it 'includes --force flag' do
+        expect_command_capturing('tag', '--force', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', force: true)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :f alias' do
+        expect_command_capturing('tag', '--force', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', f: true)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'does not add flag when false' do
+        expect_command_capturing('tag', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', force: false)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :message option' do
+      it 'includes --message flag with value' do
+        expect_command_capturing('tag', '--message=Release version 1.0.0', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release version 1.0.0')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :m alias' do
+        expect_command_capturing('tag', '--message=Release', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', m: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'handles message with special characters' do
+        expect_command_capturing('tag', '--message=Release "quoted"', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release "quoted"')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :file option' do
+      it 'includes --file flag with path' do
+        expect_command_capturing('tag', '--file=/path/to/message.txt', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', file: '/path/to/message.txt')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :F alias' do
+        expect_command_capturing('tag', '--file=/path/to/message.txt', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', F: '/path/to/message.txt')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'supports reading from stdin with -' do
+        expect_command_capturing('tag', '--file=-', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', file: '-')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :edit option' do
+      it 'includes --edit flag' do
+        expect_command_capturing('tag', '--message=Release', '--edit', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', edit: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'accepts :e alias' do
+        expect_command_capturing('tag', '--message=Release', '--edit', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', e: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      context 'when :no_edit is true' do
+        it 'includes --no-edit' do
+          expect_command_capturing('tag', '--message=Release', '--no-edit', '--', 'v1.0.0').and_return(command_result)
+
+          result = command.call('v1.0.0', message: 'Release', no_edit: true)
+
+          expect(result).to be_a(Git::CommandLine::Result)
+        end
+      end
+    end
+
+    context 'with :create_reflog option' do
+      it 'includes --create-reflog flag' do
+        expect_command_capturing('tag', '--create-reflog', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', create_reflog: true)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'does not add flag when false' do
+        expect_command_capturing('tag', '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', create_reflog: false)
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with multiple options combined' do
+      it 'creates an annotated tag with message and force' do
+        expect_command_capturing('tag', '--annotate', '--force', '--message=Release',
+                                 '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', annotate: true, force: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'creates a signed tag at specific commit' do
+        expect_command_capturing('tag', '--sign', '--message=Signed release', '--', 'v1.0.0', 'abc123')
+          .and_return(command_result)
+
+        result = command.call('v1.0.0', 'abc123', sign: true, message: 'Signed release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'creates tag with custom signing key at specific commit' do
+        expect_command_capturing('tag', '--local-user=KEY123', '--message=Release', '--', 'v1.0.0', 'main')
+          .and_return(command_result)
+
+        result = command.call('v1.0.0', 'main', local_user: 'KEY123', message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'combines create_reflog with annotated tag' do
+        expect_command_capturing('tag', '--annotate', '--message=Release', '--create-reflog', '--', 'v1.0.0')
+          .and_return(command_result)
+
+        result = command.call('v1.0.0', annotate: true, create_reflog: true, message: 'Release')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'allows annotate with file instead of message' do
+        expect_command_capturing('tag', '--annotate', '--file=/path/to/msg.txt', '--',
+                                 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', annotate: true, file: '/path/to/msg.txt')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :trailer option' do
+      it 'includes trailers with key-value pairs' do
+        expect_command_capturing('tag', '--message=Release', '--trailer', 'Signed-off-by: John Doe', '--', 'v1.0.0')
+          .and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', trailer: { 'Signed-off-by' => 'John Doe' })
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'includes multiple trailers' do
+        expect_command_capturing(
+          'tag', '--message=Release',
+          '--trailer', 'Signed-off-by: John Doe',
+          '--trailer', 'Reviewed-by: Jane Smith',
+          '--', 'v1.0.0'
+        ).and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', trailer: {
+                                'Signed-off-by' => 'John Doe',
+                                'Reviewed-by' => 'Jane Smith'
+                              })
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'includes trailers with array of pairs' do
+        expect_command_capturing(
+          'tag', '--message=Release',
+          '--trailer', 'Co-authored-by: Alice',
+          '--trailer', 'Co-authored-by: Bob',
+          '--', 'v1.0.0'
+        ).and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', trailer: [
+                                %w[Co-authored-by Alice],
+                                %w[Co-authored-by Bob]
+                              ])
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+
+    context 'with :cleanup option' do
+      it 'includes --cleanup=strip' do
+        expect_command_capturing('tag', '--message=Release', '--cleanup=strip', '--',
+                                 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', cleanup: 'strip')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'includes --cleanup=verbatim' do
+        expect_command_capturing('tag', '--message=Release', '--cleanup=verbatim',
+                                 '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', cleanup: 'verbatim')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+
+      it 'includes --cleanup=whitespace' do
+        expect_command_capturing('tag', '--message=Release', '--cleanup=whitespace',
+                                 '--', 'v1.0.0').and_return(command_result)
+
+        result = command.call('v1.0.0', message: 'Release', cleanup: 'whitespace')
+
+        expect(result).to be_a(Git::CommandLine::Result)
+      end
+    end
+  end
+end
