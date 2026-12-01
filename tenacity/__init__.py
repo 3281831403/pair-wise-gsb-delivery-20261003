@@ -15,6 +15,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+import contextlib
 import dataclasses
 import functools
 import sys
@@ -24,6 +25,7 @@ import typing as t
 import warnings
 from abc import ABC, abstractmethod
 from concurrent import futures
+from contextvars import ContextVar
 
 from . import _utils
 from ._utils import override
@@ -115,6 +117,140 @@ WrappedFnReturnT = t.TypeVar("WrappedFnReturnT")
 WrappedFn = t.TypeVar("WrappedFn", bound=t.Callable[..., t.Any])
 P = t.ParamSpec("P")
 R = t.TypeVar("R")
+
+#: Statistics dictionaries of the retry calls that are currently in flight.
+#:
+#: A plain ``threading.local`` only separates whole threads: it cannot tell two
+#: nested/recursive calls on the same stack apart, and two ``asyncio`` tasks
+#: coroutines driven by one thread share the very same thread-local value.
+#: Context variables, by contrast, are copied per task and restored when a
+#: frame is suspended, so the stack below tracks the call nesting while giving
+#: each task its own view. The top of the stack is the innermost (currently
+#: observable) call; when the stack is empty the per-controller fallback dict
+#: kept in ``threading.local`` is used, preserving direct/threaded usage.
+_statistics_stack: ContextVar[list[dict[str, t.Any]]] = ContextVar(
+    "_statistics_stack", default=[]
+)
+
+#: Active publishing tokens as (view, token) pairs for the current context.
+#:
+#: A nested retry call pushes its own token and restores its parent's when it
+#: returns, so an inner call never takes over the outer call's published view,
+#: while independent ``asyncio`` tasks each carry their own copy of the stack
+#: and therefore publish independently to the shared function-level view.
+_active_statistics_tokens: ContextVar[
+    list[tuple["_StatisticsView", int]]
+] = ContextVar("_active_statistics_tokens", default=[])
+
+
+class _StatisticsView(dict[str, t.Any]):
+    """Dictionary exposed as a decorated function's ``statistics`` attribute.
+
+    It behaves like an ordinary dictionary for code that reads the final
+    statistics after a call returns (including ``==`` comparisons, ``in``,
+    ``len`` and ``functools.wraps`` copying the reference), but while a call is
+    in flight every read is redirected to the statistics dictionary currently
+    on top of the context-local stack. Nested retry calls therefore observe
+    their own statistics while running, and each ``asyncio`` task observes its
+    own, without callers having to know which dictionary is active.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._publish_lock = threading.Lock()
+        self._next_token = 0
+        self._last_publish = -1
+
+    def _current(self) -> dict[str, t.Any]:
+        stack = _statistics_stack.get()
+        return stack[-1] if stack else self
+
+    def begin_call(self) -> int:
+        """Register an invocation and make its token the active publisher."""
+        with self._publish_lock:
+            self._next_token += 1
+            token = self._next_token
+        active = _active_statistics_tokens.get()
+        _active_statistics_tokens.set([*active, (self, token)])
+        return token
+
+    def end_call(self, token: int) -> None:
+        """Remove the call's token, restoring any enclosing call's token."""
+        active = _active_statistics_tokens.get()
+        remaining = [entry for entry in active if entry != (self, token)]
+        _active_statistics_tokens.set(remaining)
+
+    def active_token(self) -> int | None:
+        """Return the token of the innermost active call for this view."""
+        for view, token in reversed(_active_statistics_tokens.get()):
+            if view is self:
+                return token
+        return None
+
+    def publish(
+        self,
+        token: int,
+        statistics: dict[str, t.Any],
+        outer_token: int | None,
+    ) -> None:
+        """Publish finished statistics for the call holding ``token``.
+
+        ``outer_token`` is the innermost token still active *after* the
+        finishing call's own token was removed. For a nested call it is the
+        enclosing call's token, so the inner call never overwrites the outer
+        call's results. For a top-level call it is ``None`` and the call
+        publishes; when sibling ``asyncio`` tasks finish out of start order
+        (for example a task that is cancelled after another succeeds), the
+        call that completed most recently wins, so the shared view never goes
+        backwards to an earlier-finished invocation.
+        """
+        if outer_token is not None:
+            return
+        with self._publish_lock:
+            if token < self._last_publish:
+                return
+            self._last_publish = token
+            dict.clear(self)
+            dict.update(self, statistics)
+
+    @override
+    def __getitem__(self, key: str) -> t.Any:
+        return dict.__getitem__(self._current(), key)
+
+    @override
+    def get(self, key: str, default: t.Any = None) -> t.Any:
+        return dict.get(self._current(), key, default)
+
+    @override
+    def __contains__(self, key: object) -> bool:
+        return dict.__contains__(self._current(), key)
+
+    @override
+    def __len__(self) -> int:
+        return dict.__len__(self._current())
+
+    @override
+    def __iter__(self) -> t.Iterator[str]:
+        return dict.__iter__(self._current())
+
+    @override
+    def keys(self) -> t.KeysView[str]:
+        return dict.keys(self._current())  # type: ignore[return-value]
+
+    @override
+    def values(self) -> t.ValuesView[t.Any]:
+        return dict.values(self._current())  # type: ignore[return-value]
+
+    @override
+    def items(self) -> t.ItemsView[str, t.Any]:
+        return dict.items(self._current())  # type: ignore[return-value]
+
+    @override
+    def __repr__(self) -> str:
+        current = self._current()
+        if current is self:
+            return dict.__repr__(self)
+        return dict.__repr__(current)
 
 
 @dataclasses.dataclass(slots=True)
@@ -284,6 +420,10 @@ class BaseRetrying(ABC):
         self.retry_error_callback = retry_error_callback
         self._name = name
         self.enabled = enabled
+        #: When this controller backs a decorated function, point at the
+        #: function's statistics view so ``retrying.statistics`` (which reads
+        #: through the same context stack) stays in sync with the wrapper.
+        self._statistics_view: _StatisticsView | None = None
 
     def copy(
         self,
@@ -303,7 +443,7 @@ class BaseRetrying(ABC):
         enabled: bool | object = _unset,
     ) -> "Self":
         """Copy this object with some parameters changed if needed."""
-        return self.__class__(
+        new_object = self.__class__(
             sleep=_first_set(sleep, self.sleep),
             stop=_first_set(stop, self.stop),
             wait=_first_set(wait, self.wait),
@@ -319,15 +459,25 @@ class BaseRetrying(ABC):
             name=_first_set(name, self._name),
             enabled=_first_set(enabled, self.enabled),
         )
+        # The per-call copy drives the actual retry loop, so it must keep
+        # pointing at the decorated function's shared statistics view.
+        new_object._statistics_view = self._statistics_view
+        return new_object
 
     # No @override: object.__getstate__ only exists from Python 3.11 on.
     def __getstate__(self) -> dict[str, t.Any]:
-        # Exclude threading.local which cannot be pickled
-        return {k: v for k, v in self.__dict__.items() if k != "_local"}
+        # Exclude unpicklable runtime state: threading.local and the shared
+        # statistics view (which owns a threading.Lock).
+        return {
+            k: v
+            for k, v in self.__dict__.items()
+            if k not in ("_local", "_statistics_view")
+        }
 
     def __setstate__(self, state: dict[str, t.Any]) -> None:
         self.__dict__.update(state)
         self._local = threading.local()
+        self._statistics_view = None
 
     @override
     def __str__(self) -> str:
@@ -351,9 +501,14 @@ class BaseRetrying(ABC):
         """Return a dictionary of runtime statistics.
 
         This dictionary will be empty when the controller has never been
-        ran. When it is running or has ran previously it should have (but
-        may not) have useful and/or informational keys and values when
-        running is underway and/or completed.
+        ran. While a call is running it describes that call: when one retry
+        call triggers another (recursion or nested decorated functions), the
+        dictionary of the innermost running call is exposed, and the outer
+        call's view is restored as soon as the inner call finishes. After a
+        call completes the dictionary holds the final statistics of that call.
+
+        Each ``asyncio`` task gets its own stack, so concurrent tasks driven by
+        the same thread never overwrite each other's statistics.
 
         .. warning:: The keys in this dictionary **should** be somewhat
                      stable (not changing), but their existence **may**
@@ -368,9 +523,34 @@ class BaseRetrying(ABC):
                   future we may provide a way to aggregate the various
                   statistics from each thread).
         """
+        stack = _statistics_stack.get()
+        if stack:
+            return stack[-1]
+        if self._statistics_view is not None:
+            return self._statistics_view
         if not hasattr(self._local, "statistics"):
             self._local.statistics = t.cast("dict[str, t.Any]", {})
         return self._local.statistics  # type: ignore[no-any-return]
+
+    @contextlib.contextmanager
+    def _statistics_scope(
+        self, statistics: dict[str, t.Any]
+    ) -> t.Iterator[dict[str, t.Any]]:
+        """Make ``statistics`` the observable dictionary for one retry call.
+
+        Pushes the dictionary on the context-local stack for the duration of
+        the call and restores the previous view afterwards. Nested calls push
+        their own dictionary on top, so an inner call can never clobber the
+        outer call's in-flight statistics; copies of the context (for example
+        ``asyncio`` tasks) each maintain an independent stack.
+        """
+        previous = _statistics_stack.get()
+        current = [*previous, statistics]
+        token = _statistics_stack.set(current)
+        try:
+            yield statistics
+        finally:
+            _statistics_stack.reset(token)
 
     @property
     def iter_state(self) -> IterState:
@@ -390,18 +570,26 @@ class BaseRetrying(ABC):
         def wrapped_f(*args: t.Any, **kw: t.Any) -> t.Any:
             if not self.enabled:
                 return f(*args, **kw)
-            # Always create a copy to prevent overwriting the local contexts when
-            # calling the same wrapped functions multiple times in the same stack
+            # Always create a copy to keep per-call state (IterState, ...)
+            # isolated when the same wrapped function is entered multiple times
+            # on the same stack (recursion) or re-entered concurrently.
             copy = self.copy()
-            # Reuse the same statistics dict rather than rebinding the attribute
-            # so that the stats stay visible through additional decorators that
-            # copy attributes via functools.wraps (which copies the reference to
-            # this dict into the outer wrapper's __dict__). See issue #519.
-            stats = wrapped_f.statistics  # type: ignore[attr-defined]
-            stats.clear()
+            # Every call gets its own statistics dictionary. The scope below
+            # makes it the observable view while the call runs (and restores
+            # an outer call's view afterwards), while the shared attribute
+            # keeps the final result visible after the call returns, including
+            # through functools.wraps-based outer decorators. See issues #478
+            # and #519.
+            view = t.cast("_StatisticsView", wrapped_f.statistics)
+            stats: dict[str, t.Any] = {}
             copy._local.statistics = stats  # noqa: SLF001
-            self._local.statistics = stats
-            return copy(f, *args, **kw)
+            token = view.begin_call()
+            try:
+                with copy._statistics_scope(stats):
+                    return copy(f, *args, **kw)
+            finally:
+                view.end_call(token)
+                view.publish(token, stats, view.active_token())
 
         def retry_with(*args: t.Any, **kwargs: t.Any) -> "_RetryDecorated[P, R]":
             return self.copy(*args, **kwargs).wraps(f)
@@ -409,7 +597,9 @@ class BaseRetrying(ABC):
         # Preserve attributes
         wrapped_f.retry = self  # type: ignore[attr-defined]
         wrapped_f.retry_with = retry_with  # type: ignore[attr-defined]
-        wrapped_f.statistics = {}  # type: ignore[attr-defined]
+        statistics_view = _StatisticsView()
+        wrapped_f.statistics = statistics_view  # type: ignore[attr-defined]
+        self._statistics_view = statistics_view
 
         return t.cast("_RetryDecorated[P, R]", wrapped_f)
 

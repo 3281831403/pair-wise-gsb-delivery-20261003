@@ -658,5 +658,101 @@ class TestSyncFunctionWithAsyncSleep(unittest.TestCase):
         assert mock_sleep.await_count == 2
 
 
+class TestAsyncStatisticsLifecycle(unittest.TestCase):
+    """Statistics across interleaved and cancelled asyncio tasks."""
+
+    @asynctest
+    async def test_interleaved_tasks_isolate_and_publish_statistics(self) -> None:
+        # Latches (not real sleeps) deterministically interleave two tasks on
+        # the single event-loop thread.
+        cancelled_started = asyncio.Event()
+        survivor_started = asyncio.Event()
+        release_cancelled = asyncio.Event()
+        snapshots: dict[str, list[dict[str, Any]]] = {
+            "cancelled": [],
+            "survivor": [],
+        }
+
+        @retry(
+            sleep=lambda seconds: asyncio.sleep(0),
+            retry=tenacity.retry_if_exception_type(RuntimeError),
+            wait=tenacity.wait_fixed(0.5),
+            stop=tenacity.stop_after_attempt(10),
+        )
+        async def flaky(role: str) -> str:
+            # Reading through the single shared entry must always show the
+            # statistics of the task the running coroutine belongs to.
+            snapshots[role].append(dict(flaky.retry.statistics))
+
+            if role == "cancelled":
+                cancelled_started.set()
+                await release_cancelled.wait()
+                raise asyncio.CancelledError
+
+            await cancelled_started.wait()
+            survivor_started.set()
+            if flaky.retry.statistics["attempt_number"] == 1:
+                raise RuntimeError("survivor retries once")
+            return "survivor-ok"
+
+        cancelled_task = asyncio.create_task(flaky("cancelled"))
+        survivor_task = asyncio.create_task(flaky("survivor"))
+
+        # Both tasks have entered their first attempt and are suspended.
+        await asyncio.gather(cancelled_started.wait(), survivor_started.wait())
+        assert snapshots["cancelled"][0]["attempt_number"] == 1
+        assert snapshots["survivor"][0]["attempt_number"] == 1
+
+        # Cancel the parked task during its (first) inner attempt.
+        release_cancelled.set()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_task
+
+        # The survivor then completes its one retry and, finishing last, is
+        # the call whose final statistics the shared entry exposes.
+        result = await survivor_task
+        assert result == "survivor-ok"
+
+        survivor_stats = snapshots["survivor"]
+        cancelled_stats = snapshots["cancelled"]
+
+        # Entered: each task only ever observed its own single-digit attempts.
+        assert [s["attempt_number"] for s in survivor_stats] == [1, 2]
+        assert all(s["idle_for"] in (0, 0.5) for s in survivor_stats)
+        assert [s["attempt_number"] for s in cancelled_stats] == [1]
+
+        # The wait accumulated by the survivor is never attributed to the
+        # cancelled task, and vice versa.
+        assert survivor_stats[-1]["idle_for"] == 0.5
+        assert cancelled_stats[-1]["idle_for"] == 0
+
+        # Exited / cancelled: the same entry still exposes usable final
+        # statistics for the call that completed successfully.
+        final = flaky.statistics
+        assert final["attempt_number"] == 2
+        assert final["idle_for"] == 0.5
+        assert set(final) == {
+            "start_time",
+            "attempt_number",
+            "idle_for",
+            "delay_since_first_attempt",
+        }
+        assert flaky.retry.statistics["attempt_number"] == 2
+
+    @asynctest
+    async def test_single_attempt_statistics_remain_queryable(self) -> None:
+        """Control case: a one-shot coroutine still publishes its result."""
+
+        @retry(stop=stop_after_attempt(3))
+        async def once() -> str:
+            assert once.statistics["attempt_number"] == 1
+            return "ok"
+
+        assert await once() == "ok"
+        assert once.statistics["attempt_number"] == 1
+        assert once.statistics["idle_for"] == 0
+        assert once.retry.statistics["attempt_number"] == 1
+
+
 if __name__ == "__main__":
     unittest.main()

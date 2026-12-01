@@ -218,23 +218,32 @@ class AsyncRetrying(BaseRetrying):
         async def async_wrapped(*args: t.Any, **kwargs: t.Any) -> t.Any:
             if not self.enabled:
                 return await fn(*args, **kwargs)  # type: ignore[misc]
-            # Always create a copy to prevent overwriting the local contexts when
-            # calling the same wrapped functions multiple times in the same stack
+            # Always create a copy to keep per-call state isolated when the
+            # same wrapped function is re-entered (nested calls) or run by
+            # several asyncio tasks concurrently.
             copy = self.copy()
-            # Reuse the same statistics dict rather than rebinding the attribute
-            # so that the stats stay visible through additional decorators that
-            # copy attributes via functools.wraps (which copies the reference to
-            # this dict into the outer wrapper's __dict__). See issue #519.
-            stats = async_wrapped.statistics  # type: ignore[attr-defined]
-            stats.clear()
+            # Each task/call owns a private statistics dictionary: the scope
+            # exposes it while the call runs (context variables are copied per
+            # task and restored across awaits, so interleaved tasks and nested
+            # calls never overwrite one another), then the shared attribute is
+            # refreshed with the finished call's final statistics.
+            view = t.cast(tenacity._StatisticsView, async_wrapped.statistics)
+            stats: dict[str, t.Any] = {}
             copy._local.statistics = stats  # noqa: SLF001
-            self._local.statistics = stats
-            return await copy(fn, *args, **kwargs)  # type: ignore[type-var]
+            token = view.begin_call()
+            try:
+                with copy._statistics_scope(stats):
+                    return await copy(fn, *args, **kwargs)  # type: ignore[type-var]
+            finally:
+                view.end_call(token)
+                view.publish(token, stats, view.active_token())
 
         # Preserve attributes
         async_wrapped.retry = self  # type: ignore[attr-defined]
         async_wrapped.retry_with = wrapped.retry_with  # type: ignore[attr-defined]
-        async_wrapped.statistics = {}  # type: ignore[attr-defined]
+        statistics_view = tenacity._StatisticsView()
+        async_wrapped.statistics = statistics_view  # type: ignore[attr-defined]
+        self._statistics_view = statistics_view
 
         return t.cast("_RetryDecorated[P, R]", async_wrapped)
 

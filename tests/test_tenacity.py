@@ -18,6 +18,7 @@ import datetime
 import logging
 import pickle
 import re
+import threading
 import time
 import typing
 import unittest
@@ -1667,6 +1668,154 @@ class TestStatisticsKeys:
         assert my_call.statistics is my_call.__wrapped__.statistics
 
 
+class TestStatisticsLifecycle:
+    """Statistics exposed while calls nest, recurse and cross threads."""
+
+    def test_nested_call_restores_outer_statistics(self) -> None:
+        """An inner retry call must not hide the outer call's statistics."""
+        observed: list[tuple[str, str, int, int, float]] = []
+
+        def record(label: str) -> typing.Callable[[RetryCallState], None]:
+            def _record(retry_state: RetryCallState) -> None:
+                stats = retry_state.retry_object.statistics
+                observed.append(
+                    (
+                        label,
+                        retry_state.fn.__name__,
+                        retry_state.attempt_number,
+                        stats["attempt_number"],
+                        stats["idle_for"],
+                    )
+                )
+
+            return _record
+
+        common = dict(
+            retry=tenacity.retry_if_exception_type(RuntimeError),
+            stop=tenacity.stop_after_attempt(3),
+        )
+
+        @retry(
+            sleep=lambda seconds: None,
+            wait=tenacity.wait_fixed(0.25),
+            before=record("before"),
+            after=record("after"),
+            before_sleep=record("before_sleep"),
+            **common,
+        )
+        def outer() -> str:
+            if not getattr(outer, "_failed_once", False):
+                outer._failed_once = True
+                raise RuntimeError("first outer attempt fails")
+            # While the inner call runs, the observable statistics must be the
+            # inner call's; afterwards the outer view is restored.
+            inside = inner()
+            assert outer.statistics["attempt_number"] == 2
+            assert outer.statistics["idle_for"] == 0.25
+            return inside
+
+        @retry(before=record("before"), after=record("after"), **common)
+        def inner() -> str:
+            assert inner.statistics["attempt_number"] == 1
+            assert inner.retry.statistics["attempt_number"] == 1
+            return "inner-ok"
+
+        assert outer() == "inner-ok"
+
+        # Outer's one wait (0.25) is visible from its before_sleep callback.
+        assert (
+            "before_sleep",
+            "outer",
+            1,
+            2,
+            0.25,
+        ) in observed
+        # The inner call reports a single attempt from its own callbacks.
+        assert ("before", "inner", 1, 1, 0) in observed
+        # `after` only runs for attempts that are actually retried, so the
+        # successful single-attempt inner call has no after event.
+        assert not any(
+            event[0] == "after" and event[1] == "inner" for event in observed
+        )
+        # Outer's second attempt is visible again once the inner call returns.
+        assert ("before", "outer", 2, 2, 0.25) in observed
+
+        # Final public information still represents the originally observed
+        # outer call (two attempts, one wait) and the inner call (one attempt).
+        assert outer.statistics["attempt_number"] == 2
+        assert outer.statistics["idle_for"] == 0.25
+        assert inner.statistics["attempt_number"] == 1
+        assert inner.statistics["idle_for"] == 0
+        assert outer.retry.statistics["attempt_number"] == 2
+
+    def test_recursive_call_keeps_outer_attempts(self) -> None:
+        """Self recursion must not reset the outer call's attempt count."""
+
+        @retry(
+            retry=tenacity.retry_if_exception_type(RuntimeError),
+            sleep=lambda seconds: None,
+            wait=tenacity.wait_fixed(0.1),
+            stop=tenacity.stop_after_attempt(5),
+        )
+        def work(depth: int = 0) -> str:
+            if depth == 0 and not getattr(work, "_failed_once", False):
+                work._failed_once = True
+                raise RuntimeError("boom")
+            if depth == 0:
+                # The nested, immediately successful call of the same function
+                # used to clear the outer call's statistics dictionary.
+                nested = work(depth=1)
+                assert work.statistics["attempt_number"] == 2
+                return nested
+            return "ok"
+
+        assert work() == "ok"
+        assert work.statistics["attempt_number"] == 2
+        assert work.statistics["idle_for"] == 0.1
+
+    def test_single_attempt_statistics_remain_queryable(self) -> None:
+        """Control case: an ordinary one-shot call still publishes results."""
+
+        @retry(stop=tenacity.stop_after_attempt(3))
+        def once() -> int:
+            assert once.statistics["attempt_number"] == 1
+            assert once.statistics["delay_since_first_attempt"] == 0
+            # Every dict-style read follows the live, in-flight statistics.
+            assert "attempt_number" in once.statistics.keys()
+            assert dict(once.statistics.items())["attempt_number"] == 1
+            return 42
+
+        assert once() == 42
+        assert once.statistics == {
+            "start_time": mock.ANY,
+            "attempt_number": 1,
+            "idle_for": 0,
+            "delay_since_first_attempt": 0,
+        }
+        assert once.retry.statistics["attempt_number"] == 1
+
+    def test_statistics_are_isolated_per_thread(self) -> None:
+        """Cross-thread behaviour stays isolated via context propagation."""
+        barrier = threading.Barrier(2)
+        views: dict[str, dict[str, typing.Any]] = {}
+
+        @retry(stop=tenacity.stop_after_attempt(3))
+        def shared(label: str) -> str:
+            barrier.wait()
+            views[label] = dict(shared.retry.statistics)
+            return label
+
+        thread = threading.Thread(target=shared, args=("thread",))
+        thread.start()
+        shared("main")
+        thread.join()
+
+        assert views["main"]["attempt_number"] == 1
+        assert views["thread"]["attempt_number"] == 1
+        # The final, attribute-based statistics stay usable from the caller.
+        assert shared.statistics["attempt_number"] == 1
+
+
 class TestEnabled:
     def test_enabled_false_skips_retry(self) -> None:
         """When enabled=False, the function is called directly without retrying."""
@@ -2421,6 +2570,18 @@ class TestPickle(unittest.TestCase):
         result = restored(succeed_on_third)
         assert result == "ok"
         assert calls == 3
+
+    def test_decorated_retrying_picklable(self) -> None:
+        """The lock-backed statistics view must not break pickling."""
+
+        @retry(stop=tenacity.stop_after_attempt(3))
+        def my_call() -> str:
+            return "ok"
+
+        my_call()
+        restored = pickle.loads(pickle.dumps(my_call.retry))
+        assert isinstance(restored, Retrying)
+        assert restored.statistics == {}
 
 
 if __name__ == "__main__":

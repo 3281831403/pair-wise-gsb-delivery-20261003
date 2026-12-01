@@ -1,0 +1,12 @@
+fixes:
+  - |
+    Give retry call ``statistics`` a well-defined lifecycle across nested and
+    concurrent calls. Statistics are now tracked in a context-local stack so
+    that a recursive or nested retry call exposes its own attempts while
+    running and restores the enclosing call's view when it finishes, instead
+    of clearing the outer call's data. Concurrent ``asyncio`` tasks driven by
+    the same thread no longer overwrite each other's statistics, and the
+    decorated function's ``statistics`` entry keeps publishing the final
+    result of the latest completed call (including after cancellation).
+    Ordinary synchronous usage and the existing per-thread isolation are
+    unchanged.
