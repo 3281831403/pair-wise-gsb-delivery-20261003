@@ -19,6 +19,16 @@ see `semver.org <http://semver.org/>`_
           syntax (``Query()['some']['nested']['field']``) that will
           not break even when new methods are added to the ``Query`` API.
 
+Unreleased
+^^^^^^^^^^
+
+- Feature: Add ``snapshot=True`` to ``Table.update_multiple()`` to match
+  all rules against the table state at the start of the batch instead of
+  re-evaluating the conditions while applying the updates. Rules are
+  consumed exactly once (one-shot generators are safe), updates are still
+  applied in declared order, and a condition that raises during the
+  pairing phase aborts the batch before anything is written
+
 v4.9.0 (2026-08-06)
 ^^^^^^^^^^^^^^^^^^^
 

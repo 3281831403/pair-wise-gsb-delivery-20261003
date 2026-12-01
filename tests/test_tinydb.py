@@ -394,6 +394,161 @@ def test_update_multiple_operation(db: TinyDB):
     assert db.count(where('int') == 2) == 2
 
 
+def _snapshot_rules():
+    # A batch of rules where the matching outcome depends on whether
+    # conditions see the batch-start state or the in-flight writes:
+    # 1. rewrite n=0 to n=1
+    # 2. flag the records that had n=1
+    # 3. derive a value from the n written by rule 1 in this batch
+    def derive(doc):
+        doc['derived'] = doc['int'] * 10
+
+    return [
+        ({'int': 1}, where('int') == 0),
+        ({'flagged': True}, where('int') == 1),
+        (derive, where('char') == 'd'),
+    ]
+
+
+def test_update_multiple_snapshot(db: TinyDB):
+    db.insert({'int': 0, 'char': 'd'})
+
+    consumed = []
+
+    def rule_generator():
+        for index, rule in enumerate(_snapshot_rules()):
+            consumed.append(index)
+            yield rule
+
+    updated_ids = db.update_multiple(rule_generator(), snapshot=True)
+
+    # The one-shot generator is consumed exactly once, not once per document
+    assert consumed == [0, 1, 2]
+    # Operations run in declared order on the documents matched at batch
+    # start: rule 1 hits doc 4, rule 2 hits docs 1-3, rule 3 hits doc 4
+    assert updated_ids == [4, 1, 2, 3, 4]
+
+    # Rule 2 only flagged the documents that had int == 1 at batch start,
+    # not doc 4 which was merely rewritten to int == 1 by rule 1
+    assert db.count(where('flagged').exists()) == 3
+    doc = db.get(doc_id=4)
+    assert doc is not None
+    assert doc['int'] == 1
+    assert 'flagged' not in doc
+    # Rule 3 observed the value written by rule 1 earlier in the same batch
+    assert doc['derived'] == 10
+
+
+def test_update_multiple_snapshot_pairing_failure(db: TinyDB):
+    db.insert({'int': 0, 'char': 'd', 'nested': {'value': 1}})
+
+    def exploding_cond(doc):
+        # Observes a nested field, then raises
+        if doc.get('nested', {}).get('value', 0) >= 0:
+            raise RuntimeError('pairing failed')
+        return False
+
+    # Populate the query cache with the committed state
+    assert db.count(where('int') == 1) == 3
+    before = db.all()
+
+    with pytest.raises(RuntimeError, match='pairing failed'):
+        db.update_multiple([
+            ({'int': 1}, where('int') == 0),
+            ({'flagged': True}, where('int') == 1),
+            ({'derived': 1}, exploding_cond),
+        ], snapshot=True)
+
+    # The pairing phase failed before any write was attempted: not even
+    # the first two rules' updates were committed and the cached and
+    # stored state are both untouched
+    assert db.all() == before
+    assert db.count(where('int') == 1) == 3
+    assert db.count(where('flagged').exists()) == 0
+    doc = db.get(doc_id=4)
+    assert doc is not None
+    assert doc['int'] == 0
+
+    # Retrying with a working condition takes the normal path
+    updated_ids = db.update_multiple([
+        ({'int': 1}, where('int') == 0),
+        ({'flagged': True}, where('int') == 1),
+        ({'derived': 1}, where('nested').value == 1),
+    ], snapshot=True)
+
+    assert updated_ids == [4, 1, 2, 3, 4]
+    assert db.count(where('flagged').exists()) == 3
+    doc = db.get(doc_id=4)
+    assert doc is not None
+    assert doc['int'] == 1
+    assert doc['derived'] == 1
+
+
+def test_update_multiple_snapshot_write_failure_preserves_cache(tmp_path):
+    db = TinyDB(tmp_path / 'test.db', storage=JSONStorage)
+    db.insert_multiple([
+        {'int': 1, 'char': 'a'},
+        {'int': 0, 'char': 'b'},
+    ])
+
+    # Populate the query cache with the committed state
+    assert db.count(where('int') == 1) == 1
+    assert db.count(where('int') == 0) == 1
+
+    class Unserializable:
+        pass
+
+    # The final value cannot be serialized to JSON, so the storage
+    # rejects the write
+    with pytest.raises(TypeError):
+        db.update_multiple([
+            ({'int': 1}, where('int') == 0),
+            ({'blob': Unserializable()}, where('int') == 1),
+        ], snapshot=True)
+
+    # The query cache still serves the last committed state
+    assert db.count(where('int') == 1) == 1
+    assert db.count(where('int') == 0) == 1
+    assert db.count(where('blob').exists()) == 0
+
+    # And the storage itself still holds the last committed state
+    doc = db.get(doc_id=2)
+    assert doc is not None
+    assert doc['int'] == 0
+    doc = db.get(doc_id=1)
+    assert doc is not None
+    assert 'blob' not in doc
+
+
+def test_update_multiple_snapshot_vs_legacy(db: TinyDB):
+    # Same fixture data and same rules, run through the legacy matching
+    # and through snapshot matching
+    db.insert({'int': 0, 'char': 'd'})
+
+    legacy_ids = db.update_multiple(_snapshot_rules())
+
+    # Legacy matching re-evaluates the conditions while applying, so
+    # rewriting doc 4 to int == 1 makes it a new match for rule 2
+    assert legacy_ids == [1, 2, 3, 4, 4, 4]
+    assert db.count(where('flagged').exists()) == 4
+
+    # Reset to the same fixture state
+    db.truncate()
+    db.insert_multiple({'int': 1, 'char': c} for c in 'abc')
+    db.insert({'int': 0, 'char': 'd'})
+
+    snapshot_ids = db.update_multiple(_snapshot_rules(), snapshot=True)
+
+    # Snapshot matching settles all matches at batch start, so rule 2
+    # never sees doc 4
+    assert snapshot_ids == [4, 1, 2, 3, 4]
+    assert db.count(where('flagged').exists()) == 3
+    # Both modes let rule 3 observe the value written by rule 1
+    doc = db.get(doc_id=4)
+    assert doc is not None
+    assert doc['derived'] == 10
+
+
 def test_upsert(db: TinyDB):
     assert len(db) == 3
 

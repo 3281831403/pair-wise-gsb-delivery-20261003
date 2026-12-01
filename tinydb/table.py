@@ -533,10 +533,31 @@ class Table:
         updates: Iterable[
             tuple[Union[Mapping, Callable[[MutableMapping], None]], QueryLike]
         ],
+        *,
+        snapshot: bool = False,
     ) -> list[int]:
         """
         Update all matching documents to have a given set of fields.
 
+        By default the conditions are re-evaluated against the table while
+        the batch is applied, so an update can make a document match (or
+        stop matching) a later rule depending on the declared order and the
+        ``updates`` iterable is consumed once per document.
+
+        With ``snapshot=True`` the matching is settled up front instead:
+        the rules are materialized exactly once (so one-shot iterables such
+        as generators are safe to use) and every condition is evaluated
+        against the table state at the start of the batch. The updates are
+        then applied in declared order on their matched documents, so an
+        update still observes the values written by earlier rules of the
+        same batch. If any condition raises during this pairing phase, no
+        write is attempted at all: the storage, the query cache and the
+        result are left untouched and the call can simply be retried.
+
+        :param updates: an iterable of ``(fields, cond)`` pairs
+        :param snapshot: match all rules against the table state at the
+                         start of the batch instead of re-evaluating the
+                         conditions while applying the updates
         :returns: a list containing the updated document's ID
         """
 
@@ -550,6 +571,50 @@ class Table:
                 # Update documents by setting all fields from the provided
                 # data
                 table[doc_id].update(fields)
+
+        if snapshot:
+            # Materialize the rules exactly once, so one-shot iterables
+            # (e.g. generators) are not consumed repeatedly during matching.
+            # If this raises, nothing has been read or written yet.
+            rules = list(updates)
+
+            # Pairing phase: evaluate every condition against the table
+            # state at the start of the batch. If a condition raises here,
+            # no write is attempted, so the storage, the query cache and
+            # the caller's result are all left untouched.
+            snapshot_table = self._read_table()
+            planned = [
+                (
+                    fields,
+                    [
+                        self.document_id_class(doc_id)
+                        for doc_id, doc in snapshot_table.items()
+                        if cond(doc)
+                    ],
+                )
+                for fields, cond in rules
+            ]
+
+            # Collect affected doc_ids
+            updated_ids = []
+
+            def updater(table: dict):
+                # Apply the pre-matched updates in declared order. Each
+                # update still observes the values written by earlier rules
+                # of this batch.
+                for fields, doc_ids in planned:
+                    for doc_id in doc_ids:
+                        if doc_id in table:
+                            # Add ID to list of updated documents
+                            updated_ids.append(doc_id)
+
+                            # Perform the update (see above)
+                            perform_update(fields, table, doc_id)
+
+            # Perform the update operation (see _update_table for details)
+            self._update_table(updater)
+
+            return updated_ids
 
         # Perform the update operation for documents specified by a query
 

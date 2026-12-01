@@ -341,6 +341,23 @@ You also can mix normal updates with update operations:
 ...     (delete('int'), where('char') == 'b'),
 ... ])
 
+By default the conditions are re-evaluated while the batch is applied, so an
+update can make a document match (or stop matching) a later rule depending on
+the declared order. If you instead want every rule to be matched against the
+table state at the start of the batch, pass ``snapshot=True``:
+
+>>> db.update_multiple([
+...     ({'int': 2}, where('char') == 'a'),
+...     (delete('int'), where('char') == 'b'),
+... ], snapshot=True)
+
+With ``snapshot=True`` the rules are consumed exactly once (one-shot
+iterables such as generators are safe to use) and all conditions are
+evaluated before anything is written. The updates are still applied in
+declared order, so a rule observes the values written by earlier rules of
+the same batch. If a condition raises during this pairing phase, no write
+is attempted at all and the call can simply be retried.
+
 Data access and modification
 ----------------------------
 
