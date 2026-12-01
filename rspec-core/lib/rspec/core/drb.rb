@@ -51,6 +51,7 @@ module RSpec
         add_failure_exit_code(argv)
         add_error_exit_code(argv)
         add_full_description(argv)
+        add_tagged_locations(argv)
         add_filter(argv, :inclusion, @filter_manager.inclusions)
         add_filter(argv, :exclusion, @filter_manager.exclusions)
         add_formatters(argv)
@@ -86,10 +87,23 @@ module RSpec
 
       def add_filter(argv, name, hash)
         hash.each_pair do |k, v|
+          next if k == :tagged_locations
+
           tag = name == :inclusion ? k.to_s.dup : "~#{k}".dup
           tag << ":#{v}" if v.is_a?(String)
           argv << "--tag" << tag
         end unless hash.empty?
+      end
+
+      def add_tagged_locations(argv)
+        locations = @filter_manager.inclusions.rules[:tagged_locations]
+        return unless locations
+
+        locations.each do |path, line_numbers|
+          line_numbers.each do |line_number|
+            argv << "--tagged-location" << "#{path}:#{line_number}"
+          end
+        end
       end
 
       def add_formatters(argv)

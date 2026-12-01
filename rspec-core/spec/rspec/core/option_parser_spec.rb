@@ -313,6 +313,29 @@ module RSpec::Core
       end
     end
 
+    describe "--tagged-location" do
+      it "collects tagged locations without treating them as bare locations" do
+        options = Parser.parse([
+          '--tagged-location', 'spec/a_spec.rb:10:20',
+          '--tagged-location', 'spec/b_spec.rb:30',
+          '--tag', 'fast'
+        ])
+
+        expect(options[:tagged_locations]).to eq([
+          'spec/a_spec.rb:10:20',
+          'spec/b_spec.rb:30'
+        ])
+        expect(options[:inclusion_filter]).to eq(:fast => true)
+        expect(options.fetch(:files_or_directories_to_run)).to be_empty
+      end
+
+      it "supports the explicit alias --tag-with-location" do
+        options = Parser.parse(['--tag-with-location', 'spec/a_spec.rb:10'])
+
+        expect(options[:tagged_locations]).to eq(['spec/a_spec.rb:10'])
+      end
+    end
+
     describe "--order" do
       it "is nil by default" do
         expect(Parser.parse([])[:order]).to be_nil

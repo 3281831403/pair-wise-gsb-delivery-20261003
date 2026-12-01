@@ -43,10 +43,16 @@ module RSpec
 
       def organize_options
         @filter_manager_options = []
+        tagged_locations = []
 
         @options = (file_options << command_line_options << env_options).each do |opts|
           @filter_manager_options << [:include, opts.delete(:inclusion_filter)] if opts.key?(:inclusion_filter)
           @filter_manager_options << [:exclude, opts.delete(:exclusion_filter)] if opts.key?(:exclusion_filter)
+          locations = opts.delete(:tagged_locations)
+          next unless locations
+
+          @filter_manager_options << [:add_tagged_locations, locations]
+          tagged_locations.concat(locations)
         end
 
         @options = @options.inject(:libs => [], :requires => []) do |hash, opts|
@@ -54,6 +60,18 @@ module RSpec
             [:libs, :requires].include?(key) ? oldval + newval : newval
           end
         end
+
+        tagged_location_paths = tagged_locations.map do |location|
+          path, = FilterManager.parse_location(location)
+
+          unless path
+            raise ArgumentError, "Invalid tagged location #{location.inspect}. Expected FILE:LINE."
+          end
+
+          path
+        end
+        @options[:files_or_directories_to_run] =
+          (@options[:files_or_directories_to_run] + tagged_location_paths).uniq
       end
 
       UNFORCED_OPTIONS = Set.new([

@@ -2,10 +2,20 @@ module RSpec
   module Core
     # @private
     class FilterManager
+      LOCATION_PATTERN = /^(.*?)((?::\d+)+)$/
+
       attr_reader :exclusions, :inclusions
 
       def initialize
         @exclusions, @inclusions = FilterRules.build
+      end
+
+      # @api private
+      def self.parse_location(location)
+        match = LOCATION_PATTERN.match(location)
+        return unless match
+
+        [match[1], match[2][1..-1].split(":").map(&:to_i)]
       end
 
       # @api private
@@ -17,6 +27,29 @@ module RSpec
         # numbers to match against. e.g.
         #   { "path/to/file.rb" => [37, 42] }
         add_path_to_arrays_filter(:locations, File.expand_path(file_path), line_numbers)
+      end
+
+      # @api private
+      #
+      # Adds locations whose matching examples must also satisfy the other
+      # inclusion and exclusion filters.
+      #
+      # @param locations [Array<String>] FILE:LINE entries
+      def add_tagged_locations(locations)
+        locations.each do |location|
+          file_path, line_numbers = self.class.parse_location(location)
+
+          unless file_path
+            raise ArgumentError, "Invalid tagged location #{location.inspect}. Expected FILE:LINE."
+          end
+
+          add_tagged_location(file_path, line_numbers)
+        end
+      end
+
+      # @api private
+      def add_tagged_location(file_path, line_numbers)
+        add_path_to_arrays_filter(:tagged_locations, File.expand_path(file_path), line_numbers)
       end
 
       def add_ids(rerun_path, scoped_ids)
@@ -42,12 +75,10 @@ module RSpec
         if inclusions.standalone?
           examples.select { |e| inclusions.include_example?(e) }
         else
-          locations, ids, non_scoped_inclusions = inclusions.split_file_scoped_rules
+          locations, ids, tagged_locations, non_scoped_inclusions = inclusions.split_file_scoped_rules
 
           examples.select do |ex|
-            file_scoped_include?(ex.metadata, ids, locations) do
-              (exclusions.empty? || !exclusions.include_example?(ex)) && non_scoped_inclusions.include_example?(ex)
-            end
+            filter_applies?(ex, ids, locations, tagged_locations, non_scoped_inclusions)
           end
         end
       end
@@ -84,21 +115,35 @@ module RSpec
         inclusions.add(filter_key => filter)
       end
 
-      # When a user specifies a particular spec location, that takes priority
-      # over any exclusion filters (such as if the spec is tagged with `:slow`
-      # and there is a `:slow => true` exclusion filter), but only for specs
-      # defined in the same file as the location filters. Excluded specs in
-      # other files should still be excluded.
-      def file_scoped_include?(ex_metadata, ids, locations)
-        no_id_filters = ids[ex_metadata[:rerun_file_path]].empty?
+      def filter_applies?(example, ids, locations, tagged_locations, non_scoped_inclusions)
+        metadata = example.metadata
+
+        # Bare locations and ids retain their long-standing precedence over
+        # tag filters. Tagged locations deliberately do not participate in
+        # this short-circuit; they are intersected with the tag filters below.
+        location_or_id_match = id_or_location_match(metadata, ids, locations)
+        return true if location_or_id_match
+
+        if tagged_locations.empty?
+          return false if location_or_id_match == false
+        elsif !MetadataFilter.filter_applies?(:locations, tagged_locations, metadata)
+          return false
+        end
+
+        (exclusions.empty? || !exclusions.include_example?(example)) &&
+          non_scoped_inclusions.include_example?(example)
+      end
+
+      def id_or_location_match(metadata, ids, locations)
+        no_id_filters = ids[metadata[:rerun_file_path]].empty?
         no_location_filters = locations[
-          File.expand_path(ex_metadata[:rerun_file_path])
+          File.expand_path(metadata[:rerun_file_path])
         ].empty?
 
-        return yield if no_location_filters && no_id_filters
+        return if no_location_filters && no_id_filters
 
-        MetadataFilter.filter_applies?(:ids, ids, ex_metadata) ||
-        MetadataFilter.filter_applies?(:locations, locations, ex_metadata)
+        MetadataFilter.filter_applies?(:ids, ids, metadata) ||
+          MetadataFilter.filter_applies?(:locations, locations, metadata)
       end
     end
 
@@ -197,10 +242,11 @@ module RSpec
 
       def split_file_scoped_rules
         rules_dup = @rules.dup
-        locations = rules_dup.delete(:locations) { Hash.new { [] } }
-        ids       = rules_dup.delete(:ids)       { Hash.new { [] } }
+        locations        = rules_dup.delete(:locations)        { Hash.new { [] } }
+        ids              = rules_dup.delete(:ids)              { Hash.new { [] } }
+        tagged_locations = rules_dup.delete(:tagged_locations) { Hash.new { [] } }
 
-        return locations, ids, self.class.new(rules_dup)
+        return locations, ids, tagged_locations, self.class.new(rules_dup)
       end
 
     private

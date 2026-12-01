@@ -129,6 +129,24 @@ RSpec.describe RSpec::Core::ConfigurationOptions, :isolated_directory => true, :
       expect(config.inclusion_filter.rules).to have_key(:awesome)
     end
 
+    it "assigns tagged locations and loads their target files" do
+      opts = config_options_object(
+        '--tagged-location', 'path/to/a_spec.rb:37',
+        '--tagged-location', 'path/to/another_spec.rb:44',
+        '--tag', 'fast'
+      )
+      opts.configure(config)
+
+      expect(config.inclusion_filter.rules[:tagged_locations]).to eq(
+        File.expand_path('path/to/a_spec.rb') => [37],
+        File.expand_path('path/to/another_spec.rb') => [44]
+      )
+      expect(opts.options[:files_or_directories_to_run]).to eq([
+        'path/to/a_spec.rb',
+        'path/to/another_spec.rb'
+      ])
+    end
+
     it "merges the :exclusion_filter option with the default exclusion_filter" do
       opts = config_options_object(*%w[--tag ~slow])
       opts.configure(config)

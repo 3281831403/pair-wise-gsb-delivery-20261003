@@ -1,4 +1,5 @@
 require 'support/aruba_support'
+require 'json'
 
 RSpec.describe 'Filtering' do
   include_context "aruba support"
@@ -160,6 +161,115 @@ RSpec.describe 'Filtering' do
 
       run_command "spec/some_spec.rb:5"
       expect(last_cmd_stdout).to include("1 example, 0 failures")
+    end
+  end
+
+  context "passing a tagged location filter" do
+    def run_json_command(command)
+      run_command "#{command} --format json --order defined"
+      JSON.parse(last_cmd_stdout)
+    end
+
+    def selected_ids(result)
+      result.fetch("examples").map { |example| example.fetch("id") }
+    end
+
+    before do
+      write_file_formatted 'spec/support/tagged_location_shared.rb', "
+        RSpec.shared_examples 'shared behavior' do
+          it 'same name' do
+          end
+        end
+      "
+
+      write_file_formatted 'spec/tagged_location_spec.rb', "
+        load File.expand_path('support/tagged_location_shared.rb', __dir__)
+
+        RSpec.describe 'outer', :fast do
+          it 'outer fast' do
+          end
+
+          describe 'inner' do
+            it 'inner slow', :slow, :fast => false do
+              raise 'slow example ran'
+            end
+          end
+
+          context 'fast inclusion' do
+            it_behaves_like 'shared behavior'
+          end
+
+          context 'slow inclusion', :slow, :fast => false do
+            it_behaves_like 'shared behavior'
+          end
+        end
+      "
+
+      write_file_formatted 'spec/tagged_location_single_spec.rb', "
+        RSpec.describe 'other' do
+          it 'singleton fast', :fast do
+          end
+
+          it 'singleton not selected' do
+          end
+        end
+      "
+    end
+
+    it "intersects an expanded group and a single example with the tag filters" do
+      command = "--tagged-location spec/tagged_location_spec.rb:3 " \
+                "--tagged-location spec/tagged_location_single_spec.rb:2 --tag fast"
+      result = run_json_command(command)
+
+      expect(last_cmd_exit_status).to eq(0)
+      expect(selected_ids(result)).to contain_exactly(
+        "./spec/tagged_location_spec.rb[1:1]",
+        "./spec/tagged_location_spec.rb[1:3:1:1]",
+        "./spec/tagged_location_single_spec.rb[1:1]"
+      )
+
+      dry_run_result = run_json_command("--dry-run #{command}")
+      expect(last_cmd_exit_status).to eq(0)
+      expect(selected_ids(dry_run_result)).to eq(selected_ids(result))
+    end
+
+    it "keeps bare locations overriding tag filters" do
+      result = run_json_command(
+        "spec/tagged_location_spec.rb:3 spec/tagged_location_single_spec.rb:2"
+      )
+
+      expect(last_cmd_exit_status).to eq(1)
+      expect(selected_ids(result)).to contain_exactly(
+        "./spec/tagged_location_spec.rb[1:1]",
+        "./spec/tagged_location_spec.rb[1:2:1]",
+        "./spec/tagged_location_spec.rb[1:3:1:1]",
+        "./spec/tagged_location_spec.rb[1:4:1:1]",
+        "./spec/tagged_location_single_spec.rb[1:1]"
+      )
+      expect(result.fetch("examples").map { |example| example.fetch("status") }).to include("failed")
+    end
+
+    it "applies exclusion tags after expanding tagged locations" do
+      result = run_json_command(
+        "--tagged-location spec/tagged_location_spec.rb:3 " \
+        "--tagged-location spec/tagged_location_single_spec.rb:2 --tag ~slow"
+      )
+
+      expect(last_cmd_exit_status).to eq(0)
+      expect(selected_ids(result)).to contain_exactly(
+        "./spec/tagged_location_spec.rb[1:1]",
+        "./spec/tagged_location_spec.rb[1:3:1:1]",
+        "./spec/tagged_location_single_spec.rb[1:1]"
+      )
+    end
+
+    it "runs no examples when a tagged location expands to no tag matches" do
+      result = run_json_command(
+        "--tagged-location spec/tagged_location_spec.rb:7 --tag fast"
+      )
+
+      expect(last_cmd_exit_status).to eq(0)
+      expect(selected_ids(result)).to be_empty
     end
   end
 

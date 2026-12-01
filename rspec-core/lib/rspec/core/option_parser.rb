@@ -196,6 +196,11 @@ module RSpec::Core
 
       rspec path/to/a_spec.rb[1:5,1:6] # run the 5th and 6th examples/groups defined in the 1st group
 
+    To require both a location and the configured tag filters to match, use
+    --tagged-location instead of a bare location:
+
+      rspec --tagged-location path/to/a_spec.rb:37 --tag fast
+
 FILTERING
 
         parser.on('--only-failures', "Filter to just the examples that failed the last time they ran.") do
@@ -257,6 +262,7 @@ FILTERING
 
           add_tag_filter(options, filter_type, name, parsed_value)
         end
+        add_tagged_location_filter(parser, options)
 
         parser.on('--default-path PATH', 'Set the default path where RSpec looks for examples (can',
                   '  be a path to a file or a directory).') do |path|
@@ -302,6 +308,13 @@ FILTERING
 
     def add_tag_filter(options, filter_type, tag_name, value=true)
       (options[filter_type] ||= {})[tag_name] = value
+    end
+
+    def add_tagged_location_filter(parser, options)
+      parser.on('--tagged-location FILE:LINE', '--tag-with-location FILE:LINE', '--location-with-tag FILE:LINE',
+                'Run examples at FILE:LINE that also match tag filters. May be used more than once.') do |location|
+        (options[:tagged_locations] ||= []) << location
+      end
     end
 
     def set_fail_fast(options, value)

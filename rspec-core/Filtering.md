@@ -82,6 +82,31 @@ This command would run the example or group defined on line 14 of
 If there is no example or group defined at the specified line, RSpec
 will run the last example or group defined before the line.
 
+## Filtering by Example Location and Tag
+
+Bare locations are intentionally permissive: for compatibility, a location
+overrides tag filters for examples in that file. To require a location and
+the configured tag filters to match, use `--tagged-location`:
+
+    rspec --tagged-location spec/homepage_spec.rb:14 --tag fast
+
+With this option, RSpec first expands each location to the example or group
+defined at that line. As with a bare location, a line with no declaration
+uses the closest declaration before it, and a group declaration expands to
+all examples in that group. The expanded examples must then satisfy the
+normal tag inclusion and exclusion filters.
+
+`--tagged-location` may be used more than once, and a single location may
+contain multiple line numbers:
+
+    rspec --tagged-location spec/a_spec.rb:14:40 --tagged-location spec/b_spec.rb:7 --tag fast
+
+The result is the union of the expanded ranges: an example runs if any
+tagged location selects it and it matches the tag filters. If two locations
+expand to the same example, it still runs only once. Tag inheritance and
+example-level overrides use the same metadata rules as `--tag`, including
+for examples instantiated from shared example groups.
+
 ## Focusing
 
 RSpec supports configuration options that make it easy to select
@@ -138,11 +163,12 @@ this tag on the command line like this:
 
 ## Precedence
 
-Location and description filters have priority over tag filters since
+Bare location and description filters have priority over tag filters since
 they express a desire by the user to run specific examples. Thus, you
-could specify a location or description at the command line to run an
+could specify a bare location or description at the command line to run an
 example or example group that would normally be excluded due to a
-`:slow` tag if you were using the above configuration.
+`:slow` tag if you were using the above configuration. `--tagged-location`
+is the explicit opt-in to intersecting the location with tag filters instead.
 
 ## RSpec.configure
 

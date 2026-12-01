@@ -217,6 +217,69 @@ module RSpec::Core
         end
       end
 
+      context "with tagged locations" do
+        before do
+          # These examples define groups dynamically, after the world's
+          # declaration-line index may already have been memoized.
+          RSpec.world.instance_variable_set(:@descending_declaration_line_numbers_by_file, nil)
+        end
+
+        it "requires both the location and the tag filters to match" do
+          line = __LINE__ + 1
+          group = RSpec.describe("group", :fast => true)
+          fast = group.example("fast")
+          slow = group.example("slow", :fast => false)
+
+          filter_manager.add_tagged_location(__FILE__, [line])
+          filter_manager.include(:fast => true)
+
+          expect(prune([fast, slow])).to eq([fast])
+        end
+
+        it "takes the union of multiple tagged locations" do
+          first_line = __LINE__ + 1
+          first_group = RSpec.describe("first group", :fast => true)
+          first_fast = first_group.example("first fast")
+          first_group.example("first slow", :fast => false)
+
+          second_line = __LINE__ + 1
+          second_group = RSpec.describe("second group", :fast => true)
+          second_fast = second_group.example("second fast")
+          second_group.example("second slow", :fast => false)
+
+          filter_manager.add_tagged_location(__FILE__, [first_line])
+          filter_manager.add_tagged_location(__FILE__, [second_line])
+          filter_manager.include(:fast => true)
+
+          expect(prune(first_group.examples + second_group.examples)).to contain_exactly(
+            first_fast, second_fast
+          )
+        end
+
+        it "can select a single example by its line number" do
+          group = RSpec.describe("group", :fast => true)
+          line = __LINE__ + 1
+          selected = group.example("selected", :fast => true)
+          group.example("not selected", :fast => true)
+
+          filter_manager.add_tagged_location(__FILE__, [line])
+          filter_manager.include(:fast => true)
+
+          expect(prune(group.examples)).to eq([selected])
+        end
+
+        it "returns no examples when expanding a group produces no tag matches" do
+          line = __LINE__ + 1
+          group = RSpec.describe("group", :fast => true)
+          group.example("slow", :fast => false)
+
+          filter_manager.add_tagged_location(__FILE__, [line])
+          filter_manager.include(:fast => true)
+
+          expect(prune(group.examples)).to be_empty
+        end
+      end
+
       context "with examples from multiple spec source files" do
         it "applies exclusions only to examples defined in files with no location filters" do
           group = RSpec.describe("group")

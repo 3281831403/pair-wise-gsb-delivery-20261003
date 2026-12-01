@@ -2091,12 +2091,8 @@ module RSpec
       end
 
       def extract_location(path)
-        match = /^(.*?)((?:\:\d+)+)$/.match(path)
-
-        if match
-          captures = match.captures
-          path = captures[0]
-          lines = captures[1][1..-1].split(":").map(&:to_i)
+        if (location = FilterManager.parse_location(path))
+          path, lines = location
           filter_manager.add_location path, lines
         else
           path, scoped_ids = Example.parse_id(path)
