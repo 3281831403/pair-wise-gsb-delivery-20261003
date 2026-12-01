@@ -79,5 +79,30 @@ module NATS
         "nats: invalid key"
       end
     end
+
+    # When a watcher take did not receive the requested number of
+    # entries within the given timeout. The entries that were taken
+    # before the timeout are carried by the error; they are already
+    # consumed, so a retried take continues after them.
+    class WatchTimeoutError < NATS::Timeout
+      attr_reader :entries
+
+      def initialize(entries)
+        @entries = entries
+        super("nats: timeout")
+      end
+    end
+
+    # When a watcher was stopped before a take could receive the
+    # requested number of entries. The entries taken before the
+    # watcher stopped are carried by the error.
+    class WatcherStoppedError < Error
+      attr_reader :entries
+
+      def initialize(entries)
+        @entries = entries
+        super("nats: watcher stopped")
+      end
+    end
   end
 end

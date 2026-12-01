@@ -2,6 +2,10 @@
 
 ## main
 
+### Changed
+
+- KV: `KeyWatcher#take(n)` counts only actual entries: the nil marker that ends the initial snapshot is consumed but no longer counted, so taking crosses the boundary between the historical snapshot and live updates instead of returning short, and the read position afterwards continues with what was actually consumed. `take` accepts a `timeout:` and raises `NATS::KeyValue::WatchTimeoutError` (a `NATS::Timeout`) when it is up, or `NATS::KeyValue::WatcherStoppedError` when the watcher is stopped before enough entries arrive; both errors carry the entries taken so far in `entries`, which are already consumed, so a retried `take` does not return them again. `take(0)` returns `[]` right away without consuming a queued marker, and `take` with a negative count raises `ArgumentError`.
+
 ### Fixed
 
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.

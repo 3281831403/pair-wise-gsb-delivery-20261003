@@ -26,5 +26,17 @@ module NATS
 
       def initialize: (String) -> void
     end
+
+    class WatchTimeoutError < NATS::Timeout
+      attr_reader entries: Array[NATS::KeyValue::Entry]
+
+      def initialize: (Array[NATS::KeyValue::Entry]) -> void
+    end
+
+    class WatcherStoppedError < NATS::KeyValue::Error
+      attr_reader entries: Array[NATS::KeyValue::Entry]
+
+      def initialize: (Array[NATS::KeyValue::Entry]) -> void
+    end
   end
 end

@@ -608,25 +608,184 @@ describe "KeyValue" do
 
     entries = w.take(10)
 
-    # FIXME: First was a empty marker, should continue taking instead?
-    expect(entries.size).to eql(9)
+    # The empty marker that ends the initial snapshot is consumed but
+    # not counted, so taking crosses it to gather actual entries.
+    expect(entries.size).to eql(10)
     expect(entries.first.key).to eql("users.1")
-    expect(entries.last.key).to eql("users.9")
+    expect(entries.last.key).to eql("users.10")
 
     entries = w.take(1)
-    expect(entries.first.key).to eql("users.10")
+    expect(entries.first.key).to eql("users.11")
 
     entries = w.take(10)
     expect(entries.size).to eql(10)
-    expect(entries.first.key).to eql("users.11")
-    expect(entries.last.key).to eql("users.20")
+    expect(entries.first.key).to eql("users.12")
+    expect(entries.last.key).to eql("users.21")
 
     w.stop
     expect(w._hb_task.running?).to eql(false)
 
     # Can still peek after stopped.
     entries = w.take(1)
-    expect(entries.first.key).to eql("users.21")
+    expect(entries.first.key).to eql("users.22")
+
+    nc.close
+  end
+
+  it "should wait across the snapshot boundary when taking entries" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "WATCHTAKE")
+
+    # entry1 is already present, so it is the historical snapshot and
+    # a nil marker is queued right after it.
+    kv.put("entry1", "1")
+    w = kv.watchall
+
+    taken = nil
+    t = Thread.new { taken = w.take(2) }
+
+    # Wait for the snapshot and the boundary marker to be consumed;
+    # take keeps waiting for an actual second entry.
+    30.times do
+      break if w._init_done && w._updates.empty?
+      sleep 0.1
+    end
+    sleep 0.2
+    expect(t.alive?).to eql(true)
+    expect(taken).to be_nil
+
+    # Live updates arrive only now.
+    kv.put("entry2", "2")
+    kv.put("entry3", "3")
+    t.join(5)
+    expect(taken.map(&:key)).to eql(%w[entry1 entry2])
+
+    # The boundary was consumed by take, so a normal read continues
+    # with what was actually consumed.
+    e = w.updates(timeout: 1)
+    expect(e.key).to eql("entry3")
+
+    nc.close
+  end
+
+  it "should report taken entries when the watcher is stopped during take" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "WATCHTAKESTOP")
+
+    kv.put("entry1", "1")
+    w = kv.watchall
+
+    error = nil
+    t = Thread.new do
+      w.take(2)
+    rescue => e
+      error = e
+    end
+
+    # Wait for take to consume entry1 and the boundary marker, then
+    # cancel the watcher while it waits for the second entry.
+    30.times do
+      break if w._init_done && w._updates.empty?
+      sleep 0.1
+    end
+    sleep 0.2
+    w.stop
+    t.join(5)
+
+    expect(error).to be_a(NATS::KeyValue::WatcherStoppedError)
+    # The already taken entry1 is reported and the missing count is
+    # not padded with nil.
+    expect(error.entries.map(&:key)).to eql(%w[entry1])
+    expect(error.entries.size).to eql(1)
+
+    nc.close
+  end
+
+  it "should report taken entries when take times out" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "WATCHTAKETIMEOUT")
+
+    kv.put("entry1", "1")
+    w = kv.watchall
+
+    error = nil
+    begin
+      w.take(2, timeout: 1)
+    rescue => e
+      error = e
+    end
+    expect(error).to be_a(NATS::KeyValue::WatchTimeoutError)
+    expect(error).to be_a(NATS::Timeout)
+    expect(error.entries.map(&:key)).to eql(%w[entry1])
+
+    # A retry continues after the already consumed entry1 and the
+    # boundary marker instead of returning them again.
+    kv.put("entry2", "2")
+    entries = w.take(1, timeout: 5)
+    expect(entries.map(&:key)).to eql(%w[entry2])
+
+    nc.close
+  end
+
+  it "should keep the snapshot boundary for updates and each" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "WATCHBOUNDARY")
+
+    # An empty snapshot is a single nil marker.
+    w = kv.watchall
+    expect(w.updates(timeout: 1)).to be_nil
+
+    kv.put("a", "1")
+    expect(w.updates(timeout: 1).key).to eql("a")
+
+    # each sees the events in order with exactly one boundary.
+    kv.put("b", "2")
+    w2 = kv.watchall
+    seen = []
+    t = Thread.new do
+      w2.each do |entry|
+        seen << entry
+        break if entry.nil?
+      end
+    end
+    t.join(5)
+    expect(seen.size).to eql(3)
+    expect(seen[0].key).to eql("a")
+    expect(seen[1].key).to eql("b")
+    expect(seen[2]).to be_nil
+
+    nc.close
+  end
+
+  it "should not consume the queued boundary on take(0)" do
+    skip "watch requires ruby >= 3.2" if watch_unsupported
+
+    nc = NATS.connect(@s.uri)
+    js = nc.jetstream
+    kv = js.create_key_value(bucket: "WATCHTAKEZERO")
+
+    # Empty snapshot: the nil marker is already queued.
+    w = kv.watchall
+    expect(w.take(0)).to eql([])
+
+    # The boundary was not taken away and no wait was started.
+    expect(w.updates(timeout: 1)).to be_nil
+
+    expect do
+      w.take(-1)
+    end.to raise_error(ArgumentError)
 
     nc.close
   end

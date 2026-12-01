@@ -471,8 +471,12 @@ module NATS
     include MonitorMixin
     include Enumerable
 
+    # How often a waiting take rechecks whether the watcher was
+    # stopped or its timeout is up.
+    TAKE_POLL_INTERVAL = 0.1
+
     attr_accessor :received, :pending, :_sub, :_updates, :_init_done, :_watcher_cond
-    attr_accessor :_sseq, :_dseq, :_active, :_hb_task
+    attr_accessor :_sseq, :_dseq, :_active, :_hb_task, :_stopped
 
     def initialize(js)
       super() # required to initialize monitor
@@ -489,11 +493,17 @@ module NATS
       @_fciseq = 0
       @_active = true
       @_hb_task = nil
+      @_stopped = false
     end
 
     def stop
+      synchronize { @_stopped = true }
       @_hb_task.shutdown
       @_sub.unsubscribe
+    end
+
+    def stopped?
+      synchronize { @_stopped }
     end
 
     def updates(params = {})
@@ -514,8 +524,48 @@ module NATS
       end
     end
 
-    def take(n)
-      super.take(n).reject { |entry| entry.nil? }
+    # take waits for and returns the next +n+ entries from the watcher.
+    # The nil marker that signals the end of the initial snapshot is
+    # consumed when found but not counted, so taking crosses the
+    # boundary between the historical snapshot and live updates, and
+    # the read position afterwards continues with what was actually
+    # consumed. take(0) returns right away, leaving a queued marker
+    # and any entries untouched.
+    #
+    # When fewer than +n+ entries can be taken:
+    #
+    # * without a +timeout+ it blocks until enough entries arrive,
+    # * with a +timeout+ it raises WatchTimeoutError,
+    # * when the watcher is stopped it raises WatcherStoppedError.
+    #
+    # Both errors carry the entries taken so far in their +entries+
+    # method; those are already consumed, so a retried take does not
+    # return them again.
+    def take(n, timeout: nil)
+      raise ArgumentError, "attempt to take negative size" if n < 0
+      return [] if n.zero?
+
+      taken = []
+      deadline = timeout && (MonotonicTime.now + timeout)
+      until taken.size >= n
+        # Entries queued before the watcher stopped can still be
+        # taken; only an empty queue means nothing more will arrive.
+        raise KeyValue::WatcherStoppedError.new(taken) if stopped? && @_updates.empty?
+
+        wait = TAKE_POLL_INTERVAL
+        if deadline
+          remaining = deadline - MonotonicTime.now
+          raise KeyValue::WatchTimeoutError.new(taken) if remaining <= 0
+          wait = remaining if remaining < wait
+        end
+
+        # A nil result is either the snapshot boundary marker, which
+        # is consumed but not counted, or the wait elapsing; both are
+        # handled by the checks above on the next iteration.
+        entry = @_updates.pop(timeout: wait)
+        taken << entry unless entry.nil?
+      end
+      taken
     end
   end
 end
