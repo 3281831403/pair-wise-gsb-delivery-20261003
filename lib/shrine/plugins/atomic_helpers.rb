@@ -51,8 +51,13 @@ class Shrine
           begin
             abstract_atomic_persist(original_file, reload:, persist:, &)
             result
-          rescue Shrine::AttachmentChanged
-            destroy_attached
+          rescue Shrine::AttachmentChanged, StandardError
+            # The promoted file has been written to permanent storage, but
+            # the application never got a persisted reference to it. It can
+            # only be reclaimed when this run still owns the store location;
+            # if another run has already taken it over, deleting it would
+            # corrupt that committed attachment.
+            destroy_attached if owns_promoted_file?(original_file, result, reload:)
             raise
           end
         end
@@ -91,6 +96,43 @@ class Shrine
         end
 
         protected
+
+        # Checks whether this run still owns the file it promoted after a
+        # failed persistence, so the promoted orphan can be reclaimed.
+        #
+        # The promoted object is safe to delete when the reloaded record still
+        # references the original (pre-promotion) attachment, meaning no other
+        # run has committed since this promotion started. It is also safe when
+        # the record references this exact promoted object, which covers reload
+        # strategies that observe the in-memory write.
+        #
+        # When another run has taken over, the record references a different
+        # committed object. If that object occupies a different location, this
+        # run's orphan can still be reclaimed without touching it. Only when
+        # the committed object reuses this exact location must the promoted
+        # content be preserved.
+        def owns_promoted_file?(original_file, promoted_file, reload:)
+          return true if reload == false
+
+          abstract_reload(reload) do |attacher|
+            reloaded_file = attacher&.file
+
+            next true if reloaded_file.nil?
+            next true if reloaded_file == original_file
+            next true if reloaded_file.equal?(promoted_file)
+
+            # A concurrent run committed a different object. Reclaiming this
+            # run's orphan is safe unless the committed object overwrote the
+            # same store location, in which case deleting it would corrupt
+            # the committed attachment.
+            different_location?(reloaded_file, promoted_file)
+          end
+        end
+
+        # Whether the two uploaded files occupy distinct store locations.
+        def different_location?(file, other_file)
+          file.storage_key != other_file.storage_key || file.id != other_file.id
+        end
 
         # Calls the reload strategy and yields a reloaded attacher from the
         # reloaded record.
