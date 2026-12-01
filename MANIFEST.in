@@ -1,0 +1,10 @@
+include *.rst
+include *.py
+include *.yaml
+include tox.ini
+include Makefile
+include .gitignore
+include .coveragerc
+
+# added by check_manifest.py
+include *.mk
