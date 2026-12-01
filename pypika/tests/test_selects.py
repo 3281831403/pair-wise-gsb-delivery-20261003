@@ -1,4 +1,6 @@
+import sqlite3
 import unittest
+from contextlib import closing
 from datetime import date
 from enum import Enum
 
@@ -1084,6 +1086,242 @@ class OrderByTests(unittest.TestCase):
         q = Query.from_(self.t).select(fn.Sum(self.t.foo), bar).orderby(bar)
 
         self.assertEqual('SELECT SUM("foo"),"bar" "bar01" FROM "abc" ORDER BY "bar01"', q.get_sql())
+
+
+class OrderByAliasIdentityTests(unittest.TestCase):
+    """
+    An ORDER BY item must sort on the expression it references, even when another
+    projection displays the same alias. Only an explicit reference to a selected
+    projection may be rendered through its output name.
+    """
+
+    def setUp(self):
+        self.a, self.b = Table("a"), Table("b")
+        self.dataset = (
+            "CREATE TABLE a (id INTEGER, rank INTEGER);"
+            "CREATE TABLE b (id INTEGER, rank INTEGER, seq INTEGER);"
+            "INSERT INTO a VALUES (1, 1), (2, 2);"
+            "INSERT INTO b VALUES (1, 9, 1), (2, 3, 2);"
+        )
+
+    def _connection(self, script=None):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript(script or self.dataset)
+        return connection
+
+    def _joined(self):
+        score = self.a.rank.as_("score")
+        return Query.from_(self.a).join(self.b).on(self.a.id == self.b.id).select(score)
+
+    def _rows(self, query):
+        with closing(self._connection()) as connection:
+            return connection.execute(str(query)).fetchall()
+
+    def test_other_table_alias_keeps_its_source_qualified_column(self):
+        query = self._joined().orderby(self.b.rank.as_("score"))
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "b"."rank"',
+            str(query),
+        )
+
+    def test_projection_object_still_sorts_by_its_output_alias(self):
+        score = self.a.rank.as_("score")
+        query = Query.from_(self.a).join(self.b).on(self.a.id == self.b.id).select(score).orderby(score)
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "score"',
+            str(query),
+        )
+
+    def test_bare_name_refers_to_the_projected_output_column(self):
+        query = self._joined().orderby("score")
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "score"',
+            str(query),
+        )
+
+    def test_directionality_stays_with_the_same_order_item(self):
+        query = self._joined().orderby(self.b.rank.as_("score"), order=Order.desc)
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "b"."rank" DESC',
+            str(query),
+        )
+
+    def test_unaliased_other_table_column_keeps_its_source(self):
+        query = self._joined().orderby(self.b.rank)
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "b"."rank"',
+            str(query),
+        )
+
+    def test_same_name_projection_is_not_selected_through_the_alias_by_mistake(self):
+        # The alias belongs to "a", so sorting on the unrelated "b" field must not
+        # be redirected to the "a" projection even though both render as "score".
+        score = self.a.rank.as_("score")
+        query = Query.from_(self.b).join(self.a).on(self.a.id == self.b.id).select(self.b.rank.as_("score"), score)
+        query = query.orderby(self.b.rank.as_("score"))
+
+        self.assertIn('ORDER BY "b"."rank"', str(query))
+
+    def test_alias_resolves_when_only_one_projection_owns_the_name(self):
+        query = self._joined().select(self.b.id).orderby(self.a.rank)
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score","b"."id" FROM "a" JOIN "b" ON "a"."id"="b"."id" ORDER BY "a"."rank"',
+            str(query),
+        )
+
+    def test_orders_execute_in_sqlite_by_the_referenced_expression(self):
+        score = self.a.rank.as_("score")
+        base = Query.from_(self.a).join(self.b).on(self.a.id == self.b.id).select(score)
+
+        by_other = str(base.orderby(self.b.rank.as_("score")))
+        by_projection = str(base.orderby(score))
+
+        self.assertNotEqual(by_other, by_projection)
+        self.assertEqual([(2,), (1,)], self._rows(by_other))
+        self.assertEqual([(1,), (2,)], self._rows(by_projection))
+
+    def test_secondary_sort_key_breaks_ties_without_losing_the_first_source(self):
+        scores = (
+            "CREATE TABLE a (id INTEGER, rank INTEGER);"
+            "CREATE TABLE b (id INTEGER, rank INTEGER, seq INTEGER);"
+            "INSERT INTO a VALUES (1, 1), (2, 1), (3, 2);"
+            "INSERT INTO b VALUES (1, 9, 2), (2, 3, 3), (3, 3, 1);"
+        )
+        score = self.a.rank.as_("score")
+        query = (
+            Query.from_(self.a)
+            .join(self.b)
+            .on(self.a.id == self.b.id)
+            .select(score, self.b.seq)
+            .orderby(self.b.rank.as_("score"), self.b.seq, order=Order.asc)
+        )
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score","b"."seq" FROM "a" JOIN "b" ON "a"."id"="b"."id" '
+            'ORDER BY "b"."rank" ASC,"b"."seq" ASC',
+            str(query),
+        )
+        with closing(self._connection(scores)) as connection:
+            # Ties on b.rank=3 are broken by the ascending secondary key b.seq.
+            self.assertEqual([(2, 1), (1, 3), (1, 2)], connection.execute(str(query)).fetchall())
+
+    def test_orders_can_be_derived_independently_from_a_query_template(self):
+        template = self._joined()
+        score = template._selects[0]
+
+        by_other = template.orderby(self.b.rank.as_("score"))
+        by_projection = template.orderby(score)
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" '
+            'ORDER BY "b"."rank"',
+            str(by_other),
+        )
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" '
+            'ORDER BY "score"',
+            str(by_projection),
+        )
+        # The shared template itself must not have picked up either sort clause.
+        self.assertEqual(
+            'SELECT "a"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id"',
+            str(template),
+        )
+
+    def test_duplicate_output_name_is_resolved_by_the_referenced_expression(self):
+        derived_score = self.b.rank.as_("score")
+        projected = self.a.rank.as_("score")
+        query = (
+            Query.from_(self.a)
+            .join(self.b)
+            .on(self.a.id == self.b.id)
+            .select(projected, derived_score)
+        )
+
+        self.assertEqual(
+            'SELECT "a"."rank" "score","b"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" '
+            'ORDER BY "a"."rank"',
+            str(query.orderby(projected)),
+        )
+        self.assertEqual(
+            'SELECT "a"."rank" "score","b"."rank" "score" FROM "a" JOIN "b" ON "a"."id"="b"."id" '
+            'ORDER BY "b"."rank"',
+            str(query.orderby(derived_score)),
+        )
+
+    def test_derived_table_column_and_input_column_are_both_addressable(self):
+        derived = Query.from_(self.a).select(self.a.id, self.a.rank.as_("score")).as_("d")
+        joining = (
+            Query.from_(derived)
+            .join(self.b)
+            .on(derived.id == self.b.id)
+            .select(derived.score, self.b.score, self.b.seq)
+        )
+
+        self.assertEqual(
+            'SELECT "d"."score","b"."score","b"."seq" '
+            'FROM (SELECT "id","rank" "score" FROM "a") "d" '
+            'JOIN "b" ON "d"."id"="b"."id" '
+            'ORDER BY "d"."score","b"."seq"',
+            str(joining.orderby(derived.score, self.b.seq)),
+        )
+        self.assertEqual(
+            'SELECT "d"."score","b"."score","b"."seq" '
+            'FROM (SELECT "id","rank" "score" FROM "a") "d" '
+            'JOIN "b" ON "d"."id"="b"."id" '
+            'ORDER BY "b"."score","b"."seq"',
+            str(joining.orderby(self.b.score, self.b.seq)),
+        )
+
+        # Both output columns are displayed as "score", so neither can be addressed by
+        # that bare name. The source-qualified expression keeps the intent unambiguous.
+        ambiguous = joining.orderby(derived.score.as_("score"), self.b.seq)
+        self.assertIn('ORDER BY "d"."score","b"."seq"', str(ambiguous))
+
+        # With the same-name input column out of the projection, the alias is unique
+        # again and the derived output name works as before.
+        single = (
+            Query.from_(derived)
+            .join(self.b)
+            .on(derived.id == self.b.id)
+            .select(derived.score.as_("score"), self.b.seq)
+            .orderby(derived.score.as_("score"), self.b.seq)
+        )
+        self.assertEqual(
+            'SELECT "d"."score" "score","b"."seq" '
+            'FROM (SELECT "id","rank" "score" FROM "a") "d" '
+            'JOIN "b" ON "d"."id"="b"."id" '
+            'ORDER BY "score","b"."seq"',
+            str(single),
+        )
+
+    def test_derived_table_sort_executes_in_sqlite_both_ways(self):
+        script = (
+            "CREATE TABLE a (id INTEGER, rank INTEGER);"
+            "CREATE TABLE b (id INTEGER, score INTEGER, seq INTEGER);"
+            "INSERT INTO a VALUES (1, 1), (2, 2);"
+            "INSERT INTO b VALUES (1, 7, 1), (2, 4, 2);"
+        )
+        derived = Query.from_(self.a).select(self.a.id, self.a.rank.as_("score")).as_("d")
+        joining = (
+            Query.from_(derived)
+            .join(self.b)
+            .on(derived.id == self.b.id)
+            .select(derived.score, self.b.score, self.b.seq)
+        )
+
+        by_derived = str(joining.orderby(derived.score, self.b.seq))
+        by_input = str(joining.orderby(self.b.score, self.b.seq))
+
+        with closing(self._connection(script)) as connection:
+            self.assertEqual([(1, 7, 1), (2, 4, 2)], connection.execute(by_derived).fetchall())
+            self.assertEqual([(2, 4, 2), (1, 7, 1)], connection.execute(by_input).fetchall())
 
 
 class AliasTests(unittest.TestCase):

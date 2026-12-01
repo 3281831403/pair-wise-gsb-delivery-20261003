@@ -1080,7 +1080,14 @@ class QueryBuilder(Selectable, Term):
     @builder
     def orderby(self, *fields: Any, **kwargs: Any) -> None:
         for field in fields:
-            field = Field(field, table=self._from[0]) if isinstance(field, str) else self.wrap_constant(field)
+            if isinstance(field, str):
+                field = Field(field, table=self._from[0])
+                # A bare name in ORDER BY refers to the output column carrying that name.
+                # Mark it so the renderer can resolve it against projection aliases only,
+                # never against an unrelated input column that merely shares the name.
+                field._is_orderby_name = True
+            else:
+                field = self.wrap_constant(field)
 
             self._orderbys.append((field, kwargs.get("order")))
 
@@ -1570,6 +1577,72 @@ class QueryBuilder(Selectable, Term):
 
         return sql
 
+    @staticmethod
+    def _select_output_name(term: Term) -> str | None:
+        """
+        Returns the name under which a projection is exposed in the query result.
+
+        An explicit alias wins; otherwise a plain column keeps its own name. Expressions
+        without either (e.g. an unaliased aggregate) cannot be referenced by name.
+        """
+        alias = getattr(term, "alias", None)
+        if alias:
+            return alias
+        if isinstance(term, Field) and not isinstance(term, Star):
+            return term.name
+        return None
+
+    @staticmethod
+    def _orderby_signature(term: Term, **kwargs: Any) -> str:
+        """
+        Builds a comparable signature for an expression, ignoring its display alias.
+
+        The namespace is always requested so that columns from different joined tables
+        never collide, and any parameter collector is dropped so that computing a
+        signature has no side effects on a parametrized query.
+        """
+        render_kwargs = dict(kwargs)
+        render_kwargs.pop("parameter", None)
+        render_kwargs.pop("with_alias", None)
+        render_kwargs["with_namespace"] = True
+        stripped = copy(term)
+        stripped.alias = None
+        return stripped.get_sql(**render_kwargs)
+
+    def _orderby_output_alias(self, field: Term, **kwargs: Any) -> str | None:
+        """
+        Decides whether an ORDER BY item may be rendered as an output (display) name.
+
+        An alias is printed only when it unambiguously identifies the very expression
+        being sorted on. Two projections displaying the same name, or another table's
+        column reusing that name, never capture the reference: those keep their own
+        source-qualified SQL so the sort target stays explicit.
+        """
+        if isinstance(field, Field) and not isinstance(field, Star) and getattr(field, "_is_orderby_name", False):
+            # A bare name written in ORDER BY refers to the output column carrying that
+            # name. Only an explicit projection alias defines such an output name; a plain
+            # column keeps rendering as SQL so existing qualified output is unchanged.
+            candidates = [s for s in self._selects if self._select_output_name(s) == field.name]
+            if len(candidates) == 1 and getattr(candidates[0], "alias", None) == field.name:
+                return field.name
+            return None
+
+        alias = getattr(field, "alias", None)
+        if not alias:
+            return None
+
+        candidates = [s for s in self._selects if self._select_output_name(s) == alias]
+        if len(candidates) != 1:
+            # A duplicated output name cannot be disambiguated by printing it.
+            return None
+
+        if self._orderby_signature(field, **kwargs) != self._orderby_signature(candidates[0], **kwargs):
+            # The display name matches but the expression does not: this is another
+            # column, possibly from another table, and it must keep its own source.
+            return None
+
+        return alias
+
     def _orderby_sql(
         self,
         quote_char: str | None = None,
@@ -1588,11 +1661,11 @@ class QueryBuilder(Selectable, Term):
         the alias, otherwise the field will be rendered as SQL.
         """
         clauses = []
-        selected_aliases = {s.alias for s in self._selects}
         for field, directionality in self._orderbys:
+            alias = self._orderby_output_alias(field, **kwargs) if orderby_alias else None
             term = (
-                format_quotes(field.alias, alias_quote_char or quote_char)
-                if orderby_alias and field.alias and field.alias in selected_aliases
+                format_quotes(alias, alias_quote_char or quote_char)
+                if alias is not None
                 else field.get_sql(quote_char=quote_char, alias_quote_char=alias_quote_char, **kwargs)
             )
 

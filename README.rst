@@ -166,6 +166,28 @@ This results in the following SQL:
 
     SELECT "id","fname","lname","phone" FROM "customers" ORDER BY "id" DESC
 
+When the query joins tables, an ORDER BY term keeps the source of the expression it
+references. Passing an expression that carries an alias only renders that alias when the
+same expression is also one of the projections; a different column that merely displays
+the same alias keeps its table-qualified name. A bare string still refers to the projected
+output name.
+
+.. code-block:: python
+
+    a, b = Tables("a", "b")
+    score = a.rank.as_("score")
+
+    q = Query.from_(a).join(b).on(a.id == b.id).select(score)
+
+    # Sorts on b.rank, not on the projected a.rank:  ORDER BY "b"."rank"
+    q.orderby(b.rank.as_("score"))
+
+    # Sorts on the projection itself:  ORDER BY "score"
+    q.orderby(score)
+
+    # A bare name targets the projected output column:  ORDER BY "score"
+    q.orderby("score")
+
 Arithmetic
 """"""""""
 
