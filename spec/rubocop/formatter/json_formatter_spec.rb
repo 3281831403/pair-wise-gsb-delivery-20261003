@@ -292,4 +292,135 @@ RSpec.describe RuboCop::Formatter::JSONFormatter do
       end
     end
   end
+
+  describe 'per-cop display budget' do
+    let(:budget_spec) { 'CopA:1,CopB:0,default:5' }
+
+    def budget_offense(cop_name, line, column: 1)
+      source = Array.new(6) { |index| "code_line_#{index + 1} = #{index}" }.join("\n")
+      buffer = Parser::Source::Buffer.new('budget-test.rb', 1)
+      buffer.source = source
+      line_start = source.lines.first(line - 1).sum(&:length)
+      begin_pos = line_start + (column - 1)
+      range = Parser::Source::Range.new(buffer, begin_pos, begin_pos + 1)
+      RuboCop::Cop::Offense.new(:convention, range, "message for #{cop_name} at #{line}", cop_name)
+    end
+
+    def run_budget_report(file_offenses, spec: budget_spec, budget_hash: nil)
+      report_output = StringIO.new
+      options = { json_max_offenses_per_cop: spec }
+      options = { json_display_budget: budget_hash } if budget_hash
+      budget_formatter = described_class.new(report_output, options)
+      target_files = file_offenses.keys
+      budget_formatter.started(target_files)
+      file_offenses.each do |file, offenses|
+        budget_formatter.file_started(file, {})
+        budget_formatter.file_finished(file, offenses)
+      end
+      budget_formatter.finished(target_files)
+      JSON.parse(report_output.string, symbolize_names: true)
+    end
+
+    def shown_pairs(report)
+      report[:files].flat_map { |file| file[:offenses].map { |offense| [file[:path], offense] } }
+    end
+
+    it 'narrows each cop across the whole run while keeping the full totals' do
+      report = run_budget_report(
+        {
+          '/budget/a_one.rb' => [budget_offense('CopA', 2), budget_offense('CopA', 1)],
+          '/budget/a_two.rb' => [budget_offense('CopA', 1)],
+          '/budget/b.rb' => [budget_offense('CopB', 1), budget_offense('CopB', 2)],
+          '/budget/c.rb' => [budget_offense('CopC', 1)]
+        }
+      )
+
+      expect(report[:summary][:offense_count]).to eq(6)
+      expect(report[:summary][:displayed_offense_count]).to eq(2)
+      expect(report[:summary][:unshown_offense_count]).to eq(4)
+      expect(report[:summary][:scan_complete]).to be(true)
+
+      expect(report[:display][:budgets]).to eq(CopA: 1, CopB: 0, default: 5)
+      expect(report[:display][:per_cop][:CopA]).to eq(
+        budget: 1, total: 3, shown: 1, unshown: 2
+      )
+      expect(report[:display][:per_cop][:CopB]).to eq(
+        budget: 0, total: 2, shown: 0, unshown: 2
+      )
+      expect(report[:display][:per_cop][:CopC]).to eq(
+        budget: 5, total: 1, shown: 1, unshown: 0
+      )
+
+      shown = shown_pairs(report)
+      expect(shown.group_by { |_path, offense| offense[:cop_name] }
+                 .transform_values(&:size))
+        .to eq('CopA' => 1, 'CopC' => 1)
+      expect(shown.count { |_path, offense| offense[:cop_name] == 'CopB' }).to eq(0)
+
+      chosen_a = shown.find { |_path, offense| offense[:cop_name] == 'CopA' }
+      expect(chosen_a.first).to eq('/budget/a_one.rb')
+      expect(chosen_a.last[:location][:start_line]).to eq(1)
+    end
+
+    it 'chooses the same slice regardless of file completion order' do
+      records = {
+        '/budget/a_one.rb' => [budget_offense('CopA', 1), budget_offense('CopA', 2)],
+        '/budget/a_two.rb' => [budget_offense('CopA', 1)]
+      }
+      first = run_budget_report(records)
+      reversed = run_budget_report(records.to_a.reverse.to_h)
+
+      a_key = lambda do |report|
+        pair = shown_pairs(report).find { |_path, offense| offense[:cop_name] == 'CopA' }
+        [pair.first, pair.last[:location][:start_line], pair.last[:location][:start_column]]
+      end
+      expect(a_key.call(reversed)).to eq(a_key.call(first))
+    end
+
+    it 'supports a structured budget passed through formatter options' do
+      report = run_budget_report(
+        { '/budget/a.rb' => [budget_offense('CopA', 1), budget_offense('CopA', 2),
+                             budget_offense('CopA', 3)] },
+        budget_hash: { 'CopA' => 1 }
+      )
+
+      expect(report[:display][:budgets]).to eq(CopA: 1)
+      expect(report[:display][:per_cop][:CopA]).to eq(
+        budget: 1, total: 3, shown: 1, unshown: 2
+      )
+    end
+
+    it 'distinguishes a parse-error scan from a complete but truncated scan' do
+      report = run_budget_report(
+        {
+          '/budget/a.rb' => [budget_offense('CopA', 1), budget_offense('CopA', 2)],
+          '/budget/broken.rb' => [budget_offense('Lint/Syntax', 1)]
+        }
+      )
+
+      expect(report[:summary][:scan_complete]).to be(false)
+      syntax = shown_pairs(report).find { |_path, offense| offense[:cop_name] == 'Lint/Syntax' }
+      expect(syntax).not_to be_nil
+      expect(report[:display][:per_cop][:'Lint/Syntax']).to eq(
+        budget: 5, total: 1, shown: 1, unshown: 0
+      )
+    end
+
+    it 'keeps the original full JSON output when no budget is given' do
+      plain_output = StringIO.new
+      plain_formatter = described_class.new(plain_output)
+      target_files = ['/budget/a.rb', '/budget/b.rb']
+      plain_formatter.started(target_files)
+      plain_formatter.file_finished('/budget/a.rb',
+                                    [budget_offense('CopA', 1), budget_offense('CopA', 2)])
+      plain_formatter.file_finished('/budget/b.rb', [budget_offense('CopB', 1)])
+      plain_formatter.finished(target_files)
+
+      report = JSON.parse(plain_output.string, symbolize_names: true)
+      expect(report).not_to have_key(:display)
+      expect(report[:summary][:scan_complete]).to be(true)
+      expect(report[:summary][:offense_count]).to eq(3)
+      expect(report[:files].sum { |file| file[:offenses].size }).to eq(3)
+    end
+  end
 end

@@ -3,6 +3,7 @@
 require 'optparse'
 require_relative 'arguments_env'
 require_relative 'arguments_file'
+require_relative 'formatter/json_display_budget'
 
 module RuboCop
   class IncorrectCopNameError < StandardError; end
@@ -133,7 +134,7 @@ module RuboCop
     end
 
     def add_output_options(opts) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
-      section(opts, 'Output Options') do
+      section(opts, 'Output Options') do # rubocop:disable Metrics/BlockLength
         option(opts, '-f', '--format FORMATTER') do |key|
           @options[:formatters] ||= []
           @options[:formatters] << [key]
@@ -160,6 +161,9 @@ module RuboCop
         option(opts, '--display-suppressed')
         option(opts, '--max-offenses-per-cop COUNT') do
           @validator.validate_max_offenses_per_cop_option
+        end
+        option(opts, '--json-max-offenses-per-cop SPEC') do
+          @validator.validate_json_display_budget_option
         end
       end
     end
@@ -582,6 +586,12 @@ module RuboCop
       raise OptionParser::InvalidArgument, '--max-offenses-per-cop must be a positive integer'
     end
 
+    def validate_json_display_budget_option
+      RuboCop::Formatter::JSONDisplayBudget.parse(@options[:json_max_offenses_per_cop])
+    rescue ArgumentError => e
+      raise OptionParser::InvalidArgument, e.message
+    end
+
     def validate_exclude_limit_option
       return if /^\d+$/.match?(@options[:exclude_limit])
 
@@ -642,6 +652,13 @@ module RuboCop
                                          'rest. Offenses beyond the limit are not reported',
                                          'and do not count towards the totals, the same way',
                                          'the other display filters work.'],
+      json_max_offenses_per_cop:        ['For the JSON formatter only, embed at most the given',
+                                         'number of offenses per cop while the full scan still',
+                                         'decides the exit code. COUNT may be a non-negative',
+                                         'integer (a uniform budget; 0 hides every entry) or a',
+                                         'comma-separated `CopName:COUNT` list such as',
+                                         '`Style/Foo:1,Style/Bar:0,default:5`. The JSON report',
+                                         'adds the shown/hidden counts and the selection order.'],
       exclude_limit:                    ['Set the limit for how many files to explicitly exclude.',
                                          'If there are more files than the limit, the cop will',
                                          "be disabled instead. Default is #{MAX_EXCL}."],

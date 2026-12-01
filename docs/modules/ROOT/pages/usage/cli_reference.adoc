@@ -84,6 +84,9 @@ $ rubocop --only Rails/Blank,Layout/HeredocIndentation,Naming/FileName
 | `--max-offenses-per-cop=COUNT`
 | Report at most `COUNT` offenses per cop across the whole run. Like the other display filters, offenses beyond the limit are not reported and do not count towards the totals; a note on stderr says how many were held back and which cops they came from.
 
+| `--json-max-offenses-per-cop=SPEC`
+| For the JSON formatter only, embed at most the budgeted prefix of each cop's offenses while the full scan still decides the exit code. `SPEC` is a non-negative integer (a uniform budget; `0` hides every entry) or a comma-separated `CopName:COUNT` list with an optional `default:COUNT`, e.g. `Layout/TrailingWhitespace:1,Style/StringLiterals:0,default:5`. The JSON `display` section reports the shown and hidden counts per cop and the selection order, and `summary.scan_complete` distinguishes an incomplete scan from results truncated by the budget.
+
 | `--enable-all-cops`
 | Run with all cops enabled, including those disabled by default. Overrides `AllCops/EnabledByDefault` and `AllCops/DisabledByDefault` in configuration files.
 

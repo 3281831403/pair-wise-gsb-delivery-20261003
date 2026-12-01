@@ -347,6 +347,85 @@ command line prints.
 }
 ----
 
+=== Per-cop display budgets
+
+A CI panel that cannot expand thousands of repeated offenses can ask the JSON
+formatter to embed only a budgeted prefix of each cop's offenses. The scan
+itself still inspects every target file, and the exit code is decided by the
+full diagnostic set, so hiding entries never turns a failing run into a
+passing one. The option only affects the JSON formatter: without it the JSON
+report is the full report, and every other formatter keeps its usual output.
+
+Pass `--json-max-offenses-per-cop SPEC`:
+
+* a non-negative integer applies the same budget to every cop (`0` embeds no
+  offenses, while the counts still report them);
+* a comma-separated `CopName:COUNT` list sets a budget per cop, optionally with
+  `default:COUNT` (or `*:COUNT`) for cops without an explicit entry. A mapping
+  without a default leaves unmatched cops unlimited. Cop names may be qualified
+  (`Layout/TrailingWhitespace`) or given by their short name
+  (`TrailingWhitespace`).
+
+[source,sh]
+----
+$ rubocop --format json --out report.json \
+    --json-max-offenses-per-cop 'Layout/TrailingWhitespace:1,Style/StringLiterals:0,default:5'
+----
+
+The budget is resolved once per cop for the whole run. Each cop's offenses are
+ordered across all files by the reported path and the 1-based location fields
+(`start_line`, `start_column`, `last_line`, `last_column`, `length`), and the
+first `budget` entries are embedded. The chosen slice is therefore independent
+of parallel worker completion order and of the order the files were passed on
+the command line; within each file RuboCop's original location ordering is
+preserved. The published `display.selection_order` and `display.selection_rule`
+let a consumer recompute the same prefix from a complete report.
+
+When a budget is active the report gains a `display` object and two summary
+counts. `summary.offense_count` keeps counting every real offense, including
+the hidden ones, so the shown and hidden counts reconcile with an unbudgeted
+run:
+
+[source,javascript]
+----
+{
+  "summary": {
+    "offense_count": 6,
+    "displayed_offense_count": 2,
+    "unshown_offense_count": 4,
+    "scan_complete": true
+  },
+  "display": {
+    "enabled": true,
+    "mode": "per_cop_budget",
+    "selection_order": ["path", "location.start_line", "location.start_column",
+                        "location.last_line", "location.last_column", "location.length"],
+    "budgets": {
+      "Layout/TrailingWhitespace": 1,
+      "Style/StringLiterals": 0,
+      "default": 5
+    },
+    "shown_offense_count": 2,
+    "unshown_offense_count": 4,
+    "per_cop": {
+      "Layout/TrailingWhitespace": { "budget": 1, "total": 3, "shown": 1, "unshown": 2 },
+      "Style/StringLiterals": { "budget": 0, "total": 2, "shown": 0, "unshown": 2 },
+      "Layout/SpaceAroundOperators": { "budget": 5, "total": 1, "shown": 1, "unshown": 0 }
+    }
+  }
+}
+----
+
+A zero budget hides every embedded entry of that cop but does not change the
+exit code: the unshown offenses are still part of the complete diagnostic set
+that decides failure.
+
+`summary.scan_complete` is `false` when not every target file was reported, or
+when a file failed to parse (its `Lint/Syntax` offense) or hit a cop error.
+That lets a machine consumer tell an incomplete scan (for example a source
+file with a syntax error) apart from a complete scan whose entries only exceed
+the display quota.
+
 == JUnit Style Formatter
 
 *Machine-parsable*

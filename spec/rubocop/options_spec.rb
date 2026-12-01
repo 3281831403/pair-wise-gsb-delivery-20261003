@@ -190,6 +190,14 @@ RSpec.describe RuboCop::Options, :isolated_environment do
                                                rest. Offenses beyond the limit are not reported
                                                and do not count towards the totals, the same way
                                                the other display filters work.
+                  --json-max-offenses-per-cop SPEC
+                                               For the JSON formatter only, embed at most the given
+                                               number of offenses per cop while the full scan still
+                                               decides the exit code. COUNT may be a non-negative
+                                               integer (a uniform budget; 0 hides every entry) or a
+                                               comma-separated `CopName:COUNT` list such as
+                                               `Style/Foo:1,Style/Bar:0,default:5`. The JSON report
+                                               adds the shown/hidden counts and the selection order.
 
           Autocorrection:
               -a, --autocorrect                Autocorrect offenses (only when it's safe).
@@ -453,6 +461,33 @@ RSpec.describe RuboCop::Options, :isolated_environment do
 
       it 'requires an argument' do
         expect { options.parse %w[--max-offenses-per-cop] }
+          .to raise_error(OptionParser::MissingArgument)
+      end
+    end
+
+    describe '--json-max-offenses-per-cop' do
+      it 'accepts a non-negative integer, including zero' do
+        options.parse %w[--json-max-offenses-per-cop 0]
+
+        expect(options.instance_variable_get(:@options)[:json_max_offenses_per_cop]).to eq('0')
+      end
+
+      it 'accepts a per-cop mapping with a default budget' do
+        spec = 'Layout/TrailingWhitespace:1,Style/StringLiterals:0,default:5'
+        options.parse ['--json-max-offenses-per-cop', spec]
+
+        expect(options.instance_variable_get(:@options)[:json_max_offenses_per_cop]).to eq(spec)
+      end
+
+      %w[abc -1 1.5 CopA CopA: :1 CopA:-1 CopA:1.5].each do |value|
+        it "rejects #{value.inspect}" do
+          expect { options.parse ['--json-max-offenses-per-cop', value] }
+            .to raise_error(OptionParser::InvalidArgument)
+        end
+      end
+
+      it 'requires an argument' do
+        expect { options.parse %w[--json-max-offenses-per-cop] }
           .to raise_error(OptionParser::MissingArgument)
       end
     end
