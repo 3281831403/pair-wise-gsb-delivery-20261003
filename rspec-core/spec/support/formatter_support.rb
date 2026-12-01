@@ -246,6 +246,10 @@ module FormatterSupport
     ::RSpec::Core::Notifications::MessageNotification.new message
   end
 
+  def non_example_exception_notification(exception, context_description, phase, sequence)
+    ::RSpec::Core::Notifications::NonExampleExceptionNotification.new exception, context_description, phase, sequence
+  end
+
   def null_notification
     ::RSpec::Core::Notifications::NullNotification
   end

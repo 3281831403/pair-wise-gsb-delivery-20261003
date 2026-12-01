@@ -380,7 +380,9 @@ module RSpec
         def run(example)
           example.instance_exec(example, &block)
         rescue Support::AllExceptionsExceptOnesWeMustNotRescue => e
-          RSpec.configuration.reporter.notify_non_example_exception(e, "An error occurred in an `after(:context)` hook.")
+          RSpec.configuration.reporter.notify_non_example_exception(
+            e, "An error occurred in an `after(:context)` hook.", :context_hook
+          )
         end
       end
 

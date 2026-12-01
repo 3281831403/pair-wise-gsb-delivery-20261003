@@ -330,6 +330,46 @@ module RSpec::Core
           reporter.notify_non_example_exception(Exception.new, "NonExample Context")
         }.to change(world, :non_example_failure).from(a_falsey_value).to(true)
       end
+
+      it "notifies a `non_example_exception` event with the exception, context, phase and sequence" do
+        notifications = []
+        formatter = double("formatter").as_null_object
+        allow(formatter).to receive(:non_example_exception) { |n| notifications << n }
+        reporter.register_listener formatter, :non_example_exception
+
+        exception = Exception.new
+        reporter.notify_non_example_exception(exception, "NonExample Context", :load)
+        reporter.notify_non_example_exception(exception, "Another Context", :suite_hook)
+
+        expect(notifications.map(&:exception)).to eq [exception, exception]
+        expect(notifications.map(&:context_description)).to eq ["NonExample Context", "Another Context"]
+        expect(notifications.map(&:phase)).to eq [:load, :suite_hook]
+        expect(notifications.map(&:sequence)).to eq [1, 2]
+      end
+
+      it "emits the `non_example_exception` event before the formatted `message`" do
+        events = []
+        formatter = double("formatter")
+        allow(formatter).to receive(:non_example_exception) { events << :non_example_exception }
+        allow(formatter).to receive(:message) { events << :message }
+        reporter.register_listener formatter, :non_example_exception, :message
+
+        reporter.notify_non_example_exception(Exception.new, "NonExample Context", :load)
+
+        expect(events).to eq [:non_example_exception, :message]
+      end
+
+      it "does not change the events received by a formatter that is not subscribed to `non_example_exception`" do
+        events = []
+        formatter = double("formatter")
+        allow(formatter).to receive(:message) { |n| events << n.message }
+        reporter.register_listener formatter, :message
+
+        reporter.notify_non_example_exception(Exception.new, "NonExample Context", :load)
+
+        expect(events.size).to eq 1
+        expect(events.first).to include("NonExample Context")
+      end
     end
   end
 end

@@ -1,6 +1,15 @@
 ### Development
 [Full Changelog](https://github.com/rspec/rspec/compare/rspec-core-v3.13.7...main)
 
+Enhancements:
+
+* Deliver errors that occur outside of examples (e.g. spec file load errors
+  and `:suite` hook failures) to formatters as a structured
+  `non_example_exception` notification carrying the exception, its context,
+  the phase of the run and a sequence number. The JSON formatter uses this to
+  emit an `errors_outside_of_examples` array so JSON consumers no longer need
+  to parse these errors out of the message output.
+
 Bug Fixes:
 
 * Exclude examples matching any exclusion filter, rather than only those

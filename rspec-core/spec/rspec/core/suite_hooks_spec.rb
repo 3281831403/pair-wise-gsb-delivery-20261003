@@ -19,7 +19,7 @@ module RSpec::Core
           RSpec.configuration.__send__(registration_method, :suite) { 1 / 0 }
 
           expect(RSpec.configuration.reporter).to receive(:notify_non_example_exception).with(
-            ZeroDivisionError, /suite\)` hook/
+            ZeroDivisionError, /suite\)` hook/, :suite_hook
           )
 
           RSpec.configuration.with_suite_hooks { }

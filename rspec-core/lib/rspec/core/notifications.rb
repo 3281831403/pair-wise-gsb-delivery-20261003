@@ -50,6 +50,24 @@ module RSpec::Core
       private_class_method :new
     end
 
+    # The `NonExampleExceptionNotification` represents an error that occurred
+    # outside of any individual example, such as an error while loading a spec
+    # file or a failure in a `:suite` or `:context` hook. It is sent by the
+    # reporter at the moment the error is reported, so that formatters can
+    # present these errors as structured data rather than having to parse them
+    # out of the formatted message output.
+    #
+    # @attr exception [Exception] the exception that occurred
+    # @attr context_description [String] a description of where the error
+    #                                    occurred (e.g. the file being loaded
+    #                                    or the hook that failed)
+    # @attr phase [Symbol, nil] the phase of the run the error belongs to
+    #                           (e.g. `:load`, `:suite_hook`, `:context_hook`),
+    #                           or `nil` when the phase is unknown
+    # @attr sequence [Integer] the 1-based position of this error amongst all
+    #                          non-example errors reported during the run
+    NonExampleExceptionNotification = Struct.new(:exception, :context_description, :phase, :sequence)
+
     # The `ExamplesNotification` represents notifications sent by the reporter
     # which contain information about the suites examples.
     #

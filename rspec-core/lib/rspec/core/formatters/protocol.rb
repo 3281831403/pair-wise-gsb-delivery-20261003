@@ -110,6 +110,19 @@ module RSpec
         #
         # @param notification [Notifications::MessageNotification] containing message
 
+        # @method non_example_exception(notification)
+        # @api public
+        # @group Suite Notifications
+        #
+        # Notifies of an exception that occurred outside of an example, such
+        # as an error while loading a spec file or a failure in a `:suite`
+        # hook. It is sent before the formatted message for the same error,
+        # so formatters can report these errors as structured data.
+        #
+        # @param notification [Notifications::NonExampleExceptionNotification]
+        #   containing the exception, a description of where it occurred, the
+        #   phase of the run it belongs to and its sequence number
+
         # @method stop(notification)
         # @api public
         # @group Suite Notifications

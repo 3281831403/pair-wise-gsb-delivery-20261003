@@ -617,7 +617,7 @@ module RSpec
 
       # rubocop:disable-next Naming/AccessorMethodName
       def set_exception(exception)
-        reporter.notify_non_example_exception(exception, "An error occurred in #{description}.")
+        reporter.notify_non_example_exception(exception, "An error occurred in #{description}.", :suite_hook)
         RSpec.world.wants_to_quit = true
       end
     end

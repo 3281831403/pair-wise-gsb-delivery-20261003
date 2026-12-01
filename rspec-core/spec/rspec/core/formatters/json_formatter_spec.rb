@@ -189,6 +189,103 @@ RSpec.describe RSpec::Core::Formatters::JsonFormatter do
     end
   end
 
+  describe "#non_example_exception" do
+    def notified_exception
+      raise "boom"
+    rescue RuntimeError => e
+      e
+    end
+
+    def notified_exception_with_cause
+      raise "the root cause"
+    rescue RuntimeError
+      raise "the wrapper"
+    end
+
+    def errors_outside_of_examples
+      formatter.output_hash[:errors_outside_of_examples]
+    end
+
+    it "records the phase, source, sequence and exception details of each error" do
+      exception = notified_exception
+      send_notification :non_example_exception,
+                        non_example_exception_notification(exception, "An error occurred while loading ./foo_spec.rb.", :load, 1)
+
+      expect(errors_outside_of_examples).to eq([
+        {
+          :sequence => 1,
+          :phase => "load",
+          :source => "An error occurred while loading ./foo_spec.rb.",
+          :exception => {
+            :class => "RuntimeError",
+            :message => "boom",
+            :backtrace => RSpec.configuration.backtrace_formatter.format_backtrace(exception.backtrace),
+            :cause => nil
+          }
+        }
+      ])
+    end
+
+    it "reports repeated events for the same exception object as separate entries" do
+      exception = notified_exception
+      send_notification :non_example_exception, non_example_exception_notification(exception, "first context", :suite_hook, 1)
+      send_notification :non_example_exception, non_example_exception_notification(exception, "second context", :suite_hook, 2)
+
+      expect(errors_outside_of_examples.map { |e| e[:sequence] }).to eq [1, 2]
+      expect(errors_outside_of_examples.map { |e| e[:source] }).to eq ["first context", "second context"]
+    end
+
+    it "includes the nested cause chain of the exception" do
+      exception = begin
+        notified_exception_with_cause
+      rescue RuntimeError => e
+        e
+      end
+
+      send_notification :non_example_exception, non_example_exception_notification(exception, "context", :suite_hook, 1)
+
+      cause = errors_outside_of_examples.first[:exception][:cause]
+      expect(cause[:class]).to eq "RuntimeError"
+      expect(cause[:message]).to eq "the root cause"
+      expect(cause[:cause]).to be_nil
+    end
+
+    it "tolerates an exception with an anonymous class and missing backtrace" do
+      exception = Class.new(StandardError).new("anonymous")
+      send_notification :non_example_exception, non_example_exception_notification(exception, "context", nil, 1)
+      send_notification :close, null_notification
+
+      parsed = JSON.parse(formatter_output.string)
+      error = parsed["errors_outside_of_examples"].first
+      expect(error["phase"]).to be_nil
+      expect(error["exception"]["class"]).not_to be_empty
+      expect(error["exception"]["backtrace"]).to eq []
+    end
+
+    it "keeps the rest of the report readable when an error cannot be serialized" do
+      exception = notified_exception
+      allow(exception).to receive(:message).and_return("boom \xFF".dup.force_encoding(Encoding::UTF_8))
+      send_notification :non_example_exception, non_example_exception_notification(exception, "context", :load, 1)
+      send_notification :dump_summary, summary_notification(1.0, examples(10), examples(3), examples(4), 0, 1)
+      send_notification :close, null_notification
+
+      parsed = JSON.parse(formatter_output.string)
+      expect(parsed["summary"]["errors_outside_of_examples_count"]).to eq 1
+      expect(parsed["errors_outside_of_examples"].first["exception"]["message"]).to be_a(String)
+    end
+
+    it "drops only the errors section if it prevents the report from being serialized" do
+      send_notification :non_example_exception, non_example_exception_notification(notified_exception, "context", :load, 1)
+      send_notification :dump_summary, summary_notification(1.0, examples(10), examples(3), examples(4), 0, 1)
+      allow(formatter.output_hash).to receive(:to_json).and_raise(JSON::GeneratorError, "nope")
+      send_notification :close, null_notification
+
+      parsed = JSON.parse(formatter_output.string)
+      expect(parsed["errors_outside_of_examples"]).to be_nil
+      expect(parsed["summary"]["errors_outside_of_examples_count"]).to eq 1
+    end
+  end
+
   describe "#dump_summary" do
     it "adds summary info to the output hash" do
       send_notification :dump_summary, summary_notification(1.0, examples(10), examples(3), examples(4), 0, 1)

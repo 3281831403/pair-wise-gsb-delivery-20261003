@@ -8,7 +8,7 @@ module RSpec::Core
         :close, :deprecation, :deprecation_summary, :dump_failures, :dump_pending,
         :dump_profile, :dump_summary, :example_failed, :example_group_finished,
         :example_group_started, :example_passed, :example_pending, :example_started,
-        :message, :seed, :start, :start_dump, :stop, :example_finished
+        :message, :non_example_exception, :seed, :start, :start_dump, :stop, :example_finished
       ])
 
     def initialize(configuration)
@@ -160,9 +160,17 @@ module RSpec::Core
     # Provides a way to notify of an exception that is not tied to any
     # particular example (such as an exception encountered in a :suite hook).
     # Exceptions will be formatted the same way they normally are.
-    def notify_non_example_exception(exception, context_description)
+    #
+    # `phase` identifies the stage of the run the error belongs to (e.g.
+    # `:load`, `:suite_hook` or `:context_hook`) so that formatters can
+    # report where the error occurred without parsing the description.
+    def notify_non_example_exception(exception, context_description, phase=nil)
       @configuration.world.non_example_failure = true
       @non_example_exception_count += 1
+
+      notify :non_example_exception, Notifications::NonExampleExceptionNotification.new(
+        exception, context_description, phase, @non_example_exception_count
+      )
 
       example = Example.new(AnonymousExampleGroup, context_description, {})
       presenter = Formatters::ExceptionPresenter.new(exception, example, :indentation => 0)

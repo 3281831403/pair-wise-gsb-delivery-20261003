@@ -1981,24 +1981,26 @@ module RSpec
       rescue LoadError => ex
         relative_file = Metadata.relative_path(file)
         suggestions = DidYouMean.new(relative_file).call
-        reporter.notify_non_example_exception(ex, "An error occurred while loading #{relative_file}.#{suggestions}")
+        reporter.notify_non_example_exception(ex, "An error occurred while loading #{relative_file}.#{suggestions}", :load)
         RSpec.world.wants_to_quit = true
       rescue SyntaxError => ex
         relative_file = Metadata.relative_path(file)
         reporter.notify_non_example_exception(
           ex,
-          "While loading #{relative_file} a `raise SyntaxError` occurred, RSpec will now quit."
+          "While loading #{relative_file} a `raise SyntaxError` occurred, RSpec will now quit.",
+          :load
         )
         RSpec.world.rspec_is_quitting = true
       rescue Support::AllExceptionsExceptOnesWeMustNotRescue => ex
         relative_file = Metadata.relative_path(file)
-        reporter.notify_non_example_exception(ex, "An error occurred while loading #{relative_file}.")
+        reporter.notify_non_example_exception(ex, "An error occurred while loading #{relative_file}.", :load)
         RSpec.world.wants_to_quit = true
       rescue SystemExit => ex
         relative_file = Metadata.relative_path(file)
         reporter.notify_non_example_exception(
           ex,
-          "While loading #{relative_file} an `exit` / `raise SystemExit` occurred, RSpec will now quit."
+          "While loading #{relative_file} an `exit` / `raise SystemExit` occurred, RSpec will now quit.",
+          :load
         )
         RSpec.world.rspec_is_quitting = true
         raise ex
