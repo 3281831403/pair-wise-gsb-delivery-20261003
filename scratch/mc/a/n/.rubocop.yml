@@ -1,0 +1,3 @@
+inherit_from: "F:/GSB/workspaces/midnight-personal-110-20261202/native/56574/scratch/mc/s.yml"
+AllCops:
+  CacheRootDirectory: relative_cache

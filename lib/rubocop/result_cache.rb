@@ -88,13 +88,27 @@ module RuboCop
     end
 
     def self.cache_root(config_store, cache_root_override = nil)
-      return @cache_root if @cache_root && !cache_root_override
+      cache_root_for_config(config_store.for_pwd, cache_root_override)
+    end
 
-      result = CacheConfig.root_dir do
-        cache_root_override || config_store.for_pwd.for_all_cops['CacheRootDirectory']
+    # The cache root that applies to a single inspected file. Each project can
+    # declare its own `AllCops: CacheRootDirectory`, so one process inspecting
+    # several checkouts must resolve the root from that file's effective
+    # configuration rather than once, from the current working directory.
+    def self.cache_root_for_file(file, config_store, cache_root_override = nil)
+      cache_root_for_config(config_store.for_file(file), cache_root_override)
+    end
+
+    def self.cache_root_for_config(config, cache_root_override = nil)
+      if cache_root_override
+        @cache_root_by_override ||= {}
+        return @cache_root_by_override[cache_root_override] ||=
+                 CacheConfig.root_dir { cache_root_override }
       end
-      @cache_root = result unless cache_root_override
-      result
+
+      @cache_root_by_config ||= {}.compare_by_identity
+      @cache_root_by_config[config] ||=
+        CacheConfig.root_dir { config.cache_root_directory }
     end
 
     def self.allow_symlinks_in_cache_location?(config_store)
@@ -102,14 +116,16 @@ module RuboCop
     end
 
     def self.reset_config_cache
-      @cache_root = nil
+      @cache_root_by_config = nil
+      @cache_root_by_override = nil
     end
 
     attr_reader :path
 
     def initialize(file, team, options, config_store, cache_root_override = nil)
       cache_root_override ||= options[:cache_root] if options[:cache_root]
-      rubocop_cache_dir = ResultCache.cache_root(config_store, cache_root_override)
+      rubocop_cache_dir =
+        ResultCache.cache_root_for_file(file, config_store, cache_root_override)
       @allow_symlinks_in_cache_location =
         ResultCache.allow_symlinks_in_cache_location?(config_store)
       @path = File.join(rubocop_cache_dir,

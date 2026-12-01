@@ -668,4 +668,87 @@ RSpec.describe RuboCop::ResultCache, :isolated_environment do
       end
     end
   end
+
+  describe '.cache_root_for_file', :isolated_environment do
+    let(:config_store) { RuboCop::ConfigStore.new }
+
+    def config_for(dir, cache_root)
+      create_file(File.join(dir, '.rubocop.yml'), <<~YAML)
+        AllCops:
+          DisabledByDefault: true
+          CacheRootDirectory: #{cache_root}
+      YAML
+      create_file(File.join(dir, 'example.rb'), "puts 'x'\n")
+      File.join(dir, 'example.rb')
+    end
+
+    it 'resolves a distinct cache root from each file effective configuration' do
+      file_a = config_for('project_a', '/cache/a')
+      file_b = config_for('project_b', '/cache/b')
+
+      expect(described_class.cache_root_for_file(file_a, config_store))
+        .to eq(File.join('/cache/a', 'rubocop_cache'))
+      expect(described_class.cache_root_for_file(file_b, config_store))
+        .to eq(File.join('/cache/b', 'rubocop_cache'))
+    end
+
+    it 'does not let the first inspected project pin the root for later projects' do
+      file_a = config_for('project_a', '/cache/a')
+      file_b = config_for('project_b', '/cache/b')
+
+      # Inspect B first, then A: the order must not collapse both onto B's root.
+      expect(described_class.cache_root_for_file(file_b, config_store))
+        .to eq(File.join('/cache/b', 'rubocop_cache'))
+      expect(described_class.cache_root_for_file(file_a, config_store))
+        .to eq(File.join('/cache/a', 'rubocop_cache'))
+      expect(described_class.cache_root_for_file(file_b, config_store))
+        .to eq(File.join('/cache/b', 'rubocop_cache'))
+    end
+
+    it 'lets an explicit override win for every file regardless of its configuration' do
+      file_a = config_for('project_a', '/cache/a')
+      file_b = config_for('project_b', '/cache/b')
+
+      [file_a, file_b].each do |file|
+        expect(described_class.cache_root_for_file(file, config_store, '/override'))
+          .to eq(File.join('/override', 'rubocop_cache'))
+      end
+    end
+
+    it 'falls back to the per-project root once the override is removed' do
+      file_a = config_for('project_a', '/cache/a')
+
+      expect(described_class.cache_root_for_file(file_a, config_store, '/override'))
+        .to eq(File.join('/override', 'rubocop_cache'))
+      expect(described_class.cache_root_for_file(file_a, config_store))
+        .to eq(File.join('/cache/a', 'rubocop_cache'))
+    end
+
+    it 'anchors a relative CacheRootDirectory next to the declaring config file' do
+      dir = File.expand_path('nested')
+      create_file(File.join(dir, '.rubocop.yml'), <<~YAML)
+        AllCops:
+          DisabledByDefault: true
+          CacheRootDirectory: relative_cache
+      YAML
+      file = create_file(File.join(dir, 'example.rb'), "puts 'x'\n")
+
+      expect(described_class.cache_root_for_file(file, config_store))
+        .to eq(File.join(dir, 'relative_cache', 'rubocop_cache'))
+    end
+
+    it 'keeps the RUBOCOP_CACHE_ROOT environment variable preeminent' do
+      file_a = config_for('project_a', '/cache/a')
+
+      begin
+        ENV['RUBOCOP_CACHE_ROOT'] = '/env/root'
+        described_class.reset_config_cache
+        expect(described_class.cache_root_for_file(file_a, config_store))
+          .to eq(File.join('/env/root', 'rubocop_cache'))
+      ensure
+        ENV.delete('RUBOCOP_CACHE_ROOT')
+        described_class.reset_config_cache
+      end
+    end
+  end
 end

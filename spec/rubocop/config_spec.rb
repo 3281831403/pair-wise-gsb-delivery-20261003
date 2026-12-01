@@ -570,6 +570,38 @@ RSpec.describe RuboCop::Config do
     end
   end
 
+  describe '#cache_root_directory' do
+    let(:loaded_path) { '/home/foo/project/.rubocop.yml' }
+
+    context 'when CacheRootDirectory is not set' do
+      let(:hash) { { 'AllCops' => {} } }
+
+      it 'returns nil so the environment/default fallback is used' do
+        expect(configuration.cache_root_directory).to be_nil
+      end
+    end
+
+    context 'when CacheRootDirectory is absolute' do
+      let(:hash) { { 'AllCops' => { 'CacheRootDirectory' => '/var/cache/rubocop' } } }
+
+      it 'returns the directory unchanged' do
+        expect(configuration.cache_root_directory).to eq('/var/cache/rubocop')
+      end
+    end
+
+    context 'when CacheRootDirectory is relative' do
+      let(:hash) { { 'AllCops' => { 'CacheRootDirectory' => 'tmp/cache' } } }
+
+      before do
+        allow(configuration).to receive(:base_dir_for_path_parameters).and_return('/home/foo/project')
+      end
+
+      it 'is anchored to the directory of the config that declares it' do
+        expect(configuration.cache_root_directory).to eq('/home/foo/project/tmp/cache')
+      end
+    end
+  end
+
   describe '#file_to_include?' do
     let(:hash) { { 'AllCops' => { 'Include' => ['**/Gemfile', 'config/unicorn.rb.example'] } } }
 

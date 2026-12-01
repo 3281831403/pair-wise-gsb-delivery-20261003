@@ -1,0 +1,6 @@
+AllCops:
+  NewCops: disable
+  DisabledByDefault: true
+Style/StringLiterals:
+  Enabled: true
+  EnforcedStyle: double_quotes

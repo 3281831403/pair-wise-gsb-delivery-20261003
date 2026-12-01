@@ -1,0 +1,1 @@
+[{"severity":"convention","location":{"begin_pos":5,"end_pos":12},"message":"Style/StringLiterals: Prefer single-quoted strings when you don't need string interpolation or special symbols.","cop_name":"Style/StringLiterals","status":"uncorrected","corrections":[{"begin_pos":5,"end_pos":12,"replacement":"'hello'"}],"correction_safe":true}]

@@ -212,6 +212,20 @@ module RuboCop
       @for_all_cops ||= self['AllCops'] || {}
     end
 
+    # Resolves `AllCops: CacheRootDirectory` for this effective configuration.
+    # A relative directory is anchored to the location of the configuration file
+    # that declares it, mirroring how other paths in a config are resolved, so
+    # checkouts inspected from a shared working directory keep their caches apart.
+    # Returns nil when no directory is configured, leaving the environment/default
+    # fallback in `CacheConfig` untouched.
+    def cache_root_directory
+      directory = for_all_cops['CacheRootDirectory']
+      return nil unless directory
+      return directory if absolute?(directory)
+
+      File.expand_path(File.join(base_dir_for_path_parameters, directory))
+    end
+
     def cop_enabled?(name)
       !!for_cop(name)['Enabled']
     end

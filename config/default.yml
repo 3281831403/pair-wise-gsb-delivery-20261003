@@ -138,6 +138,10 @@ AllCops:
   # CacheRootDirectory is ~ (nil), which it is by default, the root will be
   # taken from the environment variable `$XDG_CACHE_HOME` if it is set, or if
   # `$XDG_CACHE_HOME` is not set, it will be `$HOME/.cache/`.
+  # A relative directory is resolved from the location of the configuration
+  # file that declares it, so each project can keep its cache next to itself.
+  # When several projects are inspected in one process, the effective value of
+  # each file's configuration is used independently.
   # The CacheRootDirectory can be overwritten by passing the `--cache-root` command
   # line option or by setting `$RUBOCOP_CACHE_ROOT` environment variable.
   CacheRootDirectory: ~

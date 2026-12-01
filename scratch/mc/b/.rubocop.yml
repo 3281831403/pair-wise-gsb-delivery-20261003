@@ -1,0 +1,5 @@
+inherit_from: "F:/GSB/workspaces/midnight-personal-110-20261202/native/56574/scratch/mc/s.yml"
+AllCops:
+  CacheRootDirectory: F:/GSB/workspaces/midnight-personal-110-20261202/native/56574/scratch/mc/cb
+Style/StringLiterals:
+  EnforcedStyle: single_quotes
