@@ -166,6 +166,58 @@ working. This way, if a worker with active scheduler dies, the scheduling work w
 up by other workers with the scheduling component enabled.
 
 
+## Mixed-Second and Microsecond Schedules
+
+During a migration from older RQ processes, `ScheduledJobRegistry` can contain two kinds of
+sorted-set scores:
+
+- Legacy reservations written by older processes are integer Unix seconds.
+- New reservations are UTC Unix timestamps as floats and retain microsecond precision.
+
+Timezone-aware datetimes are converted to UTC normally. Naive datetimes keep the historical
+rule: they are interpreted in the process's local timezone at their wall-clock date, including
+that date's DST offset. Redis sorted sets still order by score first and by job ID bytes for
+equal scores, so jobs sharing an integer second retain Redis' deterministic member ordering.
+
+A migration round should capture one inclusive deadline and reuse it for every page and every
+promotion check:
+
+```python
+from rq.registry import ScheduledJobRegistry
+from rq.scheduled_migration import freeze_deadline, promote_due_jobs
+
+registry = ScheduledJobRegistry(queue=queue)
+deadline = freeze_deadline()  # Or a controlled clock value in tests/demos
+
+# The same deadline is passed to every page; advancing the clock starts a new round.
+page = registry.get_jobs_to_schedule(deadline, chunk_size=1)
+batch = promote_due_jobs(registry, queue, deadline=deadline, chunk_size=1000)
+```
+
+`read_due_page(registry, deadline, page_size=1, page=0)` and `iter_due_pages()` provide
+offset-based pagination in Redis score/member order. The deadline comparison is inclusive
+(`score <= deadline`), so a job scheduled exactly at the boundary is due in that round while a
+slightly later subsecond job is not.
+
+Normal jobs are claimed with a WATCH/MULTI transaction that rechecks registry membership and the
+fixed deadline, enqueues through the normal `Queue._enqueue_job()` path, and removes the
+sorted-set member. A promoter that loses the claim reports `CONTENTED` or `ALREADY_CLAIMED` and
+does not push another queue entry. If enqueue fails, the scheduled member remains available;
+another Worker scheduler or application-triggered promoter can retry with the same deadline.
+Rate-limited jobs continue through RQ's rate-limit promotion path.
+
+A deterministic, sleep-free demonstration with a controlled clock and `fakeredis` is included:
+
+```console
+.venv\Scripts\python.exe examples\migration_subsecond_demo.py
+```
+
+The demo prepares one legacy whole-second item and two subsecond items in the same second, pages
+through the exact-boundary read without moving the deadline, simulates a failed first promotion,
+hands the same deadline to a second promoter, advances past the later boundary, and prints the
+sorted-set scores, final queue order, and jobs observed by the business consumer.
+
+
 ## Safe Importing of the Worker Module
 
 When running the worker programmatically with the scheduler, you must keep in mind that the

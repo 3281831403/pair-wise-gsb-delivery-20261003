@@ -28,9 +28,10 @@ from .job import Job
 from .logutils import setup_loghandlers
 from .queue import Queue
 from .registry import ScheduledJobRegistry
+from .scheduled_migration import PromotionStatus, promote_due_jobs
 from .scripts import ACQUIRE_OR_REFRESH_LOCK_SCRIPT, acquire_or_refresh_lock, release_lock
 from .serializers import resolve_serializer
-from .utils import current_timestamp, decode_redis_hash, now, parse_names, utcformat, utcparse
+from .utils import decode_redis_hash, now, parse_names, utcformat, utcparse
 
 ForkProcess: type[BaseProcess]
 try:
@@ -243,46 +244,24 @@ class RQScheduler:
             self.prepare_registries()
 
         for registry in self._scheduled_job_registries:
-            timestamp = current_timestamp()
-
-            # TODO: try to use Lua script to make get_jobs_to_schedule()
-            # and remove_jobs() atomic
-            job_ids = registry.get_jobs_to_schedule(timestamp)
-
-            if not job_ids:
-                continue
-
             queue = self.queue_class(
                 registry.name, connection=self.connection, job_class=self.job_class, serializer=self.serializer
             )
 
-            jobs = self.job_class.fetch_many(job_ids, connection=self.connection, serializer=self.serializer)
-            normal_jobs = []
-            jobs_with_rate_limit = []
-            missing_job_ids = []
-
-            for job_id, job in zip(job_ids, jobs):
-                if job is None:
-                    missing_job_ids.append(job_id)
-                elif job.has_rate_limit:
-                    jobs_with_rate_limit.append(job)
-                else:
-                    normal_jobs.append(job)
-
-            if normal_jobs or missing_job_ids:
-                with self.connection.pipeline() as pipeline:
-                    for job in normal_jobs:
-                        queue._enqueue_job(job, pipeline=pipeline, at_front=job.should_enqueue_at_front())
-                        registry.remove(job.id, pipeline=pipeline)
-                    for job_id in missing_job_ids:
-                        registry.remove(job_id, pipeline=pipeline)
-                    pipeline.execute()
-
-            for job in jobs_with_rate_limit:
-                with self.connection.pipeline() as pipeline:
-                    registry.remove(job.id, pipeline=pipeline)
-                    queue._enqueue_rate_limited_job(job, pipeline=pipeline, at_front=job.should_enqueue_at_front())
-                    pipeline.execute()
+            # The deadline is captured once for this registry round and passed
+            # to every claim/read. Clock advancement during promotion cannot
+            # move a not-yet-selected score into this batch.
+            batch = promote_due_jobs(
+                registry,
+                queue,
+                job_class=self.job_class,
+            )
+            for outcome in batch.outcomes:
+                if outcome.status is PromotionStatus.FAILED:
+                    self.log.error(
+                        'Failed to promote scheduled job %s; it remains available for the next round',
+                        outcome.job_id,
+                    )
         self._status = self.Status.STARTED
 
     def _install_signal_handlers(self):

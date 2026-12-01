@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import calendar
 import logging
 import warnings
 from collections.abc import Sequence
@@ -20,7 +19,16 @@ from .job_lifecycle import call_exception_handlers, record_job_failure
 from .queue import Queue
 from .rate_limit import RateLimitRegistry, release_slot
 from .timeouts import BaseDeathPenalty, UnixSignalDeathPenalty
-from .utils import as_text, backend_class, current_timestamp, now, parse_composite_key
+from .utils import (
+    as_text,
+    backend_class,
+    current_timestamp,
+    current_timestamp_with_microseconds,
+    datetime_from_timestamp,
+    now,
+    parse_composite_key,
+    timestamp_from_datetime,
+)
 
 if TYPE_CHECKING:
     from redis import Redis
@@ -655,12 +663,16 @@ class ScheduledJobRegistry(BaseRegistry):
         """
         Adds job to registry, scored by its execution time (in UTC).
         If datetime has no tzinfo, it will assume local timezone.
+
+        Scores are UTC Unix timestamps as floats. Whole-second legacy
+        appointments remain integer-valued scores; new appointments preserve
+        microsecond precision in the Redis sorted-set score.
         """
         # If datetime has no timezone, assume server's local timezone (with that date's DST offset)
         if not scheduled_datetime.tzinfo:
             scheduled_datetime = scheduled_datetime.astimezone()
 
-        timestamp = calendar.timegm(scheduled_datetime.utctimetuple())
+        timestamp = timestamp_from_datetime(scheduled_datetime)
         connection = pipeline if pipeline is not None else self.connection
         return connection.zadd(self.key, {job.id: timestamp})
 
@@ -678,18 +690,25 @@ class ScheduledJobRegistry(BaseRegistry):
         score: int = timestamp if timestamp is not None else current_timestamp()
         return connection.zremrangebyscore(self.key, 0, score)
 
-    def get_jobs_to_schedule(self, timestamp: int | None = None, chunk_size: int = 1000) -> list[str]:
+    def get_jobs_to_schedule(
+        self, timestamp: float | None = None, chunk_size: int = 1000, offset: int = 0
+    ) -> list[str]:
         """Gets a list of job IDs that should be scheduled.
 
         Args:
-            timestamp (Optional[int]): _description_. Defaults to None.
+            timestamp (Optional[float]): Inclusive fixed deadline as a UTC Unix timestamp.
+                Defaults to the current microsecond timestamp.
             chunk_size (int, optional): _description_. Defaults to 1000.
+            offset (int, optional): Zero-based offset within the score/member ordering.
+                Use the same ``timestamp`` for every page in one migration round.
 
         Returns:
             jobs (List[str]): A list of Job ids
         """
-        score: int = timestamp if timestamp is not None else current_timestamp()
-        jobs_to_schedule = self.connection.zrangebyscore(self.key, 0, score, start=0, num=chunk_size)
+        score: float = timestamp if timestamp is not None else current_timestamp_with_microseconds()
+        jobs_to_schedule = self.connection.zrangebyscore(
+            self.key, 0, score, start=offset, num=chunk_size
+        )
         return [as_text(job_id) for job_id in jobs_to_schedule]
 
     def get_scheduled_time(self, job_or_id: Job | str) -> datetime:
@@ -710,10 +729,10 @@ class ScheduledJobRegistry(BaseRegistry):
             job_id = job_or_id
 
         score = self.connection.zscore(self.key, job_id)
-        if not score:
+        if score is None:
             raise NoSuchJobError
 
-        return datetime.fromtimestamp(score, tz=timezone.utc)
+        return datetime_from_timestamp(score)
 
 
 class CanceledJobRegistry(BaseRegistry):

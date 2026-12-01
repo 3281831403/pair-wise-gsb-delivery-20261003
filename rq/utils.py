@@ -400,6 +400,38 @@ def current_timestamp() -> int:
     return calendar.timegm(now().utctimetuple())
 
 
+def current_timestamp_with_microseconds() -> float:
+    """Returns the current UTC timestamp as a float with microsecond precision."""
+    return now().timestamp()
+
+
+def timestamp_from_datetime(value: datetime.datetime) -> float:
+    """Converts a datetime to a UTC Unix timestamp with microsecond precision.
+
+    Naive datetimes are interpreted using the process's local timezone, matching
+    the historical behavior of ``ScheduledJobRegistry.schedule``.
+    """
+    if value.tzinfo is None:
+        value = value.astimezone()
+    return value.timestamp()
+
+
+def datetime_from_timestamp(score: float | int | str | bytes) -> datetime.datetime:
+    """Decodes a Redis sorted-set score into a UTC datetime.
+
+    Scores are IEEE-754 doubles. RQ writes schedule scores at microsecond
+    resolution, so round the decoded score to the nearest microsecond before
+    constructing the datetime. Legacy integer scores decode with zero
+    microseconds.
+    """
+    if isinstance(score, bytes):
+        score = score.decode('utf-8')
+    microseconds = int(round(float(score) * 1_000_000))
+    return datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(
+        microseconds=microseconds
+    )
+
+
 def backend_class(holder, default_name, override=None) -> type:
     """Get a backend class using its default attribute name or an override
 
