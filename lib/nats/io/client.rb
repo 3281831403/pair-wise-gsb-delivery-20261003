@@ -358,6 +358,16 @@ module NATS
         else
           URI.parse(u)
         end
+
+        # A server given without a port is dialed on the default port of its
+        # scheme, as connecting does, so that "other" and "other:4222" name
+        # one server and the one that stays can be dialed.
+        nats_uri.port ||= effective_port(nats_uri)
+
+        # The same server listed twice, such as "other" and "other:4222", is
+        # dialed once: the first entry keeps the settings it was given.
+        next if @server_pool.any? { |srv| server_identity(srv[:uri]) == server_identity(nats_uri) }
+
         @server_pool << {
           uri: nats_uri,
           hostname: nats_uri.hostname
@@ -902,32 +912,31 @@ module NATS
         if !@options[:ignore_discovered_urls] && connect_urls
           srvs = []
           connect_urls.each do |url|
-            # Use the same scheme as the currently in use URI.
-            scheme = @uri.scheme
-            u = URI.parse("#{scheme}://#{url}")
+            u = discovered_uri(url)
+            next unless u
 
-            # Skip in case it is the current server which we already know
-            next if @uri.hostname == u.hostname && @uri.port == u.port
+            # An endpoint that the client already knows is not announced
+            # again, whether this INFO names it twice, an earlier INFO listed
+            # it, it is waiting in the pool, or it is the server that the
+            # client is connected or connecting to. Keeping the entry that is
+            # there keeps the attempts it has made and its place in the
+            # rotation, and a server configured by hand keeps the settings it
+            # was given, such as its credentials.
+            next if known_endpoint?(u, srvs)
 
-            present = server_pool.detect do |srv|
-              srv[:uri].hostname == u.hostname && srv[:uri].port == u.port
+            # Let explicit user and pass options set the credentials.
+            u.user = options[:user] if options[:user]
+            u.password = options[:pass] if options[:pass]
+
+            # Use creds from the current server if not set explicitly.
+            if @uri
+              u.user ||= @uri.user if @uri.user
+              u.password ||= @uri.password if @uri.password
             end
 
-            if !present
-              # Let explicit user and pass options set the credentials.
-              u.user = options[:user] if options[:user]
-              u.password = options[:pass] if options[:pass]
-
-              # Use creds from the current server if not set explicitly.
-              if @uri
-                u.user ||= @uri.user if @uri.user
-                u.password ||= @uri.password if @uri.password
-              end
-
-              # NOTE: Auto discovery won't work here when TLS host verification is enabled.
-              srv = {uri: u, reconnect_attempts: 0, discovered: true, hostname: u.hostname}
-              srvs << srv
-            end
+            # NOTE: Auto discovery won't work here when TLS host verification is enabled.
+            srv = {uri: u, reconnect_attempts: 0, discovered: true, hostname: u.hostname}
+            srvs << srv
           end
           srvs.shuffle! unless @options[:dont_randomize_servers]
 
@@ -937,6 +946,61 @@ module NATS
       end
 
       @server_info
+    end
+
+    # The URI of a connect_urls entry. An entry names a host and a port, with
+    # an IPv6 address in brackets, in the scheme of the connection that
+    # listed it. An entry without a port is dialed on the default port of
+    # that scheme, as connecting does, so that "other" and "other:4222" name
+    # one endpoint as "other:4222" and "nats://other:4222" do. User info in
+    # an entry is not used: a discovered server gets the credentials of the
+    # client. Nil for an entry that is not an address of this connection,
+    # which is skipped.
+    def discovered_uri(entry)
+      return nil unless entry.is_a?(String)
+
+      if entry.include?("://")
+        scheme, address = entry.split("://", 2)
+        return nil unless scheme.casecmp?(@uri.scheme)
+        entry = address
+      end
+
+      u = URI.parse("#{@uri.scheme}://#{entry}")
+      return nil if u.host.to_s.empty? || !u.path.empty? || u.query || u.fragment
+
+      port = u.port || effective_port(u)
+      return nil unless port.between?(1, 65535)
+
+      URI.parse("#{@uri.scheme}://#{u.host}:#{port}")
+    rescue URI::Error
+      nil
+    end
+
+    # The identity of an endpoint: the host and the port a connection to it is
+    # dialed on. Servers of one host on different ports are endpoints of their
+    # own; one server on one port is one endpoint whatever the spelling of its
+    # address, so that "other", "other:4222" and "nats://other:4222" are one.
+    # What a connection to it uses, such as its credentials or TLS, is not part
+    # of the identity: the candidate that the client already has keeps them.
+    def server_identity(uri)
+      [uri.hostname.to_s.downcase, effective_port(uri)]
+    end
+
+    # The port a server is dialed on: the one in its URL, or the default port
+    # of its scheme, as connecting it does.
+    def effective_port(uri)
+      uri.port || DEFAULT_PORT.fetch(uri.scheme&.to_sym, DEFAULT_PORT[:nats])
+    end
+
+    # Whether the endpoint is one that the client already knows: the server
+    # it is connected or connecting to, one in the pool, or one this INFO
+    # announced earlier.
+    def known_endpoint?(uri, announced)
+      identity = server_identity(uri)
+      return true if @uri && server_identity(@uri) == identity
+
+      server_pool.any? { |srv| server_identity(srv[:uri]) == identity } ||
+        announced.any? { |srv| server_identity(srv[:uri]) == identity }
     end
 
     def process_hdr(header)

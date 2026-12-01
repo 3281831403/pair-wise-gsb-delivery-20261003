@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A server that `connect_urls` names more than once, in one `INFO` or in later ones, is one candidate for reconnecting, not one per mention. The client added an entry whenever no pool entry matched it, which a repeated list defeated: it appended the same servers again and again, and the rotation then dialed the same failing server several times in a row, keeping the attempts of each copy apart. An endpoint is now identified by its host and the port it is dialed on, so servers of one host on different ports stay apart, while `other`, `other:4222` and `nats://other:4222` are one. A candidate that is already in the pool keeps its entry: the attempts it has made, its place in the rotation, and, for a server configured by hand, the settings it was given, such as its credentials. An `INFO` that repeats the endpoint of a candidate under way does not replace the attempt either. Configured servers are deduplicated too, and an entry without a port is dialed on the default port of its scheme, as connecting does.
 - `publish` and `publish_msg` raise `NATS::IO::MaxPayloadError` (`nats: maximum payload exceeded`) when the payload is over the `max_payload` from the server's `INFO`, before anything is written. The server closes the connection for that, which drops every other request on it. A payload of exactly `max_payload` is sent. For a message with headers the limit applies to the header block and the body together, which is the size in the `HPUB` line. No `max_payload` yet, or `0`, is not a limit.
 
 ## v2.7.0

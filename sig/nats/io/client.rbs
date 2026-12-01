@@ -161,6 +161,14 @@ module NATS
 
     def process_info: (String) -> Hash[Symbol, untyped]
 
+    def discovered_uri: (untyped) -> URI::Generic?
+
+    def server_identity: (URI::Generic) -> [String, Integer]
+
+    def effective_port: (URI::Generic) -> Integer
+
+    def known_endpoint?: (URI::Generic, Array[untyped]) -> bool
+
     def process_hdr: (String) -> Hash[String, untyped]?
 
     def process_pong: () -> void
