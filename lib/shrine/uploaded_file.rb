@@ -92,16 +92,53 @@ class Shrine
       #
       #     uploaded_file.open { |io| io.read } # the IO is automatically closed
       def open(**)
-        @io.close if @io
-        @io = _open(**)
+        block_open = block_given?
 
-        return @io unless block_given?
+        if block_open
+          # An IO lent to an enclosing block can never be swapped out from
+          # underneath it; a freshly opened candidate is closed immediately.
+          if block_taken?
+            new_io = _open(**)
+            new_io.close
+          else
+            @io = _open(**) unless opened?
+          end
+          @io_block_depth = block_depth + 1
+        elsif opened?
+          new_io = _open(**)
+          begin
+            initialize_io(new_io)
+          rescue
+            # The candidate failed to finish initializing before it could take
+            # over, so it is cleaned up by its owner while the previously
+            # selected stream remains readable at its current position.
+            new_io.close
+            raise
+          end
+          old_io = @io
+          begin
+            old_io.close
+          rescue => error
+            # The old stream could not hand over ownership, so the candidate
+            # stream never took over and is cleaned up by its owner instead.
+            new_io.close
+            raise error
+          end
+          @io = new_io
+        else
+          @io = _open(**)
+        end
+
+        return @io unless block_open
 
         begin
           yield @io
         ensure
-          close
-          @io = nil
+          @io_block_depth -= 1
+          if block_depth.zero?
+            close
+            @io = nil
+          end
         end
       end
 
@@ -173,6 +210,7 @@ class Shrine
       def close
         io.close if opened?
         @io = nil
+        @io_block_depth = 0
       end
 
       # Returns whether the file has already been opened.
@@ -267,6 +305,20 @@ class Shrine
 
       def _open(**)
         storage.open(id, **)
+      end
+
+      # Storages may define an initialization step that has to succeed before
+      # the newly opened IO is allowed to take over the selected stream.
+      def initialize_io(io)
+        io.initialize_uploaded_file_io if io.respond_to?(:initialize_uploaded_file_io)
+      end
+
+      def block_depth
+        @io_block_depth || 0
+      end
+
+      def block_taken?
+        block_depth.positive?
       end
     end
 

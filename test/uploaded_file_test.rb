@@ -2,6 +2,110 @@ require "test_helper"
 require "shrine/storage/file_system"
 require "set"
 
+class SwitchingOpenError < StandardError; end
+
+class CloseIOError < StandardError; end
+
+OLD_IO_CLOSE_ERROR_MESSAGE      = "old stream could not be closed"
+CANDIDATE_CLOSE_ERROR_MESSAGE   = "candidate stream could not be closed"
+CANDIDATE_OPEN_ERROR_MESSAGE    = "candidate stream failed to initialize"
+
+class SwitchingIO
+  attr_accessor :fail_close
+  attr_reader :close_record, :pos
+
+  def initialize(content, close_record:, close_error_message: OLD_IO_CLOSE_ERROR_MESSAGE,
+                 fail_close: false, open_error: false)
+    @io           = StringIO.new(content)
+    @close_record = close_record
+    @close_error_message = close_error_message
+    @fail_close   = fail_close
+    @open_error   = open_error
+    @closed       = false
+    @pos          = 0
+  end
+
+  def read(length = nil)
+    result = @io.read(length)
+    @pos = @io.pos
+    result
+  end
+
+  def eof?
+    @io.eof?
+  end
+
+  def initialize_uploaded_file_io
+    raise SwitchingOpenError.new(CANDIDATE_OPEN_ERROR_MESSAGE) if @open_error
+  end
+
+  def rewind
+    @io.rewind
+    @pos = 0
+  end
+
+  def size
+    @io.size
+  end
+
+  def close
+    @close_record << self
+    raise CloseIOError.new(@close_error_message) if @fail_close
+
+    @closed = true
+  end
+
+  def closed?
+    @closed
+  end
+end
+
+class SwitchingStorage < Shrine::Storage::Memory
+  attr_reader :handles
+
+  def initialize(*)
+    super
+    @handles      = []
+    @close_record = []
+    @next_options = []
+  end
+
+  def fail_next_open
+    @next_options << { open_error: true }
+  end
+
+  def fail_next_candidate_close
+    @next_options << { fail_close: true }
+  end
+
+  def open(id, **)
+    options = @next_options.shift || {}
+
+    if options[:fail_close]
+      handle = SwitchingIO.new(
+        store.fetch(id),
+        close_record:        @close_record,
+        close_error_message: CANDIDATE_CLOSE_ERROR_MESSAGE,
+        fail_close:          true,
+      )
+    elsif options[:open_error]
+      handle = SwitchingIO.new(
+        store.fetch(id),
+        close_record: @close_record,
+        open_error:   true,
+      )
+    else
+      handle = SwitchingIO.new(store.fetch(id), close_record: @close_record)
+    end
+    @handles << handle
+    handle
+  end
+
+  def close_record
+    @close_record
+  end
+end
+
 describe Shrine::UploadedFile do
   before do
     @uploader = uploader(:store)
@@ -11,6 +115,17 @@ describe Shrine::UploadedFile do
   def uploaded_file(data = {})
     data = { id: "foo", storage: :store, metadata: {} }.merge(data)
     @shrine::UploadedFile.new(data)
+  end
+
+  def switching_storage
+    @switching_storage ||= SwitchingStorage.new
+  end
+
+  def switching_uploaded_file(content)
+    @switching_storage = SwitchingStorage.new
+    @shrine.storages[:switching] = switching_storage
+    switching_storage.upload(fakeio(content), "foo")
+    @shrine::UploadedFile.new(id: "foo", storage: :switching, metadata: {})
   end
 
   it "is an IO" do
@@ -352,6 +467,104 @@ describe Shrine::UploadedFile do
       uploaded_file = @uploader.upload(fakeio)
       @uploader.storage.expects(:open).with(uploaded_file.id, foo: "bar").returns(fakeio)
       uploaded_file.open(foo: "bar") {}
+    end
+
+    it "keeps reading from the old stream when the replacement open fails" do
+      uploaded_file = switching_uploaded_file("abcdef")
+      old_io       = uploaded_file.to_io
+
+      assert_equal "ab", uploaded_file.read(2)
+
+      switching_storage.fail_next_open
+      error = assert_raises(SwitchingOpenError) { uploaded_file.open(foo: "bar") }
+
+      candidate_io = switching_storage.handles.last
+      assert_equal "cd", uploaded_file.read(2)
+      assert_equal "ef", uploaded_file.read(2)
+      assert_equal old_io, uploaded_file.to_io
+      refute old_io.closed?
+      assert_equal 6, old_io.pos
+      assert_equal CANDIDATE_OPEN_ERROR_MESSAGE, error.message
+      assert_includes candidate_io.close_record, candidate_io
+      refute_includes old_io.close_record, old_io
+    end
+
+    it "switches to the new stream once it has been fully opened" do
+      uploaded_file = switching_uploaded_file("abcdef")
+
+      old_io = uploaded_file.open
+      old_io.read(2)
+      new_io = uploaded_file.open(foo: "bar")
+
+      assert_includes old_io.close_record, old_io
+      assert_equal new_io, uploaded_file.to_io
+      assert_equal 0, new_io.pos
+      assert_equal "abcdef", uploaded_file.read
+    end
+
+    it "does not swap the IO while it is lent to a block" do
+      uploaded_file = switching_uploaded_file("abcdef")
+
+      block_io = nil
+      uploaded_file.open do |io|
+        block_io = io
+        io.read(2)
+
+        handles_before = switching_storage.handles.size
+        uploaded_file.open(foo: "bar") { }
+        replacement    = switching_storage.handles[handles_before]
+
+        assert_equal block_io, uploaded_file.to_io
+        assert replacement.closed?
+        assert_equal "cd", uploaded_file.read(2)
+      end
+
+      assert block_io.closed?
+      assert_includes block_io.close_record, block_io
+      refute uploaded_file.opened?
+    end
+
+    it "closes the candidate when the old stream cannot be closed" do
+      uploaded_file = switching_uploaded_file("abcdef")
+
+      old_io = uploaded_file.open
+      old_io.read(2)
+      old_io.fail_close = true
+
+      error = assert_raises(CloseIOError) { uploaded_file.open(foo: "bar") }
+
+      candidate_io = switching_storage.handles.last
+      assert_equal OLD_IO_CLOSE_ERROR_MESSAGE, error.message
+      assert_equal old_io, uploaded_file.to_io
+      assert_equal 2, old_io.pos
+      assert_includes candidate_io.close_record, candidate_io
+    end
+
+    it "reports the candidate close error without touching the old stream" do
+      uploaded_file = switching_uploaded_file("abcdef")
+
+      old_io = uploaded_file.open
+      old_io.read(2)
+      switching_storage.fail_next_candidate_close
+
+      selected_io_during_error = nil
+      error = assert_raises(CloseIOError) do
+        uploaded_file.open do |io|
+          io.read(1)
+          begin
+            uploaded_file.open(foo: "bar") { }
+          rescue CloseIOError => nested_error
+            selected_io_during_error = uploaded_file.to_io
+            raise nested_error
+          end
+        end
+      end
+
+      candidate_io = switching_storage.handles.find(&:fail_close)
+      assert_equal CANDIDATE_CLOSE_ERROR_MESSAGE, error.message
+      assert_equal old_io, selected_io_during_error
+      assert_equal 3, old_io.pos
+      assert_includes candidate_io.close_record, candidate_io
     end
   end
 
