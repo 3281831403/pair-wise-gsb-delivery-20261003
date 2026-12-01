@@ -9,7 +9,7 @@ from http.client import HTTPException as HTTPException
 from io import BytesIO, IOBase
 
 from ...exceptions import InvalidHeader, TimeoutError
-from ...response import BaseHTTPResponse
+from ...response import BaseHTTPResponse, DrainDiagnostics
 from ...util.retry import Retry
 from .request import EmscriptenRequest
 
@@ -196,7 +196,7 @@ class EmscriptenHttpResponseWrapper(BaseHTTPResponse):
         self._pool._put_conn(self._connection)
         self._connection = None
 
-    def drain_conn(self) -> None:
+    def drain_conn(self) -> DrainDiagnostics | None:
         self.close()
 
     @property

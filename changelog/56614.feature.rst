@@ -1,0 +1,5 @@
+``HTTPResponse.drain_conn`` now returns a :class:`~urllib3.response.DrainDiagnostics`
+record classifying the drain as fully completed, already empty, prematurely truncated
+or interrupted by an underlying read error, together with the observed connection
+recycling state. The method keeps its tolerant, non-raising behavior for callers
+that ignore the return value and reports the first drain result only once.

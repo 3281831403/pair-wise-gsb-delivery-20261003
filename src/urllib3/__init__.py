@@ -18,7 +18,7 @@ from ._version import __version__
 from .connectionpool import HTTPConnectionPool, HTTPSConnectionPool, connection_from_url
 from .filepost import _TYPE_FIELDS, encode_multipart_formdata
 from .poolmanager import PoolManager, ProxyManager, proxy_from_url
-from .response import BaseHTTPResponse, HTTPResponse
+from .response import BaseHTTPResponse, DrainDiagnostics, DrainStatus, HTTPResponse
 from .util.request import make_headers
 from .util.retry import Retry
 from .util.timeout import Timeout
@@ -56,6 +56,8 @@ __all__ = (
     "PoolManager",
     "ProxyManager",
     "HTTPResponse",
+    "DrainDiagnostics",
+    "DrainStatus",
     "Retry",
     "Timeout",
     "add_stderr_logger",

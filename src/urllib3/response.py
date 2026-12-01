@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import enum
 import io
 import json as _json
 import logging
@@ -11,7 +12,9 @@ import typing
 import warnings
 import zlib
 from contextlib import contextmanager
+from dataclasses import dataclass
 from http.client import HTTPMessage as _HttplibHTTPMessage
+from http.client import IncompleteRead as _HttplibIncompleteRead
 from http.client import HTTPResponse as _HttplibHTTPResponse
 from socket import timeout as SocketTimeout
 
@@ -65,6 +68,138 @@ _CHUNK_SIZE_RE = re.compile(rb"[0-9A-Fa-f]+")
 # preventing a malicious server from forcing unbounded buffering (memory exhaustion)
 # via an unterminated chunk-size line.
 _MAX_CHUNK_LINE_LENGTH = 2**16
+
+
+class DrainStatus(enum.Enum):
+    """
+    How a :meth:`HTTPResponse.drain_conn` call ended.
+
+    The status is derived from the actual reads and the protocol state after
+    draining, never from the fact that the call returned without raising.
+    """
+
+    #: The remaining body was read and reached its framed terminal state.
+    COMPLETED = "completed"
+
+    #: There was no readable body left when draining started (the response was
+    #: already fully consumed, had a zero length, or its stream was closed).
+    NO_REMAINING_CONTENT = "no_remaining_content"
+
+    #: The stream ended before the declared ``Content-Length`` was satisfied or
+    #: before a chunked response reached its terminating zero-length chunk.
+    TRUNCATED = "truncated"
+
+    #: A genuine error from the underlying transport/reader interrupted the drain
+    #: (socket reset, TLS failure, read timeout, ...).
+    READ_ERROR = "read_error"
+
+
+# Failure stages reported on :class:`DrainDiagnostics`.
+DRAIN_STAGE_CONTENT_LENGTH = "content_length"
+DRAIN_STAGE_CHUNKED = "chunked"
+DRAIN_STAGE_CHUNKED_TERMINATOR = "chunked_terminator"
+DRAIN_STAGE_FRAMING = "framing"
+DRAIN_STAGE_SOCKET_READ = "socket_read"
+DRAIN_STAGE_TLS_READ = "tls_read"
+DRAIN_STAGE_READ_TIMEOUT = "read_timeout"
+DRAIN_STAGE_READ = "read"
+
+
+@dataclass(frozen=True)
+class DrainDiagnostics:
+    """
+    Observable result of draining the unread remainder of an HTTP response with
+    :meth:`HTTPResponse.drain_conn`.
+
+    The record is a plain value object: it snapshots the drain outcome, the
+    response metadata that remains available for investigation, and the observed
+    connection recycling facts. It does not keep a reference to the response or
+    the connection, so it is safe to log or serialize.
+
+    :param status: The :class:`DrainStatus` classification of the drain.
+    :param reusable: Whether the connection satisfies keep-alive reuse conditions:
+        the body reached its protocol terminal state and the attached connection
+        (when one is tracked) is still connected afterwards.
+    :param bytes_drained: Number of bytes accounted for by the reads performed by
+        this drain call.
+    :param bytes_read_total: Total number of bytes read through the response so far
+        (``HTTPResponse.tell``).
+    :param length_remaining: Remaining ``Content-Length`` budget after draining,
+        or ``None`` for chunked and length-less responses.
+    :param response_status: The response status code, retained on the response.
+    :param content_length: The original ``Content-Length`` header value, if any.
+    :param failure_stage: Protocol/read stage where an early end or failure
+        happened (see the ``DRAIN_STAGE_*`` constants).
+    :param error_type: Class name of the root underlying read error, if any.
+    :param error_message: Message of the root underlying read error, if any.
+    :param connection_released: Whether the connection was handed back to its
+        pool while draining.
+    :param connection_connected: Whether the connection transport is still up
+        after draining; ``None`` when the response does not track a connection.
+    :param connection_identity: ``id()`` of the tracked connection, useful for
+        correlating pool hand-offs in logs.
+    """
+
+    status: DrainStatus
+    reusable: bool
+    bytes_drained: int
+    bytes_read_total: int
+    length_remaining: int | None
+    response_status: int
+    content_length: str | None
+    failure_stage: str | None = None
+    error_type: str | None = None
+    error_message: str | None = None
+    connection_released: bool = False
+    connection_connected: bool | None = None
+    connection_identity: int | None = None
+
+    @property
+    def body_complete(self) -> bool:
+        """True when the body reached its framed terminal state."""
+        return self.status in (
+            DrainStatus.COMPLETED,
+            DrainStatus.NO_REMAINING_CONTENT,
+        )
+
+    def to_dict(self) -> dict[str, typing.Any]:
+        """Return a JSON-friendly representation of the diagnostic record."""
+        return {
+            "status": self.status.value,
+            "body_complete": self.body_complete,
+            "reusable": self.reusable,
+            "bytes_drained": self.bytes_drained,
+            "bytes_read_total": self.bytes_read_total,
+            "length_remaining": self.length_remaining,
+            "response_status": self.response_status,
+            "content_length": self.content_length,
+            "failure_stage": self.failure_stage,
+            "error_type": self.error_type,
+            "error_message": self.error_message,
+            "connection_released": self.connection_released,
+            "connection_connected": self.connection_connected,
+            "connection_identity": self.connection_identity,
+        }
+
+    def __str__(self) -> str:
+        return (
+            "DrainDiagnostics("
+            f"status={self.status.value!r}, reusable={self.reusable}, "
+            f"failure_stage={self.failure_stage!r}, "
+            f"bytes_drained={self.bytes_drained}, "
+            f"length_remaining={self.length_remaining}, "
+            f"connection_released={self.connection_released})"
+        )
+
+
+def _drain_root_error(error: BaseException) -> BaseException:
+    """Follow explicit exception chaining to the root cause of a drain failure."""
+    root = error
+    seen: set[int] = set()
+    while root.__cause__ is not None and id(root.__cause__) not in seen:
+        seen.add(id(root))
+        root = root.__cause__
+    return root
 
 
 class ContentDecoder:
@@ -622,7 +757,7 @@ class BaseHTTPResponse(io.IOBase):
     def release_conn(self) -> None:
         raise NotImplementedError()
 
-    def drain_conn(self) -> None:
+    def drain_conn(self) -> DrainDiagnostics | None:
         raise NotImplementedError()
 
     def shutdown(self) -> None:
@@ -819,6 +954,11 @@ class HTTPResponse(BaseHTTPResponse):
         # Used to return the correct amount of bytes for partial read()s
         self._decoded_buffer = BytesQueueBuffer()
 
+        # Cached result of the first drain_conn() call. Draining is diagnosed
+        # once so repeated calls neither re-release the connection nor replace
+        # the first failure attribution.
+        self._drain_diagnostics: DrainDiagnostics | None = None
+
         # If requested, preload the body.
         if preload_content and not self._body:
             self._body = self.read(decode_content=decode_content)
@@ -830,22 +970,222 @@ class HTTPResponse(BaseHTTPResponse):
         self._pool._put_conn(self._connection)
         self._connection = None
 
-    def drain_conn(self) -> None:
+    def drain_conn(self) -> DrainDiagnostics:
         """
         Read and discard any remaining HTTP response data in the response connection.
 
-        Unread data in the HTTPResponse connection blocks the connection from being released back to the pool.
+        Unread data in the HTTPResponse connection blocks the connection from being
+        released back to the pool.
+
+        This tolerant entry point never raises for the transport/framing errors that
+        used to be swallowed here: the outcome is captured in the returned
+        :class:`DrainDiagnostics`, which classifies the drain as
+        :attr:`DrainStatus.COMPLETED` (body fully read to its framed terminal state),
+        :attr:`DrainStatus.NO_REMAINING_CONTENT` (nothing left to read),
+        :attr:`DrainStatus.TRUNCATED` (declared length or chunked terminator missing)
+        or :attr:`DrainStatus.READ_ERROR` (a genuine underlying read failure).
+
+        Callers that ignore the return value keep the historical fire-and-forget
+        behavior. A response is diagnosed once: subsequent calls return the same
+        record without reading again or handing the connection back to the pool a
+        second time, so the first failure attribution is preserved.
         """
-        try:
-            while self._raw_read(_READ_CHUNK_SIZE):
-                pass
-        except (HTTPError, OSError, BaseSSLError, HTTPException):
-            pass
+        if self._drain_diagnostics is not None:
+            return self._drain_diagnostics
+
+        diagnostics = self._build_drain_diagnostics()
+        self._drain_diagnostics = diagnostics
+
         if self._has_decoded_content:
             # `_raw_read` skips decompression, so we should clean up the
             # decoder to avoid keeping unnecessary data in memory.
             self._decoded_buffer = BytesQueueBuffer()
             self._decoder = None
+
+        return diagnostics
+
+    @property
+    def drain_diagnostics(self) -> DrainDiagnostics | None:
+        """The :class:`DrainDiagnostics` recorded by the last ``drain_conn`` call."""
+        return self._drain_diagnostics
+
+    def _build_drain_diagnostics(self) -> DrainDiagnostics:
+        pool = self._pool
+        # Capture the connection before the read loop: `_error_catcher` may
+        # release it (and clear `self._connection`) as a side effect of a read.
+        connection = self._connection
+
+        stream_available = self._fp is not None
+        had_remaining = self._drain_had_remaining() if stream_available else False
+        bytes_before = self._fp_bytes_read
+
+        error: BaseException | None = None
+        if stream_available:
+            try:
+                while True:
+                    chunk = self._raw_read(_READ_CHUNK_SIZE)
+                    if not chunk:
+                        break
+            except (HTTPError, OSError, BaseSSLError, HTTPException) as exc:
+                # Keep the historical tolerant contract: drain never propagates
+                # these failures. They are classified into the diagnostic record.
+                error = exc
+
+        bytes_drained = self._fp_bytes_read - bytes_before
+        status, failure_stage, root_error = self._classify_drain_result(
+            error, had_remaining
+        )
+
+        error_type: str | None = None
+        error_message: str | None = None
+        if root_error is not None:
+            error_type = type(root_error).__name__
+            error_message = str(root_error)
+
+        connection_released = False
+        connection_connected: bool | None = None
+        connection_identity = id(connection) if connection is not None else None
+        if connection is not None:
+            connection_connected = bool(getattr(connection, "is_connected", False))
+            if pool is not None and pool.pool is not None:
+                try:
+                    connection_released = connection in pool.pool.queue
+                except (TypeError, AttributeError):
+                    # Custom/non-sequence pool queues may not support membership.
+                    connection_released = False
+
+        body_complete = status in (
+            DrainStatus.COMPLETED,
+            DrainStatus.NO_REMAINING_CONTENT,
+        )
+        reusable = body_complete and (
+            connection is None or connection_connected is True
+        )
+
+        return DrainDiagnostics(
+            status=status,
+            reusable=reusable,
+            bytes_drained=bytes_drained,
+            bytes_read_total=self._fp_bytes_read,
+            length_remaining=self.length_remaining,
+            response_status=self.status,
+            content_length=self.headers.get("Content-Length"),
+            failure_stage=failure_stage,
+            error_type=error_type,
+            error_message=error_message or None,
+            connection_released=connection_released,
+            connection_connected=connection_connected,
+            connection_identity=connection_identity,
+        )
+
+    def _classify_drain_result(
+        self,
+        error: BaseException | None,
+        had_remaining: bool,
+    ) -> tuple[DrainStatus, str | None, BaseException | None]:
+        """Classify the drain from the captured failure and the final framing state."""
+        if error is not None:
+            root = _drain_root_error(error)
+
+            # Both urllib3's and stdlib's IncompleteRead signal that the framed
+            # body ended before its declared length/chunk stream was complete.
+            if isinstance(root, _HttplibIncompleteRead):
+                stage = (
+                    DRAIN_STAGE_CHUNKED if self.chunked else DRAIN_STAGE_CONTENT_LENGTH
+                )
+                return DrainStatus.TRUNCATED, stage, root
+            if isinstance(root, InvalidChunkLength):
+                return DrainStatus.TRUNCATED, DRAIN_STAGE_CHUNKED, root
+            if isinstance(root, (SocketTimeout, ReadTimeoutError)):
+                return DrainStatus.READ_ERROR, DRAIN_STAGE_READ_TIMEOUT, root
+            if isinstance(root, BaseSSLError) or isinstance(root, SSLError):
+                return DrainStatus.READ_ERROR, DRAIN_STAGE_TLS_READ, root
+            if isinstance(root, OSError):
+                return DrainStatus.READ_ERROR, DRAIN_STAGE_SOCKET_READ, root
+            if isinstance(root, HTTPException):
+                # Other http.client framing failures (e.g. malformed chunk data).
+                return DrainStatus.TRUNCATED, DRAIN_STAGE_FRAMING, root
+            return DrainStatus.READ_ERROR, DRAIN_STAGE_READ, error
+
+        if self._fp is None:
+            # No live stream to drain: the body (if any) is already held in
+            # memory, so there is nothing left to discard from the connection.
+            return DrainStatus.NO_REMAINING_CONTENT, None, None
+
+        if self.chunked:
+            if not self._chunked_reached_terminal():
+                # Clean EOF without the terminating zero-length chunk/trailer.
+                return (
+                    DrainStatus.TRUNCATED,
+                    DRAIN_STAGE_CHUNKED_TERMINATOR,
+                    None,
+                )
+            return (
+                DrainStatus.COMPLETED
+                if had_remaining
+                else DrainStatus.NO_REMAINING_CONTENT,
+                None,
+                None,
+            )
+
+        if self.length_remaining is not None:
+            if self.length_remaining > 0:
+                # Short EOF without a raised error (e.g. enforce_content_length=False
+                # or a custom reader): the declared budget was not satisfied.
+                return (
+                    DrainStatus.TRUNCATED,
+                    DRAIN_STAGE_CONTENT_LENGTH,
+                    None,
+                )
+            return (
+                DrainStatus.COMPLETED
+                if had_remaining
+                else DrainStatus.NO_REMAINING_CONTENT,
+                None,
+                None,
+            )
+
+        # No Content-Length and no chunked framing: a clean EOF is the protocol
+        # end for a connection-delimited response.
+        return (
+            DrainStatus.COMPLETED
+            if had_remaining
+            else DrainStatus.NO_REMAINING_CONTENT,
+            None,
+            None,
+        )
+
+    def _drain_had_remaining(self) -> bool:
+        """Whether the drain is expected to read body bytes on entry."""
+        if self._fp is None or is_fp_closed(self._fp):
+            return False
+        if self.chunked:
+            return not self._chunked_reached_terminal()
+        if self.length_remaining is not None:
+            return self.length_remaining > 0
+        return True
+
+    def _chunked_reached_terminal(self) -> bool:
+        """
+        Whether a chunked response has passed its protocol terminal state.
+
+        For a stdlib ``http.client.HTTPResponse`` reader the terminal state is the
+        consumption of the zero-length chunk plus trailers, after which its raw
+        file pointer is closed and ``chunk_left`` is reset to ``None``. A generic
+        file-like double without those protocol markers cannot prove completion.
+        """
+        stream = self._original_response
+        if stream is None:
+            stream = self._fp
+        if stream is None or not hasattr(stream, "chunked"):
+            return False
+
+        try:
+            stream_closed = stream.isclosed()
+        except AttributeError:
+            stream_closed = bool(getattr(stream, "closed", False))
+
+        return bool(stream_closed) and getattr(stream, "chunk_left", None) is None
 
     @property
     def data(self) -> bytes:

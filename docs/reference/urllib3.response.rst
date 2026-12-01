@@ -19,6 +19,17 @@ Response
     .. autoattribute:: status
     .. autoattribute:: headers
 
+Drain diagnostics
+-----------------
+
+.. autoclass:: urllib3.response.DrainStatus
+    :members:
+    :undoc-members:
+
+.. autoclass:: urllib3.response.DrainDiagnostics
+    :members:
+    :undoc-members:
+
 Decoders
 --------
 
