@@ -22,6 +22,31 @@ $ rq-dashboard
 It can also be integrated easily in your Flask app.
 
 
+## Reading queue positions
+
+`Queue.get_jobs()` returns a compact list and keeps its historical behavior of
+skipping entries whose job hash no longer exists. Queue monitors often need the
+physical Redis list positions instead. Use `preserve_missing=True` to keep a
+`None` placeholder for an expired hash, or use `get_jobs_page()` to also obtain
+the raw job IDs and positions:
+
+```python
+page = queue.get_jobs_page(offset=0, length=20)
+
+for position, job_id, job in zip(page.positions, page.job_ids, page):
+    status = job.get_status(refresh=False) if job is not None else 'expired'
+    print(position, job_id, status)
+```
+
+Pass `page.next_cursor` to the next call instead of a page number. The cursor is
+anchored to the last physical slot in the page, so a monitor can continue after
+head entries are consumed. If an already displayed job is moved back after that
+anchor, or the anchor itself disappears, `page.refresh_required` is true and the
+monitor should start again from position zero. This path never compacts or
+deletes queue entries. `page.mixed_view` separately indicates that the list
+changed around the current page.
+
+
 ## Monitoring at the console
 
 To see what queues exist and what workers are active, just type `rq info`:

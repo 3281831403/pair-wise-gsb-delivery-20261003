@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import uuid
 import warnings
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections import defaultdict, namedtuple
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import total_ordering
 from typing import (
@@ -100,6 +103,201 @@ class EnqueueArgs(NamedTuple):
     args: tuple | list | None
     kwargs: dict | None
     webhooks: Sequence[Webhook] | None
+
+
+@dataclass(frozen=True)
+class QueueJobSlot:
+    """A job ID at its physical position in a Redis queue list."""
+
+    position: int
+    job_id: str
+    job: Job | None
+
+
+@dataclass(frozen=True)
+class QueueJobCursor:
+    """Opaque continuation state for :meth:`Queue.get_jobs_page`.
+
+    The cursor is tied to one queue key and one list anchor. ``seen_ids`` is
+    used to avoid presenting a job again if it is moved back into the queue
+    after the anchor.
+    """
+
+    queue_key: str
+    anchor_id: str
+    anchor_position: int
+    seen_ids: frozenset[str] = field(default_factory=frozenset)
+    version: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            'version': self.version,
+            'queue_key': self.queue_key,
+            'anchor_id': self.anchor_id,
+            'anchor_position': self.anchor_position,
+            'seen_ids': sorted(self.seen_ids),
+        }
+
+    def to_token(self) -> str:
+        """Serialize this cursor for use across monitor requests."""
+        payload = json.dumps(self.to_dict(), separators=(',', ':'), sort_keys=True).encode()
+        return urlsafe_b64encode(payload).decode('ascii')
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> QueueJobCursor:
+        version = int(data.get('version', 1))
+        if version != 1:
+            raise ValueError(f'Unsupported queue cursor version: {version}')
+        queue_key = data['queue_key']
+        anchor_id = data['anchor_id']
+        anchor_position = int(data['anchor_position'])
+        seen_ids = data.get('seen_ids', ())
+        if not isinstance(queue_key, str) or not isinstance(anchor_id, str):
+            raise ValueError('Invalid queue cursor')
+        if anchor_position < 0:
+            raise ValueError('Invalid queue cursor position')
+        if not isinstance(seen_ids, (list, tuple, set, frozenset)):
+            raise ValueError('Invalid queue cursor seen_ids')
+        return cls(
+            queue_key=queue_key,
+            anchor_id=anchor_id,
+            anchor_position=anchor_position,
+            seen_ids=frozenset(str(job_id) for job_id in seen_ids),
+            version=version,
+        )
+
+    @classmethod
+    def from_token(cls, token: str | bytes) -> QueueJobCursor:
+        try:
+            if isinstance(token, str):
+                token = token.encode('ascii')
+            payload = urlsafe_b64decode(token)
+            data = json.loads(payload.decode())
+        except (AttributeError, KeyError, ValueError, TypeError) as exc:
+            raise ValueError('Invalid queue cursor') from exc
+        if not isinstance(data, dict):
+            raise ValueError('Invalid queue cursor')
+        return cls.from_dict(data)
+
+
+class QueueJobPage(list):
+    """A queue page that keeps ``None`` in slots whose job hash is unavailable.
+
+    The object is a normal ``list`` for callers that only need the jobs, while
+    the extra attributes let monitors align the page with Redis list positions
+    and decide whether the next cursor can still be used.
+    """
+
+    def __init__(
+        self,
+        jobs: Sequence[Job | None] = (),
+        *,
+        job_ids: Sequence[str] = (),
+        positions: Sequence[int] = (),
+        next_cursor: QueueJobCursor | None = None,
+        cursor_status: str = 'initial',
+        can_continue: bool = False,
+        refresh_required: bool = False,
+        refresh_reason: str | None = None,
+        snapshot_changed: bool = False,
+        mixed_view: bool = False,
+        page_positions_unchanged: bool = True,
+        anchor_moved: bool = False,
+        has_more: bool = False,
+    ):
+        super().__init__(jobs)
+        self.job_ids = list(job_ids)
+        self.positions = list(positions)
+        self.next_cursor = next_cursor
+        self.cursor_status = cursor_status
+        self.can_continue = can_continue
+        self.refresh_required = refresh_required
+        self.refresh_reason = refresh_reason
+        self.snapshot_changed = snapshot_changed
+        self.mixed_view = mixed_view
+        self.page_positions_unchanged = page_positions_unchanged
+        self.anchor_moved = anchor_moved
+        self.has_more = has_more
+        self.restart_position = 0
+
+    @property
+    def jobs(self) -> QueueJobPage:
+        return self
+
+    @property
+    def slots(self) -> list[QueueJobSlot]:
+        return [
+            QueueJobSlot(position=position, job_id=job_id, job=job)
+            for position, job_id, job in zip(self.positions, self.job_ids, self)
+        ]
+
+    @property
+    def missing(self) -> list[bool]:
+        return [job is None for job in self]
+
+    @property
+    def missing_positions(self) -> list[int]:
+        return [position for position, job in zip(self.positions, self) if job is None]
+
+    @property
+    def next_offset(self) -> int | None:
+        if self.next_cursor is None:
+            return None
+        return self.next_cursor.anchor_position + 1
+
+    @property
+    def stale(self) -> bool:
+        return self.refresh_required
+
+    @property
+    def needs_refresh(self) -> bool:
+        return self.refresh_required
+
+    @property
+    def valid(self) -> bool:
+        return self.can_continue
+
+    @property
+    def is_mixed(self) -> bool:
+        return self.mixed_view
+
+    @property
+    def must_refresh(self) -> bool:
+        return self.refresh_required
+
+    @property
+    def continuation_valid(self) -> bool:
+        return self.can_continue
+
+    @property
+    def cursor_valid(self) -> bool:
+        return self.can_continue
+
+    @property
+    def restart_required(self) -> bool:
+        return self.refresh_required
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a monitor-friendly representation without serializing jobs."""
+        return {
+            'job_ids': self.job_ids,
+            'jobs': [job.id if job is not None else None for job in self],
+            'positions': self.positions,
+            'missing': self.missing,
+            'missing_positions': self.missing_positions,
+            'next_cursor': self.next_cursor.to_token() if self.next_cursor else None,
+            'next_offset': self.next_offset,
+            'cursor_status': self.cursor_status,
+            'can_continue': self.can_continue,
+            'refresh_required': self.refresh_required,
+            'refresh_reason': self.refresh_reason,
+            'snapshot_changed': self.snapshot_changed,
+            'mixed_view': self.mixed_view,
+            'page_positions_unchanged': self.page_positions_unchanged,
+            'anchor_moved': self.anchor_moved,
+            'has_more': self.has_more,
+            'restart_position': self.restart_position,
+        }
 
 
 @total_ordering
@@ -428,16 +626,261 @@ class Queue:
         self.log.debug('Getting jobs for queue %s: %d found.', green(self.name), len(job_ids))
         return job_ids
 
-    def get_jobs(self, offset: int = 0, length: int = -1) -> list[Job]:
+    def _read_all_job_ids(self) -> list[str]:
+        return [as_text(job_id) for job_id in self.connection.lrange(self.key, 0, -1)]
+
+    def _fetch_jobs_for_monitor(self, job_ids: Sequence[str]) -> list[Job | None]:
+        """Fetch jobs without removing stale queue entries.
+
+        ``fetch_job`` intentionally removes IDs whose hashes no longer exist.
+        Monitoring must be read-only, so this path uses the bulk fetch and
+        rejects hashes that belong to another queue without touching the list.
+        """
+        if not job_ids:
+            return []
+        jobs = self.job_class.fetch_many(job_ids, connection=self.connection, serializer=self.serializer)
+        for index, job in enumerate(jobs):
+            if job is not None and job.origin != self.name:
+                jobs[index] = None
+        return jobs
+
+    @staticmethod
+    def _invalid_page(reason: str) -> QueueJobPage:
+        return QueueJobPage(
+            cursor_status='invalid',
+            can_continue=False,
+            refresh_required=True,
+            refresh_reason=reason,
+        )
+
+    def _get_initial_jobs_page(self, offset: int, length: int) -> QueueJobPage:
+        before_count = self.connection.llen(self.key)
+        start = max(before_count + offset, 0) if offset < 0 else offset
+        if length == 0:
+            return QueueJobPage(
+                cursor_status='initial',
+                can_continue=False,
+                positions=[],
+                has_more=start < before_count,
+            )
+
+        job_ids = self.get_job_ids(start, length)
+        jobs = self._fetch_jobs_for_monitor(job_ids)
+
+        after_count = self.connection.llen(self.key)
+        jobs_after = self.get_job_ids(start, length)
+        snapshot_changed = before_count != after_count or jobs_after != job_ids
+        page_positions_unchanged = jobs_after == job_ids
+        mixed_view = snapshot_changed and not page_positions_unchanged
+        positions = list(range(start, start + len(job_ids)))
+
+        next_cursor = None
+        refresh_required = False
+        refresh_reason = None
+        anchor_moved = False
+        has_more = start + len(job_ids) < after_count
+
+        if job_ids:
+            expected_anchor_position = start + len(job_ids) - 1
+            if page_positions_unchanged:
+                anchor_position = expected_anchor_position
+            else:
+                after_ids = self._read_all_job_ids()
+                try:
+                    anchor_position = after_ids.index(job_ids[-1])
+                except ValueError:
+                    anchor_position = -1
+
+            if anchor_position >= 0:
+                anchor_moved = anchor_position != expected_anchor_position
+                next_cursor = QueueJobCursor(
+                    queue_key=self.key,
+                    anchor_id=job_ids[-1],
+                    anchor_position=anchor_position,
+                    seen_ids=frozenset(job_ids),
+                )
+                has_more = anchor_position + 1 < after_count
+            else:
+                refresh_required = True
+                refresh_reason = 'page-anchor-missing'
+                has_more = start + len(job_ids) < after_count
+
+        return QueueJobPage(
+            jobs,
+            job_ids=job_ids,
+            positions=positions,
+            next_cursor=next_cursor,
+            cursor_status='initial',
+            can_continue=next_cursor is not None,
+            refresh_required=refresh_required,
+            refresh_reason=refresh_reason,
+            snapshot_changed=snapshot_changed,
+            mixed_view=mixed_view,
+            page_positions_unchanged=page_positions_unchanged,
+            anchor_moved=anchor_moved,
+            has_more=has_more,
+        )
+
+    def _get_cursor_jobs_page(self, cursor: QueueJobCursor, length: int) -> QueueJobPage:
+        if cursor.queue_key != self.key:
+            return self._invalid_page('cursor-queue-mismatch')
+
+        before_ids = self._read_all_job_ids()
+        try:
+            anchor_position = before_ids.index(cursor.anchor_id)
+        except ValueError:
+            return self._invalid_page('anchor-missing')
+
+        if anchor_position > cursor.anchor_position:
+            return self._invalid_page('anchor-moved-later')
+
+        seen_after_anchor = cursor.seen_ids.intersection(before_ids[anchor_position + 1 :])
+        if seen_after_anchor:
+            return self._invalid_page('seen-job-moved-after-anchor')
+
+        start = anchor_position + 1
+        job_ids = before_ids[start:] if length < 0 else before_ids[start : start + length]
+        jobs = self._fetch_jobs_for_monitor(job_ids)
+        after_ids = self._read_all_job_ids()
+        snapshot_changed = before_ids != after_ids
+        page_after_ids = after_ids[start : start + len(job_ids)] if length >= 0 else after_ids[start:]
+        page_positions_unchanged = page_after_ids == job_ids
+        mixed_view = snapshot_changed and not page_positions_unchanged
+        positions = list(range(start, start + len(job_ids)))
+
+        next_cursor = None
+        refresh_required = False
+        refresh_reason = None
+        moved = anchor_position != cursor.anchor_position
+        has_more = start + len(job_ids) < len(after_ids)
+
+        if job_ids:
+            expected_anchor_position = start + len(job_ids) - 1
+            if page_positions_unchanged:
+                next_anchor_position = expected_anchor_position
+            else:
+                try:
+                    next_anchor_position = after_ids.index(job_ids[-1])
+                except ValueError:
+                    next_anchor_position = -1
+
+            if next_anchor_position >= 0:
+                moved = moved or next_anchor_position != expected_anchor_position
+                next_cursor = QueueJobCursor(
+                    queue_key=self.key,
+                    anchor_id=job_ids[-1],
+                    anchor_position=next_anchor_position,
+                    seen_ids=cursor.seen_ids.union(job_ids),
+                )
+                has_more = next_anchor_position + 1 < len(after_ids)
+            else:
+                refresh_required = True
+                refresh_reason = 'page-anchor-missing'
+        elif start < len(after_ids):
+            next_cursor = QueueJobCursor(
+                queue_key=self.key,
+                anchor_id=cursor.anchor_id,
+                anchor_position=anchor_position,
+                seen_ids=cursor.seen_ids,
+            )
+        elif start < len(before_ids):
+            next_cursor = QueueJobCursor(
+                queue_key=self.key,
+                anchor_id=cursor.anchor_id,
+                anchor_position=anchor_position,
+                seen_ids=cursor.seen_ids,
+            )
+
+        return QueueJobPage(
+            jobs,
+            job_ids=job_ids,
+            positions=positions,
+            next_cursor=next_cursor,
+            cursor_status='shifted' if moved else 'stable',
+            can_continue=next_cursor is not None,
+            refresh_required=refresh_required,
+            refresh_reason=refresh_reason,
+            snapshot_changed=snapshot_changed,
+            mixed_view=mixed_view,
+            page_positions_unchanged=page_positions_unchanged,
+            anchor_moved=moved,
+            has_more=has_more,
+        )
+
+    def get_jobs_page(
+        self,
+        offset: int = 0,
+        length: int = -1,
+        *,
+        cursor: QueueJobCursor | dict[str, Any] | str | bytes | None = None,
+    ) -> QueueJobPage:
+        """Read one queue page while preserving physical Redis list slots.
+
+        Missing job hashes are represented by ``None`` and stay at the same
+        index as their queue list entry. The entry point is read-only: it never
+        compacts the queue or removes a slot whose job hash expired.
+
+        Pass ``page.next_cursor`` (or its token) to continue. A returned page
+        has ``refresh_required=True`` when the previous anchor can no longer be
+        used safely; the monitor should restart from position zero in that case.
+        """
+        if cursor is None:
+            return self._get_initial_jobs_page(offset, length)
+
+        if not isinstance(cursor, QueueJobCursor):
+            try:
+                if isinstance(cursor, dict):
+                    cursor = QueueJobCursor.from_dict(cursor)
+                else:
+                    cursor = QueueJobCursor.from_token(cursor)
+            except (KeyError, TypeError, ValueError):
+                return self._invalid_page('cursor-invalid')
+        return self._get_cursor_jobs_page(cursor, length)
+
+    def get_jobs_by_position(
+        self,
+        offset: int = 0,
+        length: int = -1,
+        *,
+        cursor: QueueJobCursor | dict[str, Any] | str | bytes | None = None,
+    ) -> QueueJobPage:
+        """Alias for :meth:`get_jobs_page` used by queue monitors."""
+        return self.get_jobs_page(offset=offset, length=length, cursor=cursor)
+
+    def get_jobs(
+        self,
+        offset: int = 0,
+        length: int = -1,
+        *,
+        preserve_missing: bool = False,
+        cursor: QueueJobCursor | dict[str, Any] | str | bytes | None = None,
+        **options,
+    ) -> list[Job] | QueueJobPage:
         """Returns a slice of jobs in the queue.
 
         Args:
             offset (int, optional): The offset. Defaults to 0.
             length (int, optional): The slice length. Defaults to -1.
+            preserve_missing (bool, optional): Keep ``None`` at queue positions
+                whose job hash is missing. Defaults to ``False`` so existing
+                callers still receive a compact list of only valid jobs.
+            cursor (QueueJobCursor | str | bytes, optional): Continue from a
+                cursor returned by :meth:`get_jobs_page`.
 
         Returns:
-            _type_: _description_
+            A compact list by default, or a :class:`QueueJobPage` when
+            ``preserve_missing`` or ``cursor`` is used.
         """
+        for alias in ('include_missing', 'keep_missing', 'keep_slots', 'include_expired', 'show_missing'):
+            if alias in options:
+                preserve_missing = preserve_missing or bool(options.pop(alias))
+        if options:
+            unexpected = next(iter(options))
+            raise TypeError(f"get_jobs() got an unexpected keyword argument '{unexpected}'")
+
+        if preserve_missing or cursor is not None:
+            return self.get_jobs_page(offset, length, cursor=cursor)
+
         job_ids = self.get_job_ids(offset, length)
         return compact([self.fetch_job(job_id) for job_id in job_ids])
 
