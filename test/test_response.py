@@ -211,6 +211,22 @@ def sock() -> typing.Generator[socket.socket]:
     s.close()
 
 
+class RecordingBytesIO(BytesIO):
+    """A BytesIO that records every read/read1 call made on it."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.read_calls: list[tuple[str, int | None]] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.read_calls.append(("read", size))
+        return super().read(size)
+
+    def read1(self, size: int = -1) -> bytes:
+        self.read_calls.append(("read1", size))
+        return super().read1(size)
+
+
 class TestResponse:
     def test_cache_content(self) -> None:
         r = HTTPResponse(b"foo")
@@ -1515,6 +1531,100 @@ class TestResponse:
         ):
             resp.read1(decode_content=False)
 
+    @pytest.mark.parametrize("decode_entry", ["read", "read1", "stream"])
+    def test_decode_after_raw_read_fails_before_reading(
+        self, decode_entry: str
+    ) -> None:
+        payload = b"reproducible gzip payload"
+        data = gzip.compress(payload, mtime=0)
+
+        fp = RecordingBytesIO(data)
+        resp = HTTPResponse(
+            fp, headers={"content-encoding": "gzip"}, preload_content=False
+        )
+
+        assert resp.read1(3, decode_content=False) == data[:3]
+        reads_before = len(fp.read_calls)
+
+        with pytest.raises(
+            RuntimeError,
+            match=(
+                r"decode_content=True\) is not supported after "
+                r"\w+\(decode_content=False\) was called"
+            ),
+        ):
+            if decode_entry == "read":
+                resp.read(decode_content=True)
+            elif decode_entry == "read1":
+                resp.read1(decode_content=True)
+            else:
+                list(resp.stream(decode_content=True))
+
+        # The failed call must not read the underlying response nor
+        # initialize decoding state.
+        assert len(fp.read_calls) == reads_before
+        assert not resp._decoder_initialized
+        assert resp._decoder is None
+
+        # The remaining raw data can still be consumed and reassembled.
+        rest = resp.read(decode_content=False)
+        assert data[:3] + rest == data
+        assert gzip.decompress(data[:3] + rest) == payload
+
+        resp.close()
+        assert resp.closed
+
+    def test_raw_read_after_cached_decode_fails(self) -> None:
+        payload = b"cached decoded payload"
+        data = gzip.compress(payload, mtime=0)
+
+        fp = RecordingBytesIO(data)
+        resp = HTTPResponse(
+            fp, headers={"content-encoding": "gzip"}, preload_content=False
+        )
+
+        assert resp.read(cache_content=True) == payload
+        reads_before = len(fp.read_calls)
+
+        with pytest.raises(
+            RuntimeError,
+            match=(
+                r"Calling read\(decode_content=False\) is not supported after "
+                r"read\(decode_content=True\) was called"
+            ),
+        ):
+            resp.read(decode_content=False)
+
+        assert len(fp.read_calls) == reads_before
+        assert resp.data == payload
+
+    def test_zero_length_decode_read_after_raw_read(self) -> None:
+        payload = b"zero length reads stay neutral"
+        data = gzip.compress(payload, mtime=0)
+
+        fp = RecordingBytesIO(data)
+        resp = HTTPResponse(
+            fp, headers={"content-encoding": "gzip"}, preload_content=False
+        )
+
+        assert resp.read1(3, decode_content=False) == data[:3]
+        position = fp.tell()
+
+        assert resp.read(0, decode_content=True) == b""
+        assert resp.read1(0, decode_content=True) == b""
+        assert fp.tell() == position
+
+        rest = resp.read(decode_content=False)
+        assert data[:3] + rest == data
+        assert gzip.decompress(data[:3] + rest) == payload
+
+    def test_decode_after_raw_read_without_content_encoding(self) -> None:
+        fp = RecordingBytesIO(b"foobar")
+        resp = HTTPResponse(fp, preload_content=False)
+
+        assert resp.read1(3, decode_content=False) == b"foo"
+        assert resp.read(decode_content=True) == b"bar"
+
     def test_read_chunked_with_illegal_mix_decode_toggle(self) -> None:
         fp = MockChunkedEncodingResponse([zlib.compress(b"foo")])
         raw = httplib.HTTPResponse(MockSock)  # type: ignore[arg-type]
@@ -1541,7 +1651,21 @@ class TestResponse:
             fp, headers={"content-encoding": "deflate"}, preload_content=False
         )
         assert resp.read(2, decode_content=False) is not None
-        assert resp.read(1, decode_content=True) == b"f"
+        with pytest.raises(
+            RuntimeError,
+            match=(
+                r"Calling read\(decode_content=True\) is not supported after "
+                r"read\(decode_content=False\) was called"
+            ),
+        ):
+            resp.read(1, decode_content=True)
+
+    def test_read_with_mix_decode_toggle_no_content_encoding(self) -> None:
+        fp = BytesIO(b"foo")
+
+        resp = HTTPResponse(fp, preload_content=False)
+        assert resp.read(2, decode_content=False) == b"fo"
+        assert resp.read(1, decode_content=True) == b"o"
 
     def test_streaming(self) -> None:
         fp = BytesIO(b"foo")

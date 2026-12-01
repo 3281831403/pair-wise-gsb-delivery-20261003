@@ -517,6 +517,7 @@ class BaseHTTPResponse(io.IOBase):
         self.reason = reason
         self.decode_content = decode_content
         self._has_decoded_content = False
+        self._has_read_raw_content = False
         self._request_url: str | None = request_url
         self.retries = retries
 
@@ -654,6 +655,17 @@ class BaseHTTPResponse(io.IOBase):
                     self._decoder = _get_decoder(content_encoding)
 
         self._decoder_initialized = True
+
+    def _has_encoded_content(self) -> bool:
+        """
+        Whether the response carries a content-encoding we would decode,
+        without initializing the decoder.
+        """
+        content_encoding = self.headers.get("content-encoding", "").lower()
+        return any(
+            encoding.strip() in self.CONTENT_DECODERS
+            for encoding in content_encoding.split(",")
+        )
 
     def _decode(
         self,
@@ -1126,7 +1138,6 @@ class HTTPResponse(BaseHTTPResponse):
             after having ``.read()`` the file object. (Overridden if ``amt`` is
             set.)
         """
-        self._init_decoder()
         if decode_content is None:
             decode_content = self.decode_content
 
@@ -1135,6 +1146,18 @@ class HTTPResponse(BaseHTTPResponse):
                 "Calling read(decode_content=False) is not supported after "
                 "read(decode_content=True) was called."
             )
+        if (
+            amt != 0
+            and decode_content
+            and self._has_read_raw_content
+            and self._has_encoded_content()
+        ):
+            raise RuntimeError(
+                "Calling read(decode_content=True) is not supported after "
+                "read(decode_content=False) was called."
+            )
+
+        self._init_decoder()
 
         if amt and amt < 0:
             # Negative numbers and `None` should be treated the same.
@@ -1160,6 +1183,8 @@ class HTTPResponse(BaseHTTPResponse):
         data = self._raw_read(amt)
         if not cache_content:
             self._uncached_read_occurred = True
+        if not decode_content and data:
+            self._has_read_raw_content = True
 
         flush_decoder = amt is None or (amt != 0 and not data)
 
@@ -1233,6 +1258,16 @@ class HTTPResponse(BaseHTTPResponse):
         if amt and amt < 0:
             # Negative numbers and `None` should be treated the same.
             amt = None
+        if (
+            amt != 0
+            and decode_content
+            and self._has_read_raw_content
+            and self._has_encoded_content()
+        ):
+            raise RuntimeError(
+                "Calling read1(decode_content=True) is not supported after "
+                "read1(decode_content=False) was called."
+            )
         # try and respond without going to the network
         if self._has_decoded_content:
             if not decode_content:
@@ -1265,6 +1300,8 @@ class HTTPResponse(BaseHTTPResponse):
         data = self._raw_read(amt, read1=True)
         self._uncached_read_occurred = True
         if not decode_content or data is None:
+            if data:
+                self._has_read_raw_content = True
             return data
 
         self._init_decoder()
