@@ -182,6 +182,44 @@ RSpec.describe RuboCop::ResultCache, :isolated_environment do
         end
       end
 
+      context 'when the cache file contains truncated JSON' do
+        it 'is a miss that can be replaced with a fresh result' do
+          cache.save(offenses)
+          File.write(cache.path, '{"severity":')
+
+          cache2 = described_class.new(file, team, options, config_store, cache_root)
+          expect(cache2).not_to be_valid
+          expect(cache2.load).to be_nil
+
+          cache2.save(offenses)
+          expect(cache2).to be_valid
+          expect(cache2.load).to eq(offenses)
+        end
+      end
+
+      context 'when the cache file contains valid JSON that is not an offense list' do
+        it 'is a miss' do
+          cache.save(offenses)
+          File.write(cache.path, '{}')
+
+          cache2 = described_class.new(file, team, options, config_store, cache_root)
+          expect(cache2).not_to be_valid
+        end
+      end
+
+      context 'when the cache file cannot be read' do
+        it 'does not turn the permission error into a miss' do
+          cache.save(offenses)
+          cache2 = described_class.new(file, team, options, config_store, cache_root)
+          allow(File).to receive(:read).and_call_original
+          allow(File).to receive(:read)
+            .with(cache2.path, encoding: Encoding::UTF_8)
+            .and_raise(Errno::EACCES)
+
+          expect { cache2.valid? }.to raise_error(Errno::EACCES)
+        end
+      end
+
       context 'when file permission have changed' do
         unless RuboCop::Platform.windows?
           it 'is invalid' do

@@ -11,7 +11,10 @@ module RuboCop
     end
 
     def from_json(text)
-      deserialize_offenses(JSON.parse(text))
+      offenses = JSON.parse(text)
+      raise JSON::ParserError, 'expected an array of cached offenses' unless offenses.is_a?(Array)
+
+      deserialize_offenses(offenses)
     end
 
     def to_json(offenses)

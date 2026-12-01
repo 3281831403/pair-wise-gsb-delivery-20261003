@@ -125,12 +125,27 @@ module RuboCop
     end
 
     def valid?
-      !@checksum_unavailable && File.exist?(@path)
+      return false if @checksum_unavailable
+
+      !load.nil?
+    rescue Errno::ENOENT
+      # The entry may not exist yet, or another RuboCop process may have
+      # cleaned it up. That is a cache miss, not an inspection failure.
+      false
     end
 
     def load
+      return @loaded_offenses if defined?(@loaded_offenses)
+
       puts "Loading cache from #{@path}" if debug?
-      @cached_data.from_json(File.read(@path, encoding: Encoding::UTF_8))
+      @loaded_offenses = @cached_data.from_json(File.read(@path, encoding: Encoding::UTF_8))
+    rescue JSON::ParserError
+      # A shared cache entry can be observed while it is truncated. Treat only
+      # malformed JSON as a miss; permission and file system errors must still
+      # propagate, and the inspection itself must always run from source. Do
+      # not delete the path: another runner may already have replaced it with a
+      # valid result for the same key. A successful save replaces it atomically.
+      nil
     end
 
     def save(offenses)
@@ -151,6 +166,7 @@ module RuboCop
       return if symlink_protection_triggered?(dir)
 
       write_cache_file(offenses)
+      remove_instance_variable(:@loaded_offenses) if defined?(@loaded_offenses)
     end
 
     private
