@@ -748,6 +748,61 @@ class Job:
 
         return jobs
 
+    @classmethod
+    def fetch_many_safe(
+        cls, job_ids: Iterable[str], connection: Redis, serializer=None
+    ) -> list[Job | Exception | None]:
+        """
+        Bulk version of Job.fetch that reports a result per input slot instead
+        of letting a single corrupt record fail the whole batch.
+
+        Each element of the returned list corresponds to the id at the same
+        position of `job_ids`:
+
+        - a Job instance, if the job hash exists and could be fully restored;
+        - None, if no job hash exists for that id;
+        - the Exception raised while restoring or deserializing that record,
+          so callers can hand the exact failing input to whoever maintains it.
+
+        If the Redis request itself fails (e.g. the connection drops before the
+        pipeline delivers its results), the exception is propagated, so callers
+        can tell a fully unobservable batch apart from individual missing or
+        corrupt records.
+
+        Jobs are restored from the single pipelined snapshot taken by this
+        call; no additional per-job reads are performed.
+
+        Args:
+            job_ids (Iterable[str]): A list of job ids.
+            connection (Redis): Redis connection
+            serializer (Callable): A serializer
+
+        Returns:
+            jobs (list[Job | Exception | None]): A result per input slot, in input order.
+        """
+        parsed_ids = [parse_job_id(job_id) for job_id in job_ids]
+        with connection.pipeline() as pipeline:
+            for job_id in parsed_ids:
+                pipeline.hgetall(cls.key_for(job_id))
+            results = pipeline.execute()
+
+        jobs: list[Job | Exception | None] = []
+        for i, job_id in enumerate(parsed_ids):
+            if not results[i]:
+                jobs.append(None)
+                continue
+
+            job = cls(job_id, connection=connection, serializer=serializer)
+            try:
+                job.restore(results[i])
+                job._deserialize_data()
+            except Exception as e:
+                jobs.append(e)
+            else:
+                jobs.append(job)
+
+        return jobs
+
     def __repr__(self):  # noqa  # pragma: no cover
         return f'{self.__class__.__name__}({self._id!r}, enqueued_at={self.enqueued_at!r})'
 

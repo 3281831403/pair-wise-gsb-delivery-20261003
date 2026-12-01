@@ -5,7 +5,10 @@ import time
 import zlib
 from datetime import datetime, timezone
 from pickle import dumps, loads
+from unittest.mock import patch
 from uuid import uuid4
+
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from rq.defaults import CALLBACK_TIMEOUT
 from rq.exceptions import DeserializationError, InvalidJobOperation, NoSuchJobError
@@ -232,6 +235,105 @@ class TestJob(RQTestCase):
         execution = worker.execution
         self.assertEqual(Job.fetch_many([execution.composite_key], self.connection), [job])  # type: ignore
         self.assertEqual(Job.fetch_many([job.id], self.connection), [job])
+
+    def test_fetch_many_safe(self):
+        """fetch_many_safe reports one result per input slot."""
+
+        class PickySerializer:
+            """Serializer that only fails when loading one specific payload."""
+
+            @staticmethod
+            def dumps(obj):
+                return dumps(obj)
+
+            @staticmethod
+            def loads(data):
+                if data == b'corrupt-me':
+                    raise RuntimeError('cannot deserialize this payload')
+                return loads(data)
+
+        queue = Queue(connection=self.connection)
+        good1 = queue.enqueue(fixtures.say_hello)
+        bad = queue.enqueue(fixtures.say_hello)
+        good2 = queue.enqueue(fixtures.say_hello)
+        last = queue.enqueue(fixtures.say_hello)
+
+        # bad: the stored status cannot be restored
+        self.connection.hset(bad.key, 'status', 'not-a-real-status')
+        # last: the serializer raises when handling this job's own data
+        self.connection.hset(last.key, 'data', b'corrupt-me')
+
+        # Restoring usable records must rely on the pipelined snapshot only,
+        # never on extra single reads that could observe another point in time.
+        with patch.object(self.connection, 'hgetall', side_effect=AssertionError('unexpected single read')):
+            results = Job.fetch_many_safe(
+                [good1.id, bad.id, 'gone', good2.id, last.id],
+                self.connection,
+                serializer=PickySerializer,
+            )
+
+        self.assertEqual(len(results), 5)
+        self.assertEqual(results[0], good1)
+        self.assertEqual(results[0].func_name, 'tests.fixtures.say_hello')
+        self.assertIsInstance(results[1], ValueError)
+        self.assertIsNone(results[2])
+        self.assertEqual(results[3], good2)
+        self.assertEqual(results[3].func_name, 'tests.fixtures.say_hello')
+        # The failing record hands its exception to the caller, chained to the
+        # original serializer error, so no log scraping is needed to locate it.
+        self.assertIsInstance(results[4], DeserializationError)
+        self.assertIsInstance(results[4].__cause__, RuntimeError)
+        self.assertEqual(str(results[4].__cause__), 'cannot deserialize this payload')
+
+    def test_fetch_many_safe_with_job_subclass(self):
+        """A custom Job subclass is used as factory; errors in other slots don't
+        change which decoder is selected or the order it is called in."""
+        restored = []
+
+        class CustomJob(Job):
+            def restore(self, raw_data):
+                restored.append(self.id)
+                return super().restore(raw_data)
+
+        queue = Queue(connection=self.connection)
+        job1 = queue.enqueue(fixtures.say_hello)
+        bad = queue.enqueue(fixtures.say_hello)
+        job2 = queue.enqueue(fixtures.say_hello)
+        self.connection.hset(bad.key, 'status', 'not-a-real-status')
+
+        results = CustomJob.fetch_many_safe([job1.id, bad.id, 'gone', job2.id], self.connection)
+
+        # The subclass decoder ran once per existing record, in input order
+        self.assertEqual(restored, [job1.id, bad.id, job2.id])
+        self.assertIsInstance(results[0], CustomJob)
+        self.assertEqual(results[0].func_name, 'tests.fixtures.say_hello')
+        self.assertIsInstance(results[1], ValueError)
+        self.assertIsNone(results[2])
+        self.assertIsInstance(results[3], CustomJob)
+
+    def test_fetch_many_safe_pipeline_failure(self):
+        """A failed Redis request propagates, so callers can distinguish a fully
+        unobservable batch from records that genuinely don't exist."""
+        queue = Queue(connection=self.connection)
+        job = queue.enqueue(fixtures.say_hello)
+
+        pipeline = self.connection.pipeline()
+        with patch.object(type(pipeline), 'execute', side_effect=RedisConnectionError('connection lost')):
+            with self.assertRaises(RedisConnectionError):
+                Job.fetch_many_safe([job.id, 'gone'], self.connection)
+
+        # Same ids, healthy request: existing job restored, missing one is None
+        results = Job.fetch_many_safe([job.id, 'gone'], self.connection)
+        self.assertEqual(results[0], job)
+        self.assertIsNone(results[1])
+
+    def test_fetch_many_raises_on_corrupt_record(self):
+        """fetch_many keeps its original behavior: a corrupt record fails the batch."""
+        queue = Queue(connection=self.connection)
+        job = queue.enqueue(fixtures.say_hello)
+        self.connection.hset(job.key, 'status', 'not-a-real-status')
+        with self.assertRaises(ValueError):
+            Job.fetch_many([job.id], self.connection)
 
     def test_persistence_of_empty_jobs(self):  # noqa
         """Storing empty jobs."""

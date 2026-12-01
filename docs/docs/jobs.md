@@ -157,6 +157,19 @@ for job in jobs:
     print('Job %s: %s' % (job.id, job.func_name))
 ```
 
+If a single corrupt record must not fail the whole batch (e.g. when inspecting
+jobs from many queues), use `Job.fetch_many_safe()`. It returns one result per
+input id: a `Job` for records that restored cleanly, `None` for ids without a
+job hash, and the raised `Exception` for corrupt records. Errors of the Redis
+request itself (e.g. a dropped connection) are still raised.
+
+```python
+results = Job.fetch_many_safe(['foo_id', 'bar_id'], connection=redis)
+for job_id, result in zip(['foo_id', 'bar_id'], results):
+    if isinstance(result, Exception):
+        print('Job %s could not be restored: %s' % (job_id, result))
+```
+
 
 ## Job Executions
 
