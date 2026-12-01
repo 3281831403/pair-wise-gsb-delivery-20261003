@@ -19,6 +19,7 @@ module RuboCop
     DOTFILE = ConfigFinder::DOTFILE
     RUBOCOP_HOME = File.realpath(File.join(File.dirname(__FILE__), '..', '..'))
     DEFAULT_FILE = File.join(RUBOCOP_HOME, 'config', 'default.yml')
+    DEPENDENCIES_KEY = :rubocop_config_dependencies
 
     class << self
       include FileFinder
@@ -54,6 +55,7 @@ module RuboCop
       # rubocop:disable-next Metrics/AbcSize
       def load_file(file, check: true)
         path = file_path(file)
+        record_dependency(path)
 
         hash = load_yaml_configuration(path)
 
@@ -124,6 +126,7 @@ module RuboCop
       end
 
       def configuration_from_file(config_file, check: true)
+        record_dependency(config_file)
         return apply_default_overrides(default_configuration) if config_file == DEFAULT_FILE
 
         config = load_file(config_file, check: check)
@@ -229,7 +232,23 @@ module RuboCop
         @loaded_features.merge(Array(loaded_features))
       end
 
+      # @api private
+      # Records every configuration file read while the block runs. The store
+      # uses this to invalidate only the configurations affected by a change.
+      def collect_dependencies(dependencies)
+        previous = Thread.current[DEPENDENCIES_KEY]
+        Thread.current[DEPENDENCIES_KEY] = dependencies
+        yield
+      ensure
+        Thread.current[DEPENDENCIES_KEY] = previous
+      end
+
       private
+
+      def record_dependency(file)
+        dependencies = Thread.current[DEPENDENCIES_KEY]
+        dependencies << file_path(file) if dependencies
+      end
 
       def file_path(file)
         File.absolute_path(file.is_a?(RemoteConfig) ? file.file : file)
