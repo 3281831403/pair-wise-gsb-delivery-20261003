@@ -33,15 +33,26 @@ class Shrine
         private
 
         def _open(**)
-          if storage_exists?
-            super
-          else
-            fallback_storage.open(id, **)
-          end
+          super
+        rescue Shrine::FileNotFound
+          open_on_fallback_storage(**)
+        end
+
+        def open_on_fallback_storage(**)
+          fallback_storage.open(id, **)
+        rescue Shrine::FileNotFound
+          raise Shrine::FileNotFound, [
+            "file #{id.inspect} not found on storage #{storage_key.inspect}",
+            "or fallback storage #{fallback_storage_key.inspect}",
+          ].join(" ")
         end
 
         def fallback_storage
           shrine_class.find_storage(shrine_class.opts.dig(:fallback_storage, :store))
+        end
+
+        def fallback_storage_key
+          shrine_class.opts.dig(:fallback_storage, :store)
         end
       end
     end

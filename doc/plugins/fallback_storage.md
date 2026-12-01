@@ -37,7 +37,12 @@ If the file is missing in the primary storage, it seamlessly falls back to the c
 * `UploadedFile#url` — Returns the URL from the primary storage if the file exists there,
 otherwise generates the URL using the fallback storage.
 * `UploadedFile#open` (and methods relying on it like `read`, `download`, etc.) — Opens the file from the
-primary storage if present, otherwise opens it from the fallback storage.
+primary storage, and opens it from the fallback storage only when the primary storage confirms the file is
+missing by raising `Shrine::FileNotFound`. Any other error (e.g. a connection failure raised while opening or
+while reading from an already opened stream) is re-raised as-is, and the fallback storage is never consulted,
+so callers never receive content mixed from two storages. If the file is missing in both storages, a
+`Shrine::FileNotFound` is raised mentioning both the primary and the fallback storage. Any options given to
+`#open` are forwarded to the fallback storage unchanged.
 
 ## Write and Delete Operations
 
