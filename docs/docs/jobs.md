@@ -408,6 +408,33 @@ for job_id in registry.get_job_ids():
 assert len(registry) == 0  # Registry will be empty when job is requeued
 ```
 
+For ordinary queues, the failed-index revocation, job status update, and queue push are
+committed in one pipeline. If enqueueing fails before the commit, the job remains in
+`FailedJobRegistry` with its failure details and can be requeued again.
+`registry.requeue(job_id, at_front=True)` keeps the usual front-insert ordering and still
+returns the requeued `Job`.
+
+When the requeue request may be retransmitted, use `requeue_with_result()` with the failure
+generation observed by the caller:
+
+```python
+from rq.registry import RequeueStatus
+
+generation = registry.get_failure_generation(job_id)
+result = registry.requeue_with_result(job_id, expected_generation=generation)
+
+if result.status is RequeueStatus.REQUEUED:
+    pass  # This request performed the handoff.
+elif result.status is RequeueStatus.ALREADY_REQUEUED:
+    pass  # A previous request committed the handoff; no second queue reference was added.
+elif result.status is RequeueStatus.STALE_FAILURE:
+    pass  # The job has a newer failure generation; the old signal was ignored.
+```
+
+A request bound to an older generation never removes or enqueues a newer failure. The legacy
+`requeue()` method still raises `InvalidJobOperation` for an ID that was never registered in
+the failed registry.
+
 Starting from version 1.5.0, RQ also allows you to [automatically retry
 failed jobs](/docs/exceptions/#retrying-failed-jobs).
 

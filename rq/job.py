@@ -205,6 +205,7 @@ class Job:
         self.ended_at: datetime | None = None
         self._result: Any | None = None
         self._exc_info: str | None = None
+        self.failure_generation: int | None = None
         self.timeout: float | None = None
         self._success_callback_timeout: int | None = None
         self._failure_callback_timeout: int | None = None

@@ -4,7 +4,9 @@ import calendar
 import logging
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
 from redis.exceptions import WatchError
@@ -33,6 +35,35 @@ if TYPE_CHECKING:
 logger = logging.getLogger('rq.registry')
 
 
+class RequeueStatus(str, Enum):
+    """Outcome of a generation-fenced failed-job handoff."""
+
+    REQUEUED = 'requeued'
+    ALREADY_REQUEUED = 'already_requeued'
+    STALE_FAILURE = 'stale_failure'
+
+
+@dataclass
+class RequeueResult:
+    """Explicit result returned by :meth:`BaseRegistry.requeue_with_result`."""
+
+    status: RequeueStatus
+    job: Job | None
+    job_id: str
+    generation: int | None
+    at_front: bool
+    queue_name: str
+    expected_generation: int | str | None = None
+
+    @property
+    def handed_off(self) -> bool:
+        """Whether this call or an earlier retransmission moved the job back to the queue."""
+        return self.status in (RequeueStatus.REQUEUED, RequeueStatus.ALREADY_REQUEUED)
+
+    def __bool__(self) -> bool:
+        return self.handed_off
+
+
 class BaseRegistry:
     """
     Base implementation of a job registry, implemented in Redis sorted set.
@@ -44,6 +75,9 @@ class BaseRegistry:
     death_penalty_class = UnixSignalDeathPenalty
     key_template = FORMAT_KEY_PREFIX + ':registry:{0}'
     connection: Redis
+
+    failure_generation_field = 'failure_generation'
+    requeue_generation_field = 'requeue_generation'
 
     def __init__(
         self,
@@ -199,18 +233,53 @@ class BaseRegistry:
             return None
         return datetime.fromtimestamp(score, timezone.utc)  # type: ignore[arg-type]
 
-    def requeue(self, job_or_id: Job | str, at_front: bool = False) -> Job:
-        """Requeues the job with the given job ID.
+    def get_failure_generation(self, job_or_id: Job | str) -> int | None:
+        """Return the persisted failure generation for a job, or ``None`` when absent."""
+        job_id = job_or_id.id if isinstance(job_or_id, self.job_class) else str(job_or_id)
+        raw = self.connection.hget(self.job_class.key_for(job_id), self.failure_generation_field)
+        return int(raw) if raw else None
 
-        Args:
-            job_or_id (Union[&#39;Job&#39;, str]): The Job or the Job ID
-            at_front (bool, optional): If the Job should be put at the front of the queue. Defaults to False.
+    def requeue(self, job_or_id: Job | str, at_front: bool = False) -> Job:
+        """Requeue a failed job while preserving the legacy ``Job`` return contract.
+
+        Retransmitted requests for an already committed handoff return the resolved job
+        instead of pushing the same job ID again.
 
         Raises:
-            InvalidJobOperation: If nothing is returned from the `ZREM` operation.
+            InvalidJobOperation: If the ID was never registered in this failed registry.
+            NoSuchJobError: If the job hash does not exist.
+        """
+        result = self.requeue_with_result(job_or_id, at_front=at_front)
+        if result.job is None:
+            raise InvalidJobOperation(f'Job {result.job_id} is not registered in {self.key}')
+        return result.job
 
-        Returns:
-            Job: The Requeued Job.
+    def requeue_with_result(
+        self,
+        job_or_id: Job | str,
+        at_front: bool = False,
+        expected_generation: int | str | None = None,
+    ) -> RequeueResult:
+        """Requeue a registered failure and return the explicit handoff outcome.
+
+        For ordinary jobs, queue delivery, failed-index revocation, and the generation marker
+        are appended to one Redis pipeline. A failure before ``execute()`` leaves the failure
+        index entry and persisted failure details available for another attempt. Rate-limited
+        jobs use the rate-limit enqueue commit before the failed index is revoked.
+
+        Retries after a committed handoff return ``ALREADY_REQUEUED`` without another queue
+        reference. A request bound to an older failure generation after a newer failure is
+        registered returns ``STALE_FAILURE`` and does not modify the newer failure.
+
+        Args:
+            job_or_id (Union[Job, str]): The Job instance or job ID.
+            at_front (bool, optional): Use ``LPUSH`` instead of ``RPUSH``. Defaults to False.
+            expected_generation (Optional[Union[int, str]], optional): The failure generation
+                observed by the caller. ``None`` acts on the current failure.
+
+        Raises:
+            InvalidJobOperation: If the ID is neither registered nor backed by a completed handoff.
+            NoSuchJobError: If the job hash does not exist.
         """
         if isinstance(job_or_id, self.job_class):
             job = job_or_id
@@ -219,22 +288,79 @@ class BaseRegistry:
             serializer = self.serializer
             job = self.job_class.fetch(job_or_id, connection=self.connection, serializer=serializer)
 
-        result = self.connection.zrem(self.key, job.id)
-        if not result:
-            raise InvalidJobOperation
-
         queue = Queue(job.origin, connection=self.connection, job_class=self.job_class, serializer=serializer)
+        expected_token = None if expected_generation is None else str(expected_generation)
+
+        score = self.connection.zscore(self.key, job.id)
+        current_generation = self.get_failure_generation(job)
+        handoff_generation_raw = self.connection.hget(job.key, self.requeue_generation_field)
+        handoff_generation = int(handoff_generation_raw) if handoff_generation_raw else None
+
+        if score is not None:
+            generation = current_generation if current_generation is not None else 0
+            if expected_token is not None and expected_token != str(generation):
+                return RequeueResult(
+                    status=RequeueStatus.STALE_FAILURE,
+                    job=job,
+                    job_id=job.id,
+                    generation=generation,
+                    at_front=at_front,
+                    queue_name=queue.name,
+                    expected_generation=expected_generation,
+                )
+            return self._commit_requeue(job, queue, at_front=at_front, generation=generation)
+
+        if handoff_generation is not None:
+            if expected_token is not None and expected_token != str(handoff_generation):
+                return RequeueResult(
+                    status=RequeueStatus.STALE_FAILURE,
+                    job=job,
+                    job_id=job.id,
+                    generation=handoff_generation,
+                    at_front=at_front,
+                    queue_name=queue.name,
+                    expected_generation=expected_generation,
+                )
+            return RequeueResult(
+                status=RequeueStatus.ALREADY_REQUEUED,
+                job=job,
+                job_id=job.id,
+                generation=handoff_generation,
+                at_front=at_front,
+                queue_name=queue.name,
+                expected_generation=expected_generation,
+            )
+
+        raise InvalidJobOperation(f'Job {job.id} is not registered in {self.key}')
+
+    def _commit_requeue(
+        self, job: Job, queue: Queue, at_front: bool, generation: int
+    ) -> RequeueResult:
+        """Commit the handoff and record the generation that owns the queue reference."""
         job.started_at = None
         job.ended_at = None
         job._exc_info = ''  # TODO: this should be removed
+
         if job.has_rate_limit:
-            # Requeued jobs must reacquire capacity.
             job.enqueue_at_front = at_front
-            return queue._enqueue_rate_limited_job(job)
-        with self.connection.pipeline() as pipeline:
-            job = queue._enqueue_job(job, pipeline=pipeline, at_front=at_front)
-            pipeline.execute()
-        return job
+            job = queue._enqueue_rate_limited_job(job)
+            self.connection.zrem(self.key, job.id)
+            self.connection.hset(job.key, self.requeue_generation_field, generation)
+        else:
+            with self.connection.pipeline() as pipeline:
+                job = queue._enqueue_job(job, pipeline=pipeline, at_front=at_front)
+                pipeline.zrem(self.key, job.id)
+                pipeline.hset(job.key, self.requeue_generation_field, generation)
+                pipeline.execute()
+
+        return RequeueResult(
+            status=RequeueStatus.REQUEUED,
+            job=job,
+            job_id=job.id,
+            generation=generation,
+            at_front=at_front,
+            queue_name=queue.name,
+        )
 
     @staticmethod
     def parse_job_id(entry: str) -> str:
@@ -506,6 +632,9 @@ class FailedJobRegistry(BaseRegistry):
             p = pipeline
         else:
             p = self.connection.pipeline()
+
+        generation = self.connection.hincrby(job.key, self.failure_generation_field, 1)
+        job.failure_generation = generation
 
         job._exc_info = exc_string
         job.save(pipeline=p, include_meta=False, include_result=False)

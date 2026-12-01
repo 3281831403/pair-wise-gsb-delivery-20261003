@@ -3,6 +3,7 @@ from .callbacks import Callback
 from .job import Retry, cancel_job, get_current_job, requeue_job
 from .queue import Queue
 from .rate_limit import RateLimit
+from .registry import RequeueResult, RequeueStatus
 from .repeat import Repeat
 from .version import VERSION
 from .webhook import Webhook
@@ -14,6 +15,8 @@ __all__ = [
     'cancel_job',
     'get_current_job',
     'requeue_job',
+    'RequeueResult',
+    'RequeueStatus',
     'Queue',
     'RateLimit',
     'SimpleWorker',
