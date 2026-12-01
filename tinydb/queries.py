@@ -32,6 +32,70 @@ def is_sequence(obj):
                                                               bytearray))
 
 
+# Markers used to keep the container type in ``one_of`` cache keys.  Lists and
+# tuples compare unequal in Python, so folding both to tuples (as ``freeze``
+# does) could make queries share cached results even though they match
+# different documents.
+_ONE_OF_LIST = object()
+_ONE_OF_TUPLE = object()
+_ONE_OF_DICT = object()
+_ONE_OF_SET = object()
+_ONE_OF_SEQUENCE_ITEMS = object()
+_ONE_OF_MAPPING_ITEMS = object()
+_ONE_OF_SET_ITEMS = object()
+
+
+def _copy_one_of_item(obj):
+    """
+    Copy the mutable containers inside a ``one_of`` candidate.
+
+    Other objects keep their identity: for objects with identity-based
+    equality, replacing them with copies would change which documents match.
+    """
+    if isinstance(obj, dict):
+        return {key: _copy_one_of_item(value)
+                for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [_copy_one_of_item(item) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(_copy_one_of_item(item) for item in obj)
+    if isinstance(obj, set):
+        return {_copy_one_of_item(item) for item in obj}
+    if isinstance(obj, frozenset):
+        return frozenset(_copy_one_of_item(item) for item in obj)
+    if isinstance(obj, bytearray):
+        return bytearray(obj)
+    return obj
+
+
+def _freeze_one_of_item(obj):
+    """
+    Build a hashable representation that preserves Python equality semantics.
+
+    Unlike :func:`freeze`, lists and tuples get distinct tags because
+    ``[1] != (1,)``.  Dictionary items are stored in a frozenset so that
+    insertion order does not affect the cache key.
+    """
+    if isinstance(obj, dict):
+        return (_ONE_OF_DICT, frozenset(
+            (_freeze_one_of_item(key), _freeze_one_of_item(value))
+            for key, value in obj.items()
+        ))
+    if isinstance(obj, list):
+        return (_ONE_OF_LIST, tuple(
+            _freeze_one_of_item(item) for item in obj
+        ))
+    if isinstance(obj, tuple):
+        return (_ONE_OF_TUPLE, tuple(
+            _freeze_one_of_item(item) for item in obj
+        ))
+    if isinstance(obj, (set, frozenset)):
+        return (_ONE_OF_SET, frozenset(
+            _freeze_one_of_item(item) for item in obj
+        ))
+    return obj
+
+
 class QueryLike(Protocol):
     """
     A typing protocol that acts like a query.
@@ -218,7 +282,7 @@ class Query(QueryInstance):
     def _generate_test(
             self,
             test: Callable[[Any], bool],
-            hashval: tuple,
+            hashval: Optional[tuple],
             allow_empty_path: bool = False
     ) -> QueryInstance:
         """
@@ -481,9 +545,35 @@ class Query(QueryInstance):
 
         :param items: The list of items to check with
         """
+        if isinstance(items, (list, tuple)):
+            container_marker = _ONE_OF_SEQUENCE_ITEMS
+        elif isinstance(items, (set, frozenset)):
+            container_marker = _ONE_OF_SET_ITEMS
+        elif isinstance(items, dict):
+            container_marker = _ONE_OF_MAPPING_ITEMS
+        else:
+            container_marker = None
+
+        if container_marker is not None:
+            snapshot = _copy_one_of_item(items)
+            try:
+                hashval = ('one_of', self._path, (
+                    container_marker,
+                    frozenset(
+                        _freeze_one_of_item(item) for item in snapshot
+                    )
+                ))
+            except TypeError:
+                # Some candidate cannot be frozen (for example an object with
+                # ``__hash__ = None``).  Keep the query usable but uncacheable.
+                hashval = None
+        else:
+            snapshot = items
+            hashval = ('one_of', self._path, freeze(items))
+
         return self._generate_test(
-            lambda value: value in items,
-            ('one_of', self._path, freeze(items))
+            lambda value: value in snapshot,
+            hashval
         )
 
     def fragment(self, document: Mapping) -> QueryInstance:

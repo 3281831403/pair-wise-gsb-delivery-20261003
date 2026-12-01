@@ -432,6 +432,186 @@ def test_one_of():
     assert not query({'key1': 'value 3'})
 
 
+def test_one_of_snapshots_mutable_items():
+    nested = ['a']
+    options = [
+        {'tags': nested},
+        ['x', ['y']],
+        'value 1',
+    ]
+    query = Query().key.one_of(options)
+    original_hash = hash(query)
+
+    nested.append('b')
+    options.reverse()
+
+    assert query({'key': {'tags': ['a']}})
+    assert not query({'key': {'tags': ['a', 'b']}})
+    assert query({'key': ['x', ['y']]})
+    assert query({'key': 'value 1'})
+    assert not query({'key': 'value 2'})
+    assert not query({})
+    assert hash(query) == original_hash
+
+
+def test_one_of_cache_key_is_order_and_duplicate_insensitive():
+    query = Query().key.one_of([
+        {'tags': ['a'], 'name': 'first'},
+        ['x', {'y': 1}],
+        'value 1',
+    ])
+
+    equivalent = Query().key.one_of([
+        'value 1',
+        ['x', {'y': 1}],
+        {'name': 'first', 'tags': ['a']},
+        {'tags': ['a'], 'name': 'first'},
+    ])
+    assert query == equivalent
+    assert hash(query) == hash(equivalent)
+
+    inner_tuple = Query().key.one_of([
+        {'tags': ('a',), 'name': 'first'},
+        ['x', {'y': 1}],
+        'value 1',
+    ])
+    assert query != inner_tuple
+    assert hash(query) != hash(inner_tuple)
+
+    inner_value = Query().key.one_of([
+        {'tags': ['b'], 'name': 'first'},
+        ['x', {'y': 1}],
+        'value 1',
+    ])
+    assert query != inner_value
+    assert hash(query) != hash(inner_value)
+
+
+def test_one_of_uncacheable_item_control():
+    class Unhashable:
+        __hash__ = None
+
+    item = Unhashable()
+    query = Query().key.one_of(['value 1', item])
+
+    assert query({'key': 'value 1'})
+    assert query({'key': item})
+    assert not query({'key': 'value 2'})
+    assert not query.is_cacheable()
+
+
+def test_one_of_cache_uses_owned_conditions():
+    from tinydb import TinyDB
+    from tinydb.storages import MemoryStorage
+
+    table = TinyDB(storage=MemoryStorage).table('items')
+    table.insert_multiple([
+        {'id': 1, 'key': {'tags': ['a']}, 'kind': 'x'},
+        {'id': 2, 'key': ['x', ['y']], 'kind': 'x'},
+        {'id': 3, 'key': 'value 1', 'kind': 'y'},
+        {'id': 4, 'key': {'tags': ['a', 'b']}, 'kind': 'x'},
+    ])
+
+    nested = ['a']
+    options = [
+        {'tags': nested},
+        ['x', ['y']],
+        'value 1',
+    ]
+    query = Query().key.one_of(options)
+
+    assert [doc['id'] for doc in table.search(query)] == [1, 2, 3]
+    assert query in table._query_cache
+
+    nested.append('b')
+    options.reverse()
+
+    direct = [doc['id'] for doc in table.all() if query(doc)]
+    assert direct == [1, 2, 3]
+
+    assert [doc['id'] for doc in table.search(query)] == [1, 2, 3]
+    assert len(table._query_cache) == 1
+
+    table.clear_cache()
+    assert [doc['id'] for doc in table.search(query)] == [1, 2, 3]
+
+    equivalent = Query().key.one_of([
+        'value 1',
+        ['x', ['y']],
+        {'tags': ['a']},
+        {'tags': ['a']},
+    ])
+    assert equivalent == query
+    assert equivalent in table._query_cache
+    assert [doc['id'] for doc in table.search(equivalent)] == [1, 2, 3]
+    assert len(table._query_cache) == 1
+
+    inner_tuple = Query().key.one_of([
+        {'tags': ('a',)},
+        ['x', ['y']],
+        'value 1',
+    ])
+    assert inner_tuple != query
+    assert inner_tuple not in table._query_cache
+
+    inner_value = Query().key.one_of([
+        {'tags': ['a', 'b']},
+        ['x', ['y']],
+        'value 1',
+    ])
+    assert inner_value != query
+    assert inner_value not in table._query_cache
+
+
+def test_one_of_combined_query_keeps_owned_conditions():
+    from tinydb import TinyDB
+    from tinydb.storages import MemoryStorage
+
+    table = TinyDB(storage=MemoryStorage).table('items')
+    table.insert_multiple([
+        {'id': 1, 'key': {'tags': ['a']}, 'kind': 'x'},
+        {'id': 2, 'key': ['x', ['y']], 'kind': 'x'},
+        {'id': 3, 'key': 'value 1', 'kind': 'y'},
+        {'id': 4, 'key': {'tags': ['a', 'b']}, 'kind': 'x'},
+    ])
+
+    nested = ['a']
+    options = [
+        {'tags': nested},
+        ['x', ['y']],
+        'value 1',
+    ]
+    query = Query().key.one_of(options) & (Query().kind == 'x')
+
+    assert [doc['id'] for doc in table.search(query)] == [1, 2]
+
+    nested.append('b')
+    options.reverse()
+
+    assert [doc['id'] for doc in table.all() if query(doc)] == [1, 2]
+    assert [doc['id'] for doc in table.search(query)] == [1, 2]
+
+    table.clear_cache()
+    assert [doc['id'] for doc in table.search(query)] == [1, 2]
+
+    equivalent = Query().key.one_of([
+        'value 1',
+        {'tags': ['a']},
+        ['x', ['y']],
+    ]) & (Query().kind == 'x')
+    assert equivalent == query
+    assert equivalent in table._query_cache
+
+    changed = Query().key.one_of([
+        {'tags': ['a', 'b']},
+        ['x', ['y']],
+        'value 1',
+    ]) & (Query().kind == 'x')
+    assert changed != query
+    assert changed not in table._query_cache
+    assert [doc['id'] for doc in table.search(changed)] == [2, 4]
+
+
 def test_hash():
     d = {
         Query().key1 == 2: True,
