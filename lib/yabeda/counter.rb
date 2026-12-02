@@ -3,13 +3,41 @@
 module Yabeda
   # Growing-only counter
   class Counter < Metric
+    # Returned to the caller when an increment is rejected because accepting its label set would
+    # exceed the configured +series_limit+. Nothing is stored and no adapter is notified.
+    class RejectedIncrement
+      attr_reader :tags, :series_limit
+
+      # @param tags [Hash] the fully resolved labels of the rejected series
+      # @param series_limit [Integer] the configured maximum number of series
+      def initialize(tags, series_limit)
+        @tags = tags
+        @series_limit = series_limit
+        freeze
+      end
+
+      # @return [Boolean] always +false+, use it to distinguish rejected increments from values
+      def accepted?
+        false
+      end
+
+      # @return [Boolean] always +true+
+      def rejected?
+        true
+      end
+    end
+
     # @overload increment(tags = {}, by: 1)
     #   Increment the counter for given set of tags by the given increment value
     #   @param tags Hash{Symbol=>#to_s} tags to identify the counter
     #   @param by [Integer] strictly positive increment value
+    #   @return [Object] the new counter value, or a {RejectedIncrement} when a new series is
+    #     rejected due to the configured +series_limit+
     def increment(*args)
       tags, by = self.class.parse_args(*args)
       all_tags = ::Yabeda::Tags.build(tags, group)
+      return RejectedIncrement.new(all_tags, series_limit) unless register_series(all_tags)
+
       value = increment_value(all_tags, by: by)
       adapters.each_value do |adapter|
         adapter.perform_counter_increment!(self, all_tags, by)

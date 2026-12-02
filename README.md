@@ -261,6 +261,39 @@ Yabeda.configure do
 end
 ```
 
+### Limiting the number of series (cardinality)
+
+Some labels (like a user or record identifier) can produce an unbounded number of time series. For counters you can cap how many distinct label sets a single metric is allowed to keep using the `series_limit` option:
+
+```ruby
+Yabeda.configure do
+  group :shop do
+    default_tag :shard, "west"
+
+    # At most two different fully-resolved label combinations are tracked
+    counter :purchases, tags: %i[user shard], series_limit: 2
+  end
+end
+```
+
+The quota is evaluated against the **final labels** that are actually reported to the metric, resolved with the regular precedence: manually specified tags override thread-local tags (set via `Yabeda.with_tags`), which override group default tags, which override global default tags.
+
+- Label sets that were already accepted keep accumulating as usual, so an active series is never blocked.
+- A brand-new label set is rejected once the limit is reached. Nothing is stored for it and no adapter receives it, so it stays invisible to local queries (`metric.get`) and to recording/test adapters.
+- A rejected call returns a `Yabeda::Counter::RejectedIncrement` instead of a numeric value. Use `result.rejected?` / `result.accepted?` (or a `is_a?` check) to handle it explicitly. The object also exposes the resolved `tags` and the configured `series_limit`.
+
+```ruby
+result = Yabeda.shop_purchases.increment(user: current_user.id)
+
+if result.rejected?
+  # The new series was not recorded: react here (log, fall back to an "other" bucket, etc.)
+end
+```
+
+The check and the reservation of a new series happen atomically. When several requests see the last available slot at the same time, only one of them is accepted and every other one is rejected, so the limit can never be exceeded.
+
+Metrics declared without `series_limit` keep their original, unbounded behavior.
+
 ## Filtering metrics
 
 You can control which metrics and groups are exposed for a given group using either an allow-list (`only`) or a deny-list (`except`).

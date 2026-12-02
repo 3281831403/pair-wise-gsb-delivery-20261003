@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Added
+
+- Per-metric cap on the number of distinct label sets (time series) for counters via the `series_limit` option. New label sets beyond the limit are rejected atomically (returning a checkable `Yabeda::Counter::RejectedIncrement`), are not stored, and are not sent to any adapter, while already accepted label sets keep accumulating. The quota is computed from the fully resolved tags, honoring the existing tag precedence (manual tags > `with_tags` temporary tags > group defaults > global defaults). Metrics without `series_limit` remain unbounded.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added

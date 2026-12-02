@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "monitor"
+
 require "dry-initializer"
 
 module Yabeda
@@ -16,6 +18,9 @@ module Yabeda
     option :aggregation, optional: true, comment: "How adapters should aggregate values from different processes"
     # rubocop:disable Layout/LineLength
     option :adapter, optional: true, comment: "Monitoring system adapter to register metric in and report metric values to (other adapters won't be used)"
+    # rubocop:enable Layout/LineLength
+    # rubocop:disable Layout/LineLength
+    option :series_limit, optional: true, comment: "Maximum number of distinct label sets (time series) allowed for this metric. New sets beyond the limit are rejected."
     # rubocop:enable Layout/LineLength
     option :values, optional: true, default: proc { Concurrent::Hash.new }
 
@@ -71,6 +76,33 @@ module Yabeda
     def increment_value(labels = {}, by: 1)
       atomic_value = values[labels] ||= Concurrent::Atom.new(0)
       atomic_value.swap { |prev| prev + by }
+    end
+
+    # Atomically reserve a place for a new time series identified by the fully resolved labels.
+    #
+    # Metrics without a +series_limit+ always accept any label set and keep their original behavior.
+    # Already seen label sets are always accepted (so they can keep accumulating). A brand-new label
+    # set is accepted only while the number of distinct sets is below the configured limit, otherwise
+    # it is rejected without being stored.
+    #
+    # @return [Boolean] +true+ when the series may be written, +false+ when it is rejected
+    # @api private
+    def register_series(labels)
+      return true unless series_limit
+
+      series_guard.synchronize do
+        next true if values.key?(labels)
+        next false if values.size >= series_limit
+
+        values[labels] = Concurrent::Atom.new(0)
+        true
+      end
+    end
+
+    # @return [Monitor]
+    # @api private
+    def series_guard
+      @series_guard ||= Monitor.new
     end
   end
 end
