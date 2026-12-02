@@ -18,7 +18,7 @@ module Yabeda
     #   @param tags Hash{Symbol=>#to_s} tags to identify the gauge
     #   @param by [Integer] increment value
     def increment(*args)
-      tags, by = Counter.parse_args(*args)
+      tags, by = Counter.resolve_increment_args(self, *args)
       all_tags = ::Yabeda::Tags.build(tags, group)
       next_value = increment_value(all_tags, by: by)
       adapters.each_value do |adapter|
@@ -34,7 +34,7 @@ module Yabeda
     #   @param tags Hash{Symbol=>#to_s} tags to identify the gauge
     #   @param by [Integer] decrement value
     def decrement(*args)
-      tags, by = Counter.parse_args(*args)
+      tags, by = Counter.resolve_increment_args(self, *args)
       all_tags = ::Yabeda::Tags.build(tags, group)
       next_value = increment_value(all_tags, by: -by)
       adapters.each_value do |adapter|

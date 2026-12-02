@@ -70,6 +70,15 @@ And then execute:
     end
     ```
 
+    **Note on the `by` name:** `increment(by: 5)` is the shortcut for the increment
+    value, but `by` can also be a business label. When a metric declares `by` in its
+    `tags` (or gets it from default tags), a lone `increment(by: "reader")` is treated
+    as a tag set and increments by one. To use a `by` label together with an explicit
+    step, pass the tags hash as the first positional argument:
+    `counter.increment({ by: "reader" }, by: 2)`. For metrics that do not declare a
+    `by` label, the legacy `increment(by: 5)` shortcut keeps its meaning. Ambiguous or
+    invalid arguments raise `ArgumentError` before any adapter is notified.
+
  4. Setup collecting of metrics that do not tied to specific events in you application. E.g.: reporting your app's current state
     ```ruby
     Yabeda.configure do

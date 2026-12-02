@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Fixed
+
+- Disambiguate the `by` argument shared by `Counter#increment` and the gauge
+  increment/decrement helpers. A lone `increment(by: 5)` keeps the increment
+  shortcut for metrics that do not declare a `by` label, while metrics declaring
+  `by` in `tags` (or via default tags) interpret a lone `by:` hash as the business
+  label set and increment by one. Explicit tags plus `by:` in the two-argument form
+  always stay independent. Arguments are resolved and validated before any adapter
+  is notified, so invalid or ambiguous calls produce no partial update.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added
