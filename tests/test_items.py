@@ -65,6 +65,97 @@ def test_array_sort_with_key_preserves_formatting() -> None:
     assert document["values"] == ["a", "bb", "ccc"]
 
 
+def test_array_reorder_moves_value_with_inline_comment_and_keeps_group_comment() -> None:
+    document = parse(
+        'steps = [\n'
+        '    "run",  # before\n'
+        '    # group\n'
+        '    "ship",\n'
+        '    "run",  # after\n'
+        ']\n'
+    )
+    # Indices address the original [run, ship, run] list: keep the last run
+    # first and the first run last, dropping ship in a single batch.
+    document["steps"].reorder([2, 0])
+
+    assert document.as_string() == (
+        'steps = [\n'
+        '    "run",  # after\n'
+        '    # group\n'
+        '    "run",  # before\n'
+        ']\n'
+    )
+    assert document["steps"] == ["run", "run"]
+    # Re-parsing must recover the new order, comments and all.
+    assert parse(document.as_string())["steps"] == ["run", "run"]
+
+
+def test_array_reorder_treats_equal_values_as_distinct_positions() -> None:
+    document = parse('steps = [\n  "run",  # before\n  "run",  # after\n]\n')
+    document["steps"].reorder([1, 0])
+
+    assert document.as_string() == (
+        'steps = [\n  "run",  # after\n  "run",  # before\n]\n'
+    )
+    assert parse(document.as_string())["steps"] == ["run", "run"]
+
+
+def test_array_reorder_deletes_unlisted_values_in_single_line_arrays() -> None:
+    document = parse("values = [1, 2, 3]\n")
+    document["values"].reorder([2, 0])
+
+    assert document.as_string() == "values = [3, 1]\n"
+    assert document["values"] == [3, 1]
+    assert parse(document.as_string())["values"] == [3, 1]
+
+
+def test_array_reorder_preserves_tight_and_multiline_spacing() -> None:
+    tight = parse("values = [1,2,3]\n")["values"]
+    tight.reorder([2, 1, 0])
+    assert tight.as_string() == "[3,2,1]"
+    assert parse("x=" + tight.as_string())["x"] == [3, 2, 1]
+
+    multiline = parse("values = [\n 1,\n 2,\n 3,\n]\n")["values"]
+    multiline.reorder([2, 0])
+    assert multiline.as_string() == "[\n 3,\n 1,\n]"
+    assert parse("x=" + multiline.as_string())["x"] == [3, 1]
+
+
+def test_array_reorder_supports_negative_indices_and_empty_selection() -> None:
+    array = parse("values = [10, 20, 30]\n")["values"]
+    array.reorder([-1, -3])
+    assert array == [30, 10]
+    assert array.as_string() == "[30, 10]"
+
+    emptied = parse("values = [1, 2, 3]\n")["values"]
+    emptied.reorder([])
+    assert emptied == []
+    assert emptied.as_string() == "[]"
+    assert parse("x=" + emptied.as_string())["x"] == []
+
+
+def test_array_reorder_does_not_touch_other_parts_of_the_document() -> None:
+    document = parse("a = [1, 2, 3]\nb = [9, 8, 7]\n")
+    document["a"].reorder([2, 0])
+
+    assert document.as_string() == "a = [3, 1]\nb = [9, 8, 7]\n"
+    assert document["b"] == [9, 8, 7]
+
+
+@pytest.mark.parametrize("order", [[3], [-4]])
+def test_array_reorder_rejects_out_of_range_indices(order: list[int]) -> None:
+    array = parse("values = [1, 2, 3]\n")["values"]
+    with pytest.raises(IndexError):
+        array.reorder(order)
+
+
+@pytest.mark.parametrize("order", [[0, 0], [1, 1]])
+def test_array_reorder_rejects_duplicate_indices(order: list[int]) -> None:
+    array = parse("values = [1, 2, 3]\n")["values"]
+    with pytest.raises(ValueError):
+        array.reorder(order)
+
+
 @pytest.fixture()
 def tz_pst() -> tzinfo:
     try:

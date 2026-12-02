@@ -1788,6 +1788,118 @@ class Array(Item, _CustomList):  # type: ignore[type-arg]
         for index, value in enumerate(sorted(self, key=key, reverse=reverse)):
             self[index] = value
 
+    def reorder(self, order: Sequence[int]) -> None:
+        """Reorder and optionally delete values in a single batch.
+
+        ``order`` lists the indices of the values to keep, interpreted against
+        the array before the edit, in the new left-to-right order. Every index
+        is resolved once up front, so a value keeps its identity even when
+        several values are equal; values whose indices are absent are removed.
+        Each value travels together with its own inline comment and separator
+        formatting, while standalone comment-only lines stay anchored at their
+        original boundary.
+
+        :Example:
+
+        >>> a = item(["a", "b", "c"])
+        >>> a.reorder([2, 0])
+        >>> a.as_string()
+        '[c, a]'
+
+        :raises IndexError: if an index is outside the array's current bounds.
+        :raises ValueError: if the same index appears more than once.
+        """
+        length = len(self)
+        normalized: list[int] = []
+        seen: set[int] = set()
+        for raw in order:
+            index = int(raw)
+            if index < 0:
+                index += length
+            if not 0 <= index < length:
+                raise IndexError("array index out of range")
+            if index in seen:
+                raise ValueError(f"duplicate index in order: {index}")
+            seen.add(index)
+            normalized.append(index)
+
+        value_positions = [
+            position
+            for position, group in enumerate(self._value)
+            if group.value is not None and not isinstance(group.value, Null)
+        ]
+        selected_positions = [value_positions[index] for index in normalized]
+        selected_set = set(selected_positions)
+        selected_groups = [copy.copy(self._value[p]) for p in selected_positions]
+
+        new_groups: list[_ArrayItemGroup] = []
+        cursor = 0
+        for position, group in enumerate(self._value):
+            if position in selected_set:
+                new_groups.append(selected_groups[cursor])
+                cursor += 1
+            elif group.value is None or isinstance(group.value, Null):
+                # Standalone comment / whitespace groups are not values and so
+                # remain anchored at their original boundary.
+                new_groups.append(group)
+
+        # In a single-line array the separator space belongs to the indent of
+        # the group that follows it, so reuse that spacing when values move.
+        separator = ""
+        for group in self._value:
+            if (
+                group.value is not None
+                and not isinstance(group.value, Null)
+                and group.indent is not None
+                and "\n" not in group.indent.s
+                and group.indent.s.strip() == ""
+            ):
+                separator = group.indent.s
+                break
+
+        rendered = 0
+        for group in new_groups:
+            if group.value is None or isinstance(group.value, Null):
+                continue
+            if rendered == 0:
+                if group.indent is not None and "\n" not in group.indent.s:
+                    group.indent = None
+            elif group.indent is None or "\n" not in group.indent.s:
+                group.indent = Whitespace(separator) if separator else None
+            rendered += 1
+
+        last_value_index = max(
+            (
+                position
+                for position, group in enumerate(new_groups)
+                if group.value is not None and not isinstance(group.value, Null)
+            ),
+            default=-1,
+        )
+        multiline = self._multiline or any(
+            group.indent is not None and "\n" in group.indent.s
+            for group in new_groups
+        )
+        for position, group in enumerate(new_groups):
+            if group.value is None or isinstance(group.value, Null):
+                continue
+            if position == last_value_index and not multiline:
+                group.comma = None
+            elif group.comma is None:
+                group.comma = Whitespace(",")
+
+        self._value = new_groups
+        list.clear(self)
+        list.extend(
+            self,
+            [
+                group.value
+                for group in new_groups
+                if group.value is not None and not isinstance(group.value, Null)
+            ],
+        )
+        self._reindex()
+
     def __len__(self) -> int:
         return list.__len__(self)
 
