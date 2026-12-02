@@ -1,10 +1,90 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from typing import Any
 
 
 class TOMLKitError(Exception):
     pass
+
+
+class TOMLMergeConflict(TOMLKitError, ValueError):
+    """A merge could not be applied because both sides changed the same object."""
+
+    def __init__(
+        self,
+        path: str | tuple[str, ...],
+        original: Any,
+        current: Any,
+        planned: Any,
+    ) -> None:
+        self._path = path
+        self.original = original
+        self.current = current
+        self.planned = planned
+
+        display_path = ".".join(path) if isinstance(path, tuple) else path
+        message = (
+            f'Conflicting change at "{display_path}": '
+            f"original value {original!r}, current value {current!r}, "
+            f"planned value {planned!r}"
+        )
+        super().__init__(message)
+
+    @property
+    def path(self) -> str | tuple[str, ...]:
+        return self._path
+
+    @property
+    def key(self) -> str:
+        if isinstance(self._path, tuple):
+            return ".".join(self._path)
+        return self._path
+
+    @property
+    def original_value(self) -> Any:
+        return self.original
+
+    @property
+    def current_value(self) -> Any:
+        return self.current
+
+    @property
+    def planned_value(self) -> Any:
+        return self.planned
+
+    @property
+    def new_value(self) -> Any:
+        return self.planned
+
+    @property
+    def new(self) -> Any:
+        return self.planned
+
+    @property
+    def to_write(self) -> Any:
+        return self.planned
+
+    @property
+    def updated(self) -> Any:
+        return self.planned
+
+
+MergeConflictError = TOMLMergeConflict
+MergeConflict = TOMLMergeConflict
+TOMLMergeConflictError = TOMLMergeConflict
+
+
+class TOMLFileChangedError(TOMLKitError):
+    """The file changed again while a merged save was being prepared."""
+
+    def __init__(self, path: object) -> None:
+        super().__init__(
+            f'File "{path}" changed while the merged document was being written'
+        )
+
+
+FileChangedError = TOMLFileChangedError
 
 
 class ParseError(ValueError, TOMLKitError):

@@ -146,3 +146,23 @@ It can be created with the following code::
     >>> database["enabled"] = True
 
     >>> doc["database"] = database
+
+
+Merged writes
+~~~~~~~~~~~~~
+
+When a document is prepared and written later, the file may have changed in
+the meantime. ``TOMLFile.write_merged()`` applies only the changes made since
+the original read to the current file, leaving concurrent edits elsewhere
+intact::
+
+    >>> from tomlkit.toml_file import TOMLFile
+    >>> toml_file = TOMLFile("pyproject.toml")
+    >>> doc = toml_file.read()
+    >>> doc["tool"]["poetry"]["jobs"] = 3
+    # ... another writer updates a neighboring field ...
+    >>> toml_file.write_merged(doc)
+
+If the current file changed the same value, a
+:class:`tomlkit.exceptions.TOMLMergeConflict` describes the original, current,
+and planned values. The current file is left untouched on a conflict.
