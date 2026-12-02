@@ -154,6 +154,16 @@ module Net
     # The server's last response.
     attr_reader :last_response
 
+    # The responses received while settling the most recent data transfer.
+    #
+    # When a transfer is aborted (for example because the block given to
+    # #retrbinary raises), the responses the server still sends on the control
+    # connection are drained here instead of being raised, so that the original
+    # client-side error is preserved and the control connection can be reused.
+    # Every response belonging to that transfer, in the order it was received,
+    # is kept in this array.  It is reset when the next transfer starts.
+    attr_reader :transfer_responses
+
     # When +true+, connections are in passive mode per default.
     # Default: +true+.
     def self.default_passive=(value)
@@ -297,6 +307,7 @@ module Net
       @resume = false
       @bare_sock = @sock = NullSocket.new
       @logged_in = false
+      @transfer_responses = []
       @open_timeout = options[:open_timeout]
       @ssl_handshake_timeout = options[:ssl_handshake_timeout]
       @read_timeout = options[:read_timeout] || 60
@@ -624,6 +635,73 @@ module Net
     end
     private :transfercmd
 
+    # Drains the control-connection responses that belong to the data transfer
+    # which has just finished or been aborted.
+    #
+    # A completed transfer is acknowledged by a single final response (226/250
+    # and friends).  An aborted transfer is acknowledged first by a 4xx
+    # connection-closed response (426, or 425 on some servers) and then by the
+    # final response, so there can be either one or two replies.
+    #
+    # The first response is always read.  A second response is consumed only
+    # when the first one is the abort indicator and the second one is already
+    # available; the client never blocks waiting for a reply that a
+    # one-response server would never send, nor steals the next command's
+    # reply.  The responses are stored in #transfer_responses and never raise,
+    # so an error raised by the caller's data handler is preserved untouched.
+    def settle_transfer
+      @transfer_responses = []
+      resp = begin
+        getmultiline
+      rescue EOFError, IOError, SystemCallError, OpenSSL::SSL::SSLError
+        # The control connection was closed before the end response arrived.
+        nil
+      end
+      if resp
+        remember_transfer_response(resp)
+        if transfer_aborted?(resp) && response_available?
+          resp = begin
+            getmultiline
+          rescue EOFError, IOError, SystemCallError, OpenSSL::SSL::SSLError
+            nil
+          end
+          remember_transfer_response(resp) if resp
+        end
+      end
+      return @transfer_responses
+    end
+    private :settle_transfer
+
+    # A transfer aborted by the data connection closing is signalled with a 4xx
+    # reply (426 Connection closed; 425 Can't open data connection) before the
+    # final 2xx reply.  Only such a reply implies a following final reply.
+    def transfer_aborted?(resp)
+      code = resp[0, 3]
+      return code == "426" || code == "425"
+    end
+    private :transfer_aborted?
+
+    def remember_transfer_response(resp)
+      @transfer_responses << resp
+      @last_response = resp
+      @last_response_code = resp[0, 3]
+    end
+    private :remember_transfer_response
+
+    # Returns true when a complete response can be read from the control
+    # connection without blocking.  Honors data already buffered inside the
+    # BufferedIO layer and works with non-socket, in-memory connections used in
+    # the tests.
+    def response_available?
+      return @sock.ready? if @sock.respond_to?(:ready?)
+      io = @sock.respond_to?(:to_io) ? @sock.to_io : @sock
+      if io.respond_to?(:wait_readable)
+        return !io.wait_readable(0).nil?
+      end
+      return !io.eof?
+    end
+    private :response_available?
+
     #
     # Logs in to the remote host.  The session must have been
     # previously connected.  If +user+ is the string "anonymous" and
@@ -666,6 +744,7 @@ module Net
     def retrbinary(cmd, blocksize, rest_offset = nil) # :yield: data
       synchronize do
         with_binary(true) do
+          conn = nil
           begin
             conn = transfercmd(cmd, rest_offset)
             while data = conn.read(blocksize)
@@ -676,8 +755,8 @@ module Net
             conn.read rescue nil
           ensure
             conn.close if conn
+            settle_transfer if conn
           end
-          voidresp
         end
       end
     end
@@ -691,6 +770,7 @@ module Net
     def retrlines(cmd) # :yield: line
       synchronize do
         with_binary(false) do
+          conn = nil
           begin
             conn = transfercmd(cmd)
             while line = conn.gets
@@ -701,8 +781,8 @@ module Net
             conn.read rescue nil
           ensure
             conn.close if conn
+            settle_transfer if conn
           end
-          voidresp
         end
       end
     end
@@ -719,6 +799,7 @@ module Net
       end
       synchronize do
         with_binary(true) do
+          conn = nil
           begin
             conn = transfercmd(cmd)
             while buf = file.read(blocksize)
@@ -730,17 +811,10 @@ module Net
             conn.read rescue nil
           ensure
             conn.close if conn
+            settle_transfer if conn
           end
-          voidresp
         end
       end
-    rescue Errno::EPIPE
-      # EPIPE, in this case, means that the data connection was unexpectedly
-      # terminated.  Rather than just raising EPIPE to the caller, check the
-      # response on the control connection.  If getresp doesn't raise a more
-      # appropriate exception, re-raise the original exception.
-      getresp
-      raise
     end
 
     #
@@ -752,6 +826,7 @@ module Net
     def storlines(cmd, file) # :yield: line
       synchronize do
         with_binary(false) do
+          conn = nil
           begin
             conn = transfercmd(cmd)
             while buf = file.gets
@@ -766,17 +841,10 @@ module Net
             conn.read rescue nil
           ensure
             conn.close if conn
+            settle_transfer if conn
           end
-          getresp # The response might be important when connected to a mainframe
         end
       end
-    rescue Errno::EPIPE
-      # EPIPE, in this case, means that the data connection was unexpectedly
-      # terminated.  Rather than just raising EPIPE to the caller, check the
-      # response on the control connection.  If getresp doesn't raise a more
-      # appropriate exception, re-raise the original exception.
-      getresp
-      raise
     end
 
     #
@@ -1538,6 +1606,16 @@ module Net
           raise EOFError, "end of file reached"
         end
         return line
+      end
+
+      # Returns true when a response can be read without blocking, taking into
+      # account data already buffered by this wrapper.
+      def ready?
+        return true if rbuf_size > 0
+        if @io.respond_to?(:wait_readable)
+          return !@io.wait_readable(0).nil?
+        end
+        return !@io.eof?
       end
     end
 
