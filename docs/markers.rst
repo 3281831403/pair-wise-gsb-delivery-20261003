@@ -143,6 +143,64 @@ to :meth:`Marker.evaluate_prepared` must hold normalized names.
 .. versionadded:: 26.4
 
 
+Pre-reviewing markers against a partial target environment
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+When building install lists for another interpreter (for example an ARM64
+Windows target), an offline tool often knows only some of the target
+environment fields. :meth:`Marker.evaluate` fills missing fields from the
+current host, which is correct for ordinary queries but must not leak into an
+offline pre-review. :meth:`Marker.evaluate_partial` evaluates against exactly
+the mapping you pass and never reads :func:`default_environment`:
+
+.. doctest::
+
+    >>> from packaging.markers import Marker
+    >>> target = {"sys_platform": "win32"}
+    >>> either_arch = Marker(
+    ...     'sys_platform == "win32" or platform_machine == "arm64"'
+    ... )
+    >>> either_arch.evaluate_partial(target)
+    PartialMarkerResult(status='match', missing=())
+    >>> both_arch = Marker(
+    ...     'sys_platform == "win32" and platform_machine == "arm64"'
+    ... )
+    >>> both_arch.evaluate_partial(target)
+    PartialMarkerResult(status='unresolved', missing=('platform_machine',))
+
+The result is a :class:`~packaging.markers.PartialMarkerResult` with a
+``status`` of ``"match"`` (determined hit), ``"excluded"`` (determined miss)
+or ``"unresolved"`` (more information required). For an unresolved result,
+``missing`` is the sorted tuple of environment keys whose values can still
+change the conclusion. Branches already decided by ``and``/``or``
+short-circuiting contribute no missing keys, so the diagnostics list only the
+values needed to reach a decision:
+
+.. doctest::
+
+    >>> resolved = both_arch.evaluate_partial(
+    ...     {"sys_platform": "win32", "platform_machine": "arm64"}
+    ... )
+    >>> resolved.status
+    'match'
+    >>> resolved.missing
+    ()
+    >>> excluded = both_arch.evaluate_partial(
+    ...     {"sys_platform": "win32", "platform_machine": "AMD64"}
+    ... )
+    >>> excluded.status
+    'excluded'
+
+Parentheses and arbitrarily nested groups are handled by the same parsed tree
+and the same three-valued combination rules. Extra comparison, PEP 685
+normalization and set-valued ``extras``/``dependency_groups`` behave exactly as
+in :meth:`Marker.evaluate` for the fields that are present. Because no host
+values are consulted, the same partial inputs produce identical pre-review
+results on any machine.
+
+.. versionadded:: 26.5
+
+
 Reference
 ---------
 

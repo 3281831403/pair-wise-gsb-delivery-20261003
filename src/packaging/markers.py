@@ -19,9 +19,17 @@ import platform
 import sys
 from collections.abc import Callable
 from collections.abc import Set as AbstractSet
-from typing import TYPE_CHECKING, Final, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, TypeAlias, TypedDict, cast
 
-from ._parser import MarkerAtom, MarkerList, MarkerLogical, Op, Value, Variable
+from ._parser import (
+    MarkerAtom,
+    MarkerItem,
+    MarkerList,
+    MarkerLogical,
+    Op,
+    Value,
+    Variable,
+)
 from ._parser import parse_marker as _parse_marker
 from ._tokenizer import ParserSyntaxError
 from .specifiers import InvalidSpecifier, Specifier
@@ -35,6 +43,8 @@ __all__ = [
     "EvaluateContext",
     "InvalidMarker",
     "Marker",
+    "PartialMarkerResult",
+    "PartialMarkerStatus",
     "UndefinedComparison",
     "UndefinedEnvironmentName",
     "default_environment",
@@ -58,6 +68,64 @@ Valid values for the ``context`` passed to :meth:`Marker.evaluate` are:
 
 .. versionadded:: 25.0
 """
+
+PartialMarkerStatus = Literal["match", "excluded", "unresolved"]
+"""The determined conclusion of a partial-environment marker evaluation.
+
+``"match"`` means the marker is decided to hold with the supplied fields,
+``"excluded"`` means it is decided not to hold, and ``"unresolved"`` means the
+supplied fields are insufficient; see :class:`PartialMarkerResult`.
+"""
+
+
+class PartialMarkerResult(NamedTuple):
+    """Result of :meth:`Marker.evaluate_partial`.
+
+    The evaluation never falls back to the host environment, so a marker
+    referencing fields the offline caller did not supply can stay
+    ``"unresolved"`` instead of being silently answered with the local
+    interpreter's values.
+
+    ``missing`` is the sorted tuple of environment keys that can still change
+    the conclusion. It is empty for the determined ``"match"`` and
+    ``"excluded"`` statuses: branches already settled by short-circuiting are
+    not reported, even when they reference absent keys.
+    """
+
+    status: PartialMarkerStatus
+    """One of ``"match"``, ``"excluded"`` or ``"unresolved"``."""
+
+    missing: tuple[str, ...]
+    """The decisive missing environment keys, sorted and de-duplicated."""
+
+    @property
+    def is_match(self) -> bool:
+        """Whether the marker is determined to match."""
+        return self.status == "match"
+
+    @property
+    def is_excluded(self) -> bool:
+        """Whether the marker is determined not to match."""
+        return self.status == "excluded"
+
+    @property
+    def is_unresolved(self) -> bool:
+        """Whether more environment fields are needed to decide."""
+        return self.status == "unresolved"
+
+    @property
+    def value(self) -> bool | None:
+        """The ordinary boolean answer, or ``None`` when unresolved."""
+        if self.status == "match":
+            return True
+        if self.status == "excluded":
+            return False
+        return None
+
+    def as_dict(self) -> dict[str, PartialMarkerStatus | list[str]]:
+        """Return a JSON-friendly ``{"status": ..., "missing": [...]}`` dict."""
+        return {"status": self.status, "missing": list(self.missing)}
+
 
 MARKERS_ALLOWING_SET = {"extras", "dependency_groups"}
 MARKERS_REQUIRING_VERSION = {
@@ -365,6 +433,49 @@ def _prepare_extra(extra: str | AbstractSet[str] | None) -> str | AbstractSet[st
     return frozenset(canonicalize_name(name) for name in extra)
 
 
+def _evaluate_marker_atom(
+    marker: MarkerItem, environment: Mapping[str, str | AbstractSet[str]]
+) -> bool:
+    """Evaluate one comparison atom against an environment.
+
+    Comparison dispatch, ``extra`` set handling and name normalization all live
+    here, so the ordinary boolean evaluator and the partial three-valued
+    evaluator share exactly the same per-atom semantics.
+    """
+    lhs, op, rhs = marker
+
+    rhs_value: str | AbstractSet[str]
+    if isinstance(lhs, Variable):
+        environment_key = lhs.value
+        lhs_value: str | AbstractSet[str] = _lookup_environment(
+            environment, environment_key
+        )
+        rhs_value = rhs.value
+    else:
+        lhs_value = lhs.value
+        environment_key = rhs.value
+        rhs_value = _lookup_environment(environment, environment_key)
+        if environment_key == "extra" and isinstance(rhs_value, AbstractSet):
+            return _eval_extra_set(rhs_value, op, lhs.value)
+
+    # Checks for ``extra`` stay off the common string path.
+    if not isinstance(lhs_value, str):
+        if environment_key == "extra":
+            if isinstance(lhs_value, AbstractSet):
+                return _eval_extra_set(lhs_value, op, rhs.value)
+            raise UndefinedComparison(
+                f"Marker 'extra' must be a string, not {lhs_value!r}."
+            )
+        raise UndefinedComparison(
+            f"Set-valued marker {environment_key!r} can only be used "
+            f'with the membership form (e.g. "<name>" in '
+            f"{environment_key}); it cannot appear on the left-hand "
+            f"side of {op.serialize()!r}."
+        )
+    lhs_value, rhs_value = _normalize(lhs_value, rhs_value, key=environment_key)
+    return _eval_op(lhs_value, op, rhs_value, key=environment_key)
+
+
 def _evaluate_markers(
     markers: MarkerList, environment: Mapping[str, str | AbstractSet[str]]
 ) -> bool:
@@ -374,38 +485,7 @@ def _evaluate_markers(
         if isinstance(marker, list):
             groups[-1].append(_evaluate_markers(marker, environment))
         elif isinstance(marker, tuple):
-            lhs, op, rhs = marker
-
-            rhs_value: str | AbstractSet[str]
-            if isinstance(lhs, Variable):
-                environment_key = lhs.value
-                lhs_value = _lookup_environment(environment, environment_key)
-                rhs_value = rhs.value
-            else:
-                lhs_value = lhs.value
-                environment_key = rhs.value
-                rhs_value = _lookup_environment(environment, environment_key)
-                if environment_key == "extra" and isinstance(rhs_value, AbstractSet):
-                    groups[-1].append(_eval_extra_set(rhs_value, op, lhs.value))
-                    continue
-
-            # Checks for ``extra`` stay off the common string path.
-            if not isinstance(lhs_value, str):
-                if environment_key == "extra":
-                    if isinstance(lhs_value, AbstractSet):
-                        groups[-1].append(_eval_extra_set(lhs_value, op, rhs.value))
-                        continue
-                    raise UndefinedComparison(
-                        f"Marker 'extra' must be a string, not {lhs_value!r}."
-                    )
-                raise UndefinedComparison(
-                    f"Set-valued marker {environment_key!r} can only be used "
-                    f'with the membership form (e.g. "<name>" in '
-                    f"{environment_key}); it cannot appear on the left-hand "
-                    f"side of {op.serialize()!r}."
-                )
-            lhs_value, rhs_value = _normalize(lhs_value, rhs_value, key=environment_key)
-            groups[-1].append(_eval_op(lhs_value, op, rhs_value, key=environment_key))
+            groups[-1].append(_evaluate_marker_atom(marker, environment))
         elif marker == "or":
             groups.append([])
         elif marker == "and":
@@ -414,6 +494,104 @@ def _evaluate_markers(
             raise TypeError(f"Unexpected marker {marker!r}")
 
     return any(all(item) for item in groups)
+
+
+_PartialOutcome: TypeAlias = tuple[PartialMarkerStatus, frozenset[str]]
+
+
+def _partial_atom_outcome(
+    marker: MarkerItem, environment: Mapping[str, str | AbstractSet[str]]
+) -> _PartialOutcome:
+    """Three-valued result of one comparison atom.
+
+    A key absent from the partial environment makes the atom unresolved; every
+    present atom is evaluated through :func:`_evaluate_marker_atom`, so its
+    comparison and normalization behave exactly as in ordinary evaluation.
+    """
+    lhs, _op, rhs = marker
+    environment_key = lhs.value if isinstance(lhs, Variable) else rhs.value
+    if environment_key not in environment:
+        return "unresolved", frozenset({environment_key})
+    try:
+        satisfied = _evaluate_marker_atom(marker, environment)
+    except UndefinedEnvironmentName:
+        # Tolerate a caller mapping whose ``__contains__`` and
+        # ``__getitem__`` disagree by treating the field as missing.
+        return "unresolved", frozenset({environment_key})
+    return ("match" if satisfied else "excluded"), frozenset()
+
+
+def _partial_conjoin(items: list[_PartialOutcome]) -> _PartialOutcome:
+    """Combine the items of one ``and`` group with three-valued logic.
+
+    A single determined ``excluded`` item settles the whole conjunction, so the
+    missing keys of its siblings are discarded: they cannot change the result.
+    """
+    missing: set[str] = set()
+    for status, keys in items:
+        if status == "excluded":
+            return "excluded", frozenset()
+        if status == "unresolved":
+            missing.update(keys)
+    if missing:
+        return "unresolved", frozenset(missing)
+    return "match", frozenset()
+
+
+def _partial_disjoin(groups: list[_PartialOutcome]) -> _PartialOutcome:
+    """Combine ``or`` groups with three-valued short-circuit logic."""
+    missing: set[str] = set()
+    for status, keys in groups:
+        if status == "match":
+            return "match", frozenset()
+        if status == "unresolved":
+            missing.update(keys)
+    if missing:
+        return "unresolved", frozenset(missing)
+    return "excluded", frozenset()
+
+
+def _evaluate_partial_markers(
+    markers: MarkerList, environment: Mapping[str, str | AbstractSet[str]]
+) -> _PartialOutcome:
+    """Evaluate a parsed marker tree against a partial environment.
+
+    The grouping mirrors :func:`_evaluate_markers`: ``or`` starts a new
+    conjunction group and ``and`` joins items in the current group, while
+    parenthesized sub-trees are evaluated recursively as a single item.
+    """
+    groups: list[list[_PartialOutcome]] = [[]]
+
+    for marker in markers:
+        if isinstance(marker, list):
+            groups[-1].append(_evaluate_partial_markers(marker, environment))
+        elif isinstance(marker, tuple):
+            groups[-1].append(_partial_atom_outcome(marker, environment))
+        elif marker == "or":
+            groups.append([])
+        elif marker == "and":
+            pass
+        else:  # pragma: nocover
+            raise TypeError(f"Unexpected marker {marker!r}")
+
+    return _partial_disjoin([_partial_conjoin(group) for group in groups])
+
+
+def _prepare_partial_environment(
+    environment: Mapping[str, str | AbstractSet[str]] | None,
+) -> dict[str, str | AbstractSet[str]]:
+    """Copy the caller's target fields without host or context defaults.
+
+    ``extra`` is canonicalized exactly as in :meth:`Marker.evaluate` so PEP 685
+    extra comparison and normalization are reused. Set-valued marker keys are
+    canonicalized inside :func:`_normalize` during comparison.
+    """
+    if environment is None:
+        return {}
+    partial_environment = dict(environment)
+    if "extra" in partial_environment:
+        partial_environment["extra"] = _prepare_extra(partial_environment["extra"])
+    return partial_environment
 
 
 def _format_full_version(info: sys._version_info) -> str:
@@ -742,6 +920,70 @@ class Marker:
         .. versionadded:: 26.4
         """
         return _evaluate_markers(self._markers, environment)
+
+    def evaluate_partial(
+        self,
+        environment: Mapping[str, str | AbstractSet[str]] | None = None,
+    ) -> PartialMarkerResult:
+        """Pre-review the marker against only the target fields that are known.
+
+        This is the offline counterpart of :meth:`evaluate`. It never reads
+        :func:`default_environment` or any value from the running host and
+        never adds context keys: ``environment`` is the complete set of
+        target-interpreter fields supplied by the offline tool. A marker
+        reference to a key absent from the mapping is therefore not an error
+        and is never answered with the local interpreter's defaults.
+
+        The expression is evaluated with three-valued logic that preserves the
+        usual ``and``/``or`` grouping and precedence, parenthesized sub-trees,
+        short-circuiting, and the existing ``extra`` comparison and PEP 685
+        normalization. The returned :class:`PartialMarkerResult` reports one
+        of three conclusions:
+
+        * ``"match"`` -- the marker is determined to hold with the known
+          fields (for example ``a == 1 or missing == 2`` when ``a`` matches);
+        * ``"excluded"`` -- the marker is determined not to hold;
+        * ``"unresolved"`` -- the known fields do not decide the expression.
+
+        For ``"unresolved"`` results, :attr:`PartialMarkerResult.missing`
+        lists the sorted environment keys whose values can still change the
+        conclusion. Keys belonging to branches already settled by
+        short-circuiting are omitted, so the diagnostics contain only the
+        values needed to reach a decision. Determined results always carry an
+        empty ``missing`` tuple.
+
+        :param environment: The known target environment fields. ``None`` or
+            an empty mapping means every referenced key is unknown unless the
+            expression is already decided without it. ``extra`` is normalized
+            as in :meth:`evaluate`; ``extras`` and ``dependency_groups`` sets
+            are normalized during comparison.
+        :raises UndefinedComparison: If a present comparison is undefined
+            (for example an unsupported operator on ``extra``), exactly as in
+            :meth:`evaluate`.
+        :returns: A :class:`PartialMarkerResult`.
+
+        >>> from packaging.markers import Marker
+        >>> known = {"sys_platform": "win32"}
+        >>> Marker(
+        ...     'sys_platform == "win32" or platform_machine == "arm64"'
+        ... ).evaluate_partial(known)
+        PartialMarkerResult(status='match', missing=())
+        >>> Marker(
+        ...     'sys_platform == "win32" and platform_machine == "arm64"'
+        ... ).evaluate_partial(known)
+        PartialMarkerResult(status='unresolved', missing=('platform_machine',))
+        >>> target = {"sys_platform": "win32", "platform_machine": "arm64"}
+        >>> Marker(
+        ...     'sys_platform == "win32" and platform_machine == "arm64"'
+        ... ).evaluate_partial(target)
+        PartialMarkerResult(status='match', missing=())
+
+        .. versionadded:: 26.5
+        """
+        status, missing = _evaluate_partial_markers(
+            self._markers, _prepare_partial_environment(environment)
+        )
+        return PartialMarkerResult(status, tuple(sorted(missing)))
 
 
 def _pep440_python_full_version(python_full_version: str) -> str:

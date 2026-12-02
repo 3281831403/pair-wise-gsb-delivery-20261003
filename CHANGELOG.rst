@@ -4,7 +4,15 @@ Changelog
 *unreleased*
 ~~~~~~~~~~~~
 
-No unreleased changes.
+Features:
+
+* Add :meth:`Marker.evaluate_partial() <packaging.markers.Marker.evaluate_partial>`
+  and :class:`~packaging.markers.PartialMarkerResult` for offline pre-review
+  against a partial target environment. The three-valued result distinguishes
+  a determined match, a determined exclusion and an unresolved expression,
+  and reports only the missing environment keys that can still change the
+  conclusion. Host defaults are never consulted; ordinary
+  :meth:`Marker.evaluate` keeps its existing host-default behavior.
 
 26.4 - 2026-11-23
 ~~~~~~~~~~~~~~~~~
