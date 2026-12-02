@@ -295,6 +295,7 @@ module Net
       end
       @debug_output = $stdout
       @resume = false
+      @time_facts = {}
       @bare_sock = @sock = NullSocket.new
       @logged_in = false
       @open_timeout = options[:open_timeout]
@@ -402,6 +403,7 @@ module Net
     def connect(host, port = FTP_PORT)
       debug_print "connect: #{host}:#{port}"
       synchronize do
+        @time_facts = {}
         @host = host
         @bare_sock = open_socket(host, port)
         if @ssl_context
@@ -964,16 +966,942 @@ module Net
     alias dir list
 
     #
+    # TimeRange represents the range of possible times described by a fact.
+    # A whole-second MDTM value, for example, describes the half-open interval
+    # from that second through the next second.
+    #
+    class TimeRange
+      attr_reader :lower, :upper
+      alias_method :begin, :lower
+      alias_method :first, :lower
+      alias_method :start, :lower
+      alias_method :end, :upper
+      alias_method :last, :upper
+      alias_method :finish, :upper
+
+      def initialize(lower = nil, upper = nil, exclude_end: true, **options)
+        lower ||= options.delete(:lower) || options.delete(:start) ||
+                  options.delete(:from) || options.delete(:begin)
+        upper ||= options.delete(:upper) || options.delete(:finish) ||
+                  options.delete(:stop) || options.delete(:to) || options.delete(:end)
+        upper ||= lower
+        unless lower
+          raise ArgumentError, "lower bound is required"
+        end
+        @lower = lower
+        @upper = upper
+        @exclude_end = exclude_end
+        if @upper < @lower
+          raise ArgumentError, "range upper bound precedes lower bound"
+        end
+      end
+
+      def exclude_end?
+        @exclude_end
+      end
+
+      def empty?
+        @exclude_end && @lower == @upper
+      end
+
+      def point?
+        @lower == @upper && !@exclude_end
+      end
+
+      def duration
+        @upper - @lower
+      end
+
+      alias precision duration
+      alias resolution duration
+      alias uncertainty duration
+
+      def range
+        Range.new(lower, upper, exclude_end?)
+      end
+
+      alias to_range range
+
+      def cover?(time)
+        return false if time < @lower
+        return true if time < @upper
+        !@exclude_end && time == @upper
+      end
+
+      alias include? cover?
+
+      def intersection(other)
+        other = self.class.coerce(other)
+        lower = [@lower, other.lower].max
+        upper = [@upper, other.upper].min
+        if lower < upper
+          TimeRange.new(lower, upper)
+        elsif lower == upper && cover?(lower) && other.cover?(lower)
+          TimeRange.new(lower, lower, exclude_end: false)
+        end
+      end
+
+      alias intersect intersection
+
+      def intersects?(other)
+        !intersection(other).nil?
+      end
+
+      alias overlap? intersects?
+
+      def self.coerce(value)
+        if value.is_a?(TimeRange)
+          value
+        elsif value.is_a?(Range)
+          new(value.begin, value.end, exclude_end: value.exclude_end?)
+        else
+          raise TypeError, "cannot coerce #{value.class} into TimeRange"
+        end
+      end
+
+      def to_h
+        {
+          lower: lower,
+          upper: upper,
+          exclude_end: exclude_end?,
+          duration: duration
+        }
+      end
+
+      def ==(other)
+        if other.is_a?(TimeRange)
+          lower == other.lower &&
+            upper == other.upper &&
+            exclude_end? == other.exclude_end?
+        elsif other.is_a?(Range)
+          lower == other.begin &&
+            upper == other.end &&
+            exclude_end? == other.exclude_end?
+        else
+          false
+        end
+      end
+
+      alias eql? ==
+
+      def hash
+        [lower, upper, exclude_end?].hash
+      end
+
+      def inspect
+        "#<#{self.class} #{lower.inspect}...#{upper.inspect} " \
+          "exclude_end=#{exclude_end?}>"
+      end
+    end
+
+    #
+    # TimeFact records a modification-time observation together with the
+    # command that produced it and the precision represented by its wire value.
+    #
+    class TimeFact
+      PRECISIONS = {
+        second: Rational(1),
+        millisecond: Rational(1, 1_000),
+        microsecond: Rational(1, 1_000_000),
+        nanosecond: Rational(1, 1_000_000_000)
+      }
+      TIME_VALUE_PATTERN = /\A(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})
+                             (?<hour>\d{2})(?<min>\d{2})(?<sec>\d{2})
+                             (?:\.(?<fractions>\d{1,17}))?\z/x
+
+      attr_reader :time, :source, :precision, :interval, :identity,
+                  :pathname, :raw, :factname
+
+      alias value time
+      alias at time
+      alias resolution precision
+      alias uncertainty precision
+      alias precision_seconds precision
+      alias time_range interval
+      alias origin source
+
+      def initialize(time = nil, source: nil, command: nil, precision: nil,
+                     precision_digits: nil, identity: nil,
+                     identity_confirmed: nil, pathname: nil, raw: nil,
+                     factname: "modify", interval: nil, **options)
+        if time.nil?
+          time = options.delete(:time) || options.delete(:value) || options.delete(:at)
+        end
+        if time.is_a?(Hash)
+          values = time.each_with_object({}) { |(key, value), h| h[key.to_sym] = value }
+          time = values.delete(:time) || values.delete(:value) || values.delete(:at)
+          source ||= values.delete(:source)
+          command ||= values.delete(:command)
+          precision ||= values.delete(:precision)
+          precision_digits ||= values.delete(:precision_digits)
+          identity ||= values.delete(:identity)
+          identity_confirmed = values.delete(:identity_confirmed) if identity_confirmed.nil?
+          pathname ||= values.delete(:pathname)
+          raw ||= values.delete(:raw)
+          factname = values.delete(:factname) || factname
+          interval ||= values.delete(:interval)
+          options = values.merge(options)
+        end
+
+        source ||= options.delete(:origin)
+        command ||= options.delete(:cmd)
+
+        if time.is_a?(String)
+          parsed = self.class.parse_time_value(time)
+          time = parsed[:time]
+          precision ||= parsed[:precision]
+          precision_digits ||= parsed[:precision_digits]
+          raw ||= parsed[:raw]
+        end
+
+        unless time.is_a?(Time)
+          raise ArgumentError, "time must be a Time or time-val string"
+        end
+
+        @source = self.class.normalize_source(source || command || :unknown)
+        @precision = self.class.normalize_precision(precision, precision_digits)
+        @identity = identity
+        @identity_confirmed = identity_confirmed.nil? ? !identity.nil? : identity_confirmed
+        @pathname = pathname
+        @raw = raw
+        @factname = factname.to_s.downcase
+        @time = time
+        @interval = if interval
+          TimeRange.coerce(interval)
+        elsif @precision.zero?
+          TimeRange.new(time, time, exclude_end: false)
+        else
+          TimeRange.new(time, time + @precision)
+        end
+      end
+
+      def command
+        source.to_s.upcase
+      end
+
+      def source_name
+        command
+      end
+
+      alias source_command source
+
+      def range
+        interval.range
+      end
+
+      alias to_range range
+
+      def precision_digits
+        return nil if precision.zero?
+        digits = 0
+        value = precision
+        while value < 1
+          value *= 10
+          digits += 1
+        end
+        value == 1 ? digits : nil
+      end
+
+      def identity_known?
+        !identity.nil?
+      end
+
+      def identity_confirmed?
+        @identity_confirmed == true
+      end
+
+      alias identity_confirmed identity_confirmed?
+
+      def generation
+        identity
+      end
+
+      def same_object?(other)
+        other = FactMerge.coerce(other)
+        return nil unless identity_known? && other.identity_known?
+        identity == other.identity
+      end
+
+      def same_time?(other)
+        interval.intersects?(FactMerge.coerce(other).interval)
+      end
+
+      alias intersects? same_time?
+
+      def merge(*others)
+        FactMerge.merge(self, *others)
+      end
+
+      def with_identity(identity, confirmed: true)
+        self.class.new(time, source: source, precision: precision,
+                       identity: identity, identity_confirmed: confirmed,
+                       pathname: pathname, raw: raw, factname: factname,
+                       interval: interval)
+      end
+
+      def to_h
+        {
+          time: time,
+          source: source,
+          command: command,
+          precision: precision,
+          precision_digits: precision_digits,
+          interval: interval.to_h,
+          identity: identity,
+          identity_confirmed: identity_confirmed?,
+          pathname: pathname,
+          raw: raw,
+          factname: factname
+        }
+      end
+
+      def ==(other)
+        other.is_a?(TimeFact) && to_h == other.to_h
+      end
+
+      alias eql? ==
+
+      def hash
+        [time, source, precision, identity, pathname, raw, factname].hash
+      end
+
+      def inspect
+        "#<#{self.class} #{command} #{time.inspect} precision=#{precision.inspect} " \
+          "identity=#{identity.inspect}>"
+      end
+
+      def self.from_mlst(value, factname: "modify", **options)
+        from(value, source: :mlst, factname: factname, **options)
+      end
+
+      def self.from_mdtm(value, factname: "modify", **options)
+        from(value, source: :mdtm, factname: factname, **options)
+      end
+
+      def self.merge(*facts)
+        FactMerge.merge(*facts)
+      end
+
+      def self.merge_facts(*facts)
+        FactMerge.merge(*facts)
+      end
+
+      def self.from(value, source:, factname: "modify", **options)
+        if value.is_a?(MLSxEntry)
+          return value.time_fact(factname, source: source)
+        elsif value.is_a?(TimeFact)
+          return value
+        elsif value.is_a?(Hash)
+          values = value.each_with_object({}) { |(key, item), h| h[key.to_sym] = item }
+          factname = values.delete(:factname) || factname
+          values[:source] = source
+          values[:factname] = factname
+          values.merge!(options)
+          return new(values)
+        elsif value.is_a?(String) && value.include?("=")
+          return from_mlsx_line(value, source: source, factname: factname, **options)
+        end
+
+        new(value, source: source, factname: factname, **options)
+      end
+
+      def self.from_mlsx_line(line, source: :mlst, factname: "modify", **options)
+        facts = {}
+        line.scan(/([^=; ]+)=([^;]*);/) do |name, value|
+          facts[name.downcase] = value
+        end
+        value = facts[factname.to_s.downcase]
+        raise FTPProtoError, "missing #{factname} fact" unless value
+        new(value, source: source, factname: factname,
+            identity: facts["unique"], **options)
+      end
+
+      def self.parse_time_value(value)
+        match = TIME_VALUE_PATTERN.match(value)
+        unless match
+          value = value[0, 97] + "..." if value.size > 100
+          raise FTPProtoError, "invalid time-val: #{value}"
+        end
+
+        fractions = match[:fractions]
+        usec = if fractions
+          Rational(fractions.to_i, 10 ** fractions.length) * 1_000_000
+        else
+          0
+        end
+        time = Time.utc(match[:year], match[:month], match[:day],
+                        match[:hour], match[:min], match[:sec], usec)
+        precision = fractions ? Rational(1, 10 ** fractions.length) : Rational(1)
+        {
+          time: time,
+          precision: precision,
+          precision_digits: fractions ? fractions.length : 0,
+          raw: value
+        }
+      end
+
+      def self.normalize_source(source)
+        case source.to_s.downcase
+        when "mlst", "mlsd"
+          :mlst
+        when "mdtm", "mtime"
+          :mdtm
+        else
+          source.to_s.downcase.to_sym
+        end
+      end
+
+      def self.normalize_precision(precision, precision_digits)
+        if precision_digits
+          return Rational(1, 10 ** Integer(precision_digits))
+        end
+
+        case precision
+        when nil
+          Rational(1)
+        when Symbol
+          PRECISIONS.fetch(precision) do
+            raise ArgumentError, "unknown precision: #{precision.inspect}"
+          end
+        when Integer, Rational
+          Rational(precision)
+        when Float
+          Rational(precision.to_s)
+        else
+          raise ArgumentError, "invalid precision: #{precision.inspect}"
+        end
+      end
+    end
+
+    #
+    # MergeResult combines observations of the same pathname. It keeps the
+    # most precise representative and exposes whether the observations really
+    # describe one object and one time.
+    #
+    class MergeResult
+      SOURCE_ORDER = { mlst: 0, mdtm: 1 }
+
+      attr_reader :facts, :time, :precision, :interval, :source, :sources,
+                  :status, :identity, :candidate_fact, :reason
+
+      alias value time
+      alias at time
+      alias time_range interval
+      alias state status
+      alias origin source
+
+      def initialize(facts = nil, **options)
+        facts ||= options.delete(:facts)
+        facts = Array(facts).flatten.compact
+        facts = facts.map { |fact| FactMerge.coerce(fact) }.compact
+        raise ArgumentError, "at least one time fact is required" if facts.empty?
+
+        @facts = facts.sort_by { |fact| fact_sort_key(fact) }.freeze
+        @candidate_fact = @facts.min_by { |fact| representative_sort_key(fact) }
+        build
+      end
+
+      def same?
+        status == :same
+      end
+
+      alias compatible? same?
+      alias same_time? same?
+
+      def conflict?
+        !same?
+      end
+
+      alias incompatible? conflict?
+
+      def generation_changed?
+        status == :generation_changed
+      end
+
+      alias different_object? generation_changed?
+
+      def identity_known?
+        !identity.nil?
+      end
+
+      def identity_confirmed?
+        @identity_confirmed == true
+      end
+
+      def needs_revalidation?
+        same? && !identity_confirmed?
+      end
+
+      def commands
+        sources.map { |name| name.to_s.upcase }
+      end
+
+      def merge(*others)
+        FactMerge.merge(self, *others)
+      end
+
+      def to_h
+        {
+          status: status,
+          time: time,
+          precision: precision,
+          precision_digits: precision_digits,
+          interval: interval&.to_h,
+          source: source,
+          command: source&.to_s&.upcase,
+          sources: sources,
+          commands: commands,
+          identity: identity,
+          identity_confirmed: identity_confirmed?,
+          reason: reason,
+          candidate: candidate_fact&.to_h,
+          facts: facts.map(&:to_h)
+        }
+      end
+
+      alias details to_h
+
+      def explain
+        if same?
+          "time #{time.inspect} with precision #{precision.inspect} " \
+            "from #{commands.join('+')}; " \
+            "identity_confirmed=#{identity_confirmed?}"
+        else
+          "#{status}: #{reason}; " \
+            "observations=#{commands.join('+')}; " \
+            "identity_confirmed=#{identity_confirmed?}"
+        end
+      end
+
+      def ==(other)
+        other.is_a?(MergeResult) &&
+          status == other.status &&
+          time == other.time &&
+          precision == other.precision &&
+          sources == other.sources &&
+          identity == other.identity &&
+          identity_confirmed? == other.identity_confirmed?
+      end
+
+      alias eql? ==
+
+      def hash
+        [status, time, precision, sources, identity, identity_confirmed?].hash
+      end
+
+      def inspect
+        "#<#{self.class} #{explain}>"
+      end
+
+      def command
+        source&.to_s&.upcase
+      end
+
+      def identity_confirmed
+        identity_confirmed?
+      end
+
+      def generation
+        identity
+      end
+
+      def same_object?
+        identity_known? && identity_confirmed?
+      end
+
+      def range
+        interval&.range
+      end
+
+      alias to_range range
+
+      def precision_digits
+        return nil if precision.nil? || precision.zero?
+        digits = 0
+        value = precision
+        while value < 1
+          value *= 10
+          digits += 1
+        end
+        value == 1 ? digits : nil
+      end
+
+      private
+
+      def build
+        identities = facts.map(&:identity).compact.uniq
+        pathnames = facts.map(&:pathname).compact.uniq
+        @identity = identities.length == 1 ? identities.first : nil
+        @identity_confirmed =
+          identities.length == 1 &&
+          facts.count { |fact| fact.identity == identities.first } >= 2
+        @sources = facts.map(&:source).uniq.sort_by do |source|
+          SOURCE_ORDER.fetch(source, 99)
+        end
+
+        if identities.length > 1 || pathnames.length > 1
+          @status = :generation_changed
+          @time = nil
+          @precision = nil
+          @interval = nil
+          @source = nil
+          @reason = "object identity changed"
+          return
+        end
+
+        intersection = facts.map(&:interval).reduce do |left, right|
+          left&.intersection(right)
+        end
+        if intersection.nil? || intersection.empty?
+          @status = :conflict
+          @time = nil
+          @precision = nil
+          @interval = nil
+          @source = nil
+          @reason = "time precision intervals do not intersect"
+          return
+        end
+
+        @status = :same
+        @time = candidate_fact.time
+        @precision = candidate_fact.precision
+        @interval = intersection
+        @source = candidate_fact.source
+        @reason = "time precision intervals intersect"
+      end
+
+      def representative_sort_key(fact)
+        [
+          fact.precision,
+          SOURCE_ORDER.fetch(fact.source, 99),
+          fact.time.to_r,
+          fact.raw.to_s,
+          fact.identity.to_s,
+          fact.pathname.to_s
+        ]
+      end
+
+      def fact_sort_key(fact)
+        [
+          fact.time.to_r,
+          fact.precision,
+          SOURCE_ORDER.fetch(fact.source, 99),
+          fact.raw.to_s,
+          fact.identity.to_s,
+          fact.pathname.to_s
+        ]
+      end
+    end
+
+    #
+    # FactMerge is the order-independent merge entry for already-read facts.
+    #
+    module FactMerge
+      extend self
+
+      def merge(*facts)
+        facts = facts.flatten.compact.flat_map { |fact| coerce_all(fact) }
+        MergeResult.new(facts)
+      end
+
+      def merge_facts(*facts)
+        merge(*facts)
+      end
+
+      def same_time?(*facts)
+        merge(*facts).same?
+      end
+
+      def coerce_all(value)
+        case value
+        when MergeResult
+          value.facts
+        when MLSxEntry
+          fact = value.time_fact
+          fact ? [fact] : []
+        when TimeFact
+          [value]
+        when Array
+          value.flat_map { |item| coerce_all(item) }
+        when Hash
+          if value.key?(:facts)
+            coerce_all(value[:facts])
+          elsif value.key?(:time) || value.key?("time")
+            [TimeFact.new(value)]
+          elsif value.key?(:mdtm) || value.key?("mdtm")
+            [TimeFact.from_mdtm(value[:mdtm] || value["mdtm"])]
+          elsif value.key?(:mlst) || value.key?("mlst")
+            [TimeFact.from_mlst(value[:mlst] || value["mlst"])]
+          else
+            []
+          end
+        when String
+          [TimeFact.from_mdtm(value)]
+        when nil
+          []
+        else
+          if value.respond_to?(:time_fact)
+            fact = value.time_fact
+            fact ? [fact] : []
+          else
+            raise TypeError, "cannot merge #{value.class} as a time fact"
+          end
+        end
+      end
+
+      def coerce(value)
+        result = coerce_all(value)
+        return nil if result.empty?
+        return result.first if result.length == 1
+        MergeResult.new(result)
+      end
+    end
+
+    #
+    # MirrorDecision turns a pair of observations into an incremental mirror
+    # action. Replacement and missing command support are deliberately distinct.
+    #
+    class MirrorDecision
+      attr_reader :decision, :action, :mode, :reason, :result, :previous,
+                  :current
+
+      def initialize(previous = nil, current = nil, command_supported: true,
+                     supported_commands: nil, command: nil, error: nil,
+                     unsupported: false, **options)
+        previous = options[:previous] if options.key?(:previous)
+        current = options[:current] if options.key?(:current)
+        command_supported = options[:command_supported] if options.key?(:command_supported)
+        supported_commands = options[:supported_commands] if options.key?(:supported_commands)
+        command ||= options[:command]
+        error ||= options[:error]
+        unsupported ||= options.fetch(:unsupported, false)
+        unsupported ||= options.fetch(:not_supported, false)
+        unsupported ||= options.fetch(:mdtm_supported, true) == false
+        unsupported ||= options.fetch(:mlst_supported, true) == false
+        unsupported ||= current == :unsupported
+        if current.is_a?(Exception)
+          error ||= current
+          current = nil
+          unsupported = true
+        end
+        if error
+          message = error.respond_to?(:message) ? error.message : error.to_s
+          unsupported ||= error.is_a?(FTPPermError) ||
+                          error.is_a?(FTPProtoError) ||
+                          message.match?(/not (?:supported|implemented)|unsupported|(?:^|\s)5\d\d\s/i)
+          current = nil
+        end
+
+        @previous = previous
+        @current = current
+        supported = command_supported && !unsupported
+        if supported && supported_commands && current
+          names = Array(supported_commands).map { |name| name.to_s.downcase }
+          current_sources = FactMerge.coerce_all(current).map { |fact| fact.command.downcase }
+          supported &&= (current_sources - names).empty? && !current_sources.empty?
+        end
+        if supported && command
+          names = Array(command).map { |name| name.to_s.downcase }
+          current_sources = FactMerge.coerce_all(current).map { |fact| fact.command.downcase }
+          supported &&= (current_sources - names).empty? && !current_sources.empty?
+        end
+
+        if !supported
+          @decision = :unsupported
+          @action = :unsupported
+          @mode = :fallback
+          @reason = "time command is not supported"
+          return
+        end
+
+        if previous.nil?
+          @decision = :transfer
+          @action = :transfer
+          @mode = :full
+          @reason = "no previous observation"
+          return
+        end
+
+        if current.nil?
+          @decision = :verify
+          @action = :verify
+          @mode = :verify
+          @reason = "no current observation"
+          return
+        end
+
+        @result = FactMerge.merge(previous, current)
+        if @result.generation_changed?
+          @decision = :replace
+          @action = :replace
+          @mode = :replace
+          @reason = "object generation changed"
+        elsif @result.conflict?
+          @decision = :conflict
+          @action = :conflict
+          @mode = :halt
+          @reason = @result.reason
+        elsif @result.identity_confirmed?
+          @decision = :skip
+          @action = :skip
+          @mode = :none
+          @reason = "same time and object identity confirmed"
+        else
+          @decision = :verify
+          @action = :verify
+          @mode = :verify
+          @reason = "same time but object identity is not confirmed"
+        end
+      end
+
+      def plan
+        self
+      end
+
+      def skip?
+        decision == :skip
+      end
+
+      alias unchanged? skip?
+
+      def transfer?
+        [:transfer, :replace].include?(decision)
+      end
+
+      alias needs_transfer? transfer?
+
+      def full_transfer?
+        transfer?
+      end
+
+      def replace?
+        decision == :replace
+      end
+
+      def verify?
+        decision == :verify
+      end
+
+      def conflict?
+        decision == :conflict
+      end
+
+      def unsupported?
+        decision == :unsupported
+      end
+
+      alias generation_changed? replace?
+      alias replacement? replace?
+
+      def identity_confirmed?
+        result ? result.identity_confirmed? : false
+      end
+
+      def next_action
+        decision
+      end
+
+      def to_h
+        {
+          decision: decision,
+          action: action,
+          mode: mode,
+          reason: reason,
+          result: result&.to_h
+        }
+      end
+
+      def self.decide(previous: nil, current: nil, **options)
+        new(previous: previous, current: current, **options)
+      end
+
+      class << self
+        alias for decide
+        alias plan decide
+        alias incremental_plan decide
+      end
+    end
+
+    TimeInterval = TimeRange
+    PrecisionRange = TimeRange
+    MTimeRange = TimeRange
+    Fact = TimeFact
+    FileTimeFact = TimeFact
+    TimeObservation = TimeFact
+    MergedTime = MergeResult
+    TimeMergeResult = MergeResult
+    MergedFact = MergeResult
+    MirrorPlan = MirrorDecision
+    IncrementalPlan = MirrorDecision
+
+    #
     # MLSxEntry represents an entry in responses of MLST/MLSD.
     # Each entry has the facts (e.g., size, last modification time, etc.)
     # and the pathname.
     #
     class MLSxEntry
-      attr_reader :facts, :pathname
+      attr_reader :facts, :pathname, :fact_metadata
 
-      def initialize(facts, pathname)
+      def initialize(facts, pathname, fact_metadata = nil, **options)
         @facts = facts
         @pathname = pathname
+        @fact_metadata = fact_metadata || options.delete(:fact_metadata) ||
+                         options.delete(:metadata) || {}
+      end
+
+      def fact_metadata_for(factname)
+        fact_metadata[factname.to_s.downcase] || {}
+      end
+
+      def time_precision(factname = "modify")
+        metadata = fact_metadata_for(factname)
+        metadata[:precision] || metadata["precision"]
+      end
+
+      def time_fact(factname = "modify", source: :mlst)
+        name = factname.to_s.downcase
+        time = facts[name]
+        return nil unless time.is_a?(Time)
+
+        metadata = fact_metadata_for(name)
+        TimeFact.new(
+          time,
+          source: source,
+          precision: metadata[:precision] || metadata["precision"],
+          precision_digits: metadata[:precision_digits] || metadata["precision_digits"],
+          raw: metadata[:raw] || metadata["raw"],
+          factname: name,
+          identity: facts["unique"],
+          identity_confirmed: !facts["unique"].nil?,
+          pathname: pathname
+        )
+      end
+
+      def modify_fact(source: :mlst)
+        time_fact("modify", source: source)
+      end
+
+      def create_fact(source: :mlst)
+        time_fact("create", source: source)
+      end
+
+      def merge(*others, **options)
+        facts = [modify_fact]
+        facts.concat(options.delete(:facts)) if options.key?(:facts)
+        facts.concat(others)
+        return FactMerge.merge(*facts) if options.empty?
+        FactMerge.merge(*facts, options)
+      end
+
+      alias merge_time_fact merge
+
+      def self.merge(*entries)
+        FactMerge.merge(*entries)
+      end
+
+      class << self
+        alias merge_entries merge
+        alias merge_facts merge
       end
 
       standard_facts = %w(size modify create type unique perm
@@ -1114,13 +2042,25 @@ module Net
       unless pathname
         raise FTPProtoError, entry
       end
-      return MLSxEntry.new(
-        facts.scan(/(.*?)=(.*?);/).each_with_object({}) {
-          |(factname, value), h|
-          name = factname.downcase
-          h[name] = FACT_PARSERS[name].(value)
-        },
-        pathname)
+      parsed_facts = {}
+      fact_metadata = {}
+      facts.scan(/(.*?)=(.*?);/).each do |factname, value|
+        name = factname.downcase
+        parsed_facts[name] = FACT_PARSERS[name].(value)
+        if TIME_PARSER.equal?(FACT_PARSERS[name])
+          begin
+            parsed = TimeFact.parse_time_value(value)
+            fact_metadata[name] = {
+              raw: value,
+              precision: parsed[:precision],
+              precision_digits: parsed[:precision_digits]
+            }
+          rescue FTPProtoError
+            nil
+          end
+        end
+      end
+      return MLSxEntry.new(parsed_facts, pathname, fact_metadata)
     end
     private :parse_mlsx_entry
 
@@ -1140,7 +2080,10 @@ module Net
         raise FTPProtoError, resp
       end
       entry = line.sub(/\A(250-| *)/, "")
-      return parse_mlsx_entry(entry)
+      result = parse_mlsx_entry(entry)
+      remember_time_fact(pathname, result.modify_fact)
+      remember_time_fact(result.pathname, result.modify_fact)
+      return result
     end
 
     #
@@ -1155,7 +2098,9 @@ module Net
       cmd = pathname ? "MLSD #{pathname}" : "MLSD"
       entries = []
       retrlines(cmd) do |line|
-        entries << parse_mlsx_entry(line)
+        entry = parse_mlsx_entry(line)
+        remember_time_fact(entry.pathname, entry.modify_fact)
+        entries << entry
       end
       if block
         entries.each(&block)
@@ -1229,8 +2174,105 @@ module Net
     # +true+, it is returned as a local time, otherwise it's a UTC time.
     #
     def mtime(filename, local = false)
-      return TIME_PARSER.(mdtm(filename), local)
+      fact = mtime_fact(filename, local)
+      fact&.time
     end
+
+    #
+    # Returns an MDTM observation without changing the return type of #mtime.
+    # The fact remembers the command and the precision of the wire value.
+    #
+    def mdtm_fact(filename)
+      value = mdtm(filename)
+      return nil unless value
+      TimeFact.from_mdtm(value)
+    end
+
+    #
+    # Returns an MDTM observation as local time when +local+ is +true+.
+    #
+    def mtime_fact(filename, local = false)
+      fact = mdtm_fact(filename)
+      return nil unless fact
+      cached = cached_time_facts(filename)
+      unless cached.empty?
+        merged = FactMerge.merge(cached + [fact])
+        if merged.same?
+          fact = TimeFact.new(
+            merged.time,
+            source: merged.source,
+            precision: merged.precision,
+            interval: merged.interval,
+            identity: merged.identity,
+            identity_confirmed: merged.identity_confirmed?,
+            pathname: fact.pathname,
+            raw: merged.candidate_fact.raw,
+            factname: fact.factname
+          )
+        end
+      end
+      return fact unless local
+
+      TimeFact.new(
+        localize_time(fact.time),
+        source: fact.source,
+        precision: fact.precision,
+        interval: TimeRange.new(
+          localize_time(fact.interval.lower),
+          localize_time(fact.interval.upper),
+          exclude_end: fact.interval.exclude_end?
+        ),
+        identity: fact.identity,
+        identity_confirmed: fact.identity_confirmed?,
+        raw: fact.raw,
+        factname: fact.factname
+      )
+    end
+
+    #
+    # Returns a structured modification-time fact from MLST.
+    #
+    def mlst_fact(pathname = nil, factname = "modify")
+      entry = mlst(pathname)
+      entry.time_fact(factname, source: :mlst)
+    end
+
+    def cached_time_facts(pathname)
+      key = time_fact_key(pathname)
+      return [] unless key
+      @time_facts ||= {}
+      (@time_facts[key] || []).dup
+    end
+    private :cached_time_facts
+
+    def remember_time_fact(pathname, fact)
+      key = time_fact_key(pathname)
+      return if key.nil? || fact.nil?
+      @time_facts ||= {}
+      facts = @time_facts[key] || []
+      begin
+        combined = FactMerge.merge(facts + [fact])
+      rescue TypeError, ArgumentError
+        combined = nil
+      end
+      @time_facts[key] = if combined.nil? || combined.conflict?
+        [fact]
+      else
+        combined.facts
+      end
+    end
+    private :remember_time_fact
+
+    def time_fact_key(pathname)
+      pathname&.to_s
+    end
+    private :time_fact_key
+
+    def localize_time(time)
+      Time.local(time.year, time.month, time.day, time.hour, time.min,
+                 time.sec, time.subsec * 1_000_000)
+    end
+    private :localize_time
 
     #
     # Creates a remote directory.
@@ -1319,6 +2361,38 @@ module Net
         return get_body(resp)
       end
     end
+
+    #
+    # Merges already-read MLST/MDTM observations without performing I/O.
+    #
+    def self.merge_time_facts(*facts)
+      FactMerge.merge(*facts)
+    end
+
+    class << self
+      alias merge_facts merge_time_facts
+    end
+
+    def merge_time_facts(*facts)
+      FactMerge.merge(*facts)
+    end
+
+    alias merge_facts merge_time_facts
+
+    def self.mirror_decision(previous: nil, current: nil, **options)
+      MirrorDecision.new(previous: previous, current: current, **options)
+    end
+
+    class << self
+      alias mirror_plan mirror_decision
+      alias incremental_plan mirror_decision
+    end
+
+    def mirror_decision(previous: nil, current: nil, **options)
+      MirrorDecision.new(previous: previous, current: current, **options)
+    end
+
+    alias mirror_plan mirror_decision
 
     #
     # Issues the HELP command.
