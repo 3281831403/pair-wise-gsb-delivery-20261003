@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Added
+
+- Resilient metric collection and per-run traceability. `Yabeda.collect!` now accepts `continue_on_error:` (defaults to `false`, i.e. the previous strict behavior).
+
+  - In strict mode the run stops at the first failing collector and raises `Yabeda::CollectorError` (the original exception is preserved as `cause` and the partial report is available via `error.run`).
+  - In continue mode (`Yabeda.collect!(continue_on_error: true)`) every collector that entered the run is evaluated. The returned `Yabeda::CollectionRun` report exposes each `Yabeda::CollectorResult` with its status (`completed`, `failed`, or `skipped`), the untouched original exception and its registration location, plus debug timing.
+  - Collectors registered during a run (e.g. from another collector) only enter subsequent runs: each invocation snapshots its participant list, so old results never leak into another report.
+  - Debug timing failures are tracked separately (`Yabeda::DebugReportError`, `run.debug_errors`) and can no longer hide a real collector error or fake a completion.
+  - Each run has a unique id/name, making concurrent `collect!` calls independently traceable.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added

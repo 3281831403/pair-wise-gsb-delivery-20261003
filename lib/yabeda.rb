@@ -9,6 +9,7 @@ require "yabeda/dsl"
 require "yabeda/tags"
 require "yabeda/errors"
 require "yabeda/null_adapter"
+require "yabeda/collection_run"
 
 # Extendable framework for collecting and exporting metrics from Ruby apps
 module Yabeda
@@ -52,14 +53,31 @@ module Yabeda
     # Execute all collector blocks for periodical retrieval of metrics
     #
     # This method is intended to be used by monitoring systems adapters
-    def collect!
-      collectors.each do |collector|
-        if config.debug?
-          yabeda.collect_duration.measure({ location: collector.source_location.join(":") }, &collector)
-        else
-          collector.call
-        end
+    #
+    # @param continue_on_error [Boolean] when false (default, strict mode) the run stops at the first failing
+    #   collector and raises +Yabeda::CollectorError+ (the original exception is kept as +cause+).
+    #   When true the run evaluates every collector that entered this run, recording each outcome in the
+    #   returned report without raising.
+    # @return [Yabeda::CollectionRun] traceable record of this collection invocation
+    def collect!(continue_on_error: false)
+      run = CollectionRun.new(
+        collectors: collectors.to_a,
+        continue_on_error: continue_on_error,
+        debug: config.debug?,
+      )
+
+      run.snapshot.each do |collector|
+        result = run.run(collector, debug: config.debug?, debug_reporter: method(:report_collect_duration))
+        run.enforce_mode!(collector, result)
       end
+
+      run
+    end
+
+    # Writes the debug timing of a collector block into the collect_duration histogram
+    # @api private
+    def report_collect_duration(collector, duration)
+      yabeda.collect_duration.measure({ location: collector.source_location.join(":") }, duration)
     end
 
     # @return [Hash<Symbol, Symbol>] All added global default tags
@@ -148,6 +166,7 @@ module Yabeda
       @metrics = nil
       collectors.clear
       configurators.clear
+      CollectionRun.reset!
       @config = Config.new
       instance_variable_set(:@configured_by, nil)
       instance_variable_set(:@debug_was_enabled_by, nil)

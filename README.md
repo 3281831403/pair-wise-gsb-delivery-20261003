@@ -82,6 +82,36 @@ And then execute:
     end
     ```
 
+   #### Handling collector failures
+
+   By default `Yabeda.collect!` runs in **strict mode**: it stops at the first collector that raises and re-raises a
+   `Yabeda::CollectorError` whose `cause` is the original exception. The partial, still-traceable report is available
+   on `error.run`, and collectors that never ran are marked `skipped` (never reported as completed).
+
+   Pass `continue_on_error: true` to evaluate every collector that entered the run instead. Metrics emitted before a
+   failure are kept, each failure is recorded with its original exception, and you get back a `Yabeda::CollectionRun`
+   describing the whole invocation:
+
+   ```ruby
+   run = Yabeda.collect!(continue_on_error: true)
+
+   run.snapshot            # collectors that entered this run (a snapshot taken up-front)
+   run.results             # CollectorResult per collector, in trigger order
+   run.failures            # results whose collector block raised
+   run.errors              # the original, untouched exceptions
+   run.skipped             # collectors never executed (empty in continue mode)
+   run.success?            # true only when every collector completed without raising
+   run.name                # unique per invocation, e.g. "collect-3" (handy for logs/tags)
+   ```
+
+   Collectors registered while a run is in progress (for example from inside another collector) only join the
+   **next** run: each call snapshots its participant list first, so results from different rounds or concurrent
+   `collect!` calls never get mixed together.
+
+   When [debug mode](#debugging-metrics) is on, the `collect_duration` timing and the collector's own error are tracked
+   separately. A failure of the debug reporter never hides a real collector error; in strict mode it raises a
+   `Yabeda::DebugReportError`, otherwise it is collected on `run.debug_errors`.
+
   5. _Optionally_ setup default tags for all appropriate metrics
      ```ruby
      Yabeda.configure do
