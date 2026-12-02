@@ -9,6 +9,7 @@ Builtin Filesystems
    reference/memoryfs.rst
    reference/mountfs.rst
    reference/multifs.rst
+   reference/overlayfs.rst
    reference/osfs.rst
    reference/subfs.rst
    reference/tarfs.rst
