@@ -20,8 +20,8 @@ module Yabeda
 
       all_tags = ::Yabeda::Tags.build(tags, group)
       values[all_tags] = value
-      adapters.each_value do |adapter|
-        adapter.perform_histogram_measure!(self, all_tags, value)
+      each_adapter_with_tags(all_tags) do |adapter, adapter_tags|
+        adapter.perform_histogram_measure!(self, adapter_tags, value)
       end
       value
     end

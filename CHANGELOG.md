@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Fixed
+
+- Snapshot label values when recording metrics so later mutations of caller-provided strings can't change existing series or tags retained by adapters.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added

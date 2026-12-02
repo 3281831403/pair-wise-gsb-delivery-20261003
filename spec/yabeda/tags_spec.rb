@@ -86,5 +86,36 @@ RSpec.describe Yabeda::Tags do
 
       it { is_expected.to eq(controller: "foo", bar: "baz") }
     end
+
+    context "when tag values are mutable strings" do
+      let(:tags) { { controller: "foo".dup } }
+
+      it "returns independent string values" do
+        result[:controller].replace("bar")
+
+        expect(tags[:controller]).to eq("foo")
+        expect(result[:controller]).to eq("bar")
+      end
+    end
+
+    context "when a default tag value is a mutable string" do
+      let(:region) { "east".dup }
+      let(:tags) { {} }
+
+      before do
+        default_region = region
+        Yabeda.configure do
+          default_tag :region, default_region
+        end
+        Yabeda.configure! unless Yabeda.already_configured?
+      end
+
+      it "snapshots the value when tags are built" do
+        result
+        region.replace("west")
+
+        expect(result).to eq(region: "east")
+      end
+    end
   end
 end

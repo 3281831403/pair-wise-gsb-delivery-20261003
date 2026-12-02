@@ -11,8 +11,8 @@ module Yabeda
       tags, by = self.class.parse_args(*args)
       all_tags = ::Yabeda::Tags.build(tags, group)
       value = increment_value(all_tags, by: by)
-      adapters.each_value do |adapter|
-        adapter.perform_counter_increment!(self, all_tags, by)
+      each_adapter_with_tags(all_tags) do |adapter, adapter_tags|
+        adapter.perform_counter_increment!(self, adapter_tags, by)
       end
       value
     end

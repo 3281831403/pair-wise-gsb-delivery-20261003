@@ -52,6 +52,15 @@ module Yabeda
       end
     end
 
+    # Yields every adapter with its own copy of the tags to prevent adapters
+    # from mutating labels shared with the metric or with other adapters.
+    # @api private
+    def each_adapter_with_tags(labels)
+      adapters.each_value do |adapter|
+        yield adapter, ::Yabeda::Tags.copy(labels)
+      end
+    end
+
     # Redefined option reader to get null adapter if metric is excluded from the group or from the only list in group,
     # group-level adapter if not set on metric level, and adapter on metric level if set
     # @api privatee

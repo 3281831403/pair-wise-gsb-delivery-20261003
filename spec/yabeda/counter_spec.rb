@@ -137,4 +137,60 @@ RSpec.describe Yabeda::Counter do
       end
     end
   end
+
+  context "with mutable tag values" do
+    let(:region) { "east".dup }
+    let(:recorded_tags) { [] }
+    let(:adapter) do
+      collected_tags = recorded_tags
+      Class.new(Yabeda::BaseAdapter) do
+        def register_counter!(_metric); end
+
+        define_method(:perform_counter_increment!) do |_counter, tags, _increment|
+          collected_tags << tags
+        end
+      end.new
+    end
+    let(:mutating_adapter) do
+      collected_tags = recorded_tags
+      Class.new(Yabeda::BaseAdapter) do
+        def register_counter!(_metric); end
+
+        define_method(:perform_counter_increment!) do |_counter, tags, _increment|
+          tags[:region].replace("mutated")
+          collected_tags << tags
+        end
+      end.new
+    end
+
+    it "snapshots label values for metrics and adapters" do
+      counter.increment(region: region)
+      region.replace("west")
+      counter.increment(region: region)
+
+      aggregate_failures do
+        expect(recorded_tags.map { |tags| tags[:region] }).to eq(%w[east west])
+        expect(counter.get(region: "east".dup)).to eq(1)
+        expect(counter.get(region: "west".dup)).to eq(1)
+      end
+    end
+
+    it "accumulates into an existing series for equal independently created strings" do
+      counter.increment(region: region)
+      counter.increment(region: "east".dup)
+
+      expect(counter.get(region: "east".dup)).to eq(2)
+    end
+
+    it "does not let adapters mutate labels seen by other adapters or the metric" do
+      Yabeda.register_adapter(:mutating_adapter, mutating_adapter)
+
+      counter.increment(region: "east".dup)
+
+      aggregate_failures do
+        expect(recorded_tags.map { |tags| tags[:region] }).to match_array(%w[east mutated])
+        expect(counter.get(region: "east".dup)).to eq(1)
+      end
+    end
+  end
 end

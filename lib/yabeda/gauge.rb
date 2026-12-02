@@ -7,8 +7,8 @@ module Yabeda
       all_tags = ::Yabeda::Tags.build(tags, group)
       atomic_value = values[all_tags] ||= Concurrent::Atom.new(0)
       atomic_value.swap { |_| value }
-      adapters.each_value do |adapter|
-        adapter.perform_gauge_set!(self, all_tags, value)
+      each_adapter_with_tags(all_tags) do |adapter, adapter_tags|
+        adapter.perform_gauge_set!(self, adapter_tags, value)
       end
       value
     end
@@ -21,9 +21,9 @@ module Yabeda
       tags, by = Counter.parse_args(*args)
       all_tags = ::Yabeda::Tags.build(tags, group)
       next_value = increment_value(all_tags, by: by)
-      adapters.each_value do |adapter|
-        if adapter.perform_gauge_increment!(self, all_tags, by).nil?
-          adapter.perform_gauge_set!(self, all_tags, next_value)
+      each_adapter_with_tags(all_tags) do |adapter, adapter_tags|
+        if adapter.perform_gauge_increment!(self, adapter_tags, by).nil?
+          adapter.perform_gauge_set!(self, ::Yabeda::Tags.copy(all_tags), next_value)
         end
       end
       next_value
@@ -37,9 +37,9 @@ module Yabeda
       tags, by = Counter.parse_args(*args)
       all_tags = ::Yabeda::Tags.build(tags, group)
       next_value = increment_value(all_tags, by: -by)
-      adapters.each_value do |adapter|
-        if adapter.perform_gauge_increment!(self, all_tags, -by).nil?
-          adapter.perform_gauge_set!(self, all_tags, next_value)
+      each_adapter_with_tags(all_tags) do |adapter, adapter_tags|
+        if adapter.perform_gauge_increment!(self, adapter_tags, -by).nil?
+          adapter.perform_gauge_set!(self, ::Yabeda::Tags.copy(all_tags), next_value)
         end
       end
       next_value
