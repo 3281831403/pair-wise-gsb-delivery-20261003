@@ -191,6 +191,26 @@ def _move(src: Path, dest_root: Path) -> None:
     shutil.move(src, dest_root)
 
 
+class _SharedRoot:
+    """The mutable root directory shared by one store lineage.
+
+    A lineage starts with the handle a caller constructed and includes every
+    handle derived from it through ``LocalStore.with_read_only`` or
+    ``LocalStore.follow_read_only``. All handles in a lineage resolve their
+    ``root`` through this single holder, so a successful ``LocalStore.move``
+    repoints the whole lineage at once. A move that fails before the holder is
+    updated leaves every handle reading from the previous actual directory.
+
+    Stores opened independently from a path get their own holder and therefore
+    stay bound to that path.
+    """
+
+    __slots__ = ("root",)
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+
 class LocalStore(Store):
     """
     Store for the local file system.
@@ -214,9 +234,13 @@ class LocalStore(Store):
     supports_deletes: bool = True
     supports_listing: bool = True
 
-    root: Path
-
-    def __init__(self, root: Path | str, *, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        root: Path | str,
+        *,
+        read_only: bool = False,
+        _location: _SharedRoot | None = None,
+    ) -> None:
         super().__init__(read_only=read_only)
         if isinstance(root, str):
             root = Path(root)
@@ -224,14 +248,59 @@ class LocalStore(Store):
             raise TypeError(
                 f"'root' must be a string or Path instance. Got an instance of {type(root)} instead."
             )
+        self._location = _location if _location is not None else _SharedRoot(root)
+        # Route through the property setter so the shared holder stays the
+        # single source of truth for every handle in this lineage.
         self.root = root
+
+    @property
+    def root(self) -> Path:
+        """The directory this store currently reads from and writes to.
+
+        For a store opened directly from a path this is that path. For a
+        following view it is the shared location of its lineage, so it changes
+        when the originating handle successfully moves the archive. Every
+        operation resolves this property at call time, which keeps reads and
+        enumeration through a view pointed at the same location.
+        """
+        return self._location.root
+
+    @root.setter
+    def root(self, value: Path | str) -> None:
+        self._location.root = Path(value) if isinstance(value, str) else value
 
     def with_read_only(self, read_only: bool = False) -> Self:
         # docstring inherited
         return type(self)(
             root=self.root,
             read_only=read_only,
+            _location=self._location,
         )
+
+    def follow_read_only(self) -> Self:
+        """
+        Create a read-only view that follows this store's archive directory.
+
+        The returned view is an independent ``LocalStore`` handle with its own
+        open state and read-only protection (every mutating operation raises
+        ``ValueError``), but it shares the mutable root location of this
+        handle. After a successful :meth:`move` on this store or any other
+        handle in the same lineage, the view's queries and enumeration resolve
+        to the new location from the next operation onward. If a move fails,
+        the shared location is not updated and the view keeps reading and
+        listing the previous actual directory.
+
+        This differs from opening a plain read-only ``LocalStore`` from a path
+        (for example ``await LocalStore.open(path, read_only=True)``): such a
+        store owns its root and remains bound to that path even after another
+        handle moves the directory.
+
+        Returns
+        -------
+        LocalStore
+            A new read-only following view.
+        """
+        return type(self)(root=self.root, read_only=True, _location=self._location)
 
     @classmethod
     async def open(
@@ -434,8 +503,23 @@ class LocalStore(Store):
 
     async def move(self, dest_root: Path | str) -> None:
         """
-        Move the store to another path. The old root directory is deleted.
+        Move the store's root directory to ``dest_root``.
+
+        The move is exclusive: if ``dest_root`` already exists a
+        ``FileExistsError`` is raised and neither this store nor any following
+        view changes location. On success the shared root of the whole store
+        lineage is updated to ``dest_root``, so views created with
+        :meth:`follow_read_only` (or :meth:`with_read_only`) follow the archive
+        to its new directory.
+
+        Raises
+        ------
+        ValueError
+            If the store is read-only.
+        FileExistsError
+            If ``dest_root`` already exists.
         """
+        self._check_writable()
         if isinstance(dest_root, str):
             dest_root = Path(dest_root)
         await asyncio.to_thread(_move, self.root, dest_root)

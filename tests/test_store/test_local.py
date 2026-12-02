@@ -6,6 +6,7 @@ import io
 import os
 import pathlib
 import re
+import shutil
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -317,6 +318,129 @@ class TestLocalStore(StoreTests[LocalStore, cpu.Buffer]):
             FileExistsError, match=re.escape(f"Destination root {destination} already exists")
         ):
             await store2.move(destination)
+
+    async def test_follow_read_only_views_track_moves(self, tmp_path: pathlib.Path) -> None:
+        """Explicit follow views track the writer's archive across moves.
+
+        Mirrors the archive-monitor scenario: two read-only follow views are
+        created from the write handle, while a separately opened read-only
+        store stays bound to the original path. A failed move onto an existing
+        directory repoints nothing; after the conflict is removed a second
+        move carries the follow views along. Follow views never allow writes
+        or migrations through themselves.
+        """
+        data = self.buffer_cls.from_bytes(b"v")
+        nested = self.buffer_cls.from_bytes(b"nested")
+        old = tmp_path / "old"
+        new = tmp_path / "new"
+        conflict = tmp_path / "conflict"
+        second = tmp_path / "second-target"
+
+        writer = await LocalStore.open(root=old)
+        await writer.set("k", data)
+
+        follow_one = writer.follow_read_only()
+        follow_two = writer.follow_read_only()
+        follow_derived = writer.with_read_only(True)
+
+        static_old = await LocalStore.open(root=old, read_only=True)
+
+        for view in (follow_one, follow_two, follow_derived):
+            assert isinstance(view, LocalStore)
+            assert view.read_only is True
+            assert view._location is writer._location
+            with pytest.raises(
+                ValueError, match="store was opened in read-only mode and does not support writing"
+            ):
+                await view.set("should-not-write", data)
+
+        await writer.set("dir/key", nested)
+
+        await writer.move(new)
+
+        assert writer.root == new
+        assert follow_one.root == new
+        assert follow_two.root == new
+        assert follow_derived.root == new
+        assert static_old.root == old
+        assert not old.exists()
+        assert new.exists()
+
+        for view in (follow_one, follow_two, follow_derived):
+            assert_bytes_equal(await view.get("k"), data)
+            assert_bytes_equal(await view.get("dir/key"), nested)
+            assert await view.get("missing") is None
+            assert sorted([key async for key in view.list()]) == ["dir/key", "k"]
+
+        assert await static_old.get("k") is None
+        assert [key async for key in static_old.list()] == []
+
+        old_writer = LocalStore(root=old)
+        old_only = self.buffer_cls.from_bytes(b"old-only")
+        await old_writer.set("k2", old_only)
+
+        assert_bytes_equal(await static_old.get("k2"), old_only)
+        assert sorted([key async for key in static_old.list()]) == ["k2"]
+        for view in (follow_one, follow_two, follow_derived):
+            assert await view.get("k2") is None
+            assert_bytes_equal(await view.get("k"), data)
+            assert sorted([key async for key in view.list()]) == ["dir/key", "k"]
+
+        conflict.mkdir()
+        sentinel = conflict / "sentinel"
+        sentinel.write_bytes(b"keep")
+        with pytest.raises(FileExistsError, match="Destination root .* already exists"):
+            await writer.move(conflict)
+
+        assert writer.root == new
+        assert follow_one.root == new
+        assert follow_two.root == new
+        assert follow_derived.root == new
+        assert static_old.root == old
+        assert sentinel.read_bytes() == b"keep"
+        assert conflict.is_dir()
+
+        keys_before_failure = sorted([key async for key in follow_one.list()])
+        assert keys_before_failure == ["dir/key", "k"]
+        for view in (follow_one, follow_two):
+            assert sorted([key async for key in view.list()]) == keys_before_failure
+            assert_bytes_equal(await view.get("k"), data)
+            assert_bytes_equal(await view.get("dir/key"), nested)
+            with pytest.raises(
+                ValueError, match="store was opened in read-only mode and does not support writing"
+            ):
+                await view.set("zz", data)
+            with pytest.raises(
+                ValueError, match="store was opened in read-only mode and does not support writing"
+            ):
+                await view.delete("k")
+            with pytest.raises(
+                ValueError, match="store was opened in read-only mode and does not support writing"
+            ):
+                await view.move(tmp_path / "ro-move")
+
+        shutil.rmtree(conflict)
+        await writer.move(second)
+
+        assert writer.root == second
+        assert follow_one.root == second
+        assert follow_two.root == second
+        assert follow_derived.root == second
+        assert not new.exists()
+        assert second.exists()
+
+        for view in (follow_one, follow_two):
+            assert sorted([key async for key in view.list()]) == ["dir/key", "k"]
+            assert_bytes_equal(await view.get("k"), data)
+            assert_bytes_equal(await view.get("dir/key"), nested)
+            with pytest.raises(
+                ValueError, match="store was opened in read-only mode and does not support writing"
+            ):
+                await view.set("q", data)
+
+        assert static_old.root == old
+        assert_bytes_equal(await static_old.get("k2"), old_only)
+        assert await static_old.get("k") is None
 
 
 @pytest.mark.parametrize("exclusive", [True, False])
