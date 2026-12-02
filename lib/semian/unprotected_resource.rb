@@ -24,7 +24,7 @@ module Semian
     end
 
     def acquire(*)
-      yield self
+      yield self, nil
     end
 
     def count

@@ -774,6 +774,50 @@ Configuring it might be difficult and not provide much value. That said, here ar
 * **initial_error_rate**: The guess to start with for the ideal error rate. Defaults to 0.05 (5%)
 * **ideal_error_rate_estimator_cap_value**: The value above which we ignore observations for the ideal error rate. Defaults to 0.1 (10%)
 
+#### Dual Circuit Breaker
+
+Setting `dual_circuit_breaker: true` keeps both the classic and the adaptive
+breakers in memory and chooses, for every individual `acquire`, which one makes
+the admission decision. The choice comes from the callable registered with
+`Semian::DualCircuitBreaker.adaptive_circuit_breaker_selector`: returning a
+truthy value selects the adaptive breaker, otherwise the classic one is used.
+
+Because the active breaker can change between requests, an outcome reported
+through the resource alone (for example `resource.mark_failed(error)`) is only
+attributed to whatever breaker is active at report time. To attribute an I/O
+result to the exact decision that admitted the work, `acquire` yields an
+`Semian::Admission` credential as the second block argument. The credential
+remembers the selected breaker together with the `scope` and `adapter`, so it
+stays traceable even after another request switches the mode.
+
+```ruby
+resource.acquire(scope: :connection, adapter: :mysql) do |_protected_resource, admission|
+  connection = open_short_lived_connection
+
+  # The connection may fail later, from another callback, after this block has
+  # returned. Take ownership of the outcome instead of recording an automatic
+  # success when the block finishes normally.
+  admission.defer!
+  connection.on_failure { |error| admission.report_failed(error) }
+  connection
+end
+```
+
+- `admission.defer!` suppresses the automatic success of a normally returning
+  block. A failure raised inside the block still settles the admission immediately.
+- `admission.report_failed(error)` and `admission.report_succeeded` settle the
+  admission on the breaker that admitted it, regardless of the currently active
+  breaker. `mark_failed` / `mark_success` are available as aliases.
+- Each admission settles at most once. Re-delivering the same credential after
+  it has settled is a no-op, so duplicate callbacks cannot double-count a result.
+- Calls that ignore the credential keep working unchanged: blocks with zero or
+  one arguments behave exactly as before, and the credential-free
+  `resource.mark_failed` / `resource.mark_success` retain their existing contract.
+- Settlements emit an `:admission_settled` instrumentation event carrying the
+  admission id, the selected breaker, the outcome, and the original
+  `scope`/`adapter`, letting the bypassed breaker's statistics correlate the
+  result back to the same call.
+
 ### Bulkheading
 
 For some applications, circuit breakers are not enough. This is best illustrated

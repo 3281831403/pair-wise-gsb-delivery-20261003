@@ -30,10 +30,10 @@ module Semian
     end
 
     def acquire(timeout: nil, scope: nil, adapter: nil, resource: nil)
-      acquire_circuit_breaker(scope, adapter, resource) do
-        acquire_bulkhead(timeout, scope, adapter) do |_, wait_time|
+      acquire_circuit_breaker(scope, adapter, resource) do |_, admission|
+        acquire_bulkhead(timeout, scope, adapter) do |wait_time|
           Semian.notify(:success, self, scope, adapter, wait_time)
-          yield self
+          yield self, admission
         end
       end
     end
@@ -46,10 +46,10 @@ module Semian
 
     def acquire_circuit_breaker(scope, adapter, resource)
       if @circuit_breaker.nil?
-        yield self
+        yield self, nil
       else
-        @circuit_breaker.acquire(resource, scope: scope, adapter: adapter) do
-          yield self
+        @circuit_breaker.acquire(resource, scope: scope, adapter: adapter) do |yielded, admission|
+          yield(yielded || self, admission)
         end
       end
     rescue ::Semian::OpenCircuitError
