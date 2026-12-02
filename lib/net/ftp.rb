@@ -1560,6 +1560,8 @@ module Net
   end
 end
 
+require_relative "ftp/directory_diff"
+
 
 # Documentation comments:
 #  - sourced from pickaxe and nutshell, with improvements (hopefully)
