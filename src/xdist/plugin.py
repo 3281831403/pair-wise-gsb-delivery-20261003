@@ -272,6 +272,34 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         ),
     )
     group.addoption(
+        "--loadscope-crash-takeover",
+        dest="loadscopecrashtakeover",
+        action="store_true",
+        default=False,
+        help=(
+            "When a loadscope worker crashes, take over only the tests that "
+            "were dispatched to it but have not started yet.\n"
+            "Tests that already reported a result are kept in the final "
+            "report and are not replayed; the test that was running when the "
+            "worker was lost is reported through the usual crash report and "
+            "is not re-dispatched. The remaining queued tests of the scope "
+            "are reassigned to another worker, which sets up the scope "
+            "fixtures again.\n"
+            "When disabled (the default), the previous crash recovery is "
+            "used, including requeueing the unfinished scope unit and the "
+            "pytest_handlecrashitem flow."
+        ),
+    )
+    group.addoption(
+        "--no-loadscope-crash-takeover",
+        dest="loadscopecrashtakeover",
+        action="store_false",
+        help=(
+            "Disable --loadscope-crash-takeover and use the default crash "
+            "recovery where the unfinished scope unit is requeued."
+        ),
+    )
+    group.addoption(
         "--tx",
         dest="tx",
         action="append",

@@ -75,7 +75,9 @@ The test distribution algorithm is configured with the ``--dist`` command-line o
   workers as whole units. This guarantees that all tests in a group run in the
   same process. This can be useful if you have expensive module-level or
   class-level fixtures. Grouping by class takes priority over grouping by
-  module.
+  module. If a worker crashes, ``--loadscope-crash-takeover`` can be used to
+  reassign only the tests which had not started yet, while retaining completed
+  results and reporting the in-flight test as a crash. See :doc:`crash`.
 
 * ``--dist loadfile``: Tests are grouped by their containing file. Groups are
   distributed to available workers as whole units. This guarantees that all

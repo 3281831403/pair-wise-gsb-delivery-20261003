@@ -104,6 +104,23 @@ class LoadScopeScheduling:
             self.log = log.loadscopesched
 
         self.config = config
+        # Opt-in crash recovery mode: when a node dies, take over only the
+        # tests that were dispatched to it but never started. When disabled
+        # the historical behaviour is kept: the whole unfinished scope unit,
+        # including the crash item, is requeued.
+        self.crash_takeover = bool(
+            getattr(config.option, "loadscopecrashtakeover", False)
+        )
+        # Node -> nodeid whose pytest_runtest_logstart has been seen but whose
+        # runtest_protocol_complete has not been processed yet.
+        self._inflight: dict[WorkerController, str] = {}
+        # Nodes that emitted at least one logstart event, so crash recovery can
+        # rely on the started/not-started boundary instead of the fallback
+        # order heuristic.
+        self._start_tracked: set[WorkerController] = set()
+        # Nodeids with a terminal crash settlement. Late notifications for
+        # them must not trigger another dispatch.
+        self._crashed_items: set[str] = set()
 
     @property
     def nodes(self) -> list[WorkerController]:
@@ -178,10 +195,27 @@ class LoadScopeScheduling:
         Return the item being executed while the node crashed or None if the
         node has no more pending items.
         """
-        workload = self.assigned_work.pop(node)
-        if not self._pending_of(workload):
+        workload = self.assigned_work.pop(node, None)
+        start_tracked = node in self._start_tracked
+        inflight = self._inflight.pop(node, None)
+        self._start_tracked.discard(node)
+
+        if workload is None or not self._pending_of(workload):
             return None
 
+        if self.crash_takeover:
+            return self._remove_node_takeover(workload, start_tracked, inflight)
+        return self._remove_node_legacy(workload)
+
+    def _remove_node_legacy(
+        self, workload: dict[str, dict[str, bool]]
+    ) -> str:
+        """Historical crash recovery.
+
+        Identify the first pending item as the crash item and hand every
+        unfinished work unit back to the queue, including the crash item
+        itself (which gets re-executed).
+        """
         # The node crashed, identify test that crashed
         for work_unit in workload.values():
             for nodeid, completed in work_unit.items():
@@ -205,6 +239,69 @@ class LoadScopeScheduling:
             self._reschedule(node)
 
         return crashitem
+
+    def _remove_node_takeover(
+        self,
+        workload: dict[str, dict[str, bool]],
+        start_tracked: bool,
+        inflight: str | None,
+    ) -> str | None:
+        """Crash recovery taking over only dispatched, unstarted tests.
+
+        - Completed items keep their completed state and their reports; they
+          are never dispatched again.
+        - The item executing when the node was lost is returned as the crash
+          item so the controller emits the usual crash report. It is not
+          handed to another worker.
+        - Items that were dispatched but never started are requeued as fresh
+          work units and taken over by another node.
+        """
+        crashitem = self._identify_crash_item(workload, start_tracked, inflight)
+
+        for scope, work_unit in workload.items():
+            takeover_unit = {
+                nodeid: False
+                for nodeid, completed in work_unit.items()
+                if not completed and nodeid != crashitem
+            }
+            if takeover_unit:
+                self.workqueue[scope] = takeover_unit
+
+        if crashitem is not None:
+            self._crashed_items.add(crashitem)
+
+        for node in self.assigned_work:
+            self._reschedule(node)
+
+        return crashitem
+
+    @staticmethod
+    def _identify_crash_item(
+        workload: dict[str, dict[str, bool]],
+        start_tracked: bool,
+        inflight: str | None,
+    ) -> str | None:
+        """Identify the item in flight when a node was lost.
+
+        With start tracking (real ``pytest_runtest_logstart`` events), the
+        tracked in-flight item is the crash item; if no item was in flight the
+        worker died between tests and every pending item is unstarted.
+
+        Without start tracking (scheduler-level callers or unavailable
+        events), fall back to the first pending nodeid in assignment order,
+        which is the historical crash-item heuristic.
+        """
+        pending = [
+            nodeid
+            for work_unit in workload.values()
+            for nodeid, completed in work_unit.items()
+            if not completed
+        ]
+        if start_tracked:
+            if inflight is not None and inflight in pending:
+                return inflight
+            return None
+        return pending[0] if pending else None
 
     def add_node_collection(
         self,
@@ -249,6 +346,22 @@ class LoadScopeScheduling:
 
         self.registered_collections[node] = list(collection)
 
+    def mark_test_started(self, node: WorkerController, nodeid: str) -> None:
+        """Record that a node started executing ``nodeid``.
+
+        Called by the hook:
+
+        - ``DSession.worker_logstart``.
+
+        In crash-takeover mode this distinguishes the item running when the
+        node was lost from items that were dispatched but have not started.
+        """
+        if node not in self.assigned_work:
+            # Late logstart from a node already removed after a crash.
+            return
+        self._start_tracked.add(node)
+        self._inflight[node] = nodeid
+
     def mark_test_complete(
         self, node: WorkerController, item_index: int, duration: float = 0
     ) -> None:
@@ -256,12 +369,29 @@ class LoadScopeScheduling:
 
         Called by the hook:
 
-        - ``DSession.worker_testreport``.
+        - ``DSession.worker_runtest_protocol_complete``.
         """
-        nodeid = self.registered_collections[node][item_index]
-        scope = self._split_scope(nodeid)
+        collection = self.registered_collections.get(node)
+        if collection is None or not 0 <= item_index < len(collection):
+            # Completion notification for an unknown/late node or index.
+            return
+        nodeid = collection[item_index]
 
-        self.assigned_work[node][scope][nodeid] = True
+        if node not in self.assigned_work:
+            # The node was already removed by crash recovery (or shutdown) and
+            # its workload was settled. A late completion notification must
+            # not mutate the requeued work or dispatch anything again.
+            self._inflight.pop(node, None)
+            return
+
+        scope = self._split_scope(nodeid)
+        work_unit = self.assigned_work[node].get(scope)
+        if work_unit is None or nodeid not in work_unit:
+            return
+
+        work_unit[nodeid] = True
+        if self._inflight.get(node) == nodeid:
+            self._inflight.pop(node, None)
         self._reschedule(node)
 
     def mark_test_pending(self, item: str) -> NoReturn:

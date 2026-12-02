@@ -1391,6 +1391,143 @@ class TestLoadScope:
         assert c1 == c2
 
 
+class TestLoadScopeCrashTakeover:
+    """Opt-in LoadScope recovery: take over only dispatched, unstarted tests."""
+
+    SCENARIO = """
+        import os
+        from pathlib import Path
+
+        import pytest
+
+        HERE = Path(__file__).parent
+
+
+        def record(name):
+            worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
+            with (HERE / "events.txt").open("a", encoding="utf-8") as log:
+                print(f"{name}:{worker}", file=log)
+
+
+        @pytest.fixture(scope="class")
+        def class_fixture():
+            worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
+            with (HERE / "fixture-setup.txt").open("a", encoding="utf-8") as log:
+                print(f"setup:{worker}", file=log)
+            yield
+            with (HERE / "fixture-teardown.txt").open("a", encoding="utf-8") as log:
+                print(f"teardown:{worker}", file=log)
+
+
+        class TestSuite:
+            def test_a(self, class_fixture):
+                record("a")
+
+            def test_b(self, class_fixture):
+                record("b")
+                stop = HERE / "stopped"
+                try:
+                    stop.touch(exist_ok=False)
+                except FileExistsError:
+                    # The default-mode run re-executes B on the replacement;
+                    # the guard keeps that re-run from crashing again.
+                    return
+                os._exit(17)
+
+            def test_c(self, class_fixture):
+                record("c")
+
+            def test_d(self, class_fixture):
+                record("d")
+    """
+
+    def _events(self, pytester: pytest.Pytester) -> list[tuple[str, str]]:
+        path = pytester.path / "events.txt"
+        return [
+            line.split(":", 1)
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+
+    def test_takeover_only_unstarted_after_crash(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        project = pytester.makepyfile(test_takeover=self.SCENARIO)
+        result = pytester.runpytest(
+            project,
+            "-n2",
+            "--dist=loadscope",
+            "--loadscope-crash-takeover",
+            "--max-worker-restart=2",
+            "-v",
+        )
+        result.assert_outcomes(failed=1, passed=3)
+
+        crash_lines = [
+            line
+            for line in result.stdout.str().splitlines()
+            if "crashed while running" in line
+        ]
+        assert len(crash_lines) == 1
+        assert "test_takeover.py::TestSuite::test_b" in crash_lines[0]
+
+        events = self._events(pytester)
+        assert [name for name, _ in events] == ["a", "b", "c", "d"]
+        workers = dict(events)
+        # A and the crashing B ran on the original worker; C and D were
+        # taken over by a different worker and ran in order.
+        assert workers["a"] == workers["b"]
+        assert workers["c"] == workers["d"]
+        assert workers["c"] != workers["b"]
+
+        # The class-scoped fixture is set up on the original worker for A/B
+        # and established again on the takeover worker for C/D.
+        setup_workers = {
+            line.split(":", 1)[1]
+            for line in (pytester.path / "fixture-setup.txt").read_text(
+                encoding="utf-8"
+            ).splitlines()
+        }
+        assert workers["b"] in setup_workers
+        assert workers["c"] in setup_workers
+        assert workers["c"] != workers["b"]
+
+        entries = parse_tests_and_workers_from_output(result.outlines)
+        a_passes = [
+            worker
+            for worker, status, nodeid in entries
+            if status == "PASSED" and nodeid.endswith("TestSuite::test_a")
+        ]
+        assert a_passes == [workers["a"]]
+        b_failures = [
+            worker
+            for worker, status, nodeid in entries
+            if status == "FAILED" and nodeid.endswith("TestSuite::test_b")
+        ]
+        assert b_failures == [workers["b"]]
+
+    def test_default_mode_still_reruns_crash_item(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        project = pytester.makepyfile(test_takeover_default=self.SCENARIO)
+        result = pytester.runpytest(
+            project,
+            "-n2",
+            "--dist=loadscope",
+            "--max-worker-restart=2",
+            "-v",
+        )
+        # Without the opt-in flag the legacy flow requeues the whole scope
+        # unit: B is reported as crashed once and then re-executed (passing
+        # thanks to the one-shot stop guard), along with C and D.
+        result.assert_outcomes(failed=1, passed=4)
+
+        events = self._events(pytester)
+        assert [name for name, _ in events] == ["a", "b", "b", "c", "d"]
+        b_workers = [worker for name, worker in events if name == "b"]
+        assert len(b_workers) == 2
+        assert b_workers[0] != b_workers[1]
+
+
 class TestFileScope:
     def test_by_module(self, pytester: pytest.Pytester) -> None:
         test_file = """

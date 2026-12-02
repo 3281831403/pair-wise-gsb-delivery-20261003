@@ -327,6 +327,10 @@ class DSession:
     ) -> None:
         """Emitted when a node calls the pytest_runtest_logstart hook."""
         self.config.hook.pytest_runtest_logstart(nodeid=nodeid, location=location)
+        if self.sched is not None:
+            mark_test_started = getattr(self.sched, "mark_test_started", None)
+            if callable(mark_test_started):
+                mark_test_started(node, nodeid)
 
     def worker_logfinish(
         self,

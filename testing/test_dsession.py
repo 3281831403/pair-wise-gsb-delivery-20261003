@@ -554,6 +554,152 @@ class TestLoadScopeScheduling:
         assert "Different tests were collected between" in reports[0].longrepr
 
 
+class TestLoadScopeCrashTakeover:
+    COLLECTION = [
+        "test_takeover.py::TestSuite::test_a",
+        "test_takeover.py::TestSuite::test_b",
+        "test_takeover.py::TestSuite::test_c",
+        "test_takeover.py::TestSuite::test_d",
+    ]
+    SCOPE = "test_takeover.py::TestSuite"
+
+    def _make_sched(
+        self, pytester: pytest.Pytester, *, takeover: bool
+    ) -> tuple[LoadScopeScheduling, MockNode]:
+        args = ["--tx=1*popen"]
+        if takeover:
+            args.append("--loadscope-crash-takeover")
+        config = pytester.parseconfig(*args)
+        sched = LoadScopeScheduling(config)
+        node = MockNode()
+        sched.add_node(node)
+        sched.add_node_collection(node, self.COLLECTION)
+        sched.schedule()
+        assert node.sent == [0, 1, 2, 3]
+        return sched, node
+
+    def _add_replacement(self, sched: LoadScopeScheduling) -> MockNode:
+        replacement = MockNode()
+        sched.add_node(replacement)
+        sched.add_node_collection(replacement, self.COLLECTION)
+        sched.schedule()
+        return replacement
+
+    def test_option_defaults_to_disabled(self, pytester: pytest.Pytester) -> None:
+        config = pytester.parseconfig("--tx=popen")
+        assert config.option.loadscopecrashtakeover is False
+
+        enabled = pytester.parseconfig("--tx=popen", "--loadscope-crash-takeover")
+        assert enabled.option.loadscopecrashtakeover is True
+
+        disabled = pytester.parseconfig(
+            "--tx=popen",
+            "--loadscope-crash-takeover",
+            "--no-loadscope-crash-takeover",
+        )
+        assert disabled.option.loadscopecrashtakeover is False
+
+    def test_takeover_settles_completed_crash_and_queued(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        sched, node = self._make_sched(pytester, takeover=True)
+        # A has a report and its completion was consumed; B is running.
+        sched.mark_test_started(node, self.COLLECTION[0])
+        sched.mark_test_complete(node, 0)
+        sched.mark_test_started(node, self.COLLECTION[1])
+
+        crashitem = sched.remove_node(node)
+
+        # B is the crash item (returned for the crash report) and is not
+        # requeued; A stays completed; only C and D are taken over.
+        assert crashitem == self.COLLECTION[1]
+        assert list(sched.workqueue) == [self.SCOPE]
+        assert sched.workqueue[self.SCOPE] == {
+            self.COLLECTION[2]: False,
+            self.COLLECTION[3]: False,
+        }
+        assert self.COLLECTION[1] in sched._crashed_items
+
+        replacement = self._add_replacement(sched)
+        assert replacement.sent == [2, 3]
+
+        # Completion/start notifications that arrive after the node was
+        # removed must not raise or cause extra dispatches.
+        sched.mark_test_complete(node, 0)
+        sched.mark_test_complete(node, 1)
+        sched.mark_test_started(node, self.COLLECTION[2])
+        assert replacement.sent == [2, 3]
+
+        sched.mark_test_complete(replacement, 2)
+        sched.mark_test_complete(replacement, 3)
+        assert sched.tests_finished
+
+    def test_takeover_without_start_events_uses_order_heuristic(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        # Scheduler-level callers (or missed logstart events) only provide
+        # completion state: the first pending item is the presumed crash item.
+        sched, node = self._make_sched(pytester, takeover=True)
+        sched.mark_test_complete(node, 0)
+
+        crashitem = sched.remove_node(node)
+
+        assert crashitem == self.COLLECTION[1]
+        assert sched.workqueue[self.SCOPE] == {
+            self.COLLECTION[2]: False,
+            self.COLLECTION[3]: False,
+        }
+        replacement = self._add_replacement(sched)
+        assert replacement.sent == [2, 3]
+
+    def test_takeover_between_tests_takes_over_all_unstarted(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        # The worker dies after A completed but before B's logstart: there is
+        # no in-flight item, so no crash item is reported and B, C, D are all
+        # unstarted and taken over.
+        sched, node = self._make_sched(pytester, takeover=True)
+        sched.mark_test_started(node, self.COLLECTION[0])
+        sched.mark_test_complete(node, 0)
+
+        crashitem = sched.remove_node(node)
+
+        assert crashitem is None
+        assert sched.workqueue[self.SCOPE] == {
+            self.COLLECTION[1]: False,
+            self.COLLECTION[2]: False,
+            self.COLLECTION[3]: False,
+        }
+        replacement = self._add_replacement(sched)
+        assert replacement.sent == [1, 2, 3]
+
+        for index in (1, 2, 3):
+            sched.mark_test_complete(replacement, index)
+        assert sched.tests_finished
+
+    def test_default_mode_keeps_legacy_crash_rerun(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        sched, node = self._make_sched(pytester, takeover=False)
+        sched.mark_test_complete(node, 0)
+
+        crashitem = sched.remove_node(node)
+
+        # The legacy flow identifies B as the crash item and hands the whole
+        # unfinished scope unit back, with B still pending (so it is re-run
+        # by the replacement and the pytest_handlecrashitem flow is intact).
+        assert crashitem == self.COLLECTION[1]
+        work_unit = sched.workqueue[self.SCOPE]
+        assert list(work_unit) == self.COLLECTION
+        assert work_unit[self.COLLECTION[0]] is True
+        assert work_unit[self.COLLECTION[1]] is False
+        assert work_unit[self.COLLECTION[2]] is False
+        assert work_unit[self.COLLECTION[3]] is False
+
+        # A late completion notification from the removed node is harmless.
+        sched.mark_test_complete(node, 0)
+
+
 class TestDistReporter:
     @pytest.mark.parametrize("isatty", [False, True])
     @pytest.mark.parametrize("no_header", [False, True])
