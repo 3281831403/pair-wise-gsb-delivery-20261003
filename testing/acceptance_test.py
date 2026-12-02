@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -1067,6 +1068,63 @@ class TestNodeFailure:
             ]
         )
 
+    def test_loadgroup_crash_reports_nodeid_and_keeps_group(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        """When a worker dies mid-group, the controller reschedules the rest
+        of the group with the identity computed at collection time, and the
+        crash report names the plain pytest nodeid so it can be copy-pasted
+        to rerun the failed item."""
+        pytester.makepyfile(
+            test_groups="""
+            import os
+            import pytest
+
+            @pytest.mark.xdist_group("io")
+            class TestCombined:
+                @pytest.mark.xdist_group("slow")
+                def test_combined_a(self):
+                    pass
+
+                @pytest.mark.xdist_group("slow")
+                def test_combined_b(self):
+                    if os.environ.get("PYTEST_XDIST_WORKER") == "gw0":
+                        os._exit(1)
+
+                @pytest.mark.xdist_group("slow")
+                def test_combined_c(self):
+                    pass
+            """
+        )
+        res = pytester.runpytest("-n1", "--dist=loadgroup", "-v", "-rf")
+        res.stdout.fnmatch_lines(
+            [
+                "replacing crashed worker gw0",
+                "worker 'gw0' crashed while running "
+                "'test_groups.py::TestCombined::test_combined_b'",
+            ]
+        )
+        res.assert_outcomes(passed=3, failed=1)
+        # The failed item is reported under its plain nodeid.
+        res.stdout.fnmatch_lines(
+            ["FAILED test_groups.py::TestCombined::test_combined_b*"]
+        )
+        # The remaining tests of the group were rescheduled together onto the
+        # replacement worker.
+        passed = {
+            nodeid: worker
+            for worker, status, nodeid in parse_tests_and_workers_from_output(
+                res.outlines
+            )
+            if status == "PASSED"
+        }
+        assert passed["test_groups.py::TestCombined::test_combined_a"] == "gw0"
+        assert (
+            passed["test_groups.py::TestCombined::test_combined_b"]
+            == passed["test_groups.py::TestCombined::test_combined_c"]
+            == "gw1"
+        )
+
     def test_max_worker_restart(self, pytester: pytest.Pytester) -> None:
         f = pytester.makepyfile(
             """
@@ -1658,6 +1716,110 @@ class TestGroupScope:
         result = pytester.runpytest("-n2", "--dist=loadgroup", "-v")
         result.assert_outcomes(passed=1)
         assert result.ret == 0
+
+    def test_group_identity_dispatch(self, pytester: pytest.Pytester) -> None:
+        """Group identities decide the dispatched work units.
+
+        A single mark whose name joins other mark names (e.g. "io_slow")
+        forms its own group, marks inherited from a parent combine with the
+        marks declared on the test itself, and declaration order or repeated
+        marks do not change the identity. Workers pick up whole work units
+        only, so groups are never merged, even when a worker becomes free.
+        """
+        pytester.makeconftest(
+            """
+            import json
+            import pathlib
+
+            def pytest_configure(config):
+                if hasattr(config, "workerinput"):
+                    return
+                from xdist.scheduler.loadgroup import LoadGroupScheduling
+
+                original = LoadGroupScheduling._assign_work_unit
+                log_file = pathlib.Path(__file__).parent / "assigned-units.jsonl"
+
+                def recording_assign(self, node):
+                    scope, work_unit = next(iter(self.workqueue.items()))
+                    with log_file.open("a") as f:
+                        record = {"worker": node.gateway.id, "nodeids": list(work_unit)}
+                        f.write(json.dumps(record) + "\\n")
+                    original(self, node)
+
+                LoadGroupScheduling._assign_work_unit = recording_assign
+
+                def restore():
+                    LoadGroupScheduling._assign_work_unit = original
+
+                config.add_cleanup(restore)
+            """
+        )
+        pytester.makepyfile(
+            test_groups="""
+            import pytest
+
+            @pytest.mark.xdist_group("io_slow")
+            def test_single_io_slow():
+                pass
+
+            @pytest.mark.xdist_group("slow_io")
+            def test_single_slow_io():
+                pass
+
+            @pytest.mark.xdist_group("io")
+            class TestCombined:
+                @pytest.mark.xdist_group("slow")
+                def test_combined_a(self):
+                    pass
+
+                @pytest.mark.xdist_group("slow")
+                @pytest.mark.xdist_group("io")
+                @pytest.mark.xdist_group("slow")
+                def test_combined_b(self):
+                    pass
+
+            def test_unmarked():
+                pass
+            """
+        )
+        result = pytester.runpytest("-n2", "--dist=loadgroup", "-v")
+        result.assert_outcomes(passed=5)
+        workers = {
+            worker
+            for worker, _, _ in parse_tests_and_workers_from_output(result.outlines)
+        }
+        assert workers == {"gw0", "gw1"}
+
+        log_text = (pytester.path / "assigned-units.jsonl").read_text()
+        units = [json.loads(line) for line in log_text.splitlines()]
+        nodeid_to_unit = {
+            nodeid: index
+            for index, unit in enumerate(units)
+            for nodeid in unit["nodeids"]
+        }
+        combined_a = "test_groups.py::TestCombined::test_combined_a"
+        combined_b = "test_groups.py::TestCombined::test_combined_b"
+        single_io_slow = "test_groups.py::test_single_io_slow"
+        single_slow_io = "test_groups.py::test_single_slow_io"
+        unmarked = "test_groups.py::test_unmarked"
+
+        # Both examples of the combined group always form a single work unit,
+        # even though their marks are declared in different orders and with
+        # different repeat counts.
+        assert nodeid_to_unit[combined_a] == nodeid_to_unit[combined_b]
+        # Each single mark has its own group identity: "io_slow" does not
+        # merge with the "io" + "slow" combination, and no group merges with
+        # another one when a worker is free to take over more work.
+        assert len(units) == 4
+        unit_members = sorted(sorted(unit["nodeids"]) for unit in units)
+        assert unit_members == sorted(
+            [
+                [combined_a, combined_b],
+                [single_io_slow],
+                [single_slow_io],
+                [unmarked],
+            ]
+        )
 
 
 class TestLocking:

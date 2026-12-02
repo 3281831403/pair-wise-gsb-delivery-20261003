@@ -243,18 +243,24 @@ class WorkerInteractor:
             time.sleep(self.rampdelay)
 
     @staticmethod
-    def _group_name(item: pytest.Item) -> str | None:
-        gnames: set[str] = set()
-        for mark in item.iter_markers("xdist_group"):
-            name = (
+    def _group_names(item: pytest.Item) -> tuple[str, ...] | None:
+        # iter_markers() yields the marks declared on the item itself as well
+        # as the ones inherited from its parents (class, module, ...).
+        gnames = {
+            str(
                 mark.args[0]
                 if len(mark.args) > 0
                 else mark.kwargs.get("name", "default")
             )
-            gnames.add(str(name))
+            for mark in item.iter_markers("xdist_group")
+        }
         if not gnames:
             return None
-        return "_".join(sorted(gnames))
+        # A sorted tuple is a canonical group identity: it does not depend on
+        # declaration order or on how many times a mark was received, and it
+        # cannot collide with a different set of names (a single "a_b" group
+        # is not the same identity as the "a" and "b" groups combined).
+        return tuple(sorted(gnames))
 
     @pytest.hookimpl
     def pytest_collection_finish(self, session: pytest.Session) -> None:
@@ -263,7 +269,7 @@ class WorkerInteractor:
         # (including trylast ones that deselect items) has run.
         group_names = None
         if self.config.getvalue("loadgroup"):
-            group_names = [self._group_name(item) for item in session.items]
+            group_names = [self._group_names(item) for item in session.items]
         self.sendevent(
             "collectionfinish",
             topdir=str(self.config.rootpath),

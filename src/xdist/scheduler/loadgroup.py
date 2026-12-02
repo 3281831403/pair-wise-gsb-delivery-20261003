@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Hashable
 from collections.abc import Sequence
 
 import pytest
@@ -19,6 +20,11 @@ class LoadGroupScheduling(LoadScopeScheduling):
 
     def __init__(self, config: pytest.Config, log: Producer | None = None) -> None:
         super().__init__(config, log)
+        # Maps nodeids to their group identity: the sorted tuple of xdist_group
+        # names computed by the workers at collection time. Kept separate from
+        # the nodeids so reports and crash items always show the original
+        # pytest nodeids.
+        self._group_identities: dict[str, tuple[str, ...]] = {}
         if log is None:
             self.log = Producer("loadgroupsched")
         else:
@@ -28,49 +34,25 @@ class LoadGroupScheduling(LoadScopeScheduling):
         self,
         node: WorkerController,
         collection: Sequence[str],
-        group_names: Sequence[str | None] | None = None,
+        group_names: Sequence[tuple[str, ...] | None] | None = None,
     ) -> None:
         if group_names is not None:
             assert len(collection) == len(group_names)
-            collection = [
-                f"{nodeid}@{group_name}" if group_name is not None else nodeid
-                for nodeid, group_name in zip(collection, group_names, strict=False)
-            ]
+            for nodeid, identity in zip(collection, group_names, strict=True):
+                if identity is not None:
+                    self._group_identities.setdefault(nodeid, tuple(identity))
         super().add_node_collection(node, collection)
 
-    def _split_scope(self, nodeid: str) -> str:
+    def _split_scope(self, nodeid: str) -> Hashable:
         """Determine the scope (grouping) of a nodeid.
 
-        There are usually 3 cases for a nodeid::
+        Tests marked with ``xdist_group`` are grouped by the identity computed
+        at collection time: the sorted tuple of group names of the item. Tests
+        sharing the same identity form a single work unit, no matter in which
+        order or how many times the marks were declared, and a single group
+        name never collides with a combination of other group names.
 
-            example/loadsuite/test/test_beta.py::test_beta0
-            example/loadsuite/test/test_delta.py::Delta1::test_delta0
-            example/loadsuite/epsilon/__init__.py::epsilon.epsilon
-
-        #. Function in a test module.
-        #. Method of a class in a test module.
-        #. Doctest in a function in a package.
-
-        With loadgroup, two cases are added::
-
-            example/loadsuite/test/test_beta.py::test_beta0
-            example/loadsuite/test/test_delta.py::Delta1::test_delta0
-            example/loadsuite/epsilon/__init__.py::epsilon.epsilon
-            example/loadsuite/test/test_gamma.py::test_beta0@gname
-            example/loadsuite/test/test_delta.py::Gamma1::test_gamma0@gname
-
-        This function will group tests with the scope determined by splitting the first ``@``
-        from the right. That is, test will be grouped in a single work unit when they have
-        same group name. In the above example, scopes will be::
-
-            example/loadsuite/test/test_beta.py::test_beta0
-            example/loadsuite/test/test_delta.py::Delta1::test_delta0
-            example/loadsuite/epsilon/__init__.py::epsilon.epsilon
-            gname
-            gname
+        Tests without any ``xdist_group`` mark each form their own work unit,
+        keyed by their nodeid.
         """
-        if nodeid.rfind("@") > nodeid.rfind("]"):
-            # check the index of ']' to avoid the case: parametrize mark value has '@'
-            return nodeid.split("@")[-1]
-        else:
-            return nodeid
+        return self._group_identities.get(nodeid, nodeid)

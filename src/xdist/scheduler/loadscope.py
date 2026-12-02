@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Hashable
 from collections.abc import Sequence
 from typing import NoReturn
 
@@ -94,8 +95,8 @@ class LoadScopeScheduling:
         self.numnodes = len(parse_tx_spec_config(config))
         self.collection: list[str] | None = None
 
-        self.workqueue: OrderedDict[str, dict[str, bool]] = OrderedDict()
-        self.assigned_work: dict[WorkerController, dict[str, dict[str, bool]]] = {}
+        self.workqueue: OrderedDict[Hashable, dict[str, bool]] = OrderedDict()
+        self.assigned_work: dict[WorkerController, dict[Hashable, dict[str, bool]]] = {}
         self.registered_collections: dict[WorkerController, list[str]] = {}
 
         if log is None:
@@ -210,7 +211,7 @@ class LoadScopeScheduling:
         self,
         node: WorkerController,
         collection: Sequence[str],
-        group_names: Sequence[str | None] | None = None,
+        group_names: Sequence[tuple[str, ...] | None] | None = None,
     ) -> None:
         """Add the collected test items from a node.
 
@@ -301,7 +302,7 @@ class LoadScopeScheduling:
 
         node.send_runtest_some(nodeids_indexes)
 
-    def _split_scope(self, nodeid: str) -> str:
+    def _split_scope(self, nodeid: str) -> Hashable:
         """Determine the scope (grouping) of a nodeid.
 
         There are usually 3 cases for a nodeid::
@@ -325,7 +326,7 @@ class LoadScopeScheduling:
         """
         return nodeid.rsplit("::", 1)[0]
 
-    def _pending_of(self, workload: dict[str, dict[str, bool]]) -> int:
+    def _pending_of(self, workload: dict[Hashable, dict[str, bool]]) -> int:
         """Return the number of pending tests in a workload."""
         pending = sum(list(scope.values()).count(False) for scope in workload.values())
         return pending

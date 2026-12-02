@@ -1,0 +1,2 @@
+Fix ``--dist=loadgroup`` grouping semantics: the group identity of a test is now the full set of its ``xdist_group`` mark names, including marks inherited from classes and modules, and no longer depends on declaration order or on how many times a mark is received.
+A single group name (e.g. ``io_slow``) no longer collides with a combination of other group names (e.g. ``io`` and ``slow``), and test reports and crash items now always show the plain pytest node id instead of an internal ``nodeid@group`` suffix.

@@ -189,7 +189,7 @@ class TestWorkerInteractor:
             "test_loadgroup_collects_group_names_separately.py::test_grouped",
             "test_loadgroup_collects_group_names_separately.py::test_ungrouped",
         ]
-        assert ev.kwargs["group_names"] == ["group", None]
+        assert ev.kwargs["group_names"] == [("group",), None]
 
     def test_loadgroup_group_names_follow_late_reorder(
         self, worker: WorkerSetup
@@ -222,7 +222,67 @@ class TestWorkerInteractor:
             "test_loadgroup_group_names_follow_late_reorder.py::test_ungrouped",
             "test_loadgroup_group_names_follow_late_reorder.py::test_grouped",
         ]
-        assert ev.kwargs["group_names"] == [None, "group"]
+        assert ev.kwargs["group_names"] == [None, ("group",)]
+
+    def test_loadgroup_group_names_inherit(self, worker: WorkerSetup) -> None:
+        worker.pytester.makepyfile(
+            """
+            import pytest
+
+            pytestmark = pytest.mark.xdist_group("io")
+
+            @pytest.mark.xdist_group("slow")
+            def test_combined():
+                pass
+
+            @pytest.mark.xdist_group("io")
+            @pytest.mark.xdist_group("slow")
+            @pytest.mark.xdist_group("slow")
+            def test_combined_repeated():
+                pass
+
+            def test_module_mark_only():
+                pass
+            """
+        )
+        worker.setup("--dist=loadgroup")
+        ev = worker.popevent("collectionfinish")
+
+        module = "test_loadgroup_group_names_inherit.py"
+        assert ev.kwargs["ids"] == [
+            f"{module}::test_combined",
+            f"{module}::test_combined_repeated",
+            f"{module}::test_module_mark_only",
+        ]
+        # Inherited and own marks form one identity; declaration order and
+        # repeated marks do not change it.
+        assert ev.kwargs["group_names"] == [
+            ("io", "slow"),
+            ("io", "slow"),
+            ("io",),
+        ]
+
+    def test_loadgroup_group_names_no_collision(self, worker: WorkerSetup) -> None:
+        worker.pytester.makepyfile(
+            """
+            import pytest
+
+            @pytest.mark.xdist_group("io_slow")
+            def test_single():
+                pass
+
+            @pytest.mark.xdist_group("io")
+            @pytest.mark.xdist_group("slow")
+            def test_combined():
+                pass
+            """
+        )
+        worker.setup("--dist=loadgroup")
+        ev = worker.popevent("collectionfinish")
+
+        # A single "io_slow" group is a different identity than the
+        # combination of the "io" and "slow" groups.
+        assert ev.kwargs["group_names"] == [("io_slow",), ("io", "slow")]
 
     def test_remote_collect_skip(
         self, worker: WorkerSetup, unserialize_report: UnserializerReport

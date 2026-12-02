@@ -128,7 +128,7 @@ class LoadScheduling:
         self,
         node: WorkerController,
         collection: Sequence[str],
-        group_names: Sequence[str | None] | None = None,
+        group_names: Sequence[tuple[str, ...] | None] | None = None,
     ) -> None:
         """Add the collected test items from a node.
 

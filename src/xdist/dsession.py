@@ -282,7 +282,7 @@ class DSession:
         self,
         node: WorkerController,
         ids: Sequence[str],
-        group_names: Sequence[str | None] | None = None,
+        group_names: Sequence[tuple[str, ...] | None] | None = None,
     ) -> None:
         """Worker has finished test collection.
 

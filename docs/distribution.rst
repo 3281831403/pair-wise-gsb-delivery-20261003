@@ -84,8 +84,11 @@ The test distribution algorithm is configured with the ``--dist`` command-line o
 * ``--dist loadgroup``: Tests are grouped by the ``xdist_group`` mark. Groups are
   distributed to available workers as whole units. This guarantees that all
   tests with same ``xdist_group`` name run in the same worker. If a test has
-  multiple groups, they will be joined together into a new group,
-  the order of the marks doesn't matter. This works along with marks from fixtures
+  multiple groups, the combination of their names forms a new group:
+  the order of the marks doesn't matter, repeating a mark doesn't change the
+  group, and a single mark never collides with a combination of other marks
+  (a test marked only with ``a_b`` belongs to a different group than a test
+  marked with both ``a`` and ``b``). This works along with marks from fixtures
   and from the pytestmark global variable.
 
   .. code-block:: python
@@ -129,7 +132,8 @@ The test distribution algorithm is configured with the ``--dist`` command-line o
       def test_data_store(setup_container):
           ...
 
-  This will generate 3 new groups: ``chrome_data-store``, ``data-store_firefox`` and ``data-store_edge`` (the markers are lexically sorted before being merged together).
+  This will generate 3 new groups, combining ``data-store`` with ``chrome``,
+  ``firefox`` and ``edge`` respectively.
 
   Tests without the ``xdist_group`` mark are distributed normally as in the ``--dist=load`` mode.
 
