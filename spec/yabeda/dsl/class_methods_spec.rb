@@ -55,6 +55,124 @@ RSpec.describe Yabeda::DSL::ClassMethods do
         expect(Yabeda.group1.test_gauge).to be_a(Yabeda::Gauge)
       end
     end
+
+    context "when nested groups raise and configuration continues" do
+      let(:adapter) { Yabeda::TestAdapter.instance }
+      let(:metrics) do
+        {
+          Yabeda.outer_first => { scope: "outer" },
+          Yabeda.inner_first => { scope: "inner" },
+          Yabeda.outer_last => { scope: "outer" },
+          Yabeda.shared_same_name => { scope: "shared" },
+          Yabeda.unrelated_metric => { scope: "unrelated" },
+        }
+      end
+      let(:shared_configuration) do
+        proc do
+          Yabeda.group :shared do
+            Yabeda.default_tag :scope, "shared"
+            Yabeda.counter :same_name
+          end
+        end
+      end
+
+      before do
+        adapter.reset!
+        Yabeda.register_adapter(:test, adapter)
+        shared = shared_configuration
+
+        Yabeda.configure do
+          group :outer do
+            default_tag :scope, "outer"
+            counter :first
+
+            begin
+              group :inner do
+                default_tag :scope, "inner"
+                counter :first
+                shared.call
+                raise "inner failure"
+              end
+            rescue RuntimeError => e
+              raise unless e.message == "inner failure"
+            end
+
+            counter :last
+          end
+
+          group :unrelated do
+            default_tag :scope, "unrelated"
+            counter :metric
+          end
+        end
+        Yabeda.configure! unless Yabeda.already_configured?
+      end
+
+      it "defines accessors on the root and group objects" do
+        expect(Yabeda.outer.first).to equal(Yabeda.outer_first)
+        expect(Yabeda.outer.last).to equal(Yabeda.outer_last)
+        expect(Yabeda.inner.first).to equal(Yabeda.inner_first)
+        expect(Yabeda.shared.same_name).to equal(Yabeda.shared_same_name)
+      end
+
+      it "assigns each metric to its group" do
+        expect(Yabeda.outer_first.group).to eq(:outer)
+        expect(Yabeda.inner_first.group).to eq(:inner)
+        expect(Yabeda.outer_last.group).to eq(:outer)
+        expect(Yabeda.shared_same_name.group).to eq(:shared)
+        expect(Yabeda.unrelated_metric.group).to eq(:unrelated)
+      end
+
+      it "keeps default tags scoped to each group" do
+        expect(Yabeda.outer_first.tags).to eq(%i[scope])
+        expect(Yabeda.inner_first.tags).to eq(%i[scope])
+        expect(Yabeda.outer_last.tags).to eq(%i[scope])
+        expect(Yabeda.unrelated_metric.tags).to eq(%i[scope])
+      end
+
+      it "sends each metric's group tags to the adapter" do
+        metrics.each_key(&:increment)
+        observed = metrics.keys.map { |metric| [metric, adapter.counters[metric]] }.to_h
+        expected = metrics.map { |metric, tags| [metric, { tags => 1 }] }.to_h
+        expect(observed).to eq(expected)
+      end
+
+      context "with a second configuration" do
+        before do
+          Yabeda.configure do
+            begin
+              group :second_inner do
+                counter :defined_before_failure
+                raise "second inner failure"
+              end
+            rescue RuntimeError => e
+              raise unless e.message == "second inner failure"
+            end
+
+            counter :after_failure
+            group :second do
+              default_tag :scope, "second"
+              counter :metric
+            end
+          end
+        end
+
+        it "keeps already registered metrics and assigns the new scope" do
+          expect(Yabeda.outer_last.group).to eq(:outer)
+          expect(Yabeda.after_failure.group).to be_nil
+          expect(Yabeda.second.metric.group).to eq(:second)
+        end
+
+        it "observes each metric with its own labels" do
+          Yabeda.after_failure.increment
+          Yabeda.second.metric.increment
+          expect(adapter.counters).to include(
+            Yabeda.after_failure => { {} => 1 },
+            Yabeda.second.metric => { { scope: "second" } => 1 },
+          )
+        end
+      end
+    end
   end
 
   describe ".counter" do

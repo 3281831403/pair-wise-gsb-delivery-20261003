@@ -16,9 +16,12 @@ module Yabeda
     module ClassMethods
       # Block for grouping and simplifying configuration of related metrics
       def configure(&block)
+        previous_group = @group
         Yabeda.configurators.push([@group, block])
         class_exec(&block) if Yabeda.configured?
-        @group = nil
+        nil
+      ensure
+        @group = previous_group
       end
 
       # Define the actions that should be performed
@@ -31,12 +34,17 @@ module Yabeda
       # On most adapters it is only adds prefix to the metric name but on some
       # (like NewRelic) it is treated individually and has a special meaning.
       def group(group_name)
+        previous_group = @group
         @group = group_name
         Yabeda.groups[@group] ||= Yabeda::Group.new(@group)
         return unless block_given?
 
-        yield
-        @group = nil
+        begin
+          yield
+        ensure
+          @group = previous_group
+        end
+        nil
       end
 
       # Register a growing-only counter

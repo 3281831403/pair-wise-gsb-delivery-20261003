@@ -47,6 +47,28 @@ RSpec.describe Yabeda do
 
       it { expect { configure! }.to raise_error(Yabeda::ConfigurationError, /invalid adapter option/) }
     end
+
+    context "when configuration raises inside a captured group" do
+      before do
+        described_class.group(:captured) do
+          described_class.configure do
+            described_class.counter :before_failure
+            raise "configuration failure"
+          end
+        end
+      end
+
+      it "keeps registrations that succeeded before the failure" do
+        expect { configure! }.to raise_error("configuration failure")
+        expect(described_class.captured.before_failure.group).to eq(:captured)
+      end
+
+      it "does not leak the group context after the failure" do
+        expect { configure! }.to raise_error("configuration failure")
+        described_class.counter :after_failure
+        expect(described_class.after_failure.group).to be_nil
+      end
+    end
   end
 
   describe ".debug!" do

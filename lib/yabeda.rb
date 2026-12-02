@@ -98,10 +98,14 @@ module Yabeda
 
       debug! if config.debug?
 
-      configurators.each do |(group, block)|
-        group group
-        class_eval(&block)
-        group nil
+      configurators.each do |(configurator_group, block)|
+        previous_group = @group
+        begin
+          group configurator_group
+          class_eval(&block)
+        ensure
+          @group = previous_group
+        end
       end
 
       # Register metrics in adapters after evaluating all configuration blocks
