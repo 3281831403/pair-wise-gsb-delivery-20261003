@@ -6046,15 +6046,45 @@ async def _append(
         for i in range(len(array.shape))
     )
 
-    # resize
-    await _resize(array, new_shape)
+    new_metadata = array.metadata.update_shape(new_shape)
+    new_chunk_grid = ChunkGrid.from_metadata(new_metadata)
+    # Encode the new metadata before touching chunks, so metadata that cannot be
+    # stored leaves the store untouched.
+    documents = encode_documents(array.store_path, new_metadata)
 
-    # store data
+    # A stored document that a repair moved chunks under must be replaced before
+    # chunks are written under this handle's layout.
+    await array._store_repaired_document()
+
+    # Write the appended chunks against the new shape without publishing it yet.
+    # Writers in the codec pipeline may update the old tail chunk and create new
+    # chunks, but a reader keeps seeing the old shape until every chunk is stored.
     append_selection = tuple(
         slice(None) if i != axis else slice(old_shape[i], new_shape[i])
         for i in range(len(array.shape))
     )
-    await array.setitem(append_selection, data)
+    append_indexer = BasicIndexer(
+        append_selection, shape=new_metadata.shape, chunk_grid=new_chunk_grid
+    )
+    await _set_selection(
+        array.store_path,
+        new_metadata,
+        array.codec_pipeline,
+        array.config,
+        new_chunk_grid,
+        append_indexer,
+        data,
+        prototype=default_buffer_prototype(),
+    )
+
+    # Publish the new shape once, after all chunks it exposes are stored. Only the
+    # document that holds the shape changes; the other array document, if any,
+    # keeps the metadata it already holds.
+    shape_key = ARRAY_DOCUMENTS[new_metadata.zarr_format][0]
+    await (array.store_path / shape_key).set(documents[shape_key])
+    array._stored_document_replaced()
+    object.__setattr__(array, "metadata", new_metadata)
+    object.__setattr__(array, "_chunk_grid", new_chunk_grid)
 
     return new_shape
 
