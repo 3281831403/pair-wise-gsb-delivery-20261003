@@ -70,13 +70,23 @@ module Yabeda
     # @param [Symbol] name
     # @param [BaseAdapter] instance
     def register_adapter(name, instance)
-      adapters[name] = instance
-      # NOTE: Pretty sure there is race condition
-      metrics.each_value do |metric|
-        next unless metric.adapters.key?(name)
+      replacement = adapters.key?(name)
 
-        instance.register!(metric)
+      # Register every metric this adapter is responsible for before publishing the new
+      # instance. If any registration fails the old instance stays in place (the adapter is
+      # never swapped in), so readings keep going to a single, still-registered backend and
+      # the replacement can be retried with the very same configuration.
+      affected_metrics = metrics.each_value.select do |metric|
+        metric.routed_to?(name)
       end
+
+      affected_metrics.each { |metric| instance.register!(metric) }
+
+      adapters[name] = instance
+
+      # Drop cached, adapter-limited metric bindings so they resolve to the new instance.
+      # Metrics sent to every adapter read from Yabeda.adapters directly and need no reset.
+      affected_metrics.each(&:reset_adapters!) if replacement
     end
 
     # @return [Array<Proc>] All configuration blocks for postponed setup

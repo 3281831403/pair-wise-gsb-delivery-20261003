@@ -52,6 +52,27 @@ module Yabeda
       end
     end
 
+    # Drops the cached list of adapters limited for this metric.
+    #
+    # Called when an adapter is replaced by another instance under the same name so that the
+    # next reading is sent to the new instance instead of the retired one.
+    # @api private
+    def reset_adapters!
+      @adapters = nil
+    end
+
+    # Whether this metric is configured to be exported through the adapter with the given name.
+    #
+    # Unlike {#adapters}, this does not require the adapter to be registered already, so it can
+    # decide what a not-yet-published adapter instance has to register before it takes over.
+    # @api private
+    def routed_to?(adapter_name)
+      configured = adapter
+      return true if configured.nil?
+
+      Array(configured).include?(adapter_name)
+    end
+
     # Redefined option reader to get null adapter if metric is excluded from the group or from the only list in group,
     # group-level adapter if not set on metric level, and adapter on metric level if set
     # @api privatee

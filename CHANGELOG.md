@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Fixed
+
+- Replacing a registered adapter via `Yabeda.register_adapter` with another instance of the same name now routes subsequent readings to the new instance for adapter- and group-limited metrics. Metrics are registered on the new instance before it is published, and a failed registration keeps the previous instance in place, so no reading is split across backends and the replacement can be retried.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added
