@@ -697,7 +697,13 @@ class BlockingConnection:
             _ConnectionUnblockedEvt(user_callback, method_frame))
 
     def _dispatch_connection_events(self) -> None:
-        """Dispatch ready connection events."""
+        """Dispatch the connection events that were ready when the round began.
+
+        The round is bounded by the identities in the queue at entry, not by a
+        count over the live deque: a callback may cancel a later event and
+        append a newly ready one, and that new event belongs to the next round
+        so that network I/O gets a turn between rounds.
+        """
         if not self._ready_events:
             return
 
@@ -706,15 +712,14 @@ class BlockingConnection:
                 # Nested dispatch or dispatch blocked higher in call stack
                 return
 
-            # Limit dispatch to the number of currently ready events to avoid
-            # getting stuck in this loop
-            for _ in range(len(self._ready_events)):
+            round_events = tuple(self._ready_events)
+            for evt in round_events:
                 try:
-                    evt = self._ready_events.popleft()
-                except IndexError:
-                    # Some events (e.g., timers) must have been cancelled
-                    break
-
+                    self._ready_events.remove(evt)
+                except ValueError:
+                    # Cancelled and removed before its turn, e.g. a ready
+                    # timer dropped by remove_timeout().
+                    continue
                 evt.dispatch()
 
     def add_on_connection_blocked_callback(
