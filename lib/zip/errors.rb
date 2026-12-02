@@ -5,6 +5,13 @@ module Zip
   # you don't need to know what sort of error has been raised.
   class Error < StandardError; end
 
+  # Error raised when a transaction cannot be committed. This happens when
+  # an entry still has an output stream open when the transaction block
+  # returns, or when the freshly built archive cannot be moved into place.
+  # The original, previously committed archive is left untouched.
+  class TransactionError < Error
+  end
+
   # Error raised if an unsupported compression method is used.
   class CompressionMethodError < Error
     # The compression method that has caused this error.

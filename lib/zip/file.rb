@@ -119,6 +119,61 @@ module Zip
         end
       end
 
+      # Opens a zip archive and runs the given block against it as a single
+      # transaction. Unlike #open, which commits whatever has been written
+      # when the block leaves scope, changes here are only published once the
+      # whole block completes normally.
+      #
+      # The block builds the new archive in a staging file. On success the
+      # staging file atomically replaces the archive at `file_name`, so
+      # readers never see a half-written result. If the block raises, nothing
+      # is committed: the archive already on disk is left byte-for-byte
+      # untouched, every staging resource (temporary files and any still-open
+      # output streams) is released, and the original exception is re-raised
+      # to the caller.
+      #
+      # A transaction also fails observably, without touching the existing
+      # archive, if the block leaves an entry's output stream open (obtained
+      # from #get_output_stream without a block) or if the staged archive
+      # cannot be moved into place.
+      #
+      # ```
+      # require 'zip'
+      #
+      # begin
+      #   Zip::File.transaction('backups.zip') do |zipfile|
+      #     zipfile.get_output_stream('manifest.txt') { |f| f.puts 'NEW' }
+      #     # ...if anything here raises, backups.zip is unchanged...
+      #   end
+      # rescue StandardError
+      #   # The original failure is propagated; the old archive still exists.
+      # end
+      # ```
+      def transaction(file_name, create: false,
+                      restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
+                      restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
+                      restore_times: DEFAULT_RESTORE_OPTIONS[:restore_times],
+                      compression_level: ::Zip.default_compression,
+                      suppress_extra_fields: false)
+        raise ArgumentError, 'Zip::File.transaction requires a block' unless block_given?
+
+        zf = ::Zip::File.new(file_name, create:                create,
+                                          restore_ownership:     restore_ownership,
+                                          restore_permissions:   restore_permissions,
+                                          restore_times:         restore_times,
+                                          compression_level:     compression_level,
+                                          suppress_extra_fields: suppress_extra_fields)
+        begin
+          yield zf
+        rescue StandardError
+          zf.send(:rollback)
+          raise
+        end
+
+        zf.send(:commit_transaction)
+        zf
+      end
+
       # Like #open, but reads zip archive contents from a String or open IO
       # stream, and outputs data to a buffer.
       # (This can be used to extract data from a
@@ -583,6 +638,46 @@ module Zip
         end
       ensure
         FileUtils.rm_f(tmp_filename)
+      end
+    end
+
+    # The entries whose output streams are still open for writing. These hold
+    # temporary files that cannot be safely committed.
+    def open_stream_entries
+      @cdir.entries.select do |entry|
+        entry.kind_of?(StreamableStream) && entry.open?
+      end
+    end
+
+    # Fails before any staging output is produced if the caller left an
+    # output stream dangling, so a transaction is never committed with data
+    # that is still being (or could still be) written.
+    def ensure_all_streams_closed
+      open = open_stream_entries
+      return if open.empty?
+
+      names = open.map(&:name).join(', ')
+      raise TransactionError,
+            "cannot commit transaction: output stream(s) still open for: #{names}"
+    end
+
+    # Commits a transaction. The new archive is fully built in a staging file
+    # before it replaces the existing one, so a failure here leaves the
+    # previously committed archive intact.
+    def commit_transaction
+      ensure_all_streams_closed
+      commit
+    rescue StandardError
+      rollback
+      raise
+    end
+
+    # Releases everything staged for this archive without publishing it. The
+    # archive already on disk is never touched, and any temporary files or
+    # open output streams are closed and removed.
+    def rollback
+      @cdir.entries.each do |entry|
+        entry.discard if entry.kind_of?(StreamableStream)
       end
     end
   end

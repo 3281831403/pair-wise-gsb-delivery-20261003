@@ -20,6 +20,12 @@ module Zip
       end
     end
 
+    # Returns true while the output stream handed out by
+    # #get_output_stream (without a block) is still open for writing.
+    def open?
+      !@temp_file.closed?
+    end
+
     def get_input_stream
       unless @temp_file.closed?
         raise StandardError, "cannot open entry for reading while its open for writing - #{name}"
@@ -45,6 +51,14 @@ module Zip
 
     def clean_up
       super
+      @temp_file.unlink
+    end
+
+    # Discards any data staged for this entry, closing the output stream if
+    # it is still open and removing the backing temporary file. Used when a
+    # transaction is rolled back so nothing is left behind on disk.
+    def discard
+      @temp_file.close unless @temp_file.closed?
       @temp_file.unlink
     end
   end
