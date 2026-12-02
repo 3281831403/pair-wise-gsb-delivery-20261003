@@ -1,5 +1,10 @@
 # v0.28.5
 
+* Emit `state_change` events after the new breaker state is committed and include `generation` and `previous_state` in the payload, so observers read the state already in effect and can order transitions
+* Isolate subscriber failures: a raising subscriber no longer affects the breaker, other subscribers, or the originating request; failures are reported as separate `subscriber_error` events
+* Fold same-stack reentrant transitions into the in-flight generation so subscribers do not emit a duplicate state event or move the breaker back to its old side
+* Snapshot subscribers per event so registration changes during delivery apply to the next event, not the in-flight one
+* Never let logging failures undo or block a committed transition
 * Add an opt-in error-rate circuit breaker (#1057)
 * Reject null bytes in resource names and namespaces (#1056)
 

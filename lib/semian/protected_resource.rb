@@ -12,7 +12,9 @@ module Semian
       :request_allowed?,
       :open?,
       :closed?,
-      :half_open?
+      :half_open?,
+      :generation,
+      :state_change_in_progress?
 
     attr_reader :bulkhead, :circuit_breaker, :name
     attr_accessor :updated_at

@@ -1056,6 +1056,46 @@ Semian.subscribe do |event, resource, scope, adapter|
 end
 ```
 
+### State change events
+
+A `state_change` event is emitted only after the new breaker state has been
+committed, so reading the breaker (or probing it with another acquire) from a
+subscriber already observes the state that is rejecting or admitting requests.
+Its payload describes the committed transition:
+
+```ruby
+Semian.subscribe do |event, breaker, scope, adapter, payload|
+  next unless event == :state_change
+
+  payload[:state]          # :closed, :open, or :half_open, already in effect
+  payload[:previous_state] # the state before this transition
+  payload[:generation]     # strictly increasing per committed state change
+end
+```
+
+`generation` starts at zero and advances on every real state change, so the
+order of the platform's own transitions stays traceable. Setting the same state
+again (for example a reentrant call while that state's event is still being
+delivered) does not advance the generation or emit another `state_change`. A
+reentrant acquire from inside a subscriber is decided against the committed
+generation, and the request that triggered the transition keeps its original
+outcome.
+
+Subscribers are called synchronously with a snapshot of the subscribers
+registered when the event started. Registering or unsubscribing from inside a
+subscriber therefore does not change who receives the in-flight event; the next
+event uses the new set.
+
+### Subscriber failures
+
+A subscriber raising never changes the breaker state or propagates to the
+caller that triggered the event; the remaining subscribers still run. Each
+failure is reported separately as a `subscriber_error` event to the same
+snapshot, carrying the original payload plus an `error` (a
+`Semian::Instrumentable::SubscriberError` wrapping the original exception).
+Failures while reporting a diagnostic event are swallowed so instrumentation can
+never cascade.
+
 # FAQ
 
 **How does Semian work with containers?** Semian uses [SysV semaphores][sysv] to

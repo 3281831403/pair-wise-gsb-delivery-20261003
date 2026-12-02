@@ -19,6 +19,10 @@ module Semian
       :exponential_backoff_multiplier,
     )
 
+    # Fiber-local flag while a state-change event of this breaker is being delivered.
+    STATE_CHANGE_IN_PROGRESS = :semian_state_change_in_progress
+    private_constant(:STATE_CHANGE_IN_PROGRESS)
+
     def initialize(name, exceptions:, success_threshold:, error_threshold:,
       error_timeout:, implementation:, half_open_resource_timeout: nil,
       error_threshold_timeout: nil, error_threshold_timeout_enabled: true,
@@ -44,6 +48,21 @@ module Semian
       @state = implementation::State.new
 
       reset
+    end
+
+    # Monotonically increasing generation of the breaker's current state. A state-change
+    # event carries the generation of the change it describes, so observers can order
+    # transitions and make reentrant decisions against the committed generation.
+    def generation
+      @state.generation
+    end
+
+    # True while a state-change event of this breaker is being delivered in the current
+    # fiber. Observers that touch the same resource from a subscriber therefore reenter
+    # against the committed generation without emitting the same state event twice.
+    def state_change_in_progress?
+      in_progress = Thread.current[STATE_CHANGE_IN_PROGRESS]
+      in_progress.equal?(self)
     end
 
     def acquire(resource = nil, scope: nil, adapter: nil, &block)
@@ -90,6 +109,14 @@ module Semian
     end
 
     def reset(scope: nil, adapter: nil)
+      # A reset reached from a subscriber while this breaker's own state-change event is
+      # still being delivered must not erase the in-flight transition, its generation or the
+      # last-error timestamp; those stay committed. Only in-flight success probes are reset.
+      if state_change_in_progress?
+        @successes.reset
+        return
+      end
+
       @errors.clear
       @successes.reset
       transition_to_close(scope: scope, adapter: adapter)
@@ -108,37 +135,40 @@ module Semian
     private
 
     def transition_to_close(scope: nil, adapter: nil)
-      notify_state_transition(:closed, scope: scope, adapter: adapter)
-      log_state_transition(:closed)
+      previous_state = @state.value
       close_state
+      commit_state_transition(:closed, previous_state, scope: scope, adapter: adapter)
     end
 
     def close_state
-      @state.close!
-      @errors.clear
+      # A reentrant close keeps its non-state cleanup below but must not move the state out
+      # of the transition whose event is still being delivered, nor forget its last error.
+      reentrant = state_change_in_progress?
+      @state.close! unless reentrant
+      @errors.clear unless reentrant
       # Reset exponential backoff when circuit closes
       @current_error_timeout = @exponential_backoff_error_timeout ? @exponential_backoff_initial_timeout : @error_timeout
     end
 
     def transition_to_open(scope: nil, adapter: nil)
-      notify_state_transition(:open, scope: scope, adapter: adapter)
-      log_state_transition(:open)
+      previous_state = @state.value
       open_state
+      commit_state_transition(:open, previous_state, scope: scope, adapter: adapter)
     end
 
     def open_state
-      @state.open!
+      @state.open! unless state_change_in_progress?
     end
 
     def transition_to_half_open(scope: nil, adapter: nil)
-      notify_state_transition(:half_open, scope: scope, adapter: adapter)
-      log_state_transition(:half_open)
-      @state.half_open!
+      previous_state = @state.value
+      @state.half_open! unless state_change_in_progress?
       @successes.reset
       # Multiply the backoff timeout when circuit opens (up to the max error_timeout)
       if @exponential_backoff_error_timeout && @current_error_timeout < @error_timeout
         @current_error_timeout = [@current_error_timeout * @exponential_backoff_multiplier, @error_timeout].min
       end
+      commit_state_transition(:half_open, previous_state, scope: scope, adapter: adapter)
     end
 
     def success_threshold_reached?
@@ -169,10 +199,11 @@ module Semian
       end
     end
 
-    def log_state_transition(new_state)
-      return if @state.nil? || new_state == @state.value
+    def log_state_transition(new_state, previous_state)
+      return if @state.nil?
 
-      str = "[#{self.class.name}] State transition from #{@state.value} to #{new_state}."
+      str = "[#{self.class.name}] State transition from #{previous_state} to #{new_state}."
+      str += " generation=#{@state.generation}"
       str += " success_count=#{@successes.value}#{observed_errors_log}"
       str += " success_count_threshold=#{@success_count_threshold}"
       str += error_threshold_log
@@ -185,7 +216,7 @@ module Semian
         str += " last_error_message=#{@last_error.message.inspect}"
       end
 
-      Semian.logger.info(str)
+      safely_log(str)
     end
 
     def observed_errors_log
@@ -196,8 +227,48 @@ module Semian
       " error_count_threshold=#{@error_count_threshold}"
     end
 
-    def notify_state_transition(new_state, scope: nil, adapter: nil)
-      Semian.notify(:state_change, self, scope, adapter, state: new_state)
+    def notify_state_transition(new_state, previous_state, scope: nil, adapter: nil)
+      Semian.notify(
+        :state_change,
+        self,
+        scope,
+        adapter,
+        state: new_state,
+        generation: @state.generation,
+        previous_state: previous_state,
+      )
+    end
+
+    # Commits happen before observers run, so every subscriber (and any read or probe it
+    # makes) sees the state that is already rejecting or admitting requests. Logging and
+    # notification failures cannot move the breaker back to the old side.
+    def commit_state_transition(new_state, previous_state, scope:, adapter:)
+      return if state_change_in_progress?
+
+      log_state_transition(new_state, previous_state)
+      deliver_state_transition(new_state, previous_state, scope: scope, adapter: adapter)
+    end
+
+    # The marker is scoped to the delivering stack, so transitions made by other threads
+    # still produce their own events and generations.
+    def deliver_state_transition(new_state, previous_state, scope:, adapter:)
+      previous = Thread.current[STATE_CHANGE_IN_PROGRESS]
+      Thread.current[STATE_CHANGE_IN_PROGRESS] = self
+      begin
+        notify_state_transition(new_state, previous_state, scope: scope, adapter: adapter)
+      ensure
+        Thread.current[STATE_CHANGE_IN_PROGRESS] = previous
+      end
+    end
+
+    def safely_log(message)
+      Semian.logger.info(message)
+    rescue Exception => error # rubocop:disable Lint/RescueException -- logging must never flip or undo a committed transition
+      begin
+        Semian.logger.warn("[Semian] state transition logging failed: #{error.class}: #{error.message}")
+      rescue Exception
+        nil
+      end
     end
 
     def maybe_with_half_open_resource_timeout(resource, &block)

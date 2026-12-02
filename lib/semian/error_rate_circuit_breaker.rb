@@ -16,6 +16,9 @@ module Semian
       @error_rate_threshold = error_rate_threshold
       @minimum_request_volume = minimum_request_volume
       @outcomes = implementation::TimeBucketedCounter.new(window: error_rate_window)
+      # Generation whose close event is currently being delivered, visible across threads.
+      # Failures recorded against that generation are forgotten when the close completes.
+      @closing_generation = nil
       # Error that ended an acquire => did that acquire (the last one it ended) count a failure? Keyed by identity,
       # so errors are neither modified nor retained. The values are immediates, which a WeakMap never drops.
       @ended_acquisitions = ObjectSpace::WeakMap.new
@@ -61,11 +64,18 @@ module Semian
       previous_rate = Thread.current[TRIP_RATE]
       begin
         Thread.current[TRIP_RATE] = nil
-        @outcomes.record_failure
+        # A failure reported while a close is being delivered belongs to the generation being
+        # closed and is forgotten, whether from a subscriber on the same stack or from another
+        # thread racing the close notification.
+        @outcomes.record_failure unless close_in_progress?
         super
       ensure
         Thread.current[TRIP_RATE] = previous_rate
       end
+    end
+
+    def close_in_progress?
+      state_change_in_progress? || @closing_generation == generation
     end
 
     def mark_success(scope: nil, adapter: nil)
@@ -144,6 +154,15 @@ module Semian
       @outcomes.clear { super }
     end
 
+    # Keep the close in-flight across the whole notification window (including races on other
+    # threads), then release it once every subscriber for this generation has run.
+    def deliver_state_transition(new_state, previous_state, scope:, adapter:)
+      @closing_generation = generation if new_state == :closed
+      super
+    ensure
+      @closing_generation = nil if new_state == :closed
+    end
+
     # A close that finished while this failure was being notified forgot when the last error happened; without it the
     # circuit would stay open forever.
     def open_state
@@ -158,8 +177,17 @@ module Semian
       trip && trip[0].equal?(self) ? trip[1] : error_rate
     end
 
-    def notify_state_transition(new_state, scope: nil, adapter: nil)
-      Semian.notify(:state_change, self, scope, adapter, state: new_state, error_rate: transition_error_rate)
+    def notify_state_transition(new_state, previous_state, scope: nil, adapter: nil)
+      Semian.notify(
+        :state_change,
+        self,
+        scope,
+        adapter,
+        state: new_state,
+        generation: @state.generation,
+        previous_state: previous_state,
+        error_rate: transition_error_rate,
+      )
     end
 
     def observed_errors_log

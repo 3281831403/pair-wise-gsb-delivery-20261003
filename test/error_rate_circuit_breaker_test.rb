@@ -263,28 +263,32 @@ class TestErrorRateCircuitBreaker < Minitest::Test
     succeed!(resource)
     opening = Queue.new
     resume = Queue.new
+    observed_state = nil
+    observed_generation = nil
     Semian.subscribe(:error_rate_test) do |event, _resource, _scope, _adapter, payload|
       next unless event == :state_change && payload[:state] == :open
 
+      observed_state = _resource.state.value
+      observed_generation = payload[:generation]
       opening << true
       resume.pop(timeout: 5)
     end
     failer = Thread.new { trigger_error!(resource) }
 
     assert(opening.pop(timeout: 5), "Expected the failing probe to start opening the circuit")
-    assert_predicate(resource, :half_open?)
+    # The event is delivered only after the open state is already committed, so any read or
+    # probe from a subscriber (or another thread) sees the generation that now rejects.
+    assert_equal(:open, observed_state)
+    assert_predicate(resource, :open?)
+    assert_equal(resource.generation, observed_generation)
 
-    succeed!(resource)
+    assert_raises(Semian::OpenCircuitError) { succeed!(resource) }
 
-    assert_predicate(resource, :closed?)
-    assert_nil(last_error_time(resource))
-
-    succeed!(resource)
+    assert_predicate(resource, :open?)
     resume << true
 
     assert(failer.join(5), "Expected the failing probe to finish")
     assert_predicate(resource, :open?)
-    assert_equal([1, 0], counts(resource))
     refute_nil(last_error_time(resource), "Expected the open circuit to remember when the last error happened")
     time_travel(4) { assert_circuit_opened(resource) }
     time_travel(6) do
@@ -370,13 +374,16 @@ class TestErrorRateCircuitBreaker < Minitest::Test
     Semian.subscribe(:error_rate_test) { |event, _resource, _scope, _adapter, payload| payloads << payload if event == :state_change }
     open_circuit!(@resource, 4)
 
-    assert_equal({ state: :open, error_rate: 1.0 }, payloads.last)
+    assert_equal(:open, payloads.last[:state])
+    assert_equal(1.0, payloads.last[:error_rate])
+    assert_equal(:closed, payloads.last[:previous_state])
+    assert_equal(1, payloads.last[:generation])
   end
 
   def test_transition_log_carries_the_error_rate_instead_of_error_counts
     open_circuit!(@resource, 4)
 
-    assert_match(/State transition from closed to open\. success_count=0 error_rate=1\.0 success_count_threshold=1 error_rate_threshold=0\.5 minimum_request_volume=4/, @strio.string)
+    assert_match(/State transition from closed to open\. generation=1 success_count=0 error_rate=1\.0 success_count_threshold=1 error_rate_threshold=0\.5 minimum_request_volume=4/, @strio.string)
     refute_match(/error_count/, @strio.string)
   end
 
@@ -879,7 +886,10 @@ class TestErrorRateCircuitBreaker < Minitest::Test
     resume_transition << true
     thread.value
 
-    assert_equal({ state: :open, error_rate: 0.5 }, payloads.last)
+    assert_equal(:open, payloads.last[:state])
+    assert_equal(0.5, payloads.last[:error_rate])
+    assert_equal(:closed, payloads.last[:previous_state])
+    assert_equal(1, payloads.last[:generation])
     assert_match(/error_rate=0\.5 /, @strio.string)
     assert_in_delta(0.4, @breaker.error_rate)
   ensure
