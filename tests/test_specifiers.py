@@ -15,7 +15,15 @@ import typing
 import pytest
 
 from packaging._ranges import IntervalIndex
-from packaging.specifiers import InvalidSpecifier, Specifier, SpecifierSet, _fast_match
+from packaging.specifiers import (
+    InvalidSpecifier,
+    Specifier,
+    SpecifierConflict,
+    SpecifierDeclaration,
+    SpecifierSet,
+    UnsatisfiableExplanation,
+    _fast_match,
+)
 from packaging.version import InvalidVersion, Version, parse
 
 from .test_version import VERSIONS
@@ -3934,6 +3942,177 @@ def _parse_or_none(value: str) -> Version | None:
 
 
 _EQUIV_VERSION_OBJS = [v for v in map(_parse_or_none, _EQUIV_ITEMS) if v is not None]
+
+
+class TestExplainUnsatisfiable:
+    """Tests for SpecifierSet.explain_unsatisfiable().
+
+    Every reported conflict must be minimal (removing any one declaration
+    restores satisfiability), carry the sources of its declarations, and
+    come in a deterministic order.
+    """
+
+    @staticmethod
+    def assert_minimal(
+        conflict: SpecifierConflict, prereleases: bool | None = None
+    ) -> None:
+        """A conflict is unsatisfiable, but any proper subset is not."""
+        specs = [d.specifier for d in conflict.declarations]
+        assert SpecifierSet(specs, prereleases=prereleases).is_unsatisfiable()
+        for drop in range(len(specs)):
+            remaining = [s for i, s in enumerate(specs) if i != drop]
+            assert not SpecifierSet(
+                remaining, prereleases=prereleases
+            ).is_unsatisfiable()
+
+    def test_three_way_conflict_reports_sources(self) -> None:
+        """A conflict that only appears with three declarations together
+        reports exactly those three, with their sources; an unrelated
+        declaration is not part of any conflict."""
+        report = SpecifierSet.explain_unsatisfiable(
+            {
+                "parent manifest": ">=1.0",
+                "local override": "<=1.0",
+                "product constraints": "!=1.0",
+                "supported range": "<9",
+            }
+        )
+        assert not report.is_satisfiable
+        assert len(report.conflicts) == 1
+
+        conflict = report.conflicts[0]
+        assert conflict.sources == (
+            "parent manifest",
+            "local override",
+            "product constraints",
+        )
+        assert [str(d.specifier) for d in conflict.declarations] == [
+            ">=1.0",
+            "<=1.0",
+            "!=1.0",
+        ]
+        assert "supported range" not in conflict.sources
+        self.assert_minimal(conflict)
+
+    def test_satisfiable_reports_no_conflicts(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable({"a": ">=1.0", "b": "<2.0"})
+        assert report.is_satisfiable
+        assert report.conflicts == ()
+
+    def test_empty_constraints_are_satisfiable(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable({})
+        assert report.is_satisfiable
+        assert report.conflicts == ()
+
+    def test_same_content_different_sources(self) -> None:
+        """Identical specifiers from different sources stay distinct, so
+        each copy gets its own conflict with the shared counterpart."""
+        report = SpecifierSet.explain_unsatisfiable(
+            [("left", ">=2.0"), ("right", ">=2.0"), ("cap", "<1.0")]
+        )
+        assert not report.is_satisfiable
+        assert [c.sources for c in report.conflicts] == [
+            ("left", "cap"),
+            ("right", "cap"),
+        ]
+        for conflict in report.conflicts:
+            self.assert_minimal(conflict)
+
+    def test_deterministic_order(self) -> None:
+        """Repeated runs over the same input report identical conflicts."""
+        constraints = [
+            ("a", "==1.5"),
+            ("b", "!=1.5"),
+            ("c", "==1.5"),
+            ("d", "!=1.5"),
+        ]
+        first = SpecifierSet.explain_unsatisfiable(constraints)
+        second = SpecifierSet.explain_unsatisfiable(constraints)
+        assert first == second
+        assert [c.sources for c in first.conflicts] == [
+            ("a", "b"),
+            ("a", "d"),
+            ("b", "c"),
+            ("c", "d"),
+        ]
+
+    def test_single_declaration_conflict(self) -> None:
+        """A declaration that is unsatisfiable on its own is reported."""
+        report = SpecifierSet.explain_unsatisfiable({"floor": "<0", "ok": ">=1.0"})
+        assert [c.sources for c in report.conflicts] == [("floor",)]
+
+    def test_prereleases_policy_is_honored(self) -> None:
+        """With prereleases=False a prerelease-only pin conflicts alone;
+        with the default policy the same declarations are satisfiable."""
+        report = SpecifierSet.explain_unsatisfiable(
+            {"pin": "==1.0a1", "floor": ">=0.5"}, prereleases=False
+        )
+        assert [c.sources for c in report.conflicts] == [("pin",)]
+        self.assert_minimal(report.conflicts[0], prereleases=False)
+
+        default = SpecifierSet.explain_unsatisfiable(
+            {"pin": "==1.0a1", "floor": ">=0.5"}
+        )
+        assert default.is_satisfiable
+
+    def test_prereleases_only_range_conflict(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable(
+            {"low": ">=1.0a1", "high": "<1.0a2"}, prereleases=False
+        )
+        assert [c.sources for c in report.conflicts] == [("low", "high")]
+        assert SpecifierSet.explain_unsatisfiable(
+            {"low": ">=1.0a1", "high": "<1.0a2"}
+        ).is_satisfiable
+
+    def test_arbitrary_equality_conflict(self) -> None:
+        """=== specifiers, which no interval can express, take part in
+        conflicts like any other declaration."""
+        report = SpecifierSet.explain_unsatisfiable(
+            {"exact": "===foobar", "floor": ">=1.0"}
+        )
+        assert [c.sources for c in report.conflicts] == [("exact", "floor")]
+        self.assert_minimal(report.conflicts[0])
+
+        parsable = SpecifierSet.explain_unsatisfiable(
+            {"exact": "===1.0", "exclusion": "!=1.0"}
+        )
+        assert [c.sources for c in parsable.conflicts] == [("exact", "exclusion")]
+
+    def test_accepts_specifier_and_set_values(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable(
+            {
+                "spec": Specifier(">=2.0"),
+                "set": SpecifierSet("<1.0"),
+                "multi": ">=3.0,<4.0",
+            }
+        )
+        assert not report.is_satisfiable
+        assert [c.sources for c in report.conflicts] == [
+            ("spec", "set"),
+            ("set", "multi"),
+        ]
+
+    def test_comma_separated_string_contributes_each_specifier(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable(
+            {"combined": ">=1.0,<=1.0", "exclusion": "!=1.0"}
+        )
+        assert len(report.conflicts) == 1
+        conflict = report.conflicts[0]
+        assert conflict.sources == ("combined", "combined", "exclusion")
+        self.assert_minimal(conflict)
+
+    def test_invalid_specifier_raises(self) -> None:
+        with pytest.raises(InvalidSpecifier):
+            SpecifierSet.explain_unsatisfiable({"bad": "lolwat"})
+
+    def test_result_types(self) -> None:
+        report = SpecifierSet.explain_unsatisfiable({"a": ">=2.0", "b": "<1.0"})
+        assert isinstance(report, UnsatisfiableExplanation)
+        (conflict,) = report.conflicts
+        assert isinstance(conflict, SpecifierConflict)
+        assert all(
+            isinstance(d, SpecifierDeclaration) for d in conflict.declarations
+        )
 
 
 class TestSpecifierSetToRangeEquivalence:

@@ -73,11 +73,35 @@ Usage
     True
     >>> SpecifierSet("<3.12").is_disjoint(SpecifierSet(">=3.12"))
     True
+    >>> # When constraints come from several environments, ask which
+    >>> # declarations conflict and where each was declared
+    >>> report = SpecifierSet.explain_unsatisfiable({
+    ...     "parent manifest": ">=1.0",
+    ...     "local override": "<=1.0",
+    ...     "product constraints": "!=1.0",
+    ...     "supported range": "<9",
+    ... })
+    >>> report.is_satisfiable
+    False
+    >>> for conflict in report.conflicts:
+    ...     print(", ".join(conflict.sources))
+    parent manifest, local override, product constraints
 
 The :meth:`~packaging.specifiers.SpecifierSet.to_range` method returns a
 :class:`~packaging.ranges.VersionRange`, a set-algebra view of the accepted
 versions that supports intersection, union, complement, and difference. See
 :doc:`ranges` for details.
+
+When several environments contribute constraints to one selection space,
+:meth:`~packaging.specifiers.SpecifierSet.explain_unsatisfiable` merges them
+and, if no version can satisfy them all, reports each minimal set of
+declarations behind a conflict together with the source labels they were
+declared under. Removing any one declaration from a reported conflict makes
+the remaining ones satisfiable again, and declarations that no conflict
+needs (such as ``<9`` above) are left out. The judgment reasons over the
+whole version space -- honoring the given ``prereleases`` policy and ``===``
+specifiers -- not over a list of published versions, and a satisfiable merge
+clearly reports no conflicts.
 
 Both :class:`~packaging.specifiers.Specifier` and
 :class:`~packaging.specifiers.SpecifierSet` support ``__replace__``. A call that

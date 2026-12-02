@@ -14,13 +14,16 @@ __lazy_modules__ = {f"{__spec__.parent}._ranges"}
 
 import abc
 import builtins
+import itertools
 import re
 import sys
 import typing
+from collections.abc import Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
     Final,
+    NamedTuple,
     TypeVar,
 )
 
@@ -52,7 +55,10 @@ __all__ = [
     "BaseSpecifier",
     "InvalidSpecifier",
     "Specifier",
+    "SpecifierConflict",
+    "SpecifierDeclaration",
     "SpecifierSet",
+    "UnsatisfiableExplanation",
 ]
 
 
@@ -842,6 +848,55 @@ def _apply_prereleases_filter(
     )
 
 
+class SpecifierDeclaration(NamedTuple):
+    """A single specifier together with the source that declared it.
+
+    Two declarations are equal only when both the source and the specifier
+    match, so identical specifiers declared by different sources stay
+    distinct.
+
+    .. versionadded:: 26.5
+    """
+
+    source: str
+    specifier: Specifier
+
+
+class SpecifierConflict(NamedTuple):
+    """A minimal set of declarations that cannot be satisfied together.
+
+    No version satisfies every declaration in the conflict, but removing
+    any one of them leaves a satisfiable set.
+
+    .. versionadded:: 26.5
+    """
+
+    declarations: tuple[SpecifierDeclaration, ...]
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """The sources of the conflicting declarations, in declaration order."""
+        return tuple(declaration.source for declaration in self.declarations)
+
+
+class UnsatisfiableExplanation(NamedTuple):
+    """The result of :meth:`SpecifierSet.explain_unsatisfiable`.
+
+    .. versionadded:: 26.5
+    """
+
+    conflicts: tuple[SpecifierConflict, ...]
+
+    @property
+    def is_satisfiable(self) -> bool:
+        """Whether the merged declarations can be satisfied together.
+
+        When this is ``True`` no conflict could be proven and
+        :attr:`conflicts` is empty.
+        """
+        return not self.conflicts
+
+
 class SpecifierSet(BaseSpecifier):
     """This class abstracts handling of a set of version specifiers.
 
@@ -1243,6 +1298,128 @@ class SpecifierSet(BaseSpecifier):
             return True
 
         return not all(s.contains(candidate) for s in standard)
+
+    @classmethod
+    def explain_unsatisfiable(
+        cls,
+        constraints: Mapping[str, str | Specifier | SpecifierSet]
+        | Iterable[tuple[str, str | Specifier | SpecifierSet]],
+        prereleases: bool | None = None,
+    ) -> UnsatisfiableExplanation:
+        """Explain which declared specifiers conflict, grouped by source.
+
+        Merge specifiers declared by several sources (for example a parent
+        manifest, a local override, and product constraints) into one
+        selection space and, when no version can satisfy them all, report
+        the minimal sets of declarations behind each conflict. Every
+        reported :class:`SpecifierConflict` is unsatisfiable on its own,
+        and removing any one declaration from it makes the remaining ones
+        satisfiable again. Declarations that no conflict needs (such as a
+        ``<9`` that the conflicting declarations already imply) are left
+        out. When several minimal conflicts exist, all of them are
+        reported in a deterministic order.
+
+        Satisfiability is decided by interval reasoning over the whole
+        version space, not by probing a list of published versions, and
+        honors ``prereleases`` the same way :meth:`is_unsatisfiable` does.
+        ``===`` specifiers, which no interval can express, are checked
+        against their sole candidate string.
+
+        :param constraints:
+            A mapping (or iterable of pairs) from a source label to what
+            that source declares: a string, a :class:`Specifier`, or a
+            :class:`SpecifierSet`. A comma-separated string contributes
+            one declaration per specifier.
+        :param prereleases:
+            Prerelease policy for the merged set, as for
+            :class:`SpecifierSet`.
+        :return:
+            An :class:`UnsatisfiableExplanation`. When the merged
+            declarations can be satisfied together,
+            :attr:`UnsatisfiableExplanation.is_satisfiable` is ``True``
+            and no conflicts are reported.
+
+        >>> report = SpecifierSet.explain_unsatisfiable({
+        ...     "parent manifest": ">=1.0",
+        ...     "local override": "<=1.0",
+        ...     "product constraints": "!=1.0",
+        ...     "supported range": "<9",
+        ... })
+        >>> report.is_satisfiable
+        False
+        >>> for conflict in report.conflicts:
+        ...     for declaration in conflict.declarations:
+        ...         print(f"{declaration.specifier} from {declaration.source}")
+        >=1.0 from parent manifest
+        <=1.0 from local override
+        !=1.0 from product constraints
+
+        The same specifier from two sources conflicts with each copy:
+
+        >>> report = SpecifierSet.explain_unsatisfiable(
+        ...     [("left", ">=2.0"), ("right", ">=2.0"), ("cap", "<1.0")]
+        ... )
+        >>> [conflict.sources for conflict in report.conflicts]
+        [('left', 'cap'), ('right', 'cap')]
+
+        A satisfiable merge is a clear result with no conflicts:
+
+        >>> report = SpecifierSet.explain_unsatisfiable({"a": ">=1.0", "b": "<2.0"})
+        >>> report.is_satisfiable
+        True
+        >>> report.conflicts
+        ()
+
+        .. versionadded:: 26.5
+        """
+        entries = (
+            constraints.items() if isinstance(constraints, Mapping) else constraints
+        )
+        declarations: list[SpecifierDeclaration] = []
+        seen: set[SpecifierDeclaration] = set()
+        for source, declared in entries:
+            if isinstance(declared, Specifier):
+                specs = (declared,)
+            elif isinstance(declared, SpecifierSet):
+                specs = declared._specs
+            else:
+                specs = cls(declared)._specs
+            for spec in specs:
+                declaration = SpecifierDeclaration(source, spec)
+                if declaration not in seen:
+                    seen.add(declaration)
+                    declarations.append(declaration)
+
+        def is_unsat(indices: Iterable[int]) -> bool:
+            return cls(
+                [declarations[i].specifier for i in indices],
+                prereleases=prereleases,
+            ).is_unsatisfiable()
+
+        if not is_unsat(range(len(declarations))):
+            return UnsatisfiableExplanation(())
+
+        # Enumerate subsets by increasing size so every unsatisfiable set
+        # found is minimal: any smaller conflicting subset is already in
+        # ``cores`` and prunes its supersets. ``combinations`` yields in a
+        # deterministic order, so repeated runs report identical results.
+        cores: list[tuple[int, ...]] = []
+        pruned: list[frozenset[int]] = []
+        for size in range(1, len(declarations) + 1):
+            for combo in itertools.combinations(range(len(declarations)), size):
+                combo_set = frozenset(combo)
+                if any(core <= combo_set for core in pruned):
+                    continue
+                if is_unsat(combo):
+                    pruned.append(combo_set)
+                    cores.append(combo)
+
+        return UnsatisfiableExplanation(
+            tuple(
+                SpecifierConflict(tuple(declarations[i] for i in combo))
+                for combo in cores
+            )
+        )
 
     def to_range(self) -> ranges.VersionRange:
         """Return the :class:`~packaging.ranges.VersionRange` this set accepts.

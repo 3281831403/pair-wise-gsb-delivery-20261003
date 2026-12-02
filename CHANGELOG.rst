@@ -4,7 +4,12 @@ Changelog
 *unreleased*
 ~~~~~~~~~~~~
 
-No unreleased changes.
+Features:
+
+* Add :meth:`SpecifierSet.explain_unsatisfiable()
+  <packaging.specifiers.SpecifierSet.explain_unsatisfiable>`, which reports
+  the minimal sets of source-labeled declarations behind each conflict when
+  merged specifiers have no satisfiable version.
 
 26.4 - 2026-11-23
 ~~~~~~~~~~~~~~~~~
