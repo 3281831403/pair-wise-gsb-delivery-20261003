@@ -35,6 +35,8 @@ _OnBasicGetCallback = Callable[
     ['Channel', spec.Basic.GetOk, spec.BasicProperties, bytes], None]
 _OnBasicRecoverCallback = Callable[[frame.Method[spec.Basic.RecoverOk]], None]
 _OnBasicQosCallback = Callable[[frame.Method[spec.Basic.QosOk]], None]
+_OnBasicQosErrorCallback = Callable[[BaseException], None]
+_OnRpcErrorCallback = Callable[[BaseException], None]
 _OnBasicCancelCallback = Callable[[frame.Method[spec.Basic.CancelOk]], None]
 _OnCancelCallback = Callable[[frame.Method[spec.Basic.Cancel]], Any]
 _OnCloseCallback = Callable[['Channel', Exception], None]
@@ -114,6 +116,9 @@ class Channel:
 
         self._blocked: deque = deque()
         self._blocking: Any | None = None
+        # The queue entry of the one reply-expecting RPC currently on the wire;
+        # set only after its method frame was accepted by the send path.
+        self._active_rpc: list[Any] | None = None
         self._has_on_flow_callback: bool = False
         self._cancelled: set = set()
         # Nowait-cancelled tags in cancellation order, bounding how many of
@@ -627,7 +632,8 @@ class Channel:
                   prefetch_size: int = 0,
                   prefetch_count: int = 0,
                   global_qos: bool = False,
-                  callback: _OnBasicQosCallback | None = None) -> None:
+                  callback: _OnBasicQosCallback | None = None,
+                  on_error: _OnBasicQosErrorCallback | None = None) -> None:
         """
         Specify quality of service.
 
@@ -648,17 +654,28 @@ class Channel:
             it. The prefetch-count is ignored by consumers who have enabled the no-ack option.
         :param global_qos: Should the QoS be shared across all consumers on the channel.
         :param callback: The callback to call for Basic.QosOk response
+        :param on_error: Called once with the local failure when this QoS request is queued behind
+            another RPC and its frame cannot be handed to the connection (for example an encoding
+            error). A QoS call submitted while the channel is idle still raises the send error to
+            the caller directly. If the channel closes after the frame was sent but before QosOk
+            arrives, the callback receives `pika.exceptions.RpcRequestOutcomeUnknown`; a request
+            still queued at close receives `pika.exceptions.RpcRequestNotSent`. The request is
+            never resent.
         :returns:``None``. Method frame from the Basic.Qos-ok response is delivered to ``callback``
             when provided.
-        :raises ValueError:
+        :raises TypeError: if ``callback`` or ``on_error`` is not callable.
+        :raises ValueError: if a prefetch value is negative.
         """
         self._raise_if_not_open()
         validators.rpc_completion_callback(callback)
+        if on_error is not None and not callable(on_error):
+            raise TypeError('on_error should be None or a callable')
         validators.zero_or_greater('prefetch_size', prefetch_size)
         validators.zero_or_greater('prefetch_count', prefetch_count)
-        return self._rpc(
-            spec.Basic.Qos(prefetch_size, prefetch_count, global_qos), callback,
-            [spec.Basic.QosOk])
+        method = spec.Basic.Qos(prefetch_size, prefetch_count, global_qos)
+        if on_error is None:
+            return self._rpc(method, callback, [spec.Basic.QosOk])
+        return self._rpc(method, callback, [spec.Basic.QosOk], on_error)
 
     def basic_reject(self, delivery_tag: int = 0, requeue: bool = True) -> None:
         """
@@ -1362,6 +1379,8 @@ class Channel:
 
         self._set_state(self.CLOSED)
 
+        self._fail_outstanding_rpcs()
+
         try:
             self.callbacks.process(self.channel_number, '_on_channel_close',
                                    self, self, self._closing_reason)
@@ -1594,18 +1613,80 @@ class Channel:
         """
         This is called when a synchronous command is completed.
 
-        It will undo the blocking state and send all the frames that stacked up while we were in the
-        blocking state.
+        It releases the serial RPC slot and advances the FIFO queue, sending every stacked frame
+        that can be launched until one reply-expecting request occupies the slot again.
+
+        The reply being dispatched also belongs to this request's user callback, which
+        CallbackManager invokes after this callback. A queued request whose launch fails is
+        terminated on its own failure path and must not escape here: one item's local send
+        failure must not stop the pump, strand later items, or starve the completed request's
+        own success callback.
 
         :param _method_frame_unused: The method frame received
         """
         LOGGER.debug('%i blocked frames', len(self._blocked))
         self._blocking = None
+        self._active_rpc = None
         # self._blocking must be checked here as a callback could
         # potentially change the state of that variable during an
         # iteration of the while loop
         while self._blocked and self._blocking is None:
-            self._rpc(*self._blocked.popleft())
+            entry = self._blocked.popleft()
+            try:
+                self._rpc(*entry)
+            except Exception as error:
+                # _rpc raises before occupying the slot or registering callbacks.
+                self._fail_rpc_entry(entry, error)
+
+    def _fail_rpc_entry(self, entry: list[Any],
+                        error: BaseException) -> None:
+        """
+        Deliver one terminal failure for a queued RPC.
+
+        Entries are ``[method, callback, acceptable_replies, on_error]``; the
+        fourth element is absent for entries built before per-request error
+        sinks existed. The error sink is isolated so a raising failure handler
+        cannot interrupt the frame dispatch that owns the completed reply.
+
+        :param entry: The queued RPC entry
+        :param error: The exception terminating the request
+        """
+        method = entry[0]
+        on_error = entry[3] if len(entry) > 3 else None
+        LOGGER.error('Synchronous RPC %s on channel %i terminated: %r',
+                     method.NAME, self.channel_number, error)
+        if on_error is None:
+            return
+        try:
+            on_error(error)
+        except Exception:
+            LOGGER.exception('RPC error callback for %s raised', method.NAME)
+
+    def _fail_outstanding_rpcs(self) -> None:
+        """
+        Terminate the requests still owned by the channel while closing.
+
+        The active request had its frame accepted by the send path, so whether
+        the broker processed it is unprovable and it receives
+        `pika.exceptions.RpcRequestOutcomeUnknown`. Queued requests were never
+        sent and receive `pika.exceptions.RpcRequestNotSent`. Neither class of
+        request is retried.
+        """
+        active = self._active_rpc
+        queued = list(self._blocked)
+        self._blocked.clear()
+        self._blocking = None
+        self._active_rpc = None
+        if active is not None:
+            self._fail_rpc_entry(
+                active,
+                exceptions.RpcRequestOutcomeUnknown(active[0].NAME,
+                                                    self._closing_reason))
+        for entry in queued:
+            self._fail_rpc_entry(
+                entry,
+                exceptions.RpcRequestNotSent(entry[0].NAME,
+                                             self._closing_reason))
 
     def _drain_blocked_methods_on_remote_close(self) -> None:
         """
@@ -1623,13 +1704,22 @@ class Channel:
         LOGGER.debug(
             'Draining %i blocked frames due to broker-requested Channel.Close',
             len(self._blocked))
+        queued_close: list[Any] | None = None
         while self._blocked:
-            method = self._blocked.popleft()[0]
+            entry = self._blocked.popleft()
+            method = entry[0]
             if isinstance(method, spec.Channel.Close):
                 # The desired reason is already in self._closing_reason
-                self._on_close_meta(self._closing_reason)
+                queued_close = entry
             else:
-                LOGGER.debug('Ignoring drained blocked method: %s', method)
+                self._fail_rpc_entry(
+                    entry,
+                    exceptions.RpcRequestNotSent(
+                        method.NAME, self._closing_reason))
+        if queued_close is not None:
+            # The meta-close transitions to CLOSED, runs the close callbacks and
+            # reconciles the request still on the wire.
+            self._on_close_meta(self._closing_reason)
 
     def _rpc(
         self,
@@ -1637,7 +1727,8 @@ class Channel:
         callback: Callable[..., Any] | None = None,
         acceptable_replies: Sequence[type[amqp_object.Method] |
                                      tuple[type[amqp_object.Method],
-                                           dict[str, Any]]] | None = None
+                                           dict[str, Any]]] | None = None,
+        on_error: _OnRpcErrorCallback | None = None,
     ) -> None:
         """
         Make a synchronous channel RPC call for a synchronous method frame.
@@ -1656,6 +1747,10 @@ class Channel:
         :param callback: The callback for the RPC response
         :param acceptable_replies: A (possibly empty) sequence of
             replies this RPC call expects or None
+        :param on_error: Called once with the local failure when a request
+            queued behind another RPC cannot be launched (encoding or send
+            error) or is terminated by a close before its reply. The direct
+            call path still raises send errors to the caller.
         """
         assert method.synchronous, (
             f'Only synchronous-capable methods may be used with _rpc: {method!r}'
@@ -1675,6 +1770,9 @@ class Channel:
                 raise ValueError(
                     'Unexpected callback for asynchronous (nowait) operation.')
 
+        if on_error is not None and not callable(on_error):
+            raise TypeError('on_error should be None or a callable')
+
         # Make sure the channel is not closed yet
         if self.is_closed:
             self._raise_if_not_open()
@@ -1684,7 +1782,10 @@ class Channel:
             LOGGER.debug(
                 'Already in blocking state, so enqueueing method %s; '
                 'acceptable_replies=%r', method, acceptable_replies)
-            self._blocked.append([method, callback, acceptable_replies])
+            entry = [method, callback, acceptable_replies]
+            if on_error is not None:
+                entry.append(on_error)
+            self._blocked.append(entry)
             return
 
         # Note: _send_method can throw exceptions if there are framing errors
@@ -1697,6 +1798,9 @@ class Channel:
         if acceptable_replies:
             # Block until a response frame is received for synchronous frames
             self._blocking = method.NAME
+            self._active_rpc = [method, callback, acceptable_replies]
+            if on_error is not None:
+                self._active_rpc.append(on_error)
             LOGGER.debug(
                 'Entering blocking state on frame %s; acceptable_replies=%r',
                 method, acceptable_replies)

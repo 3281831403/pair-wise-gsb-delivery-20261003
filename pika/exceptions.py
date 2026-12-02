@@ -263,6 +263,46 @@ class ChannelClosedByClient(ChannelClosed):
     """
 
 
+class RpcRequestNotSent(AMQPChannelError):
+    """
+    A synchronous channel request ended locally before its method frame reached the connection.
+
+    Encoding, validation or the local send call rejected the frame, so the broker could not have
+    processed the request. The originating error is chained as ``__cause__``.
+    """
+
+    def __init__(self, method_name: str,
+                 reason: BaseException | None = None) -> None:
+        detail = f': {reason!r}' if reason is not None else ''
+        super().__init__(
+            f'Synchronous RPC {method_name} was never handed to the connection{detail}')
+        self.method_name = method_name
+        self.reason = reason
+        if reason is not None:
+            self.__cause__ = reason
+
+
+class RpcRequestOutcomeUnknown(AMQPChannelError):
+    """
+    A synchronous request had its frame accepted by the send path but no reply arrived before close.
+
+    The client cannot prove whether the broker processed the request, so this stays distinct from
+    `RpcRequestNotSent` and the request is never resent in place. The closing reason is chained as
+    ``__cause__``.
+    """
+
+    def __init__(self, method_name: str,
+                 reason: BaseException | None = None) -> None:
+        detail = f': {reason!r}' if reason is not None else ''
+        super().__init__(
+            f'Synchronous RPC {method_name} was sent but its outcome is '
+            f'unknown{detail}')
+        self.method_name = method_name
+        self.reason = reason
+        if reason is not None:
+            self.__cause__ = reason
+
+
 class DuplicateConsumerTag(AMQPChannelError):
 
     @override
