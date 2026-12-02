@@ -138,7 +138,12 @@ print(f"New shape: {z.shape}")
 
 Note that when an array is resized, the underlying data are not rearranged in
 any way. If one or more dimensions are shrunk, any chunks falling outside the
-new array shape will be deleted from the underlying store.
+new array shape will be deleted from the underlying store. Chunks that only
+partly fall outside the new shape are retained by default, so the trimmed
+values become visible again if the array is later grown. Pass
+`clear_outside_chunks=True` to replace those trimmed values with the array's
+`fill_value` instead. Only chunks that still contain retained values are
+updated, and chunks that were never stored remain missing.
 
 [`zarr.Array.append`][] is provided as a convenience function, which can be
 used to append data to any axis. E.g.:

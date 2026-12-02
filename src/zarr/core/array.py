@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import itertools
 import math
 import warnings
 from asyncio import gather
@@ -57,6 +58,7 @@ from zarr.core.chunk_key_encodings import (
     V2ChunkKeyEncoding,
     parse_chunk_key_encoding,
 )
+from zarr.core.chunk_utils import fill_value_or_default
 from zarr.core.common import (
     JSON,
     ZARR_JSON,
@@ -1744,7 +1746,14 @@ class AsyncArray[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         [set_mask_selection][zarr.Array.set_mask_selection] for documentation and examples."""
         return AsyncVIndex(self)
 
-    async def resize(self, new_shape: ShapeLike, delete_outside_chunks: bool = True) -> None:
+    async def resize(
+        self,
+        new_shape: ShapeLike,
+        delete_outside_chunks: bool = True,
+        clear_outside_chunks: bool = False,
+        *,
+        clear_outside: bool | None = None,
+    ) -> None:
         """
         Asynchronously resize the array to a new shape.
 
@@ -1756,6 +1765,15 @@ class AsyncArray[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         delete_outside_chunks : bool, optional
             If True (default), chunks that fall outside the new shape will be deleted. If False,
             the data in those chunks will be preserved.
+
+        clear_outside_chunks : bool, optional
+            If True, clear the regions trimmed from chunks that still overlap the new shape,
+            replacing their values with the array's ``fill_value``. If False (default), those
+            trimmed regions keep their previous values, which become visible again if the array
+            is later grown.
+
+        clear_outside : bool, optional
+            Alias for ``clear_outside_chunks``.
 
         Returns
         -------
@@ -1771,7 +1789,14 @@ class AsyncArray[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         -----
         - This method is asynchronous and should be awaited.
         """
-        return await _resize(self, new_shape, delete_outside_chunks)
+        if clear_outside is not None:
+            clear_outside_chunks = clear_outside_chunks or clear_outside
+        return await _resize(
+            self,
+            new_shape,
+            delete_outside_chunks=delete_outside_chunks,
+            clear_outside_chunks=clear_outside_chunks,
+        )
 
     async def append(self, data: npt.ArrayLike, axis: int = 0) -> tuple[int, ...]:
         """Append `data` to `axis`.
@@ -3937,7 +3962,14 @@ class Array[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         examples."""
         return BlockIndex(self)
 
-    def resize(self, new_shape: ShapeLike) -> None:
+    def resize(
+        self,
+        new_shape: ShapeLike,
+        delete_outside_chunks: bool = True,
+        clear_outside_chunks: bool = False,
+        *,
+        clear_outside: bool | None = None,
+    ) -> None:
         """
         Change the shape of the array by growing or shrinking one or more
         dimensions. This is an in-place operation that modifies the array.
@@ -3947,14 +3979,29 @@ class Array[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         new_shape : tuple
             New shape of the array.
 
+        delete_outside_chunks : bool, optional
+            If True (default), chunks that fall outside the new shape will be deleted. If False,
+            the data in those chunks will be preserved.
+
+        clear_outside_chunks : bool, optional
+            If True, clear the regions trimmed from chunks that still overlap the new shape,
+            replacing their values with the array's ``fill_value``. If False (default), those
+            trimmed regions keep their previous values, which become visible again if the array
+            is later grown.
+
+        clear_outside : bool, optional
+            Alias for ``clear_outside_chunks``.
+
         Notes
         -----
         If one or more dimensions are shrunk, any chunks falling outside the
         new array shape will be deleted from the underlying store.
-        However, it is noteworthy that the chunks partially falling inside the new array
-        (i.e. boundary chunks) will remain intact, and therefore,
-        the data falling outside the new array but inside the boundary chunks
-        would be restored by a subsequent resize operation that grows the array size.
+        By default, chunks partially falling inside the new array
+        (i.e. boundary chunks) remain intact, and therefore the data falling
+        outside the new array but inside the boundary chunks would be restored
+        by a subsequent resize operation that grows the array size. Set
+        `clear_outside_chunks=True` to replace those trimmed values with the
+        array's ``fill_value`` instead.
 
         Examples
         --------
@@ -3973,7 +4020,15 @@ class Array[T_ArrayMetadata: (ArrayV2Metadata, ArrayV3Metadata)]:
         #>(50, 50)
         ```
         """
-        sync(self.async_array.resize(new_shape))
+        if clear_outside is not None:
+            clear_outside_chunks = clear_outside_chunks or clear_outside
+        sync(
+            self.async_array.resize(
+                new_shape,
+                delete_outside_chunks=delete_outside_chunks,
+                clear_outside_chunks=clear_outside_chunks,
+            )
+        )
 
     def append(self, data: npt.ArrayLike, axis: int = 0) -> tuple[int, ...]:
         """Append `data` to `axis`.
@@ -5930,10 +5985,76 @@ def _iter_chunk_coords_to_delete(
         remaining_shape[axis] = new
 
 
+def _iter_chunk_regions_to_clear(
+    chunk_grid: ChunkGrid, new_shape: tuple[int, ...]
+) -> Iterator[tuple[tuple[int, ...], tuple[int, ...]]]:
+    """Yield the chunks that contain data trimmed by a shrink.
+
+    Only chunks that still overlap the new shape are yielded. On each shrunk
+    axis that is the chunk containing the last retained index. The second
+    value gives the first local index that is outside the new shape on each
+    axis, using the chunk's full codec extent for axes that did not shrink.
+    This covers the entire trimmed tail even where it extends beyond the old
+    array extent.
+    """
+    shrink_boundaries: list[tuple[int, int] | None] = []
+    coord_ranges: list[range] = []
+    for dim, new_extent in zip(chunk_grid.dimensions, new_shape, strict=True):
+        if new_extent < dim.extent and new_extent > 0:
+            chunk_ix = dim.index_to_chunk(new_extent - 1)
+            shrink_boundaries.append((chunk_ix, new_extent - dim.chunk_offset(chunk_ix)))
+            # Chunks before the boundary are wholly retained on this axis;
+            # chunks after it are wholly outside and handled by deletion.
+            coord_ranges.append(range(chunk_ix + 1))
+        else:
+            shrink_boundaries.append(None)
+            coord_ranges.append(range(dim.nchunks))
+
+    if all(boundary is None for boundary in shrink_boundaries):
+        return
+
+    for coords in itertools.product(*coord_ranges):
+        spec = chunk_grid[coords]
+        if spec is None:
+            continue
+        retained_starts_list: list[int] = []
+        for chunk_ix, boundary, codec_size in zip(
+            coords, shrink_boundaries, spec.codec_shape, strict=True
+        ):
+            if boundary is not None and chunk_ix == boundary[0]:
+                retained_starts_list.append(boundary[1])
+            else:
+                retained_starts_list.append(codec_size)
+        retained_starts = tuple(retained_starts_list)
+        if any(start < codec_size for start, codec_size in zip(retained_starts, spec.codec_shape)):
+            yield coords, retained_starts
+
+
+def _iter_outside_chunk_selections(
+    retained_starts: tuple[int, ...], chunk_shape: tuple[int, ...]
+) -> Iterator[tuple[slice, ...]]:
+    """Yield disjoint rectangular selections covering a chunk outside its retained box."""
+    for axis, (retained_start, axis_size) in enumerate(
+        zip(retained_starts, chunk_shape, strict=True)
+    ):
+        if retained_start >= axis_size:
+            continue
+        selection: list[slice] = []
+        for dim, dim_size in enumerate(chunk_shape):
+            if dim < axis:
+                selection.append(slice(0, retained_starts[dim]))
+            elif dim == axis:
+                selection.append(slice(retained_start, axis_size))
+            else:
+                selection.append(slice(0, dim_size))
+        yield tuple(selection)
+
+
 async def _resize(
     array: AsyncArray[ArrayV2Metadata] | AsyncArray[ArrayV3Metadata],
     new_shape: ShapeLike,
     delete_outside_chunks: bool = True,
+    clear_outside_chunks: bool = False,
 ) -> None:
     """
     Resize an array to a new shape.
@@ -5947,6 +6068,10 @@ async def _resize(
     delete_outside_chunks : bool, optional
         If True (default), chunks that fall outside the new shape will be deleted.
         If False, the data in those chunks will be preserved.
+    clear_outside_chunks : bool, optional
+        If True, replace the values trimmed from chunks that still overlap the
+        new shape with the array's fill value. If False (default), those values
+        are preserved.
     """
     new_shape = parse_shapelike(new_shape)
     if len(new_shape) != len(array.metadata.shape):
@@ -5961,6 +6086,54 @@ async def _resize(
     # Encode the new metadata before deleting any chunk: metadata that cannot be stored
     # then fails with the store untouched.
     documents = encode_documents(array.store_path, new_metadata)
+
+    if clear_outside_chunks:
+        updates = list(_iter_chunk_regions_to_clear(array._chunk_grid, new_shape))
+        if updates:
+            prototype = default_buffer_prototype()
+            metadata = array.metadata
+            _config = array.config
+            if metadata.zarr_format == 2:
+                _config = replace(_config, order=metadata.order)
+            chunk_grid = array._chunk_grid
+
+            async def _clear_chunk(
+                coords: tuple[int, ...], retained_starts: tuple[int, ...]
+            ) -> None:
+                chunk_path = array.store_path / metadata.encode_chunk_key(coords)
+                # A missing chunk already reads as fill_value and must stay
+                # missing, even if write_empty_chunks is enabled.
+                if not await chunk_path.exists():
+                    return
+                chunk_spec = _get_chunk_spec(metadata, chunk_grid, coords, _config, prototype)
+                full_selection = tuple(slice(0, size) for size in chunk_spec.shape)
+                value = chunk_spec.prototype.nd_buffer.empty(
+                    shape=chunk_spec.shape,
+                    dtype=chunk_spec.dtype.to_native_dtype(),
+                    order=chunk_spec.order,
+                )
+                results = await array.codec_pipeline.read(
+                    [(chunk_path, chunk_spec, full_selection, full_selection, True)],
+                    value,
+                )
+                if results[0]["status"] == "missing":
+                    return
+                fill_value = fill_value_or_default(chunk_spec)
+                for outside_selection in _iter_outside_chunk_selections(
+                    retained_starts, chunk_spec.shape
+                ):
+                    value[outside_selection] = fill_value
+                await array.codec_pipeline.write(
+                    [(chunk_path, chunk_spec, full_selection, full_selection, True)],
+                    value,
+                )
+
+            limit = zarr_config.get("async.concurrency") or 1000
+            await concurrent_foreach(
+                updates,
+                _clear_chunk,
+                min(limit, len(updates)),
+            )
 
     if delete_outside_chunks:
         old_grid_shape = array._chunk_grid.grid_shape

@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from zarr.api.asynchronous import open_array
 from zarr.core.array import ShardsLike, _iter_chunk_coords_to_delete, create_array
 from zarr.core.buffer import default_buffer_prototype
 from zarr.core.chunk_grids import ChunkGrid
@@ -180,3 +181,114 @@ async def test_resize_delete_failure_stops_remaining_deletions() -> None:
         for _ in range(10):
             await asyncio.sleep(0)
     assert calls == calls_at_raise < 3000
+
+
+@pytest.mark.parametrize(
+    ("clear_outside_chunks", "expected"),
+    [
+        (True, [1, 2, 0, 0, 0]),
+        (False, [1, 2, 3, 0, 0]),
+    ],
+)
+async def test_resize_clear_outside_chunks_1d(
+    clear_outside_chunks: bool, expected: list[int]
+) -> None:
+    store = MemoryStore()
+    array = await create_array(store, shape=(5,), chunks=(3,), dtype="int32", fill_value=0)
+    await array.setitem(..., [1, 2, 3, 4, 5])
+
+    await array.resize((2,), clear_outside_chunks=clear_outside_chunks)
+
+    reopened = await open_array(store=store)
+    assert reopened.shape == (2,)
+    np.testing.assert_array_equal(await reopened.getitem(...), [1, 2])
+
+    await reopened.resize((5,))
+    assert reopened.shape == (5,)
+    np.testing.assert_array_equal(await reopened.getitem(...), expected)
+
+
+async def test_resize_clear_outside_chunks_2d_preserves_and_sparsifies() -> None:
+    store = MemoryStore()
+    array = await create_array(store, shape=(6, 6), chunks=(3, 3), dtype="int32", fill_value=0)
+    data = np.arange(1, 37, dtype="int32").reshape(6, 6)
+    await array.setitem(..., data)
+    boundary_key = array.metadata.encode_chunk_key((0, 0))
+
+    with (
+        mock.patch.object(store, "set", wraps=store.set) as set_async,
+        mock.patch.object(store, "set_sync", wraps=store.set_sync) as set_sync,
+    ):
+        await array.resize((2, 2), clear_outside_chunks=True)
+
+    written_chunk_keys = {
+        call.args[0]
+        for setter in (set_async, set_sync)
+        for call in setter.call_args_list
+        if call.args[0] != "zarr.json"
+    }
+    assert written_chunk_keys == {boundary_key}
+
+    reopened = await open_array(store=store)
+    expected = np.zeros((2, 2), dtype="int32")
+    expected[...] = data[:2, :2]
+    np.testing.assert_array_equal(await reopened.getitem(...), expected)
+    assert {key async for key in store.list()} == {"zarr.json", boundary_key}
+
+    await reopened.resize((5, 2))
+    np.testing.assert_array_equal(
+        await reopened.getitem(...),
+        np.pad(data[:2, :2], ((0, 3), (0, 0))),
+    )
+    assert {key async for key in store.list()} == {"zarr.json", boundary_key}
+
+    await reopened.resize((5, 5))
+    expected = np.zeros((5, 5), dtype="int32")
+    expected[:2, :2] = data[:2, :2]
+    np.testing.assert_array_equal(await reopened.getitem(...), expected)
+    assert {key async for key in store.list()} == {"zarr.json", boundary_key}
+
+
+async def test_resize_clear_outside_does_not_allocate_missing_chunks() -> None:
+    store = MemoryStore()
+    array = await create_array(store, shape=(5, 5), chunks=(3, 3), dtype="int32", fill_value=0)
+
+    await array.resize((2, 2), clear_outside_chunks=True)
+
+    reopened = await open_array(store=store)
+    np.testing.assert_array_equal(await reopened.getitem(...), np.zeros((2, 2), dtype="int32"))
+    assert {key async for key in store.list()} == {"zarr.json"}
+
+    await reopened.resize((5, 5))
+    np.testing.assert_array_equal(await reopened.getitem(...), np.zeros((5, 5), dtype="int32"))
+    assert {key async for key in store.list()} == {"zarr.json"}
+
+
+@pytest.mark.parametrize(
+    ("zarr_format", "chunks", "shards"),
+    [
+        (2, (3, 4), None),
+        (3, ((2, 3, 3), (3, 2, 4)), None),
+        (3, (1, 1), (3, 4)),
+        (3, (1, 1), ((2, 3, 3), (3, 2, 4))),
+    ],
+    ids=["v2", "rectilinear", "sharded", "rectilinear-sharded"],
+)
+async def test_resize_clear_outside_chunks_chunk_layouts(
+    zarr_format: ZarrFormat, chunks: ChunksLike, shards: ShardsLike
+) -> None:
+    store = MemoryStore()
+    array = await create_array(
+        store, shape=(8, 9), chunks=chunks, shards=shards, dtype="int32", zarr_format=zarr_format
+    )
+    data = np.arange(1, 73, dtype="int32").reshape(8, 9)
+    await array.setitem(..., data)
+
+    await array.resize((3, 4), clear_outside_chunks=True)
+    reopened = await open_array(store=store)
+    np.testing.assert_array_equal(await reopened.getitem(...), data[:3, :4])
+
+    await reopened.resize((8, 9))
+    expected = np.zeros((8, 9), dtype="int32")
+    expected[:3, :4] = data[:3, :4]
+    np.testing.assert_array_equal(await reopened.getitem(...), expected)
