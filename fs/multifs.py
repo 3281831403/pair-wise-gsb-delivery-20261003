@@ -3,6 +3,8 @@
 
 from __future__ import absolute_import, print_function, unicode_literals
 
+import io
+import threading
 import typing
 
 from collections import OrderedDict, namedtuple
@@ -11,7 +13,7 @@ from six import text_type
 
 from . import errors
 from .base import FS
-from .mode import check_writable
+from .mode import Mode, check_writable
 from .opener import open_fs
 from .path import abspath, normpath
 
@@ -26,6 +28,7 @@ if typing.TYPE_CHECKING:
         MutableMapping,
         MutableSet,
         Optional,
+        Set,
         Text,
         Tuple,
     )
@@ -41,6 +44,128 @@ if typing.TYPE_CHECKING:
 _PrioritizedFS = namedtuple("_PrioritizedFS", ["priority", "fs"])
 
 
+class _InheritedFile(io.RawIOBase):
+    """A binary handle over an inherited, copy-on-write file.
+
+    The real bytes live on a temporary file inside the write layer while
+    the handle is open. Only once the handle is closed successfully are
+    they published at their final path, so other readers keep seeing the
+    lower layer version until the new version is complete.
+
+    """
+
+    def __init__(self, multi_fs, path, temp_path, raw_file, mode):
+        # type: (MultiFS, Text, Text, BinaryIO, Text) -> None
+        super(_InheritedFile, self).__init__()
+        self._multi_fs = multi_fs
+        self._path = path
+        self._temp_path = temp_path
+        self._raw_file = raw_file
+        self._mode = Mode(mode)
+        self.mode = mode
+        self.name = path
+        self._aborted = False
+        self._closing = False
+
+    def _abort(self):
+        # type: () -> None
+        self._aborted = True
+
+    def close(self):
+        # type: () -> None
+        if self.closed:
+            return
+        try:
+            self._closing = True
+            self._raw_file.close()
+        finally:
+            super(_InheritedFile, self).close()
+            self._multi_fs._commit_inherited(
+                self._path, self._temp_path, commit=not self._aborted
+            )
+
+    def readable(self):
+        # type: () -> bool
+        return self._raw_file.readable()
+
+    def writable(self):
+        # type: () -> bool
+        return self._raw_file.writable()
+
+    def seekable(self):
+        # type: () -> bool
+        return self._raw_file.seekable()
+
+    def read(self, size=-1):
+        # type: (int) -> bytes
+        return self._raw_file.read(size)
+
+    def readall(self):
+        # type: () -> bytes
+        return self._raw_file.readall()
+
+    def read1(self, size=-1):
+        # type: (int) -> bytes
+        read1 = getattr(self._raw_file, "read1", None)
+        if read1 is None:
+            return self._raw_file.read(size)
+        return read1(size)
+
+    def readinto(self, byte_array):
+        # type: (bytearray) -> int
+        return self._raw_file.readinto(byte_array)
+
+    def isatty(self):
+        # type: () -> bool
+        isatty = getattr(self._raw_file, "isatty", None)
+        if isatty is None:
+            return False
+        return isatty()
+
+    def fileno(self):
+        # type: () -> int
+        fileno = getattr(self._raw_file, "fileno", None)
+        if fileno is None:
+            raise io.UnsupportedOperation("fileno")
+        return fileno()
+
+    def write(self, data):
+        # type: (bytes) -> int
+        try:
+            if self._mode.appending:
+                self._raw_file.seek(0, io.SEEK_END)
+            return self._raw_file.write(data)
+        except Exception:
+            self._abort()
+            raise
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        # type: (int, int) -> int
+        return self._raw_file.seek(offset, whence)
+
+    def tell(self):
+        # type: () -> int
+        return self._raw_file.tell()
+
+    def truncate(self, size=None):
+        # type: (Optional[int]) -> int
+        try:
+            return self._raw_file.truncate(size)
+        except Exception:
+            self._abort()
+            raise
+
+    def flush(self):
+        # type: () -> None
+        if self.closed or self._closing:
+            return
+        try:
+            self._raw_file.flush()
+        except Exception:
+            self._abort()
+            raise
+
+
 class MultiFS(FS):
     """A filesystem that delegates to a sequence of other filesystems.
 
@@ -52,24 +177,35 @@ class MultiFS(FS):
 
     _meta = {"virtual": True, "read_only": False, "case_insensitive": False}
 
-    def __init__(self, auto_close=True):
-        # type: (bool) -> None
+    def __init__(self, auto_close=True, inherit=False):
+        # type: (bool, bool) -> None
         """Create a new MultiFS.
 
         Arguments:
             auto_close (bool): If `True` (the default), the child
                 filesystems will be closed when `MultiFS` is closed.
+            inherit (bool): If `True`, opening an existing lower layer
+                file for writing copies it in to the write layer first,
+                so the caller can read and modify its original bytes.
+                The new version is only published in the write layer once
+                the returned file object is closed successfully. Defaults
+                to `False`, which keeps the historical behaviour of
+                opening the write layer directly.
 
         """
         super(MultiFS, self).__init__()
 
         self._auto_close = auto_close
+        self.inherit = inherit
         self.write_fs = None  # type: Optional[FS]
         self._write_fs_name = None  # type: Optional[Text]
         self._sort_index = 0
         self._filesystems = {}  # type: MutableMapping[Text, _PrioritizedFS]
         self._fs_sequence = None  # type: Optional[List[Tuple[Text, FS]]]
         self._closed = False
+        self._inherit_condition = threading.Condition(threading.RLock())
+        self._in_progress = set()  # type: Set[Text]
+        self._temp_counter = 0
 
     def __repr__(self):
         # type: () -> Text
@@ -240,11 +376,111 @@ class MultiFS(FS):
     def openbin(self, path, mode="r", buffering=-1, **options):
         # type: (Text, Text, int, **Any) -> BinaryIO
         self.check()
-        if check_writable(mode):
-            _fs = self._writable_required(path)
-        else:
+        _mode = Mode(mode)
+        _mode.validate_bin()
+        if not check_writable(mode):
             _fs = self._delegate_required(path)
-        return _fs.openbin(path, mode=mode, buffering=buffering, **options)
+            return _fs.openbin(path, mode=mode, buffering=buffering, **options)
+
+        write_fs = self._writable_required(path)
+        _path = abspath(normpath(path))
+
+        if not self.inherit:
+            return write_fs.openbin(
+                _path, mode=mode, buffering=buffering, **options
+            )
+
+        with self._inherit_condition:
+            while _path in self._in_progress:
+                self._inherit_condition.wait()
+
+            source_fs = self._delegate(_path)
+
+            if write_fs.exists(_path):
+                return write_fs.openbin(
+                    _path, mode=mode, buffering=buffering, **options
+                )
+
+            if _mode.exclusive and source_fs is not None:
+                raise errors.FileExists(_path)
+
+            if source_fs is None:
+                if not _mode.create:
+                    raise errors.ResourceNotFound(_path)
+                write_fs.makedirs(
+                    normpath(self._parent_path(_path)), recreate=True
+                )
+                return write_fs.openbin(
+                    _path, mode=mode, buffering=buffering, **options
+                )
+
+            if source_fs.isdir(_path):
+                raise errors.FileExpected(_path)
+
+            self._in_progress.add(_path)
+
+        temp_path = self._make_temp_path(_path)
+        try:
+            write_fs.makedirs(self._parent_path(_path), recreate=True)
+            if _mode.truncate:
+                raw_file = write_fs.openbin(
+                    temp_path, mode="w+b", buffering=buffering, **options
+                )
+            else:
+                with source_fs.openbin(_path) as read_file:
+                    write_fs.upload(temp_path, read_file)
+                raw_file = write_fs.openbin(
+                    temp_path,
+                    mode="r+b",
+                    buffering=buffering,
+                    **options
+                )
+        except Exception:
+            self._release_inherited(_path, temp_path)
+            raise
+
+        return _InheritedFile(self, _path, temp_path, raw_file, mode)
+
+    def _parent_path(self, path):
+        # type: (Text) -> Text
+        if path in ("", "/"):
+            return "/"
+        parent = path.rsplit("/", 1)[0]
+        return parent or "/"
+
+    def _make_temp_path(self, path):
+        # type: (Text) -> Text
+        self._temp_counter += 1
+        parent = self._parent_path(path)
+        prefix = "/" if parent == "/" else parent + "/"
+        return "{}multifs-inherit-{}-{}".format(
+            prefix, path.rsplit("/", 1)[-1], self._temp_counter
+        )
+
+    def _release_inherited(self, path, temp_path):
+        # type: (Text, Text) -> None
+        with self._inherit_condition:
+            self._in_progress.discard(path)
+            self._inherit_condition.notify_all()
+        if self.write_fs is not None and self.write_fs.exists(temp_path):
+            self.write_fs.remove(temp_path)
+
+    def _commit_inherited(self, path, temp_path, commit):
+        # type: (Text, Text, bool) -> None
+        write_fs = self.write_fs
+        try:
+            if commit and write_fs is not None:
+                write_fs.move(temp_path, path, overwrite=True)
+            elif write_fs is not None and write_fs.exists(temp_path):
+                write_fs.remove(temp_path)
+        except BaseException:
+            if write_fs is not None and write_fs.exists(temp_path):
+                write_fs.remove(temp_path)
+            raise
+        finally:
+            with self._inherit_condition:
+                self._in_progress.discard(path)
+                self._inherit_condition.notify_all()
 
     def remove(self, path):
         # type: (Text) -> None
@@ -374,32 +610,6 @@ class MultiFS(FS):
         self.check()
         write_fs = self._writable_required(path)
         return write_fs.makedirs(path, permissions=permissions, recreate=recreate)
-
-    def open(
-        self,
-        path,  # type: Text
-        mode="r",  # type: Text
-        buffering=-1,  # type: int
-        encoding=None,  # type: Optional[Text]
-        errors=None,  # type: Optional[Text]
-        newline="",  # type: Text
-        **kwargs  # type: Any
-    ):
-        # type: (...) -> IO
-        self.check()
-        if check_writable(mode):
-            _fs = self._writable_required(path)
-        else:
-            _fs = self._delegate_required(path)
-        return _fs.open(
-            path,
-            mode=mode,
-            buffering=buffering,
-            encoding=encoding,
-            errors=errors,
-            newline=newline,
-            **kwargs
-        )
 
     def upload(self, path, file, chunk_size=None, **options):
         # type: (Text, BinaryIO, Optional[int], **Any) -> None
