@@ -190,10 +190,34 @@ objects at all.
 
 ### Changing chunk shapes (rechunking)
 
-Zarr-Python does not yet provide a built-in way to change the chunk shape of an
-existing array in place. Arrays can, however, be resized and appended to along any
-dimension — see [Resizing and appending](arrays.md#resizing-and-appending) — and data
-can be copied to a new array created with the desired chunk shape.
+Use [`zarr.rechunk`][zarr.rechunk] to copy an existing array into a new array
+with a different chunk shape. The copy preserves the logical values, dtype,
+fill value and array metadata (attributes, codecs, chunk key encoding,
+dimension names and, for Zarr V2, filters, compressor and memory order); only
+the chunk layout changes.
+
+```python exec="true" session="rechunk"
+import zarr
+
+source = zarr.create_array(
+    zarr.storage.MemoryStore(), shape=(128, 128), chunks=(32, 32), dtype="int32"
+)
+result = zarr.rechunk(
+    source,
+    zarr.storage.MemoryStore(),
+    chunk_shape=(64, 64),
+)
+print(result.target.chunks)
+```
+
+The copy streams one target chunk at a time, so memory use stays bounded by
+the chunk shapes rather than the array shape, and target chunks that are
+uniformly equal to the fill value are not written. The returned
+[`RechunkResult`][zarr.core.rechunking.RechunkResult] reports the chunk keys
+that were actually persisted. If the destination already holds an array or
+group, `zarr.rechunk` raises `ContainsArrayError` or `ContainsGroupError`
+without touching the existing node. Arrays can still be resized and appended
+to along any dimension — see [Resizing and appending](arrays.md#resizing-and-appending).
 
 ## Parallel computing and synchronization
 

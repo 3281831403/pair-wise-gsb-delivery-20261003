@@ -6,6 +6,7 @@ import zarr.api.asynchronous as async_api
 import zarr.core.array
 from zarr.core.array import DEFAULT_FILL_VALUE, Array, AsyncArray, CompressorLike
 from zarr.core.group import Group
+from zarr.core.rechunking import RechunkResult
 from zarr.core.sync import sync
 from zarr.core.sync_group import create_hierarchy
 
@@ -63,6 +64,7 @@ __all__ = [
     "open_consolidated",
     "open_group",
     "open_like",
+    "rechunk",
     "save",
     "save_array",
     "save_group",
@@ -130,6 +132,70 @@ def copy_store(*args: Any, **kwargs: Any) -> tuple[int, int, int]:
     Not implemented.
     """
     return sync(async_api.copy_store(*args, **kwargs))
+
+
+def rechunk(
+    source: Array,
+    store: StoreLike,
+    *,
+    chunk_shape: ChunksLike,
+    path: str = "",
+    config: ArrayConfigLike | None = None,
+) -> RechunkResult:
+    """
+    Copy an array into a new array that uses a different chunk shape.
+
+    The target preserves the source's logical values, dtype, fill value and
+    array metadata (attributes, codecs, chunk key encoding, dimension names
+    and, for Zarr V2, filters, compressor and memory order); only the chunk
+    layout changes. Data is streamed one target chunk at a time, so memory
+    use stays bounded by the chunk shapes, and chunks that are uniformly
+    equal to the fill value are not written to the target store.
+
+    The target location is checked for an existing node before any data is
+    written. A pre-existing array or group raises
+    :class:`~zarr.errors.ContainsArrayError` or
+    :class:`~zarr.errors.ContainsGroupError` respectively, and the source is
+    left untouched. If a write or encode fails partway through, the source
+    remains usable and the target store shows exactly which chunks had
+    already been persisted.
+
+    Parameters
+    ----------
+    source : Array
+        The array to copy.
+    store : StoreLike
+        The store in which the target array will be created.
+    chunk_shape : ChunksLike
+        The chunk shape of the target array.
+    path : str, default ""
+        The path within ``store`` at which the target array is created.
+    config : ArrayConfigLike or None, default None
+        Optional runtime configuration for the target array. When ``None``,
+        the source array's configuration is reused.
+
+    Returns
+    -------
+    RechunkResult
+        A summary containing the source and target arrays (as synchronous
+        [`Array`][zarr.Array] instances) and the storage keys of the chunks
+        that were actually written.
+    """
+    result = sync(
+        async_api.rechunk(
+            source.async_array,
+            store,
+            chunk_shape=chunk_shape,
+            path=path,
+            config=config,
+        )
+    )
+    return RechunkResult(
+        source=Array(result.source),
+        target=Array(result.target),
+        chunks_written=result.chunks_written,
+        chunk_keys_written=result.chunk_keys_written,
+    )
 
 
 def load(
