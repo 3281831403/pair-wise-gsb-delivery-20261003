@@ -139,6 +139,69 @@ describe Dotenv do
     end
   end
 
+  describe "load with atomic: true" do
+    around do |example|
+      Dir.mktmpdir do |dir|
+        @dir = dir
+        example.run
+      end
+    end
+
+    let(:first_file) { File.join(@dir, "01.env") }
+    let(:second_file) { File.join(@dir, "02.env") }
+    let(:third_file) { File.join(@dir, "03.env") }
+    let(:events) { [] }
+
+    before do
+      instrumenter = double("instrumenter")
+      allow(instrumenter).to receive(:instrument) do |name, payload, &block|
+        events << name
+        block.call(payload)
+      end
+      Dotenv.instrumenter = instrumenter
+
+      File.write(first_file, "PIPELINE_THEME=warm\n")
+      File.write(second_file, "PIPELINE_LABEL=$PIPELINE_THEME\n")
+    end
+
+    after { Dotenv.instrumenter = nil }
+
+    it "does not update ENV or publish when a required file is missing" do
+      original_env = ENV.to_h
+
+      expect {
+        Dotenv.load(first_file, second_file, third_file, atomic: true, ignore: false)
+      }.to raise_error(Errno::ENOENT)
+
+      expect(ENV.to_h).to eq(original_env)
+      expect(events).to be_empty
+    end
+
+    it "publishes the whole group once and keeps cross-file references" do
+      File.write(third_file, "PIPELINE_DONE=true\n")
+
+      result = Dotenv.load(first_file, second_file, third_file, atomic: true, ignore: false)
+
+      expect(result).to include(
+        "PIPELINE_THEME" => "warm",
+        "PIPELINE_LABEL" => "warm",
+        "PIPELINE_DONE" => "true"
+      )
+      expect(ENV["PIPELINE_LABEL"]).to eq("warm")
+      expect(events.count("load.dotenv")).to eq(1)
+      expect(events.count("update.dotenv")).to eq(1)
+    end
+
+    it "still honors overwrite order" do
+      File.write(first_file, "PIPELINE_THEME=warm\n")
+      File.write(second_file, "PIPELINE_THEME=cold\n")
+
+      Dotenv.load(first_file, second_file, atomic: true, overwrite: true, ignore: false)
+
+      expect(ENV["PIPELINE_THEME"]).to eq("warm")
+    end
+  end
+
   describe "load!" do
     let(:env_files) { [] }
     subject { Dotenv.load!(*env_files) }

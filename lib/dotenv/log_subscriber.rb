@@ -16,9 +16,11 @@ module Dotenv
     end
 
     def load(event)
-      env = event.payload[:env]
+      environments = event.payload[:envs] || [event.payload[:env]]
 
-      info "Loaded #{color_filename(env.filename)}"
+      environments.each do |env|
+        info "Loaded #{color_filename(env.filename)}"
+      end
     end
 
     def update(event)

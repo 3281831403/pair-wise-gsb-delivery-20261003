@@ -43,20 +43,23 @@ module Dotenv
       end
     end
 
-    def initialize(string, overwrite: false)
+    def initialize(string, overwrite: false, inherited: nil)
       # Convert line breaks to same format
       @string = string.gsub(/\r\n?/, "\n")
-      @hash = {}
+      @inherited = inherited
+      @hash = inherited ? inherited.dup : {}
+      @parsed_keys = []
       @overwrite = overwrite
     end
 
     def call
       @string.scan(LINE) do
         match = $LAST_MATCH_INFO
+        @parsed_keys << match[:key]
 
         if existing?(match[:key])
           # Use value from already defined variable
-          @hash[match[:key]] = ENV[match[:key]]
+          @hash[match[:key]] = existing_value(match[:key])
         elsif match[:export] && !match[:value]
           # Check for exported variable with no value
           if !@hash.member?(match[:key])
@@ -67,14 +70,20 @@ module Dotenv
         end
       end
 
-      @hash
+      @inherited ? @hash.slice(*@parsed_keys) : @hash
     end
 
     private
 
     # Determine if a variable is already defined and should not be overwritten.
     def existing?(key)
-      !@overwrite && key != "DOTENV_LINEBREAK_MODE" && ENV.key?(key)
+      return false if @overwrite || key == "DOTENV_LINEBREAK_MODE"
+
+      @inherited ? @inherited.key?(key) : ENV.key?(key)
+    end
+
+    def existing_value(key)
+      @inherited ? @inherited[key] : ENV[key]
     end
 
     def parse_value(value)

@@ -57,6 +57,15 @@ require 'dotenv'
 Dotenv.load('file1.env', 'file2.env')
 ```
 
+To apply a set of files as one unit, pass `atomic: true`. Dotenv reads and parses every file
+before changing `ENV`, so a missing file leaves the environment as it was at boot. Variables
+defined by earlier files remain available to later files in the same set.
+
+```ruby
+require 'dotenv'
+Dotenv.load('base.env', 'pipeline.env', 'required.env', atomic: true)
+```
+
 ### Autorestore in tests
 
 Since 3.0, dotenv in a Rails app will automatically restore `ENV` after each test. This means you can modify `ENV` in your tests without fear of leaking state to other tests. It works with both `ActiveSupport::TestCase` and `Rspec`.

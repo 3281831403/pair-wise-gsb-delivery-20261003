@@ -15,7 +15,12 @@ module Dotenv
   attr_accessor :instrumenter
 
   # Loads environment variables from one or more `.env` files. See `#parse` for more details.
-  def load(*filenames, overwrite: false, ignore: true)
+  #
+  # When `atomic` is true, all files are read and parsed before `ENV` is changed. If any file
+  # cannot be read, `ENV` is left untouched and no load notification is emitted.
+  def load(*filenames, overwrite: false, ignore: true, atomic: false)
+    return load_atomic(*filenames, overwrite: overwrite, ignore: ignore) if atomic
+
     parse(*filenames, overwrite: overwrite, ignore: ignore) do |env|
       instrument(:load, env: env) do |payload|
         update(env, overwrite: overwrite)
@@ -24,19 +29,19 @@ module Dotenv
   end
 
   # Same as `#load`, but raises Errno::ENOENT if any files don't exist
-  def load!(*filenames)
-    load(*filenames, ignore: false)
+  def load!(*filenames, **options)
+    load(*filenames, ignore: false, **options)
   end
 
   # same as `#load`, but will overwrite existing values in `ENV`
-  def overwrite(*filenames)
-    load(*filenames, overwrite: true)
+  def overwrite(*filenames, **options)
+    load(*filenames, overwrite: true, **options)
   end
   alias_method :overload, :overwrite
 
   # same as `#overwrite`, but raises Errno::ENOENT if any files don't exist
-  def overwrite!(*filenames)
-    load(*filenames, overwrite: true, ignore: false)
+  def overwrite!(*filenames, **options)
+    load(*filenames, overwrite: true, ignore: false, **options)
   end
   alias_method :overload!, :overwrite!
 
@@ -60,6 +65,43 @@ module Dotenv
       end
 
       hash.merge! env || {}
+    end
+  end
+
+  # Reads and parses all files before publishing their values in a single update.
+  #
+  # @param filenames [String, Array<String>] Files to parse
+  # @param overwrite [Boolean] Overwrite existing `ENV` values
+  # @param ignore [Boolean] Ignore non-existent files
+  # @return [Hash] published key/value pairs
+  def load_atomic(*filenames, overwrite: false, ignore: true)
+    filenames << ".env" if filenames.empty?
+    filenames = filenames.reverse if overwrite
+
+    staged = ENV.to_h
+    parsed = {}
+    environments = []
+
+    filenames.each do |filename|
+      begin
+        env = Environment.new(File.expand_path(filename), overwrite: overwrite, inherited: staged)
+        environments << env
+        parsed.merge! env
+        staged.merge! env
+      rescue Errno::ENOENT, Errno::EISDIR
+        raise unless ignore
+      end
+    end
+
+    return parsed if environments.empty?
+
+    payload = {
+      env: environments.first,
+      envs: environments,
+      filenames: environments.map(&:filename)
+    }
+    instrument(:load, payload) do
+      update(parsed, overwrite: overwrite)
     end
   end
 
