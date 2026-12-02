@@ -1675,6 +1675,122 @@ async def test_open_ambiguous_node():
         await AsyncGroup.open(store, zarr_format=None)
 
 
+class TestMove:
+    def test_move_group_updates_consolidated_metadata(
+        self, tmp_path: pathlib.Path, zarr_format: ZarrFormat
+    ) -> None:
+        store = LocalStore(tmp_path / "data.zarr")
+        root = zarr.group(store=store, zarr_format=zarr_format)
+        old = root.create_group("old", attributes={"name": "old"})
+        data = old.create_array("data", shape=(4,), chunks=(2,), dtype="i4")
+        data[:] = [1, 2, 3, 4]
+        old.create_group("empty", attributes={"empty": True})
+        older = root.create_array("older", shape=(4,), chunks=(2,), dtype="i4")
+        older[:] = [9, 9, 9, 9]
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", "Consolidated metadata is currently not part", ZarrUserWarning
+            )
+            zarr.consolidate_metadata(store, zarr_format=zarr_format)
+
+        root = zarr.open_group(
+            store=store, mode="r+", zarr_format=zarr_format, use_consolidated=True
+        )
+        root.move("old", "new")
+
+        assert sorted(root.keys()) == ["new", "older"]
+        assert "old" not in root
+        new = root["new"]
+        assert new.name == "/new"
+        assert dict(new.attrs) == {"name": "old"}
+        assert sorted(new.keys()) == ["data", "empty"]
+        assert dict(new["empty"].attrs) == {"empty": True}
+        np.testing.assert_array_equal(np.asarray(new["data"][:]), [1, 2, 3, 4])
+        np.testing.assert_array_equal(np.asarray(root["older"][:]), [9, 9, 9, 9])
+
+        reopened = zarr.open_group(
+            store=store, mode="r", zarr_format=zarr_format, use_consolidated=True
+        )
+        assert sorted(reopened.keys()) == ["new", "older"]
+        assert reopened["new"].name == "/new"
+        assert dict(reopened["new"].attrs) == {"name": "old"}
+        assert dict(reopened["new/empty"].attrs) == {"empty": True}
+        np.testing.assert_array_equal(np.asarray(reopened["new/data"][:]), [1, 2, 3, 4])
+        np.testing.assert_array_equal(np.asarray(reopened["older"][:]), [9, 9, 9, 9])
+
+    def test_move_rejects_existing_destination(
+        self, tmp_path: pathlib.Path, zarr_format: ZarrFormat
+    ) -> None:
+        store = LocalStore(tmp_path / "data.zarr")
+        root = zarr.group(store=store, zarr_format=zarr_format)
+        old = root.create_group("old", attributes={"tree": "old"})
+        old_data = old.create_array("data", shape=(2,), dtype="i4")
+        old_data[:] = [1, 2]
+        new = root.create_group("new", attributes={"tree": "new"})
+        new_data = new.create_array("data", shape=(2,), dtype="i4")
+        new_data[:] = [3, 4]
+        before_keys = sorted(sync(_collect_aiterator(store.list())))
+
+        with pytest.raises(FileExistsError, match="already exists"):
+            root.move("old", "new")
+
+        assert sorted(sync(_collect_aiterator(store.list()))) == before_keys
+        assert dict(root["old"].attrs) == {"tree": "old"}
+        np.testing.assert_array_equal(np.asarray(root["old/data"][:]), [1, 2])
+        assert dict(root["new"].attrs) == {"tree": "new"}
+        np.testing.assert_array_equal(np.asarray(root["new/data"][:]), [3, 4])
+
+    def test_move_write_failure_rolls_back_and_can_retry(
+        self, tmp_path: pathlib.Path, zarr_format: ZarrFormat
+    ) -> None:
+        class FailingLocalStore(LocalStore):
+            def __init__(self, root: pathlib.Path) -> None:
+                super().__init__(root)
+                self.fail = True
+                self.destination_writes: list[str] = []
+
+            async def set(self, key: str, value: Buffer) -> None:
+                if self.fail and key.startswith("new/") and self.destination_writes:
+                    raise OSError("injected destination write failure")
+                await super().set(key, value)
+                if key.startswith("new/"):
+                    self.destination_writes.append(key)
+
+        store = FailingLocalStore(tmp_path / "data.zarr")
+        root = zarr.group(store=store, zarr_format=zarr_format)
+        old = root.create_group("old", attributes={"tree": "old"})
+        old_data = old.create_array("data", shape=(4,), chunks=(2,), dtype="i4")
+        old_data[:] = [1, 2, 3, 4]
+        old.create_group("empty", attributes={"empty": True})
+        older = root.create_array("older", shape=(4,), chunks=(2,), dtype="i4")
+        older[:] = [9, 9, 9, 9]
+        before_keys = sorted(sync(_collect_aiterator(store.list())))
+
+        with pytest.raises(OSError, match="injected destination write failure"):
+            root.move("old", "new")
+
+        assert store.destination_writes
+        assert sorted(sync(_collect_aiterator(store.list()))) == before_keys
+        assert sorted(root.keys()) == ["old", "older"]
+        assert "new" not in root
+        assert len(store.destination_writes) == 1
+        assert store.destination_writes[0].startswith("new/")
+        assert dict(root["old"].attrs) == {"tree": "old"}
+        np.testing.assert_array_equal(np.asarray(root["old/data"][:]), [1, 2, 3, 4])
+        np.testing.assert_array_equal(np.asarray(root["older"][:]), [9, 9, 9, 9])
+
+        store.fail = False
+        root.move("old", "new")
+
+        assert sorted(root.keys()) == ["new", "older"]
+        assert "old" not in root
+        assert dict(root["new"].attrs) == {"tree": "old"}
+        assert dict(root["new/empty"].attrs) == {"empty": True}
+        np.testing.assert_array_equal(np.asarray(root["new/data"][:]), [1, 2, 3, 4])
+        np.testing.assert_array_equal(np.asarray(root["older"][:]), [9, 9, 9, 9])
+
+
 class TestConsolidated:
     async def test_group_getitem_consolidated(self, store: Store) -> None:
         root = await AsyncGroup.from_store(store=store)

@@ -502,6 +502,33 @@ class GroupMetadata(Metadata):
         return result
 
 
+def _move_consolidated_metadata(
+    consolidated: ConsolidatedMetadata, source: str, dest: str
+) -> ConsolidatedMetadata:
+    """Return consolidated metadata with a member's whole subtree at `dest`."""
+    flat_metadata = consolidated.flattened_metadata
+    source_prefix = f"{source}/"
+
+    moved: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata] = {}
+    remaining: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata] = {}
+    for key, value in flat_metadata.items():
+        if key == source or key.startswith(source_prefix):
+            moved[f"{dest}{key[len(source) :]}"] = value
+        else:
+            remaining[key] = value
+
+    if not moved:
+        raise FileNotFoundError(f"Path {source!r} is not present in consolidated metadata")
+
+    for key in remaining:
+        if key == dest or key.startswith(f"{dest}/"):
+            raise FileExistsError(f"Destination path {dest!r} already exists")
+
+    remaining.update(moved)
+    ConsolidatedMetadata._flat_to_nested(remaining)
+    return ConsolidatedMetadata(metadata=remaining)
+
+
 @dataclass(frozen=True)
 class ImplicitGroupMarker(GroupMetadata):
     """
@@ -1940,11 +1967,137 @@ class AsyncGroup:
     async def move(self, source: str, dest: str) -> None:
         """Move a sub-group or sub-array from one path to another.
 
-        Notes
-        -----
-        Not implemented
+        Both paths are relative to this group and must be in the same store.
+        The destination must not already exist. The source tree remains
+        readable until the complete destination tree has been written.
+
+        Parameters
+        ----------
+        source : str
+            Path to the group or array to move.
+        dest : str
+            New path for the group or array.
         """
-        raise NotImplementedError
+        source_name = normalize_path(source)
+        dest_name = normalize_path(dest)
+        if not source_name or not dest_name:
+            raise ValueError("source and dest must be non-empty paths")
+        if dest_name == source_name:
+            raise FileExistsError(f"Destination path {dest_name!r} already exists")
+        if dest_name.startswith(f"{source_name}/"):
+            raise ValueError("Cannot move a node into its own subtree")
+
+        store = self.store_path.store
+        store._check_writable()
+        if not store.supports_listing:
+            raise NotImplementedError("Moving a node requires a store that supports listing")
+        if not store.supports_deletes:
+            raise NotImplementedError("Moving a node requires a store that supports deletes")
+
+        source_path = self.store_path / source_name
+        dest_path = self.store_path / dest_name
+
+        # Refuse before writing anything, so an existing destination and its
+        # source are both left exactly as they were.
+        if not await dest_path.is_empty():
+            raise FileExistsError(f"Destination path {dest_name!r} already exists")
+
+        try:
+            await get_node(
+                store=store,
+                path=source_path.path,
+                zarr_format=self.metadata.zarr_format,
+            )
+        except FileNotFoundError as e:
+            raise FileNotFoundError(f"No node found at path {source_name!r}") from e
+
+        source_prefix = f"{source_path.path}/"
+        source_keys = [key async for key in store.list_prefix(source_prefix)]
+        if not source_keys:
+            raise FileNotFoundError(f"No node found at path {source_name!r}")
+
+        root_metadata_keys = {
+            ZARR_JSON,
+            ZARRAY_JSON,
+            ZATTRS_JSON,
+            ZGROUP_JSON,
+            ZMETADATA_V2_JSON,
+        }
+        data_keys: list[str] = []
+        metadata_keys: list[str] = []
+        for key in source_keys:
+            relative_key = key.removeprefix(source_prefix)
+            if "/" not in relative_key and relative_key in root_metadata_keys:
+                metadata_keys.append(key)
+            else:
+                data_keys.append(key)
+
+        # The node metadata is written last. Until then, readers can see
+        # intermediate keys but cannot resolve the destination as a Zarr node.
+        metadata_priority = {
+            ZATTRS_JSON: 0,
+            ZMETADATA_V2_JSON: 1,
+            ZARR_JSON: 2,
+            ZGROUP_JSON: 2,
+            ZARRAY_JSON: 2,
+        }
+        metadata_keys.sort(key=lambda key: metadata_priority[key.removeprefix(source_prefix)])
+        data_keys.sort()
+
+        consolidated = self.metadata.consolidated_metadata
+        new_consolidated: ConsolidatedMetadata | None = None
+        consolidated_documents: dict[str, Buffer] | None = None
+        if consolidated is not None:
+            new_consolidated = _move_consolidated_metadata(consolidated, source_name, dest_name)
+            new_metadata = replace(self.metadata, consolidated_metadata=new_consolidated)
+            # Encode before changing the store, so unstorable metadata cannot
+            # leave a copied destination behind.
+            consolidated_documents = encode_documents(self.store_path, new_metadata)
+
+        prototype = default_buffer_prototype()
+        dest_prefix = f"{dest_path.path}/"
+
+        async def rollback_destination() -> None:
+            await dest_path.delete_dir()
+
+        async def read_source_key(key: str) -> Buffer:
+            value = await store.get(key, prototype=prototype)
+            if value is None:
+                raise FileNotFoundError(f"Source key {key!r} disappeared during move")
+            return value
+
+        try:
+            for key in [*data_keys, *metadata_keys]:
+                value = await read_source_key(key)
+                await store.set(f"{dest_prefix}{key.removeprefix(source_prefix)}", value)
+        except Exception as e:
+            try:
+                await rollback_destination()
+            except OSError as cleanup_error:
+                e.add_note(f"Failed to remove partial destination {dest_name!r}: {cleanup_error}")
+            raise
+
+        old_consolidated_items = dict(consolidated.metadata) if consolidated is not None else None
+        if consolidated_documents is not None and new_consolidated is not None:
+            try:
+                await store_documents(self.store_path, consolidated_documents)
+            except Exception as e:
+                if consolidated is not None and old_consolidated_items is not None:
+                    consolidated.metadata.clear()
+                    consolidated.metadata.update(old_consolidated_items)
+                try:
+                    await rollback_destination()
+                except OSError as cleanup_error:
+                    e.add_note(
+                        f"Failed to remove partial destination {dest_name!r}: {cleanup_error}"
+                    )
+                raise
+
+            if consolidated is not None:
+                consolidated.metadata.clear()
+                consolidated.metadata.update(new_consolidated.metadata)
+
+        await source_path.delete_dir()
 
 
 @dataclass(frozen=True)
@@ -3186,9 +3339,16 @@ class Group(SyncMixin):
     def move(self, source: str, dest: str) -> None:
         """Move a sub-group or sub-array from one path to another.
 
-        Notes
-        -----
-        Not implemented
+        Both paths are relative to this group and must be in the same store.
+        The destination must not already exist. The source tree remains
+        readable until the complete destination tree has been written.
+
+        Parameters
+        ----------
+        source : str
+            Path to the group or array to move.
+        dest : str
+            New path for the group or array.
         """
         return self._sync(self._async_group.move(source, dest))
 
