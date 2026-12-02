@@ -111,13 +111,28 @@ Consolidated metadata is intended for read-heavy use cases on slowly changing
 hierarchies. For hierarchies where new nodes are constantly being added,
 removed, or modified, consolidated metadata may not be desirable.
 
-1. It will add some overhead to each update operation, since the metadata
-   would need to be re-consolidated to keep it in sync with the store.
-2. Readers using consolidated metadata will regularly see a "past" version
-   of the metadata, at the time they read the root node with its consolidated
-   metadata. Readers who need the latest view of a changing hierarchy can pass
-   `use_consolidated=False` to [`zarr.open_group`][] to always read child
-   metadata directly from the store.
+When a Group opened with consolidated metadata is itself writable, adding or
+removing a child through that Group (for example `group.create_group("later")`,
+`group.create_array("right", ...)`, or `del group["left"]`) updates the
+consolidated index held by that view and rewrites the consolidated metadata
+document. The same handle therefore answers path lookups and enumeration from
+the updated index immediately, and a Group opened again in consolidated mode
+from another client reads the same directory. Changes made through a child
+Group reached from the consolidated view are maintained in the same root
+index. If the updated consolidated document cannot be stored, the in-memory
+index is restored to its previous contents, so the existing view and a freshly
+reopened consolidated view keep agreeing on the last confirmed document and
+the operation can be retried on the same object.
+
+This maintenance only covers child-node additions and removals made through
+the consolidated Group handles in the current process. Changes made by other
+processes or external writers, as well as updates to node attributes or array
+data that do not change the directory, are not propagated into an existing
+consolidated index; re-run [`zarr.consolidate_metadata`][] to refresh it.
+Readers that opened a consolidated view before a change keep using the
+snapshot they loaded. Readers who need the latest view of a changing hierarchy
+can pass `use_consolidated=False` to [`zarr.open_group`][] to always read child
+metadata directly from the store.
 
 ## Stores Without Support for Consolidated Metadata
 

@@ -53,7 +53,6 @@ from zarr.core.metadata.io import (
     encode_documents,
     save_metadata,
     save_new_metadata,
-    store_documents,
 )
 from zarr.core.metadata.v3 import AllowedExtraField, check_storable, parse_extra_fields
 from zarr.core.sync import SyncMixin, sync
@@ -74,6 +73,8 @@ if TYPE_CHECKING:
     from collections.abc import (
         AsyncGenerator,
         AsyncIterator,
+        Awaitable,
+        Callable,
         Coroutine,
         Generator,
         Iterable,
@@ -519,6 +520,11 @@ class AsyncGroup:
 
     metadata: GroupMetadata
     store_path: StorePath
+    #: The root group of the consolidated metadata tree this view reads from.
+    #: Child groups served from consolidated metadata share the root's index and
+    #: carry this reference, so a change at any depth rewrites the same
+    #: consolidated document. ``None`` means this group is itself the root.
+    cm_root: AsyncGroup | None = field(default=None, compare=False, repr=False)
 
     # TODO: make this correct and work
     # TODO: ensure that this can be bound properly to subclass of AsyncGroup
@@ -767,6 +773,22 @@ class AsyncGroup:
         await async_api.save_array(
             store=path, arr=value, zarr_format=self.metadata.zarr_format, overwrite=True
         )
+        if self.metadata.consolidated_metadata is not None:
+            # The fast path does not return the array; read its metadata back so the
+            # consolidated index records exactly the document that was stored.
+            node = await get_node(
+                store=path.store, path=path.path, zarr_format=self.metadata.zarr_format
+            )
+            if not isinstance(node, AsyncArray):
+                msg = f"Expected an array at {path.path!r}, got {type(node).__name__}."
+                raise TypeError(msg)
+
+            def _add(
+                children: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata],
+            ) -> None:
+                children[key] = node.metadata
+
+            await self._commit_consolidated_index(_add)
 
     async def getitem(
         self,
@@ -837,10 +859,75 @@ class AsyncGroup:
             key = "/".join([prefix.lstrip("/"), key])
         store_path = StorePath(store=store_path.store, path=key)
 
+        consolidated_root = self.cm_root if self.cm_root is not None else self
         if isinstance(metadata, GroupMetadata):
-            return AsyncGroup(metadata=metadata, store_path=store_path)
+            return AsyncGroup(metadata=metadata, store_path=store_path, cm_root=consolidated_root)
         else:
             return AsyncArray(metadata=metadata, store_path=store_path)
+
+    def _consolidated_root(self) -> AsyncGroup:
+        """The group that owns the consolidated metadata document backing this view.
+
+        Every handle reached through a consolidated index shares the same nested
+        ``GroupMetadata`` tree, and child handles carry a reference to the root
+        group. Mutations at any depth therefore persist through the root's
+        consolidated document (the root ``.zmetadata`` for Zarr v2 or the root
+        ``zarr.json`` for Zarr v3). A group without a root reference is its own
+        consolidated root.
+        """
+        return self.cm_root if self.cm_root is not None else self
+
+    async def _commit_consolidated_index(
+        self,
+        mutate: Callable[[dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata]], None],
+        *,
+        before_commit: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Apply an immediate-child change to this group's consolidated index.
+
+        ``before_commit`` performs the storage side effect that must happen first
+        (for a deletion, removing the member's directory); a failure there leaves the
+        index untouched. Then ``mutate`` updates the live consolidated-metadata mapping
+        in place, so every handle sharing the index (including a parent group's view)
+        sees the change. The root documents are encoded fresh from that updated tree
+        and stored; if encoding or storing the updated document fails, the mapping is
+        restored to its previous contents. Encoding after the side effect also means
+        concurrent commits each serialize the deletions/additions already applied to
+        the shared tree. Thus an unconfirmed modification never leaves the in-memory
+        index visible through this view while a reopened consolidated view still reads
+        the last durable index, and the same object can retry the operation.
+        """
+        consolidated = self.metadata.consolidated_metadata
+        if consolidated is None:
+            # This group is not served from a consolidated index; there is nothing to
+            # maintain here.
+            return
+        children = consolidated.metadata
+        if before_commit is not None:
+            await before_commit()
+        previous = dict(children)
+        mutate(children)
+        root = self._consolidated_root()
+        commit_error: Exception | None = None
+        try:
+            documents = encode_documents(root.store_path, root.metadata)
+            # Wait for every document write to settle. If one write is rejected
+            # (for example a fault at the consolidated-document boundary), sibling
+            # writes must not still be in flight when the caller reopens the store.
+            outcomes = await asyncio.gather(
+                *(set_or_delete(root.store_path / key, value) for key, value in documents.items()),
+                return_exceptions=True,
+            )
+            for outcome in outcomes:
+                if isinstance(outcome, Exception):
+                    commit_error = outcome
+                    break
+        except Exception as exc:  # noqa: BLE001 -- roll the index back if the commit is unconfirmed
+            commit_error = exc
+        if commit_error is not None:
+            children.clear()
+            children.update(previous)
+            raise commit_error
 
     async def delitem(self, key: str) -> None:
         """Delete a group member.
@@ -855,20 +942,18 @@ class AsyncGroup:
         if consolidated is None:
             await store_path.delete_dir()
             return
-        # Encode the group metadata without the member before deleting it: metadata that
-        # cannot be stored then fails with the store and this group untouched. What is
-        # stored is encoded after the deletion, from the metadata as it then is, so
-        # concurrent deletions each store the deletions made before them.
-        members = {name: node for name, node in consolidated.metadata.items() if name != key}
-        encode_documents(
-            self.store_path,
-            replace(self.metadata, consolidated_metadata=replace(consolidated, metadata=members)),
-        )
-        await store_path.delete_dir()
-        # In place, so every handle sharing this consolidated metadata (a parent's or a
-        # subgroup's) sees the deletion.
-        consolidated.metadata.pop(key, None)
-        await store_documents(self.store_path, encode_documents(self.store_path, self.metadata))
+
+        async def _delete_member_dir() -> None:
+            await store_path.delete_dir()
+
+        def _remove(
+            children: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata],
+        ) -> None:
+            # In place, so every handle sharing this consolidated metadata (a parent's
+            # or a subgroup's) sees the deletion once it is committed.
+            children.pop(key, None)
+
+        await self._commit_consolidated_index(_remove, before_commit=_delete_member_dir)
 
     async def get[DefaultT](
         self, key: str, default: DefaultT | None = None
@@ -1090,11 +1175,61 @@ class AsyncGroup:
         g : AsyncGroup
         """
         attributes = attributes or {}
-        return await type(self).from_store(
-            self.store_path / name,
-            attributes=attributes,
-            overwrite=overwrite,
-            zarr_format=self.metadata.zarr_format,
+        child_store_path = self.store_path / name
+        consolidated = self.metadata.consolidated_metadata
+        if consolidated is None:
+            return await type(self).from_store(
+                child_store_path,
+                attributes=attributes,
+                overwrite=overwrite,
+                zarr_format=self.metadata.zarr_format,
+            )
+
+        root = self._consolidated_root()
+        try:
+            created = await type(self).from_store(
+                child_store_path,
+                attributes=attributes,
+                overwrite=overwrite,
+                zarr_format=self.metadata.zarr_format,
+            )
+        except ContainsGroupError:
+            if overwrite or name in consolidated.metadata:
+                raise
+            # A previous attempt may have written the group's documents but failed
+            # before the consolidated index was committed. Adopt the existing group
+            # and bring the index up to date, so retrying on the same view succeeds.
+            existing = await get_node(
+                store=child_store_path.store,
+                path=child_store_path.path,
+                zarr_format=self.metadata.zarr_format,
+            )
+            if not isinstance(existing, AsyncGroup):
+                raise
+            registered_metadata = replace(
+                existing.metadata,
+                consolidated_metadata=ConsolidatedMetadata(metadata={}),
+            )
+        else:
+            # New child groups carry an explicit empty consolidated index, matching
+            # what consolidate_metadata writes for leaf groups.
+            registered_metadata = replace(
+                created.metadata,
+                consolidated_metadata=ConsolidatedMetadata(metadata={}),
+            )
+
+        def _add(
+            children: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata],
+        ) -> None:
+            children[name] = registered_metadata
+
+        await self._commit_consolidated_index(_add)
+        # Return a handle bound to the metadata object now held by the shared index
+        # tree, so further children created through it update the same index.
+        return AsyncGroup(
+            metadata=registered_metadata,
+            store_path=child_store_path,
+            cm_root=root,
         )
 
     async def require_group(self, name: str, overwrite: bool = False) -> AsyncGroup:
@@ -1280,28 +1415,53 @@ class AsyncGroup:
         compressors = _parse_deprecated_compressor(
             compressor, compressors, zarr_format=self.metadata.zarr_format
         )
-        return await create_array(
-            store=self.store_path,
-            name=name,
-            shape=shape,
-            dtype=dtype,
-            data=data,
-            chunks=chunks,
-            shards=shards,
-            filters=filters,
-            compressors=compressors,
-            serializer=serializer,
-            fill_value=fill_value,
-            order=order,
-            zarr_format=self.metadata.zarr_format,
-            attributes=attributes,
-            chunk_key_encoding=chunk_key_encoding,
-            dimension_names=dimension_names,
-            storage_options=storage_options,
-            overwrite=overwrite,
-            config=config,
-            write_data=write_data,
-        )
+        consolidated = self.metadata.consolidated_metadata
+        try:
+            array = await create_array(
+                store=self.store_path,
+                name=name,
+                shape=shape,
+                dtype=dtype,
+                data=data,
+                chunks=chunks,
+                shards=shards,
+                filters=filters,
+                compressors=compressors,
+                serializer=serializer,
+                fill_value=fill_value,
+                order=order,
+                zarr_format=self.metadata.zarr_format,
+                attributes=attributes,
+                chunk_key_encoding=chunk_key_encoding,
+                dimension_names=dimension_names,
+                storage_options=storage_options,
+                overwrite=overwrite,
+                config=config,
+                write_data=write_data,
+            )
+        except ContainsArrayError:
+            if consolidated is None or overwrite or name in consolidated.metadata:
+                raise
+            # Retry after an index-commit failure left the array on disk but
+            # unindexed: adopt its stored metadata instead of failing again.
+            existing = await get_node(
+                store=(self.store_path / name).store,
+                path=(self.store_path / name).path,
+                zarr_format=self.metadata.zarr_format,
+            )
+            if not isinstance(existing, AsyncArray):
+                raise
+            array = existing
+        if consolidated is not None:
+            array_metadata = array.metadata
+
+            def _add(
+                children: dict[str, ArrayV2Metadata | ArrayV3Metadata | GroupMetadata],
+            ) -> None:
+                children[name] = array_metadata
+
+            await self._commit_consolidated_index(_add)
+        return array
 
     async def require_array(
         self,
