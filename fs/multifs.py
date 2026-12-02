@@ -6,6 +6,7 @@ from __future__ import absolute_import, print_function, unicode_literals
 import typing
 
 from collections import OrderedDict, namedtuple
+from itertools import islice
 from operator import itemgetter
 from six import text_type
 
@@ -69,6 +70,7 @@ class MultiFS(FS):
         self._sort_index = 0
         self._filesystems = {}  # type: MutableMapping[Text, _PrioritizedFS]
         self._fs_sequence = None  # type: Optional[List[Tuple[Text, FS]]]
+        self._mount_generation = 0
         self._closed = False
 
     def __repr__(self):
@@ -109,6 +111,7 @@ class MultiFS(FS):
             priority=(priority, self._sort_index), fs=fs
         )
         self._sort_index += 1
+        self._mount_generation += 1
         self._resort()
 
         if write:
@@ -135,6 +138,20 @@ class MultiFS(FS):
         # type: () -> None
         """Force `iterate_fs` to re-sort on next reference."""
         self._fs_sequence = None
+
+    @property
+    def mount_generation(self):
+        # type: () -> int
+        """`int`: monotonically increasing token for the mount configuration.
+
+        The value changes every time a filesystem is added (or the
+        `MultiFS` is closed). Callers paging through a directory may store
+        the generation alongside their offset and compare it before
+        requesting the next page; a difference means the layer order or the
+        set of mounted filesystems changed, so any previously fetched pages
+        are stale and the scan should be restarted.
+        """
+        return self._mount_generation
 
     def iterate_fs(self):
         # type: () -> Iterator[Tuple[Text, FS]]
@@ -196,6 +213,7 @@ class MultiFS(FS):
                     fs.close()
             finally:
                 self._filesystems.clear()
+                self._mount_generation += 1
                 self._resort()
 
     def getinfo(self, path, namespaces=None):
@@ -266,20 +284,47 @@ class MultiFS(FS):
     ):
         # type: (...) -> Iterator[Info]
         self.check()
+        # Resolve the visible resource exactly like `which`/`getinfo`, so a
+        # directory shadowed by a file (or present in no layer) is reported
+        # with the same error the rest of the API would raise.
+        delegate_fs = self._delegate(path)
+        if delegate_fs is None:
+            raise errors.ResourceNotFound(path)
+
+        # Build the single, merged directory view before applying any paging.
+        # Each layer keeps its own ordering, and the first layer (in priority
+        # order) that contains a name wins, so duplicate entries in lower
+        # layers can never shift the offsets of the merged view.
+        merged = self._scandir_merged(path, namespaces)
+        if page is None:
+            return merged
+
+        start, end = page
+        return islice(merged, start, end)
+
+    def _scandir_merged(self, path, namespaces):
+        # type: (Text, Optional[Collection[Text]]) -> Iterator[Info]
+        """Yield `Info` for the unified directory view at ``path``.
+
+        Layers are scanned in priority order; an entry name contributed by a
+        higher priority layer hides any same-named entry in the layers below
+        it. The yielded `Info` always comes from the layer that actually owns
+        the visible entry, so the metadata matches `which` and `getinfo`.
+        """
         seen = set()  # type: MutableSet[Text]
-        exists = False
         for _name, fs in self.iterate_fs():
             try:
-                for info in fs.scandir(path, namespaces=namespaces, page=page):
-                    if info.name not in seen:
-                        yield info
-                        seen.add(info.name)
-                exists = True
+                for info in fs.scandir(path, namespaces=namespaces):
+                    if info.name in seen:
+                        continue
+                    seen.add(info.name)
+                    yield info
             except errors.ResourceNotFound:
-                pass
-
-        if not exists:
-            raise errors.ResourceNotFound(path)
+                # The directory is not present in this layer; fall through
+                # to the next one. This also covers lazy filesystems (e.g.
+                # OSFS) that only signal the missing directory while the
+                # iterator is being consumed.
+                continue
 
     def readbytes(self, path):
         # type: (Text) -> bytes
