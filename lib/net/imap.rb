@@ -3216,7 +3216,15 @@ module Net
     # {[IMAP4rev2 §6.3.1]}[https://www.rfc-editor.org/rfc/rfc9051#section-6.3.1]
     # to enable the specified server +capabilities+.  Each capability may be an
     # array, string, or symbol.  Returns a list of the capabilities that were
-    # enabled.
+    # confirmed by the server's +ENABLED+ responses to this command.
+    # Requested capabilities that the server did not confirm are not included.
+    #
+    # When the server sends multiple +ENABLED+ responses to this command, the
+    # returned list combines all of them.  Any +ENABLED+ responses that were
+    # received before this command was sent are ignored.  When the server
+    # replies with a tagged +NO+ or +BAD+ response, the capabilities that were
+    # confirmed by +ENABLED+ responses are still recorded by #enabled, and the
+    # error response is raised.
     #
     # The +ENABLE+ command is only valid in the _authenticated_ state, before
     # any mailbox is selected.
@@ -3315,9 +3323,13 @@ module Net
         .uniq
         .map { Atom[_1] }
       synchronize do
-        send_command("ENABLE", *capabilities)
-        result = clear_responses("ENABLED").last || []
-        @enabled.merge(result.map(&:upcase))
+        clear_responses("ENABLED") # discard any stale ENABLED responses
+        begin
+          send_command("ENABLE", *capabilities)
+        ensure
+          result = clear_responses("ENABLED").flatten(1)
+          @enabled.merge(result.map(&:upcase))
+        end
         result
       end
     end
