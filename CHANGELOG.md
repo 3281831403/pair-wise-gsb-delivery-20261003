@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## Unreleased
 
+### Fixed
+
+- Metric shortcut name collisions between groups. When two metrics from different groups generate the same shortcut method name (e.g. `done` in group `job_io` and `io_done` in group `job` both map to `Yabeda.job_io_done`), both metrics are now registered and reported to adapters independently, remain accessible through their groups (`Yabeda.job_io.done` and `Yabeda.job.io_done`), and calling the ambiguous shortcut raises `Yabeda::AmbiguousMetricNameError` naming the involved groups.
+
 ## 0.16.0 - 2026-03-12
 
 ### Added

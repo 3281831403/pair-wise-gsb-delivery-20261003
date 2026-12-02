@@ -70,6 +70,10 @@ And then execute:
     end
     ```
 
+    Metrics are also accessible by shortcut methods on the `Yabeda` module itself (e.g. `Yabeda.your_app_bells_rang_count`).
+    If a shortcut name is ambiguous (e.g. counter `done` in group `job_io` and counter `io_done` in group `job` both map to
+    `Yabeda.job_io_done`), calling it raises `Yabeda::AmbiguousMetricNameError` — use group-qualified access instead.
+
  4. Setup collecting of metrics that do not tied to specific events in you application. E.g.: reporting your app's current state
     ```ruby
     Yabeda.configure do

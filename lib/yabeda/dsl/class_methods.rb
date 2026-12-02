@@ -141,12 +141,29 @@ module Yabeda
       private
 
       def register_metric(metric)
-        name = [metric.group, metric.name].compact.join("_")
-        ::Yabeda.define_singleton_method(name) { metric }
-        ::Yabeda.metrics[name] = metric
+        identity = [metric.group, metric.name]
+        ::Yabeda.metrics[identity] = metric
+        register_shortcut_for(identity)
         register_group_for(metric) if metric.group
         metric.adapters.each_value { |adapter| adapter.register!(metric) } if ::Yabeda.configured?
         metric
+      end
+
+      # Defines a shortcut method on +Yabeda+ module (like +Yabeda.job_io_done+) unless the
+      # generated name is shared by multiple metrics. In the latter case the shortcut method
+      # raises +AmbiguousMetricNameError+ and metrics remain accessible through their groups.
+      def register_shortcut_for(identity)
+        shortcut = identity.compact.join("_")
+        identities = ::Yabeda.metric_shortcuts[shortcut] ||= Concurrent::Array.new
+        identities.push(identity) unless identities.include?(identity)
+
+        if identities.size > 1
+          ::Yabeda.define_singleton_method(shortcut) do
+            raise ::Yabeda::AmbiguousMetricNameError.new(shortcut, ::Yabeda.metric_shortcuts[shortcut])
+          end
+        else
+          ::Yabeda.define_singleton_method(shortcut) { ::Yabeda.metrics[identity] }
+        end
       end
 
       def register_group_for(metric)

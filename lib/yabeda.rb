@@ -19,9 +19,15 @@ module Yabeda
   class << self
     extend Forwardable
 
-    # @return [Hash<String, Yabeda::Metric>] All registered metrics
+    # @return [Hash<Array, Yabeda::Metric>] All registered metrics by their [group, name] identities
     def metrics
       @metrics ||= Concurrent::Hash.new
+    end
+
+    # @return [Hash<String, Array<Array>>] Metric identities ([group, name] pairs) by shortcut method name
+    # @api private
+    def metric_shortcuts
+      @metric_shortcuts ||= Concurrent::Hash.new
     end
 
     # @return [Hash<String, Yabeda::Group>] All registered metrics
@@ -144,7 +150,8 @@ module Yabeda
       @adapters = nil
       groups.each_key { |group| singleton_class.send(:remove_method, group) if group && respond_to?(group) }
       @groups = nil
-      metrics.each_key { |metric| singleton_class.send(:remove_method, metric) if respond_to?(metric) }
+      metric_shortcuts.each_key { |name| singleton_class.send(:remove_method, name) if respond_to?(name) }
+      @metric_shortcuts = nil
       @metrics = nil
       collectors.clear
       configurators.clear

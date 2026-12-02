@@ -59,7 +59,11 @@ module Yabeda
       def resolve_metric(instance_or_name)
         return instance_or_name if instance_or_name.is_a? Yabeda::Metric
 
-        Yabeda.metrics.fetch(instance_or_name.to_s)
+        name = instance_or_name.to_s
+        matches = Yabeda.metrics.values.select { |metric| [metric.group, metric.name].compact.join("_") == name }
+        raise KeyError, "Metric #{name} is not registered or ambiguous" unless matches.one?
+
+        matches.first
       end
 
       # Filter metric changes by tags.
