@@ -1373,16 +1373,39 @@ class AsyncGroup:
         Parameters
         ----------
         new_attributes : dict
-            New attributes to set on the group.
+            Attributes to merge into the group's current attributes. Keys not
+            present in `new_attributes` keep their current values.
 
         Returns
         -------
         self : AsyncGroup
-        """
-        self.metadata.attributes.update(new_attributes)
 
-        # Write new metadata
-        await self._save_metadata()
+        Notes
+        -----
+        The merged document is encoded and written to the store before this
+        group's metadata is replaced. A value that cannot be JSON-encoded, or a
+        store that rejects the write, therefore leaves this object -- and any
+        attribute mapping or nested object already handed to a reader --
+        observing the last successfully persisted version. The encoding or
+        store exception is propagated unchanged.
+        """
+        # Build the candidate attributes from the last accepted version without
+        # mutating the live metadata or the caller's mapping.
+        merged_attributes = {**self.metadata.attributes, **new_attributes}
+        new_metadata = replace(self.metadata, attributes=merged_attributes)
+
+        # Encode every document first: an un-encodable value fails here, before
+        # the store is touched and before the live view changes.
+        documents = encode_documents(self.store_path, new_metadata)
+
+        # Store the encoded documents. If the store rejects a write, the
+        # original exception propagates and self.metadata stays at the last
+        # accepted version.
+        await store_documents(self.store_path, documents)
+
+        # Both encoding and storage accepted the update; publish the new
+        # metadata on this same object so existing references observe it.
+        object.__setattr__(self, "metadata", new_metadata)
 
         return self
 
