@@ -103,8 +103,13 @@ class BulkCopyFailed(FSError):
 
     default_message = "One or more copy operations failed (see errors attribute)"
 
-    def __init__(self, errors):  # noqa: D107
+    def __init__(self, errors, report=None):  # noqa: D107
+        # type: (typing.List[Exception], Optional[object]) -> None
         self.errors = errors
+        # Optional ~fs._bulk.CopyReport with the per-item state of the
+        # whole batch, so callers can read completed and failed items
+        # without inferring progress from the raised exceptions' strings.
+        self.report = report
         super(BulkCopyFailed, self).__init__()
 
 

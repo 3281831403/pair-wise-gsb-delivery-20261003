@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   ([#535](https://github.com/PyFilesystem/pyfilesystem2/issues/535)).
 - Fixed a bug where files could be truncated or deleted when moved / copied onto itself.
   Closes [#546](https://github.com/PyFilesystem/pyfilesystem2/issues/546)
+- Fixed parallel directory copies invoking `on_copy` while files were only
+  queued, before the worker threads had written them. The callback now runs
+  only after a file has landed successfully (in completion order), while the
+  single-threaded (`workers=0`) callback still runs immediately after each
+  copy returns. `fs.copy.copy_dir` (and `copy_fs`) now return a
+  `fs._bulk.CopyReport` with per-item scan sequence, paths, status,
+  completion order and callback errors; failed items are reported as
+  structured `fs._bulk.CopyItemError` values (with `stage` and
+  `original_error`) on `BulkCopyFailed.errors` / `BulkCopyFailed.report`,
+  and a callback error in a threaded batch no longer stops the other copies.
 
 ## [2.4.16] - 2022-05-02
 

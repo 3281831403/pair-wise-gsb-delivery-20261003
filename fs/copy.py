@@ -16,6 +16,7 @@ from .walk import Walker
 if typing.TYPE_CHECKING:
     from typing import Callable, Optional, Text, Union
 
+    from ._bulk import CopyReport
     from .base import FS
 
     _OnCopy = Callable[[FS, Text, FS, Text], object]
@@ -29,7 +30,7 @@ def copy_fs(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy the contents of one filesystem to another.
 
     Arguments:
@@ -60,7 +61,7 @@ def copy_fs_if_newer(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy the contents of one filesystem to another, checking times.
 
     .. deprecated:: 2.5.0
@@ -84,7 +85,7 @@ def copy_fs_if(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy the contents of one filesystem to another, depending on a condition.
 
     Arguments:
@@ -334,7 +335,7 @@ def copy_dir(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy a directory from one filesystem to another.
 
     Arguments:
@@ -354,7 +355,7 @@ def copy_dir(
             resources (defaults to `False`).
 
     """
-    copy_dir_if(
+    return copy_dir_if(
         src_fs,
         src_path,
         dst_fs,
@@ -377,7 +378,7 @@ def copy_dir_if_newer(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy a directory from one filesystem to another, checking times.
 
     .. deprecated:: 2.5.0
@@ -387,7 +388,7 @@ def copy_dir_if_newer(
     warnings.warn(
         "copy_dir_if_newer is deprecated. Use copy_dir_if instead.", DeprecationWarning
     )
-    copy_dir_if(
+    return copy_dir_if(
         src_fs,
         src_path,
         dst_fs,
@@ -411,7 +412,7 @@ def copy_dir_if(
     workers=0,  # type: int
     preserve_time=False,  # type: bool
 ):
-    # type: (...) -> None
+    # type: (...) -> CopyReport
     """Copy a directory from one filesystem to another, depending on a condition.
 
     Arguments:
@@ -423,13 +424,28 @@ def copy_dir_if(
         walker (~fs.walk.Walker, optional): A walker object that will be
             used to scan for files in ``src_fs``. Set this if you only want
             to consider a sub-set of the resources in ``src_fs``.
-        on_copy (callable):A function callback called after a single file copy
-            is executed. Expected signature is ``(src_fs, src_path, dst_fs,
-            dst_path)``.
+        on_copy (callable): A function callback called *after* a single file
+            has been successfully copied and is present on the destination.
+            Expected signature is ``(src_fs, src_path, dst_fs, dst_path)``.
+            With ``workers=0`` (the default) it is invoked immediately after
+            each copy returns, in scan order, exactly as before; a callback
+            error propagates straight away and stops the scan. With
+            ``workers>0`` notifications are delivered as copies complete
+            (in completion order), and every item keeps its scan sequence so
+            a scan-order consumer can reconstruct the original order. A
+            callback error in a threaded batch is recorded on the report and
+            does not interrupt the other copies.
         workers (int): Use ``worker`` threads to copy data, or ``0`` (default) for
             a single-threaded copy.
         preserve_time (bool): If `True`, try to preserve mtime of the
             resources (defaults to `False`).
+
+    Returns:
+        ~fs._bulk.CopyReport: Per-item state in scan order. When one or more
+        file copies fail, `~fs.errors.BulkCopyFailed` is raised after the
+        batch finishes; its ``errors`` attribute holds structured
+        `~fs._bulk.CopyItemError` objects (with ``src_path``/``dst_path``
+        and ``stage``) and its ``report`` attribute carries the full state.
 
     See Also:
         `~fs.copy.copy_file_if` for the full list of supported values for the
@@ -450,8 +466,11 @@ def copy_dir_if(
     ) as _dst_fs:
         with _src_fs.lock(), _dst_fs.lock():
             _thread_safe = is_thread_safe(_src_fs, _dst_fs)
+            num_workers = workers if _thread_safe else 0
             with Copier(
-                num_workers=workers if _thread_safe else 0, preserve_time=preserve_time
+                num_workers=num_workers,
+                preserve_time=preserve_time,
+                on_copy=on_copy,
             ) as copier:
                 for dir_path in walker.files(_src_fs, _src_path):
                     copy_path = combine(_dst_path, frombase(_src_path, dir_path))
@@ -459,7 +478,12 @@ def copy_dir_if(
                         _src_fs, dir_path, _dst_fs, copy_path, condition
                     ):
                         copier.copy(_src_fs, dir_path, _dst_fs, copy_path)
-                        on_copy(_src_fs, dir_path, _dst_fs, copy_path)
+                        if num_workers == 0:
+                            # Single-threaded legacy behaviour: the copy
+                            # has fully returned and the file is already on
+                            # the destination before the callback runs.
+                            on_copy(_src_fs, dir_path, _dst_fs, copy_path)
+            return copier.build_report()
 
 
 def _copy_is_necessary(
