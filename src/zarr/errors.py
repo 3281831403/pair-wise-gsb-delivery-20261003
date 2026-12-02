@@ -7,6 +7,7 @@ __all__ = [
     "ContainsArrayAndGroupError",
     "ContainsArrayError",
     "ContainsGroupError",
+    "CopyError",
     "DataTypeValidationError",
     "GroupNotFoundError",
     "MetadataValidationError",
@@ -173,3 +174,22 @@ class ChunkNotFoundError(BaseZarrError):
     """
     Raised when a chunk that was expected to exist in storage was not retrieved successfully.
     """
+
+
+class CopyError(BaseZarrError):
+    """
+    Raised when a store-to-store key copy cannot be completed.
+
+    The exception carries a partial-result snapshot describing every key the
+    failing call actually wrote, so callers can safely retry. Destination keys
+    the call never owned are never removed or reported as copied.
+
+    Attributes
+    ----------
+    result
+        Snapshot of the copy state at the point of failure.
+    """
+
+    def __init__(self, message: str, result: object) -> None:
+        super().__init__(message)
+        self.result = result

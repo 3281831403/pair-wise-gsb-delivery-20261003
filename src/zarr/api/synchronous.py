@@ -8,6 +8,7 @@ from zarr.core.array import DEFAULT_FILL_VALUE, Array, AsyncArray, CompressorLik
 from zarr.core.group import Group
 from zarr.core.sync import sync
 from zarr.core.sync_group import create_hierarchy
+from zarr.storage._copy import CopyResult
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from zarr.types import AnyArray
 
 __all__ = [
+    "CopyResult",
     "array",
     "consolidate_metadata",
     "copy",
@@ -125,11 +127,68 @@ def copy_all(*args: Any, **kwargs: Any) -> tuple[int, int, int]:
     return sync(async_api.copy_all(*args, **kwargs))
 
 
-def copy_store(*args: Any, **kwargs: Any) -> tuple[int, int, int]:
+def copy_store(
+    source: StoreLike,
+    dest: StoreLike,
+    source_path: str = "",
+    dest_path: str = "",
+    *,
+    if_exists: Literal["raise", "skip", "replace"] = "raise",
+) -> CopyResult:
     """
-    Not implemented.
+    Copy a key prefix from one store into another, preserving raw payloads.
+
+    Keys are copied as opaque bytes, so compressed chunks, unknown metadata
+    documents and key-name semantics survive the copy without being decoded or
+    re-encoded. The source key set is enumerated once, before any writes, which
+    also backs the default conflict pre-flight check.
+
+    Parameters
+    ----------
+    source
+        The store-like object to copy keys from.
+    dest
+        The store-like object to copy keys into.
+    source_path
+        Prefix within ``source`` to copy. Defaults to the store root.
+    dest_path
+        Prefix within ``dest`` to copy into. Defaults to the store root.
+    if_exists
+        Conflict policy for destination keys that already exist:
+
+        - ``"raise"`` (default): check every planned key first and refuse the
+          whole call before writing anything if any destination key exists.
+        - ``"skip"``: leave existing destination values untouched.
+        - ``"replace"``: overwrite existing destination values.
+
+    Returns
+    -------
+    CopyResult
+        Breakdown of copied, pre-existing, vanished-source and never-touched
+        destination keys.
+
+    Raises
+    ------
+    CopyError
+        If a conflict is found under ``if_exists="raise"`` or a store
+        operation fails mid-copy. The exception's ``result`` attribute reports
+        every key the call had actually written; destination keys the call
+        never owned are never deleted.
+
+    See Also
+    --------
+    zarr.api.asynchronous.copy_store : asynchronous counterpart
+    zarr.storage.copy_store : underlying implementation
     """
-    return sync(async_api.copy_store(*args, **kwargs))
+    return sync(
+        async_api.copy_store(
+            source,
+            dest,
+            source_path=source_path,
+            dest_path=dest_path,
+            if_exists=if_exists,
+        )
+    )
 
 
 def load(

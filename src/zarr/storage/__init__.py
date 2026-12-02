@@ -6,6 +6,7 @@ from types import ModuleType
 from typing import Any
 
 from zarr.errors import ZarrDeprecationWarning
+from zarr.storage._copy import CopyResult, copy_store
 from zarr.storage._common import StoreLike, StorePath
 from zarr.storage._fsspec import FsspecStore
 from zarr.storage._local import LocalStore
@@ -17,6 +18,7 @@ from zarr.storage._wrapper import WrapperStore
 from zarr.storage._zip import ZipStore
 
 __all__ = [
+    "CopyResult",
     "FsspecStore",
     "GpuMemoryStore",
     "LocalStore",
@@ -31,6 +33,7 @@ __all__ = [
     "URLPipeline",
     "WrapperStore",
     "ZipStore",
+    "copy_store",
 ]
 
 
