@@ -11,6 +11,50 @@ class ZipFileTest < Minitest::Test
   include CommonZipFileFixture
   include ZipEntryData
 
+  class TrackingStringIO < StringIO
+    attr_reader :write_count
+
+    def initialize(...)
+      super
+      @write_count = 0
+    end
+
+    def write(...)
+      @write_count += 1
+      super
+    end
+
+    def written?
+      write_count.positive?
+    end
+  end
+
+  class ReadOnlyStringIO < StringIO
+    def initialize
+      super(+'', 'r')
+    end
+  end
+
+  class FailingStringIO < StringIO
+    def initialize
+      super(+'')
+    end
+
+    def write(...)
+      raise IOError, 'write failed'
+    end
+  end
+
+  class TruncateFailingStringIO < StringIO
+    def initialize(content)
+      super(content.dup)
+    end
+
+    def truncate(_length)
+      raise IOError, 'truncate failed'
+    end
+  end
+
   OK_DELETE_FILE = 'test/data/generated/okToDelete.txt'
   OK_DELETE_MOVED_FILE = 'test/data/generated/okToDeleteMoved.txt'
 
@@ -240,6 +284,247 @@ class ZipFileTest < Minitest::Test
     # Ensure the buffer isn't changed.
     assert_same(string_io, zf.write_buffer(string_io))
     assert_equal(data, string_io.string)
+  end
+
+  def test_export_buffer_writes_a_full_archive_when_modified
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = StringIO.new
+
+    zf = Zip::File.open_buffer(source)
+    zf.get_output_stream('b') { |stream| stream.write('b contents') }
+    result = zf.export_buffer(destination)
+
+    assert_same(destination, result)
+    result.rewind
+    assert_equal([%w[a b], 'archive comment'], archive_contents(result))
+    assert_equal(11, source.pos)
+    assert_equal(zip_with_entry_a, source.string)
+    assert_predicate(zf, :commit_required?)
+  end
+
+  def test_export_buffer_writes_a_full_archive_when_unchanged
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = StringIO.new
+
+    zf = Zip::File.open_buffer(source)
+    result = zf.export_buffer(destination)
+
+    assert_same(destination, result)
+    result.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(result))
+    assert_equal(11, source.pos)
+    assert_equal(zip_with_entry_a, source.string)
+  end
+
+  def test_export_buffer_copies_unchanged_entries_without_recompressing
+    source = StringIO.new(zip_with_deflated_entry)
+    zf = Zip::File.open_buffer(source)
+    original_entry = zf.get_entry('a')
+
+    destination = zf.export_buffer(StringIO.new)
+    destination.rewind
+    exported = Zip::File.open_buffer(destination)
+    exported_entry = exported.get_entry('a')
+
+    assert_equal(original_entry.compression_method, exported_entry.compression_method)
+    assert_equal(original_entry.compressed_size, exported_entry.compressed_size)
+    assert_equal(original_entry.crc, exported_entry.crc)
+    assert_equal(original_entry.extra.to_local_bin, exported_entry.extra.to_local_bin)
+    assert_equal(zf.comment, exported.comment)
+  end
+
+  def test_export_buffer_keeps_binary_encoding_and_bytes
+    archive_data = zip_with_entry_a
+    source = StringIO.new(archive_data)
+    destination = StringIO.new
+
+    Zip::File.open_buffer(source).export_buffer(destination)
+
+    assert_equal(Encoding::ASCII_8BIT, destination.string.encoding)
+    assert_equal(archive_data, destination.string)
+  end
+
+  def test_write_buffer_writes_a_full_archive_to_a_different_unchanged_buffer
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = StringIO.new
+
+    zf = Zip::File.open_buffer(source)
+    result = zf.write_buffer(destination)
+
+    assert_same(destination, result)
+    result.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(result))
+    assert_equal(11, source.pos)
+  end
+
+  def test_write_buffer_does_not_rewrite_the_same_unchanged_buffer
+    source = TrackingStringIO.new(zip_with_entry_a)
+    source.seek(11)
+
+    zf = Zip::File.open_buffer(source)
+    result = zf.write_buffer(source)
+
+    assert_same(source, result)
+    refute(source.written?)
+    assert_equal(11, source.pos)
+    assert_equal(zip_with_entry_a, source.string)
+  end
+
+  def test_export_buffer_truncates_a_longer_existing_archive
+    source = StringIO.new(zip_with_entry_a)
+    destination = StringIO.new(zip_with_long_old_entry)
+
+    zf = Zip::File.open_buffer(source)
+    zf.export_buffer(destination)
+
+    assert_equal(destination.pos, destination.string.bytesize)
+    destination.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(destination))
+  end
+
+  def test_export_buffer_allows_a_destination_without_working_truncate
+    source = StringIO.new(zip_with_entry_a)
+    destination = StringIO.new
+    def destination.truncate(*)
+      raise NotImplementedError
+    end
+
+    result = Zip::File.open_buffer(source).export_buffer(destination)
+    result.rewind
+
+    assert_equal([['a'], 'archive comment'], archive_contents(result))
+  end
+
+  def test_export_buffer_keeps_a_shared_source_readable
+    archive_data = zip_with_entry_a
+    source = StringIO.new(archive_data)
+    destination = StringIO.new(archive_data)
+
+    zf = Zip::File.open_buffer(source)
+    zf.export_buffer(destination)
+
+    destination.rewind
+    source.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(destination))
+    assert_equal([['a'], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_with_a_shared_source_and_modification
+    archive_data = zip_with_entry_a
+    source = StringIO.new(archive_data)
+    destination = StringIO.new(archive_data)
+
+    zf = Zip::File.open_buffer(source)
+    zf.get_output_stream('b') { |stream| stream.write('b contents') }
+    zf.export_buffer(destination)
+
+    destination.rewind
+    assert_equal([%w[a b], 'archive comment'], archive_contents(destination))
+    source.rewind
+    assert_equal([%w[a b], 'archive comment'], archive_contents(source))
+  end
+
+  def test_write_buffer_modifies_a_shared_source_safely
+    archive_data = zip_with_entry_a
+    source = StringIO.new(archive_data)
+    destination = StringIO.new(archive_data)
+
+    zf = Zip::File.open_buffer(source)
+    zf.get_output_stream('b') { |stream| stream.write('b contents') }
+    zf.write_buffer(destination)
+
+    destination.rewind
+    assert_equal([%w[a b], 'archive comment'], archive_contents(destination))
+    source.rewind
+    assert_equal([%w[a b], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_raises_when_the_destination_is_not_writable
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = ReadOnlyStringIO.new
+
+    zf = Zip::File.open_buffer(source)
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal('', destination.string)
+    assert_equal(11, source.pos)
+    source.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_leaves_a_read_only_destination_unchanged
+    original_destination = zip_with_long_old_entry
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = StringIO.new(original_destination, 'r')
+
+    zf = Zip::File.open_buffer(source)
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal(original_destination, destination.string)
+    assert_equal(11, source.pos)
+    source.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_restores_the_source_position_after_a_write_failure
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = FailingStringIO.new
+
+    zf = Zip::File.open_buffer(source)
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal(11, source.pos)
+    source.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_restores_the_source_position_after_a_modified_write_failure
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = FailingStringIO.new
+
+    zf = Zip::File.open_buffer(source)
+    zf.get_output_stream('b') { |stream| stream.write('b contents') }
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal(11, source.pos)
+    assert_equal(zip_with_entry_a, source.string)
+    source.rewind
+    assert_equal([['a'], 'archive comment'], archive_contents(source))
+  end
+
+  def test_export_buffer_raises_if_the_destination_cannot_be_completed
+    original_destination = zip_with_long_old_entry
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = TruncateFailingStringIO.new(original_destination)
+
+    zf = Zip::File.open_buffer(source)
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal(original_destination.bytesize, destination.string.bytesize)
+    assert_equal(11, source.pos)
+  end
+
+  def test_export_buffer_raises_if_a_modified_archive_cannot_be_completed
+    original_destination = zip_with_very_long_old_entry
+    source = StringIO.new(zip_with_entry_a)
+    source.seek(11)
+    destination = TruncateFailingStringIO.new(original_destination)
+
+    zf = Zip::File.open_buffer(source)
+    zf.get_output_stream('b') { |stream| stream.write('b contents') }
+
+    assert_raises(IOError) { zf.export_buffer(destination) }
+    assert_equal(original_destination.bytesize, destination.string.bytesize)
+    assert_equal(11, source.pos)
+    assert_equal(zip_with_entry_a, source.string)
   end
 
   def test_open_file_with_max_length_comment
@@ -1120,5 +1405,45 @@ class ZipFileTest < Minitest::Test
       zip_file.entries.detect { |e| e.name == entry_name },
       "entry #{entry_name} in #{zip_file.entries.join(', ')} in zip file #{zip_file}"
     )
+  end
+
+  def zip_with_entry_a
+    Zip::OutputStream.write_buffer(StringIO.new) do |zip|
+      zip.put_next_entry('a')
+      zip.write('a contents')
+      zip.comment = 'archive comment'
+    end.string
+  end
+
+  def zip_with_deflated_entry
+    Zip::OutputStream.write_buffer(StringIO.new) do |zip|
+      zip.put_next_entry(
+        'a', '', Zip::ExtraField.new, Zip::Entry::DEFLATED, Zlib::BEST_COMPRESSION
+      )
+      zip.write('a contents' * 50)
+      zip.comment = 'archive comment'
+    end.string
+  end
+
+  def zip_with_long_old_entry
+    Zip::OutputStream.write_buffer(StringIO.new) do |zip|
+      zip.put_next_entry('old')
+      zip.write('old contents' * 100)
+      zip.comment = 'old archive comment'
+    end.string
+  end
+
+  def zip_with_very_long_old_entry
+    Zip::OutputStream.write_buffer(StringIO.new) do |zip|
+      zip.put_next_entry('old')
+      zip.write(Random.new(1234).bytes(1000))
+      zip.comment = 'old archive comment'
+    end.string
+  end
+
+  def archive_contents(io)
+    Zip::File.open_buffer(io) do |zip|
+      return [zip.entries.map(&:name), zip.comment]
+    end
   end
 end

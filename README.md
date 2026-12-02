@@ -96,6 +96,24 @@ end
 
 You can generate a Zip archive in memory using `Zip::OutputStream.write_buffer`.
 
+### Exporting an in-memory archive
+
+Use `Zip::File#export_buffer` when you need a complete, independently
+openable copy in another IO object. It always writes the full archive,
+including when no entries were changed, and it truncates any older data
+already in the destination.
+
+```ruby
+Zip::File.open_buffer(source_io) do |zipfile|
+  destination_io = zipfile.export_buffer(StringIO.new)
+end
+```
+
+`Zip::File#write_buffer` keeps its existing optimization: if the archive has
+not changed and it is given the same IO that the archive was opened from, it
+returns that IO without rewriting it. Use `export_buffer` to write a complete
+archive to a different destination.
+
 ### Suppressing extra fields
 
 If you wish to suppress extra fields from being added to your entries, you can do so by passing the `suppress_extra_fields` parameter to any of the archive opening calls within `Zip::File` or `Zip::OutputStream`, e.g.:

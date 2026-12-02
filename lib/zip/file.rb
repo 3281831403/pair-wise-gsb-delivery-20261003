@@ -83,6 +83,8 @@ module Zip
 
       @name    = path_or_io.respond_to?(:path) ? path_or_io.path : path_or_io
       @create  = create ? true : false # allow any truthy value to mean true
+      @buffer_io = buffer ? path_or_io : nil
+      @buffer_position = @buffer_io&.tell
 
       initialize_cdir(path_or_io, buffer: buffer)
 
@@ -123,6 +125,8 @@ module Zip
       # stream, and outputs data to a buffer.
       # (This can be used to extract data from a
       # downloaded zip archive without first saving it to disk.)
+      # An unchanged archive is not written back to the same IO. The IO
+      # position is restored to where it was when the archive was opened.
       def open_buffer(io = ::StringIO.new, create: false,
                       restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                       restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
@@ -423,13 +427,34 @@ module Zip
       initialize_cdir(@name)
     end
 
-    # Write buffer write changes to buffer and return
+    # Writes the archive to +io+ and returns it. When the archive has not
+    # changed and +io+ is the buffer this archive was opened from, the buffer
+    # is left untouched. Use #export_buffer to always write a complete,
+    # independent archive. The source buffer is restored to its original
+    # position before this method returns.
     def write_buffer(io = ::StringIO.new)
-      return io unless commit_required?
+      if !commit_required? && io.equal?(@buffer_io)
+        restore_buffer_position
+        return io
+      end
 
-      ::Zip::OutputStream.write_buffer(io, suppress_extra_fields: @suppress_extra_fields) do |zos|
-        @cdir.each { |e| e.write_to_zip_output_stream(zos) }
-        zos.comment = comment
+      export_buffer(io)
+    end
+
+    # Writes the complete archive to +io+ and returns it. Unlike #write_buffer,
+    # this always writes an independent copy, even when no entries have changed.
+    # The archive is built in a temporary buffer first, so writing to an IO that
+    # shares storage with the source cannot destroy the source if the export
+    # fails. The destination is truncated after writing, so any bytes left from
+    # a longer archive cannot overlap the new central directory.
+    # The source IO is restored to its original position before this method
+    # returns, including when an exception is raised.
+    def export_buffer(io = ::StringIO.new)
+      buffer = StringIO.new
+      buffer.binmode
+      with_buffer_position_restored do
+        write_archive_to_buffer(buffer)
+        write_complete_buffer(io, buffer)
       end
     end
 
@@ -556,6 +581,50 @@ module Zip
         # everything is wrong.
         raise Error, "File #{@name} not found"
       end
+    end
+
+    def write_archive_to_buffer(io)
+      ::Zip::OutputStream.write_buffer(
+        io, suppress_extra_fields: @suppress_extra_fields
+      ) do |zos|
+        @cdir.each { |entry| entry.write_to_zip_output_stream(zos) }
+        zos.comment = comment
+      end
+    end
+
+    def with_buffer_position_restored
+      yield
+    ensure
+      @buffer_io&.seek(@buffer_position, IO::SEEK_SET)
+    end
+
+    def restore_buffer_position
+      @buffer_io&.seek(@buffer_position, IO::SEEK_SET)
+    end
+
+    def write_complete_buffer(destination, source)
+      ensure_buffer_writable(destination)
+      destination.binmode if destination.respond_to?(:binmode)
+      source.rewind
+      destination.rewind
+      IO.copy_stream(source, destination)
+      truncate_buffer(destination)
+      destination
+    end
+
+    def ensure_buffer_writable(io)
+      raise IOError, 'not opened for writing' unless io.respond_to?(:write)
+      if io.respond_to?(:closed_write?) && io.closed_write?
+        raise IOError, 'not opened for writing'
+      end
+
+      io.write('')
+    end
+
+    def truncate_buffer(io)
+      io.truncate(io.tell) if io.respond_to?(:truncate)
+    rescue NotImplementedError
+      nil
     end
 
     def check_entry_exists(entry_name, continue_on_exists_proc, proc_name)
