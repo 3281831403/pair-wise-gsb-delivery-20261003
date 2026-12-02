@@ -2842,7 +2842,8 @@ module Net
     end
 
     # :call-seq:
-    #   fetch(set, attr, changedsince: nil) -> array of FetchData
+    #   fetch(set, attr, changedsince: nil, include_notifications: false)
+    #     -> array of FetchData, or FetchRound when include_notifications: true
     #
     # Sends a {FETCH command [IMAP4rev1 §6.4.5]}[https://www.rfc-editor.org/rfc/rfc3501#section-6.4.5]
     # to retrieve data associated with a message in the mailbox.
@@ -2865,6 +2866,12 @@ module Net
     # messages with a mod-sequence greater than +changedsince+.
     #
     # The return value is an array of FetchData.
+    #
+    # Pass <tt>include_notifications: true</tt> to receive a FetchRound whose
+    # FetchRound#results is that same array of FetchData.  The mixed
+    # UIDFETCH-and-FETCH case, where an asynchronous sequence-numbered flag
+    # update arrives during a #uid_fetch, is split by response family and
+    # documented on #uid_fetch.
     #
     # Related: #uid_fetch, FetchData
     #
@@ -2903,7 +2910,10 @@ module Net
     end
 
     # :call-seq:
-    #   uid_fetch(set, attr, changedsince: nil, partial: nil) -> array of FetchData (or UIDFetchData)
+    #   uid_fetch(set, attr, changedsince: nil, partial: nil,
+    #              include_notifications: false)
+    #     -> array of FetchData (or UIDFetchData), or FetchRound when
+    #        include_notifications: true
     #
     # Sends a {UID FETCH command [IMAP4rev1 §6.4.8]}[https://www.rfc-editor.org/rfc/rfc3501#section-6.4.8]
     # to retrieve data associated with a message in the mailbox.
@@ -2962,6 +2972,37 @@ module Net
     # returned instead of FetchData.
     #
     # Otherwise, #uid_fetch is updated by extensions in the same way as #fetch.
+    #
+    # ==== Mixed UIDFETCH results and ordinary FETCH notifications
+    #
+    # When UIDONLY is enabled, the command's own data is returned as
+    # UIDFetchData objects paired with their UID.  The server may still send an
+    # ordinary untagged +FETCH+ response during the same command window -- for
+    # example <tt>* 17 FETCH (FLAGS (\\Seen))</tt> while the requested data is
+    # <tt>* 17 UIDFETCH (UID 17 ...)</tt>.  The leading +17+ in the ordinary
+    # FETCH response is a <em>message sequence number</em>, not the UID, even
+    # when both numbers happen to be equal.
+    #
+    # The returned array contains only the command's UID-paired results; the
+    # ordinary FETCH notification is preserved separately in
+    # #responses["FETCH"] as a FetchData with FetchData#seqno and its flags, so
+    # an incremental mirror can apply the flag change by sequence number.  The
+    # same event never appears in both places, and the notification is never
+    # coerced into a UIDFetchData.  Read it with #responses("FETCH"),
+    # #clear_responses("FETCH"), #extract_responses, or a response handler.
+    #
+    # For a single round-scoped read, pass <tt>include_notifications: true</tt>
+    # to get a FetchRound: FetchRound#results is the usual UIDFetchData (or
+    # FetchData) array and FetchRound#notifications holds the other fetch
+    # responses received in this round, each with its native identity (see
+    # FetchRound#each_notification).  Without the keyword, #uid_fetch returns
+    # the same array object type as before.
+    #
+    # Sequence numbers are only meaningful within the currently selected
+    # mailbox.  Switching mailboxes with #select or #examine clears the
+    # unhandled responses, and closing the session ends the connection, so
+    # notifications from an earlier mailbox or session are never carried into
+    # a later one.
     def uid_fetch(...)
       fetch_internal("UID FETCH", ...)
     end
@@ -4041,7 +4082,8 @@ module Net
       end
     end
 
-    def fetch_internal(cmd, set, attr, mod = nil, partial: nil, changedsince: nil)
+    def fetch_internal(cmd, set, attr, mod = nil, partial: nil,
+                       changedsince: nil, include_notifications: false)
       if partial && !cmd.start_with?("UID ")
         raise ArgumentError, "partial can only be used with uid_fetch"
       end
@@ -4068,7 +4110,9 @@ module Net
 
       args = [cmd, set, attr]
       args << mod if mod
-      send_command_returning_fetch_results(*args)
+      send_command_returning_fetch_results(
+        *args, include_notifications: include_notifications
+      )
     end
 
     def store_internal(cmd, set, attr, flags, unchangedsince: nil)
@@ -4079,14 +4123,34 @@ module Net
       send_command_returning_fetch_results(cmd, *args)
     end
 
-    def send_command_returning_fetch_results(...)
+    def send_command_returning_fetch_results(*args,
+                                             include_notifications: false)
       synchronize do
         clear_responses("FETCH")
         clear_responses("UIDFETCH")
-        send_command(...)
-        fetches    = clear_responses("FETCH")
+        send_command(*args)
         uidfetches = clear_responses("UIDFETCH")
-        uidfetches.any? ? uidfetches : fetches
+        if uidfetches.any?
+          # UIDFETCH responses are this command's UID-paired results.  Plain
+          # FETCH responses arriving in the same window are independent
+          # sequence-numbered notifications (e.g. async flag changes): keep
+          # them in #responses so they stay readable with FetchData#seqno
+          # identity instead of being merged into or replaced by the UID
+          # result set.
+          if include_notifications
+            FetchRound.new(results: uidfetches,
+                           notifications: clear_responses("FETCH"))
+          else
+            uidfetches
+          end
+        else
+          fetches = clear_responses("FETCH")
+          if include_notifications
+            FetchRound.new(results: fetches, notifications: [])
+          else
+            fetches
+          end
+        end
       end
     end
 

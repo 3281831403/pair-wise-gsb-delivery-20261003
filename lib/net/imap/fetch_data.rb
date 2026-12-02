@@ -593,5 +593,109 @@ module Net
           warn "#{self.class} UIDs do not match (#{attr_uid} != #{uid})"
       end
     end
+
+    # Net::IMAP::FetchRound bundles the fetch-family responses collected while
+    # a single #fetch or #uid_fetch command was in flight (the same collection
+    # entry point is shared by #store and #uid_store).
+    #
+    # It is returned when the <tt>include_notifications:</tt> keyword is enabled
+    # for #fetch or #uid_fetch:
+    #
+    #   round = imap.uid_fetch(17, %w[UID RFC822.SIZE], include_notifications: true)
+    #   round.results        # => [#<Net::IMAP::UIDFetchData uid=17, ...>]
+    #   round.notifications  # => [#<Net::IMAP::FetchData seqno=17, attr={"FLAGS"=>[:Seen]}>]
+    #
+    # Without that keyword, the command returns the usual Array of FetchData or
+    # UIDFetchData objects exactly as before.
+    #
+    # ==== Command results and incidental notifications
+    #
+    # A +UID FETCH+ command's own requested data is returned as UIDFetchData
+    # objects, paired with their UID.  While the command is running, the server
+    # may also send unrelated untagged +FETCH+ responses (for example, to report
+    # another message's flag change).  Those notifications use <em>message
+    # sequence numbers</em> rather than UIDs: they remain FetchData objects and
+    # are exposed through #notifications with their native FetchData#seqno
+    # identity.  They are never converted to UIDFetchData and are never included
+    # in #results.
+    #
+    # Conversely, an ordinary +FETCH+ command's results are FetchData objects
+    # keyed by message sequence number.
+    #
+    # Every parsed fetch response belongs to exactly one side of the round:
+    # either the command's #results or the round's #notifications.  One protocol
+    # event is never delivered in both places.
+    #
+    # ==== Mailbox and session scoping
+    #
+    # A message sequence number only identifies a message within the currently
+    # selected mailbox; the same number may refer to a different message after
+    # selecting another mailbox.  FetchRound is a per-command value: its
+    # #notifications are owned by the caller and must be applied to the mailbox
+    # that was selected when the round ran, then discarded.  For the default
+    # (non-round) return path, incidental +FETCH+ responses are left in
+    # Net::IMAP#responses and are cleared by Net::IMAP#select and
+    # Net::IMAP#examine (and become irrelevant when the connection is closed).
+    class FetchRound < Data.define(:results, :notifications)
+      # The command's requested fetch results: the same Array of FetchData or
+      # UIDFetchData objects that the command returns without
+      # <tt>include_notifications:</tt>.  Consume these by UID
+      # (UIDFetchData#uid or FetchData#uid) or by sequence number
+      # (FetchData#seqno) exactly as usual.
+      #
+      # :attr_reader: results
+
+      # The other fetch-family responses received during this command round, in
+      # the order they were processed.  These are incidental notifications
+      # (such as asynchronous flag changes) and keep their native identity:
+      # FetchData#seqno for ordinary +FETCH+ responses and UIDFetchData#uid for
+      # +UIDFETCH+ responses.
+      #
+      # :attr_reader: notifications
+
+      def initialize(results:, notifications:)
+        results = Array(results)
+        notifications = Array(notifications)
+        results.freeze
+        notifications.freeze
+        super
+      end
+
+      # The notifications delivered as ordinary +FETCH+ responses, identified by
+      # message sequence number (FetchData#seqno).
+      def sequence_notifications
+        notifications.grep(FetchData)
+      end
+
+      # The notifications delivered as +UIDFETCH+ responses, identified by UID
+      # (UIDFetchData#uid).
+      def uid_notifications
+        notifications.grep(UIDFetchData)
+      end
+
+      # Yields each incidental notification together with its protocol identity:
+      # * <tt>[FetchData,    [:sequence, seqno]]</tt> for an ordinary +FETCH+
+      #   response, and
+      # * <tt>[UIDFetchData, [:uid, uid]]</tt> for a +UIDFETCH+ response.
+      #
+      # Returns an Enumerator when no block is given.
+      #
+      # This lets an incremental mirror apply asynchronous changes using the
+      # identity the server actually sent, without forcing sequence-numbered
+      # notifications into UID shape.
+      def each_notification
+        return enum_for(__method__) unless block_given?
+        notifications.each do |data|
+          identity =
+            case data
+            when FetchData    then [:sequence, data.seqno]
+            when UIDFetchData then [:uid, data.uid]
+            else                   [:fetch, nil]
+            end
+          yield data, identity
+        end
+        self
+      end
+    end
   end
 end
