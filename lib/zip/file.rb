@@ -69,20 +69,34 @@ module Zip
     # default -> true.
     attr_accessor :restore_times
 
+    # Whether entry names in this archive are matched case-insensitively
+    # when looking entries up by name. Defaults to the value of the global
+    # Zip.case_insensitive_match at the moment the archive is opened, and
+    # is independent of the global setting (and of any other open archive)
+    # from then on. Changing it reindexes the entries already loaded, so
+    # lookups stay consistent; the names recorded in the archive itself
+    # are never altered.
+    attr_reader :case_insensitive_match
+
     def_delegators :@cdir, :comment, :comment=, :each, :entries, :glob, :size
 
     # Opens a zip archive. Pass create: true to create
-    # a new archive if it doesn't exist already.
+    # a new archive if it doesn't exist already. Pass
+    # case_insensitive_match: true to look entries up by name without
+    # regard to case for this archive only, regardless of the global
+    # Zip.case_insensitive_match setting.
     def initialize(path_or_io, create: false, buffer: false,
                    restore_ownership: DEFAULT_RESTORE_OPTIONS[:restore_ownership],
                    restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
                    restore_times: DEFAULT_RESTORE_OPTIONS[:restore_times],
                    compression_level: ::Zip.default_compression,
-                   suppress_extra_fields: false)
+                   suppress_extra_fields: false,
+                   case_insensitive_match: ::Zip.case_insensitive_match)
       super()
 
-      @name    = path_or_io.respond_to?(:path) ? path_or_io.path : path_or_io
-      @create  = create ? true : false # allow any truthy value to mean true
+      @name                   = path_or_io.respond_to?(:path) ? path_or_io.path : path_or_io
+      @create                 = create ? true : false # allow any truthy value to mean true
+      @case_insensitive_match = case_insensitive_match ? true : false
 
       initialize_cdir(path_or_io, buffer: buffer)
 
@@ -91,6 +105,17 @@ module Zip
       @restore_times         = restore_times
       @compression_level     = compression_level
       @suppress_extra_fields = suppress_extra_fields
+    end
+
+    # Sets whether entry names in this archive are matched
+    # case-insensitively, reindexing the entries already loaded. See
+    # #case_insensitive_match.
+    def case_insensitive_match=(value)
+      value = value ? true : false
+      return if value == @case_insensitive_match
+
+      @case_insensitive_match = value
+      @cdir.case_insensitive_match = value
     end
 
     class << self
@@ -102,13 +127,15 @@ module Zip
                restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
                restore_times: DEFAULT_RESTORE_OPTIONS[:restore_times],
                compression_level: ::Zip.default_compression,
-               suppress_extra_fields: false)
-        zf = ::Zip::File.new(file_name, create:                create,
-                                        restore_ownership:     restore_ownership,
-                                        restore_permissions:   restore_permissions,
-                                        restore_times:         restore_times,
-                                        compression_level:     compression_level,
-                                        suppress_extra_fields: suppress_extra_fields)
+               suppress_extra_fields: false,
+               case_insensitive_match: ::Zip.case_insensitive_match)
+        zf = ::Zip::File.new(file_name, create:                 create,
+                                        restore_ownership:      restore_ownership,
+                                        restore_permissions:    restore_permissions,
+                                        restore_times:          restore_times,
+                                        compression_level:      compression_level,
+                                        suppress_extra_fields:  suppress_extra_fields,
+                                        case_insensitive_match: case_insensitive_match)
 
         return zf unless block_given?
 
@@ -128,7 +155,8 @@ module Zip
                       restore_permissions: DEFAULT_RESTORE_OPTIONS[:restore_permissions],
                       restore_times: DEFAULT_RESTORE_OPTIONS[:restore_times],
                       compression_level: ::Zip.default_compression,
-                      suppress_extra_fields: false)
+                      suppress_extra_fields: false,
+                      case_insensitive_match: ::Zip.case_insensitive_match)
         unless IO_METHODS.map { |method| io.respond_to?(method) }.all? || io.kind_of?(String)
           raise 'Zip::File.open_buffer expects a String or IO-like argument' \
                 "(responds to #{IO_METHODS.join(', ')}). Found: #{io.class}"
@@ -141,7 +169,8 @@ module Zip
                                  restore_permissions:   restore_permissions,
                                  restore_times:         restore_times,
                                  compression_level:     compression_level,
-                                 suppress_extra_fields: suppress_extra_fields)
+                                 suppress_extra_fields: suppress_extra_fields,
+                                 case_insensitive_match: case_insensitive_match)
 
         return zf unless block_given?
 
@@ -527,7 +556,7 @@ module Zip
     end
 
     def initialize_cdir(path_or_io, buffer: false)
-      @cdir = ::Zip::CentralDirectory.new
+      @cdir = ::Zip::CentralDirectory.new(case_insensitive_match: @case_insensitive_match)
 
       if ::File.size?(@name.to_s)
         # There is a file, which exists, that is associated with this zip.

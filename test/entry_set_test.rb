@@ -95,6 +95,53 @@ class ZipEntrySetTest < Minitest::Test
     assert_nil(zip_entry_set.find_entry('mixedcasename'))
   end
 
+  def test_case_insensitive_match_captured_at_construction
+    entries = [::Zip::Entry.new('zipfile.zip', 'MiXeDcAsEnAmE')]
+
+    ::Zip.case_insensitive_match = true
+    zip_entry_set = ::Zip::EntrySet.new(entries)
+
+    # Later changes to the global default don't affect the existing set.
+    ::Zip.case_insensitive_match = false
+    assert_equal(entries[0], zip_entry_set.find_entry('mixedcasename'))
+
+    insensitive = ::Zip::EntrySet.new(entries, case_insensitive_match: true)
+    assert_equal(entries[0], insensitive.find_entry('mixedcasename'))
+
+    sensitive = ::Zip::EntrySet.new(entries, case_insensitive_match: false)
+    assert_nil(sensitive.find_entry('mixedcasename'))
+  end
+
+  def test_case_insensitive_match_writer_reindexes_without_losing_entries
+    entry1 = ::Zip::Entry.new('zipfile.zip', 'Readme')
+    entry2 = ::Zip::Entry.new('zipfile.zip', 'README')
+    zip_entry_set = ::Zip::EntrySet.new([entry1, entry2])
+
+    zip_entry_set.case_insensitive_match = true
+
+    # Folding the names together must not drop either sibling entry.
+    assert_equal(2, zip_entry_set.size)
+    assert_equal([entry1, entry2], zip_entry_set.entries)
+    assert_equal(entry1, zip_entry_set.find_entry('readme'))
+
+    zip_entry_set.case_insensitive_match = false
+    assert_equal(2, zip_entry_set.size)
+    assert_nil(zip_entry_set.find_entry('readme'))
+    assert_equal(entry1, zip_entry_set.find_entry('Readme'))
+    assert_equal(entry2, zip_entry_set.find_entry('README'))
+  end
+
+  def test_dup_preserves_case_insensitive_match
+    ::Zip.case_insensitive_match = false
+    zip_entry_set = ::Zip::EntrySet.new(
+      [::Zip::Entry.new('zipfile.zip', 'MiXeDcAsEnAmE')],
+      case_insensitive_match: true
+    )
+
+    copy = zip_entry_set.dup
+    assert_equal('MiXeDcAsEnAmE', copy.find_entry('mixedcasename').name)
+  end
+
   def test_entries_with_sort
     ::Zip.sort_entries = true
     assert_equal(ZIP_ENTRIES.sort, @zip_entry_set.entries)

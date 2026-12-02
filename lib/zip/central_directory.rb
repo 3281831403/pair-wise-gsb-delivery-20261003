@@ -22,16 +22,36 @@ module Zip
 
     attr_accessor :comment
 
+    # Whether entry names are matched case-insensitively in this
+    # directory. See Zip::File#case_insensitive_match.
+    attr_reader :case_insensitive_match
+
     def_delegators :@entry_set,
                    :<<, :delete, :each, :entries, :find_entry, :glob,
                    :include?, :size
 
     mark_dirty :<<, :comment=, :delete
 
-    def initialize(entries = EntrySet.new, comment = '') # :nodoc:
+    def initialize(entries = nil, comment = '', # :nodoc:
+                   case_insensitive_match: ::Zip.case_insensitive_match)
       super(dirty_on_create: false)
-      @entry_set = entries.kind_of?(EntrySet) ? entries : EntrySet.new(entries)
-      @comment   = comment
+      if entries.kind_of?(EntrySet)
+        @entry_set = entries
+        @case_insensitive_match = entries.case_insensitive_match
+      else
+        @case_insensitive_match = case_insensitive_match ? true : false
+        @entry_set = EntrySet.new(entries || [],
+                                  case_insensitive_match: @case_insensitive_match)
+      end
+      @comment = comment
+    end
+
+    def case_insensitive_match=(value) # :nodoc:
+      value = value ? true : false
+      return if value == @case_insensitive_match
+
+      @case_insensitive_match = value
+      @entry_set.case_insensitive_match = value
     end
 
     def read_from_stream(io)
@@ -185,7 +205,7 @@ module Zip
 
       init_local_header_budget(io)
 
-      @entry_set = EntrySet.new
+      @entry_set = EntrySet.new(case_insensitive_match: @case_insensitive_match)
       @size.times do
         entry = Entry.read_c_dir_entry(io)
         break unless entry

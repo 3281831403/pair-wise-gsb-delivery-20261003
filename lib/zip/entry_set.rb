@@ -7,10 +7,34 @@ module Zip
     attr_reader :entry_set
     protected   :entry_set
 
-    def initialize(an_enumerable = [])
+    # Whether entry names are matched case-insensitively in this set.
+    # Captured once at construction (defaulting to the global
+    # Zip.case_insensitive_match at that moment) so that lookups stay
+    # consistent with the index that was built, even if the global
+    # setting changes afterwards.
+    attr_reader :case_insensitive_match
+
+    def initialize(an_enumerable = [], case_insensitive_match: ::Zip.case_insensitive_match)
       super()
+      @case_insensitive_match = case_insensitive_match ? true : false
       @entry_set = {}
       an_enumerable.each { |o| push(o) }
+    end
+
+    # Changes the name-matching rule for this set and reindexes the
+    # entries it already holds. Reindexing never drops entries: if
+    # folding names together makes previously distinct keys collide,
+    # every entry is kept in the shared bucket.
+    def case_insensitive_match=(value)
+      value = value ? true : false
+      return if value == @case_insensitive_match
+
+      @case_insensitive_match = value
+      all_entries = @entry_set.values.flatten(1)
+      @entry_set = {}
+      all_entries.each do |entry|
+        (@entry_set[to_key(entry)] ||= []) << entry
+      end
     end
 
     def include?(entry)
@@ -89,7 +113,8 @@ module Zip
       # Zip.sort_entries-dependent #entries, so the copy's internal storage
       # order doesn't end up depending on the sort flag's value at the
       # moment of duping.
-      EntrySet.new(@entry_set.values.flatten(1).map(&:dup))
+      EntrySet.new(@entry_set.values.flatten(1).map(&:dup),
+                   case_insensitive_match: @case_insensitive_match)
     end
 
     def ==(other)
@@ -124,7 +149,7 @@ module Zip
 
     def to_key(entry)
       k = entry.to_s.chomp('/')
-      k.downcase! if ::Zip.case_insensitive_match
+      k.downcase! if @case_insensitive_match
       k
     end
   end
