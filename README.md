@@ -648,6 +648,7 @@ Semian.register(
   error_rate_threshold: 0.5,    # open when 50% of requests failed...
   minimum_request_volume: 20,   # ...out of at least 20 requests...
   error_rate_window: 10,        # ...in the last 10 seconds
+  error_rate_precision: 0.1,    # ...in buckets of 0.1 seconds
   error_timeout: 5,
   success_threshold: 2,
   bulkhead: false,
@@ -658,10 +659,18 @@ Semian.register(
   have failed to open the circuit. Required to enable this circuit breaker.
 - **minimum_request_volume**. The number of requests that must have happened in the window before the error rate is
   considered, so that 1 failure out of 1 request doesn't open the circuit. Defaults to 10.
-- **error_rate_window**. Seconds of history, rounded up to whole seconds. Defaults to 10. One-second buckets cover
-  between `error_rate_window - 1` and `error_rate_window` seconds after rounding.
+- **error_rate_window**. Seconds of history. Defaults to 10.
+- **error_rate_precision**. Width of a bucket in seconds. Defaults to 1, which preserves the historical one-second
+  buckets. Use a finer precision when traffic is sparse and a request arriving inside the configured window should
+  not be evicted early merely because it shared a coarse bucket with an older request. Only active buckets are stored,
+  so a long window at a fine precision does not allocate one slot per possible tick.
 
-Invalid values for these three options raise an `ArgumentError` when the resource is registered, regardless of
+A bucket covers `[tick * precision, (tick + 1) * precision)`. An outcome recorded at the start of a bucket remains
+until that bucket is a full `error_rate_window` old; at that exact boundary it has expired. The window is rounded up
+to the next bucket, so with the default precision it still covers between `error_rate_window - 1` and
+`error_rate_window` seconds.
+
+Invalid values for these four options raise an `ArgumentError` when the resource is registered, regardless of
 `force_config_validation`: `error_rate_threshold: 50` instead of `0.5`, for example, would otherwise leave a circuit
 that never opens. So does setting `error_rate_threshold` together with `adaptive_circuit_breaker` or
 `dual_circuit_breaker`, when the circuit breaker is enabled.

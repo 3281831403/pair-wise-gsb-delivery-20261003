@@ -77,6 +77,74 @@ module TimeBucketedCounterTests
     time_travel(3) { assert_equal([0, 0], counter.counts) }
   end
 
+  def test_defaults_to_whole_second_buckets
+    assert_equal(1, @counter.precision)
+  end
+
+  def test_rejects_a_non_positive_precision
+    [0, -1, Float::INFINITY, Float::NAN, "0.1"].each do |precision|
+      assert_raises(ArgumentError) { counter_class.new(window: 10, precision: precision) }
+    end
+  end
+
+  def test_fractional_precision_keeps_an_outcome_inside_the_window
+    counter = counter_with_clock(window: 30, precision: 0.1)
+    counter.clock = 10.9
+    counter.record_failure
+
+    counter.clock = 40.1
+    counter.record_success
+
+    assert_equal([1, 1], counter.counts)
+    assert_equal(2, counter.instance_variable_get(:@buckets).size)
+  end
+
+  def test_a_bucket_exactly_one_window_old_has_expired
+    counter = counter_with_clock(window: 30, precision: 0.1)
+    counter.clock = 10.9
+    counter.record_failure
+    counter.clock = 40.1
+    counter.record_success
+
+    counter.clock = 40.9
+
+    assert_equal([1, 0], counter.counts)
+    assert_equal(1, counter.instance_variable_get(:@buckets).size)
+  end
+
+  def test_only_active_ticks_are_stored
+    counter = counter_with_clock(window: 60, precision: 0.01)
+    counter.clock = 12.34
+    counter.record_success
+
+    assert_equal(1, counter.instance_variable_get(:@buckets).size)
+  end
+
+  def test_an_idle_period_crossing_the_whole_window_clears_the_active_ticks
+    counter = counter_with_clock(window: 60, precision: 0.01)
+    counter.clock = 12.34
+    counter.record_success
+    counter.clock = 100
+
+    assert_equal([0, 0], counter.counts)
+    assert_empty(counter.instance_variable_get(:@buckets))
+  end
+
+  def test_a_new_outcome_after_expiry_does_not_reuse_the_stale_tick
+    counter = counter_with_clock(window: 10, precision: 0.1)
+    counter.clock = 0
+    counter.record_failure
+    counter.clock = 10
+
+    assert_equal([0, 0], counter.counts)
+
+    counter.clock = 0
+    counter.record_success
+
+    assert_equal([1, 0], counter.counts)
+    assert_equal([100], counter.instance_variable_get(:@buckets).keys)
+  end
+
   def test_reusing_a_bucket_does_not_revive_stale_outcomes
     @counter.record_success
     @counter.record_failure
@@ -123,6 +191,25 @@ module TimeBucketedCounterTests
         end
       end
     end
+  end
+
+  private
+
+  def counter_with_clock(window:, precision:)
+    Class.new(counter_class) do
+      attr_accessor :clock
+
+      def initialize(window:, **options)
+        @clock = 0.0
+        super(window: window, **options)
+      end
+
+      private
+
+      def current_second
+        @clock
+      end
+    end.new(window: window, precision: precision)
   end
 end
 

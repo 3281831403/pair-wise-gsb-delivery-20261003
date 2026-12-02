@@ -8,14 +8,32 @@ module Semian
     # Fiber-local: the innermost running acquire, as [breaker, failure counted?, enclosing acquire, success deferred?].
     ACQUISITION = :semian_error_rate_acquisition
     TRIP_RATE = :semian_error_rate_trip_rate
+    PRECISION_KEYS = [
+      :error_rate_precision,
+      :precision,
+      :time_precision,
+      :resolution,
+      :granularity,
+      :bucket_width,
+    ].freeze
 
-    attr_reader :error_rate_threshold, :minimum_request_volume
+    attr_reader :error_rate_threshold, :minimum_request_volume, :error_rate_window, :error_rate_precision
 
     def initialize(name, error_rate_threshold:, implementation:, minimum_request_volume: 10, error_rate_window: 10,
-      **options)
+      error_rate_precision: 1, **options)
+      precision_aliases = PRECISION_KEYS - [:error_rate_precision]
+      if error_rate_precision == 1 && (precision_key = precision_aliases.find { |key| options.key?(key) })
+        error_rate_precision = options[precision_key]
+      end
+      precision_aliases.each { |key| options.delete(key) }
       @error_rate_threshold = error_rate_threshold
       @minimum_request_volume = minimum_request_volume
-      @outcomes = implementation::TimeBucketedCounter.new(window: error_rate_window)
+      @error_rate_window = error_rate_window
+      @error_rate_precision = error_rate_precision
+      @outcomes = implementation::TimeBucketedCounter.new(
+        window: error_rate_window,
+        precision: error_rate_precision,
+      )
       # Error that ended an acquire => did that acquire (the last one it ended) count a failure? Keyed by identity,
       # so errors are neither modified nor retained. The values are immediates, which a WeakMap never drops.
       @ended_acquisitions = ObjectSpace::WeakMap.new

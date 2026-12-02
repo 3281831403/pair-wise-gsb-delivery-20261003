@@ -91,6 +91,32 @@ class TestErrorRateCircuitBreaker < Minitest::Test
     end
   end
 
+  def test_a_finer_precision_keeps_an_outcome_inside_a_long_window
+    resource = register(
+      :low_traffic,
+      error_rate_window: 30,
+      error_rate_precision: 0.1,
+      minimum_request_volume: 2,
+    )
+    trigger_error!(resource)
+
+    time_travel(29.2) do
+      succeed!(resource)
+      assert_equal([1, 1], counts(resource))
+    end
+
+    time_travel(30) do
+      assert_equal([1, 0], counts(resource))
+    end
+  end
+
+  def test_configures_the_counter_precision
+    resource = register(:precise, error_rate_precision: 0.1)
+
+    assert_equal(0.1, resource.circuit_breaker.error_rate_precision)
+    assert_equal(0.1, resource.circuit_breaker.instance_variable_get(:@outcomes).precision)
+  end
+
   def test_non_resource_errors_and_errors_that_do_not_mark_circuits_are_neutral
     resource = register(:ignored, exceptions: [SomeError, IgnoredError])
     succeed!(resource)
@@ -391,6 +417,7 @@ class TestErrorRateCircuitBreaker < Minitest::Test
     resource = Semian.register(:defaults, bulkhead: false, success_threshold: 1, error_timeout: 5, error_rate_threshold: 0.5)
 
     assert_equal(10, resource.circuit_breaker.minimum_request_volume)
+    assert_equal(1, resource.circuit_breaker.error_rate_precision)
   end
 
   def test_error_rate_threshold_replaces_the_error_threshold_options
@@ -415,6 +442,7 @@ class TestErrorRateCircuitBreaker < Minitest::Test
       error_rate_threshold: [false, 0, 1, -0.1, 1.5, 50, "0.5", Float::NAN, Complex(0.5, 1)],
       minimum_request_volume: [0, -1, 1.5, "3"],
       error_rate_window: [0, -1, "3", Float::INFINITY, Float::NAN, Complex(1, 1)],
+      error_rate_precision: [0, -1, "0.1", Float::INFINITY, Float::NAN, Complex(0.1, 1)],
     }.each do |option, values|
       values.product([true, false, nil]).each do |value, force|
         error = assert_raises(ArgumentError) { register(:invalid, option => value, force_config_validation: force) }

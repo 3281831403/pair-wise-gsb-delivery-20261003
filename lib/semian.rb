@@ -205,13 +205,17 @@ module Semian
   # last +error_rate_window+ seconds failed. Replaces +error_threshold+, +error_threshold_timeout+,
   # +error_threshold_timeout_enabled+ and +lumping_interval+, which are ignored when it is set. Successes are tracked
   # while closed. Not supported with the adaptive or dual circuit breakers. An invalid value for this option,
-  # +minimum_request_volume+ or +error_rate_window+ raises ArgumentError regardless of +force_config_validation+.
-  # (circuit breaker)
+  # +minimum_request_volume+, +error_rate_window+ or +error_rate_precision+ raises ArgumentError regardless of
+  # +force_config_validation+. (circuit breaker)
   #
   # +minimum_request_volume+: The number of requests that must have happened in the window before the error rate is
   # considered. Default 10. (error_rate_threshold)
   #
-  # +error_rate_window+: Seconds of history, rounded up to whole seconds. Default 10. (error_rate_threshold)
+  # +error_rate_window+: Seconds of history, rounded up to the next bucket. Default 10. (error_rate_threshold)
+  #
+  # +error_rate_precision+: Width of an error-rate bucket in seconds. Default 1. Use a finer precision when traffic
+  # is sparse and the request interval matters relative to the window. Only active buckets are stored.
+  # (error_rate_threshold)
   #
   #   # +exponential_backoff_error_timeout+: When set to true, instead of opening the circuit for the full
   # error_timeout duration, it starts with a smaller timeout and increases exponentially on each subsequent
@@ -428,6 +432,12 @@ module Semian
         :error_rate_threshold,
         :minimum_request_volume,
         :error_rate_window,
+        :error_rate_precision,
+        :precision,
+        :time_precision,
+        :resolution,
+        :granularity,
+        :bucket_width,
         :success_threshold,
         :error_timeout,
         :half_open_resource_timeout,

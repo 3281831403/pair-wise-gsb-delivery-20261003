@@ -134,6 +134,14 @@ module Semian
         raise_invalid_error_rate_option!("error_rate_window must be a positive number, got #{error_rate_window}")
       end
 
+      precision_key = Semian::ErrorRateCircuitBreaker::PRECISION_KEYS.find { |key| !@configuration[key].nil? }
+      if precision_key
+        precision = @configuration[precision_key]
+        unless precision.is_a?(Numeric) && precision.real? && precision.finite? && precision > 0
+          raise_invalid_error_rate_option!("#{precision_key} must be a positive number, got #{precision}")
+        end
+      end
+
       ignored = [:error_threshold, :error_threshold_timeout, :error_threshold_timeout_enabled, :lumping_interval]
         .reject { |key| @configuration[key].nil? }
       unless ignored.empty?
