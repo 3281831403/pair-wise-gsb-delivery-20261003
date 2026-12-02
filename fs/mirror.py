@@ -6,8 +6,11 @@ is simply a straight copy. If there are any files or directories on the
 destination they may be deleted or modified to match the source.
 
 In order to avoid redundant copying of files, `mirror` can compare
-timestamps, and only copy files with a newer modified date. This
-timestamp comparison is only done if the file sizes are different.
+timestamps, and only copy files with a newer modified date. If the source
+and destination store timestamps with different precision, files whose
+timestamps fall in the same coarse time bucket are compared by content
+before deciding whether they are already up to date. An exact timestamp
+match still takes the fast path and does not read either file.
 
 This scheme will work if you have mirrored a directory previously, and
 you would like to copy any changes. Otherwise you should set the
@@ -18,10 +21,16 @@ the expense of potentially copying extra files.
 
 from __future__ import print_function, unicode_literals
 
+import inspect
 import typing
 
 from ._bulk import Copier
-from .copy import copy_file_internal
+from .copy import (
+    _files_equal,
+    _same_time_bucket,
+    _same_version,
+    copy_file_internal,
+)
 from .errors import ResourceNotFound
 from .opener import manage_fs
 from .tools import is_thread_safe
@@ -51,6 +60,105 @@ def _compare(info1, info2):
     return date1 is None or date2 is None or date1 > date2
 
 
+def _compare_file(
+    src_fs,
+    src_path,
+    src_info,
+    dst_fs,
+    dst_path,
+    dst_info,
+    on_conflict=None,
+    time_resolution=1.0,
+):
+    # type: (FS, Text, Info, FS, Text, Info, Optional[Callable], float) -> bool
+    """Decide if a source file should replace the destination file."""
+    if src_info.size != dst_info.size:
+        return True
+
+    src_modified = src_info.modified
+    dst_modified = dst_info.modified
+    if src_modified is None or dst_modified is None:
+        return True
+    if src_modified == dst_modified:
+        if on_conflict is not None:
+            src_info_after = src_fs.getinfo(src_path, namespaces=["details"])
+            if not _same_version(src_info, src_info_after):
+                return True
+            if not _files_equal(src_fs, src_path, dst_fs, dst_path):
+                return bool(
+                    _call_on_conflict(
+                        on_conflict,
+                        src_fs,
+                        src_path,
+                        src_info,
+                        dst_fs,
+                        dst_path,
+                        dst_info,
+                    )
+                )
+        return False
+
+    same_bucket = _same_time_bucket(
+        src_modified, dst_modified, resolution=time_resolution
+    )
+    if same_bucket or (on_conflict is not None and src_modified < dst_modified):
+        src_info_after = src_fs.getinfo(src_path, namespaces=["details"])
+        if not _same_version(src_info, src_info_after):
+            return True
+        if _files_equal(src_fs, src_path, dst_fs, dst_path):
+            return False
+        if on_conflict is not None:
+            return bool(
+                _call_on_conflict(
+                    on_conflict,
+                    src_fs,
+                    src_path,
+                    src_info,
+                    dst_fs,
+                    dst_path,
+                    dst_info,
+                )
+            )
+        return src_modified > dst_modified
+    return src_modified > dst_modified
+
+
+def _positional_parameter_count(callback):
+    """Get a callback's positional parameter count, or `None` for varargs."""
+    try:
+        signature = inspect.signature(callback)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    parameters = list(signature.parameters.values())
+    if any(
+        parameter.kind == inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+    ):
+        return None
+    return sum(
+        parameter.kind
+        in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        for parameter in parameters
+    )
+
+
+def _call_on_conflict(
+    callback, src_fs, src_path, src_info, dst_fs, dst_path, dst_info
+):
+    """Call a conflict handler with either basic or detailed arguments."""
+    positional = _positional_parameter_count(callback)
+    if positional is not None and positional >= 6:
+        return callback(src_fs, src_path, src_info, dst_fs, dst_path, dst_info)
+    return callback(src_fs, src_path, dst_fs, dst_path)
+
+
+def _call_compare(callback, src_fs, src_path, src_info, dst_fs, dst_path, dst_info):
+    """Call a custom comparison callback with basic or detailed arguments."""
+    positional = _positional_parameter_count(callback)
+    if positional is not None and positional >= 6:
+        return callback(src_fs, src_path, src_info, dst_fs, dst_path, dst_info)
+    return callback(src_info, dst_info)
+
+
 def mirror(
     src_fs,  # type: Union[FS, Text]
     dst_fs,  # type: Union[FS, Text]
@@ -58,6 +166,9 @@ def mirror(
     copy_if_newer=True,  # type: bool
     workers=0,  # type: int
     preserve_time=False,  # type: bool
+    on_conflict=None,  # type: Optional[Callable]
+    time_resolution=1.0,  # type: float
+    compare=None,  # type: Optional[Callable]
 ):
     # type: (...) -> None
     """Mirror files / directories from one filesystem to another.
@@ -76,6 +187,20 @@ def mirror(
             for network filesystems, 4 would be a good start.
         preserve_time (bool): If `True`, try to preserve mtime of the
             resources (defaults to `False`).
+        on_conflict (callable, optional): Called when the destination appears
+            to have been modified independently when timestamps are
+            ambiguous. The callback receives ``(src_fs, src_path, dst_fs,
+            dst_path)``, or additionally the source and destination `Info`
+            objects if it accepts six positional arguments. It should return
+            `True` to copy the source file, or `False` to leave the
+            destination untouched.
+        time_resolution (float): Time bucket used when timestamps have
+            different precision. The default of ``1.0`` handles destinations
+            that only preserve whole seconds.
+        compare (callable, optional): Custom comparison callback. It receives
+            either ``(src_info, dst_info)`` or ``(src_fs, src_path, src_info,
+            dst_fs, dst_path, dst_info)`` and should return `True` if the file
+            should be copied.
 
     """
 
@@ -88,7 +213,9 @@ def mirror(
     with src() as _src_fs, dst() as _dst_fs:
         _thread_safe = is_thread_safe(_src_fs, _dst_fs)
         with Copier(
-            num_workers=workers if _thread_safe else 0, preserve_time=preserve_time
+            num_workers=workers if _thread_safe else 0,
+            preserve_time=preserve_time,
+            verify_source=True,
         ) as copier:
             with _src_fs.lock(), _dst_fs.lock():
                 _mirror(
@@ -98,6 +225,9 @@ def mirror(
                     copy_if_newer=copy_if_newer,
                     copy_file=copier.copy,
                     preserve_time=preserve_time,
+                    on_conflict=on_conflict,
+                    time_resolution=time_resolution,
+                    compare=compare,
                 )
 
 
@@ -108,6 +238,9 @@ def _mirror(
     copy_if_newer=True,  # type: bool
     copy_file=copy_file_internal,  # type: Callable[[FS, str, FS, str, bool], None]
     preserve_time=False,  # type: bool
+    on_conflict=None,  # type: Optional[Callable]
+    time_resolution=1.0,  # type: float
+    compare=None,  # type: Optional[Callable]
 ):
     # type: (...) -> None
     walker = walker or Walker()
@@ -131,8 +264,30 @@ def _mirror(
                     dst_fs.removetree(_path)
                 else:
                     # Compare file info
-                    if copy_if_newer and not _compare(_file, dst_file):
-                        continue
+                    if copy_if_newer:
+                        if compare is not None:
+                            do_copy = _call_compare(
+                                compare,
+                                src_fs,
+                                _path,
+                                _file,
+                                dst_fs,
+                                _path,
+                                dst_file,
+                            )
+                        else:
+                            do_copy = _compare_file(
+                                src_fs,
+                                _path,
+                                _file,
+                                dst_fs,
+                                _path,
+                                dst_file,
+                                on_conflict=on_conflict,
+                                time_resolution=time_resolution,
+                            )
+                        if not do_copy:
+                            continue
             copy_file(src_fs, _path, dst_fs, _path, preserve_time)
 
         # Make directories

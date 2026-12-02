@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Fixed
 - Elaborated documentation of `filter_dirs` and `exclude_dirs` in `fs.walk.Walker`.
   Closes [#371](https://github.com/PyFilesystem/pyfilesystem2/issues/371).
+- Fixed newer-file comparisons when the source and destination use different
+  timestamp precision. Ambiguous whole-second timestamps are now resolved by
+  comparing file contents, while exact timestamp matches still avoid reads.
+- Fixed preserving source timestamps when the source changes while it is being
+  copied, and added conflict reporting for independently modified destinations.
 - Fixes a backward incompatibility where `fs.move.move_file` raises `DestinationExists`
   ([#535](https://github.com/PyFilesystem/pyfilesystem2/issues/535)).
 - Fixed a bug where files could be truncated or deleted when moved / copied onto itself.

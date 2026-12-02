@@ -3,8 +3,8 @@
 
 from __future__ import print_function, unicode_literals
 
+import calendar
 import typing
-
 import warnings
 
 from .errors import IllegalDestination, ResourceNotFound
@@ -14,11 +14,53 @@ from .tools import is_thread_safe
 from .walk import Walker
 
 if typing.TYPE_CHECKING:
+    from datetime import datetime
     from typing import Callable, Optional, Text, Union
 
     from .base import FS
+    from .info import Info
 
     _OnCopy = Callable[[FS, Text, FS, Text], object]
+
+
+def _same_time_bucket(modified1, modified2, resolution=1.0):
+    # type: (Optional[datetime], Optional[datetime], float) -> bool
+    """Check if two times fall within the same coarse time bucket."""
+    if modified1 is None or modified2 is None or resolution <= 0:
+        return modified1 == modified2
+    timestamp1 = (
+        calendar.timegm(modified1.utctimetuple()) + modified1.microsecond / 1000000.0
+    )
+    timestamp2 = (
+        calendar.timegm(modified2.utctimetuple()) + modified2.microsecond / 1000000.0
+    )
+    return int(timestamp1 / resolution) == int(timestamp2 / resolution)
+
+
+def _files_equal(src_fs, src_path, dst_fs, dst_path, chunk_size=1024 * 1024):
+    # type: (FS, Text, FS, Text, int) -> bool
+    """Compare file contents without loading either file in memory."""
+    try:
+        with src_fs.openbin(src_path, "r") as src_file:
+            with dst_fs.openbin(dst_path, "r") as dst_file:
+                while True:
+                    src_chunk = src_file.read(chunk_size)
+                    dst_chunk = dst_file.read(chunk_size)
+                    if src_chunk != dst_chunk:
+                        return False
+                    if not src_chunk:
+                        return True
+    except ResourceNotFound:
+        return False
+
+
+def _same_version(info1, info2):
+    # type: (object, object) -> bool
+    """Check whether two `Info` objects describe the same file version."""
+    return (
+        getattr(info1, "size", None) == getattr(info2, "size", None)
+        and getattr(info1, "modified", None) == getattr(info2, "modified", None)
+    )
 
 
 def copy_fs(
@@ -189,7 +231,9 @@ def copy_file_if(
     ``"newer"``
         The last modification time of the source file must be newer than that
         of the destination file. If either file has no modification time, the
-        copy is performed always.
+        copy is performed always. If the timestamps fall within the same
+        one-second time bucket, the file contents are checked to distinguish a
+        real update from a destination that only stores whole seconds.
     ``"older"``
         The last modification time of the source file must be older than that
         of the destination file. If either file has no modification time, the
@@ -238,6 +282,7 @@ def copy_file_internal(
     dst_path,  # type: Text
     preserve_time=False,  # type: bool
     lock=False,  # type: bool
+    verify_source=False,  # type: bool
 ):
     # type: (...) -> None
     """Copy a file at low level, without calling `manage_fs` or locking.
@@ -255,6 +300,8 @@ def copy_file_internal(
         preserve_time (bool): If `True`, try to preserve mtime of the
             resource (defaults to `False`).
         lock (bool): Lock both filesystems before copying.
+        verify_source (bool): Check that the source did not change while it
+            was being copied, and retry if it did.
 
     """
     _src_path = src_fs.validatepath(src_path)
@@ -268,15 +315,30 @@ def copy_file_internal(
         return
 
     def _copy_locked():
-        if dst_fs.hassyspath(dst_path):
-            with dst_fs.openbin(dst_path, "w") as write_file:
-                src_fs.download(src_path, write_file)
-        else:
-            with src_fs.openbin(src_path) as read_file:
-                dst_fs.upload(dst_path, read_file)
+        attempts = 3 if verify_source else 1
+        for _attempt in range(attempts):
+            src_info = None
+            if preserve_time or verify_source:
+                src_info = src_fs.getinfo(src_path, namespaces=["details"])
 
-        if preserve_time:
-            copy_modified_time(src_fs, src_path, dst_fs, dst_path)
+            if dst_fs.hassyspath(dst_path):
+                with dst_fs.openbin(dst_path, "w") as write_file:
+                    src_fs.download(src_path, write_file)
+            else:
+                with src_fs.openbin(src_path) as read_file:
+                    dst_fs.upload(dst_path, read_file)
+
+            if preserve_time:
+                copy_modified_time(
+                    src_fs, src_path, dst_fs, dst_path, src_info=src_info
+                )
+
+            if not verify_source:
+                break
+            if _same_version(
+                src_info, src_fs.getinfo(src_path, namespaces=["details"])
+            ):
+                break
 
     if lock:
         with src_fs.lock(), dst_fs.lock():
@@ -476,16 +538,26 @@ def _copy_is_necessary(
 
     elif condition == "newer":
         try:
-            src_modified = src_fs.getmodified(src_path)
-            dst_modified = dst_fs.getmodified(dst_path)
+            src_info = src_fs.getinfo(src_path, namespaces=["details"])
+            dst_info = dst_fs.getinfo(dst_path, namespaces=["details"])
         except ResourceNotFound:
             return True
         else:
-            return (
-                src_modified is None
-                or dst_modified is None
-                or src_modified > dst_modified
-            )
+            src_modified = src_info.modified
+            dst_modified = dst_info.modified
+            if src_modified is None or dst_modified is None:
+                return True
+            if src_modified == dst_modified:
+                return False
+            if src_modified > dst_modified:
+                if _same_time_bucket(src_modified, dst_modified):
+                    if not _same_version(
+                        src_info, src_fs.getinfo(src_path, namespaces=["details"])
+                    ):
+                        return True
+                    return not _files_equal(src_fs, src_path, dst_fs, dst_path)
+                return True
+            return False
 
     elif condition == "older":
         try:
@@ -515,6 +587,7 @@ def copy_modified_time(
     src_path,  # type: Text
     dst_fs,  # type: Union[FS, Text]
     dst_path,  # type: Text
+    src_info=None,  # type: Optional[Info]
 ):
     # type: (...) -> None
     """Copy modified time metadata from one file to another.
@@ -524,12 +597,19 @@ def copy_modified_time(
         src_path (str): Path to a directory on the source filesystem.
         dst_fs (FS or str): Destination filesystem (instance or URL).
         dst_path (str): Path to a directory on the destination filesystem.
+        src_info (~fs.info.Info, optional): Source info captured before the
+            copy. Use this to avoid reading a newer timestamp if the source
+            changes while its contents are being copied.
 
     """
     namespaces = ("details",)
     with manage_fs(src_fs, writeable=False) as _src_fs:
         with manage_fs(dst_fs, create=True) as _dst_fs:
-            src_meta = _src_fs.getinfo(src_path, namespaces)
+            src_meta = (
+                src_info
+                if src_info is not None
+                else _src_fs.getinfo(src_path, namespaces)
+            )
             src_details = src_meta.raw.get("details", {})
             dst_details = {}
             for value in ("metadata_changed", "modified"):

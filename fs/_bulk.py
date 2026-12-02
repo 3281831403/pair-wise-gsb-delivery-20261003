@@ -74,16 +74,40 @@ class _CopyTask(_Task):
                 self.dst_file.close()
 
 
+class _CopyFileTask(_Task):
+    """A callable that copies and verifies a file inside a worker."""
+
+    def __init__(self, copier, src_fs, src_path, dst_fs, dst_path):
+        # type: (Copier, FS, Text, FS, Text) -> None
+        self.copier = copier
+        self.src_fs = src_fs
+        self.src_path = src_path
+        self.dst_fs = dst_fs
+        self.dst_path = dst_path
+
+    def __call__(self):
+        # type: () -> None
+        copy_file_internal(
+            self.src_fs,
+            self.src_path,
+            self.dst_fs,
+            self.dst_path,
+            preserve_time=self.copier.preserve_time,
+            verify_source=True,
+        )
+
+
 class Copier(object):
     """Copy files in worker threads."""
 
-    def __init__(self, num_workers=4, preserve_time=False):
-        # type: (int, bool) -> None
+    def __init__(self, num_workers=4, preserve_time=False, verify_source=False):
+        # type: (int, bool, bool) -> None
         if num_workers < 0:
             raise ValueError("num_workers must be >= 0")
         self.num_workers = num_workers
         self.preserve_time = preserve_time
-        self.all_tasks = []  # type: List[Tuple[FS, Text, FS, Text]]
+        self.verify_source = verify_source
+        self.all_tasks = []  # type: List[Tuple[FS, Text, FS, Text, object]]
         self.queue = None  # type: Optional[Queue[_Task]]
         self.workers = []  # type: List[_Worker]
         self.errors = []  # type: List[Exception]
@@ -142,10 +166,23 @@ class Copier(object):
         if self.queue is None:
             # This should be the most performant for a single-thread
             copy_file_internal(
-                src_fs, src_path, dst_fs, dst_path, preserve_time=self.preserve_time
+                src_fs,
+                src_path,
+                dst_fs,
+                dst_path,
+                preserve_time=self.preserve_time,
+                verify_source=self.verify_source,
             )
+        elif self.verify_source:
+            task = _CopyFileTask(self, src_fs, src_path, dst_fs, dst_path)
+            self.queue.put(task)
         else:
-            self.all_tasks.append((src_fs, src_path, dst_fs, dst_path))
+            src_info = (
+                src_fs.getinfo(src_path, namespaces=["details"])
+                if self.preserve_time
+                else None
+            )
+            self.all_tasks.append((src_fs, src_path, dst_fs, dst_path, src_info))
             src_file = src_fs.openbin(src_path, "r")
             try:
                 dst_file = dst_fs.openbin(dst_path, "w")
