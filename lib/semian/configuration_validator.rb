@@ -2,9 +2,10 @@
 
 module Semian
   class ConfigurationValidator
-    def initialize(name, configuration)
+    def initialize(name, configuration, replacing: false)
       @name = name
       @configuration = configuration
+      @replacing = replacing
       @adapter = configuration[:adapter]
       @force_config_validation = force_config_validation?
     end
@@ -311,7 +312,7 @@ module Semian
         raise_or_log_validation_required!("name must be a symbol or string, got #{@name}")
       end
 
-      if Semian.resources[@name]
+      if !@replacing && Semian.resources[@name]
         err = "Resource with name #{@name} is already registered"
         err += hint_format("Are you sure that this is what you want? This will override an existing resource with the same name!")
 

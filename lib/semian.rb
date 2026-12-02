@@ -240,13 +240,34 @@ module Semian
   # (dual circuit breaker)
   #
   # Returns the registered resource.
-  def register(name, **options)
+  def register(name, replace: false, **options)
+    register_resource(name, **options, replacing: replace)
+  end
+
+  # Atomically replaces an existing registration with a new one while keeping
+  # requests that are already using the old resource on that resource.
+  #
+  # The new configuration is validated and fully constructed before it becomes
+  # visible in the registry. If validation or construction fails, the existing
+  # registration is left untouched. The resource being replaced is not
+  # destroyed: in-flight requests may still be holding it.
+  def replace(name, **options)
+    register_resource(name, **options, replacing: true)
+  end
+
+  alias_method :reconfigure, :replace
+  alias_method :hot_swap, :replace
+  alias_method :replace_resource, :replace
+
+  def register_resource(name, replacing: false, **options)
     raise ArgumentError, "name must not contain null bytes" if name.to_s.b.include?("\0")
 
     return UnprotectedResource.new(name) if ENV.key?("SEMIAN_DISABLED")
 
     # Validate configuration before proceeding
-    ConfigurationValidator.new(name, options).validate!
+    ConfigurationValidator.new(name, options, replacing: replacing).validate!
+
+    previous_resource = resources[name]
 
     circuit_breaker = if options[:dual_circuit_breaker]
       create_dual_circuit_breaker(name, **options)
@@ -256,12 +277,32 @@ module Semian
       create_circuit_breaker(name, **options)
     end
 
-    bulkhead = create_bulkhead(name, **options)
+    bulkhead = reusable_bulkhead(previous_resource, options) || create_bulkhead(name, **options)
 
-    resources[name] = ProtectedResource.new(name, bulkhead, circuit_breaker)
+    generation = previous_resource.respond_to?(:generation) ? previous_resource.generation + 1 : 0
+    resource = ProtectedResource.new(
+      name,
+      bulkhead,
+      circuit_breaker,
+      generation: generation,
+      configuration: options,
+    )
+    resources[name] = resource
+
+    if previous_resource
+      release_replaced_bulkhead(previous_resource, bulkhead)
+      previous_resource.retire! if previous_resource.respond_to?(:retire!)
+      record_previous_configuration(previous_resource)
+      invalidate_consumers(name)
+    end
+
+    resource
   end
+  private :register_resource
 
   def retrieve_or_register(name, **args)
+    replace = args.delete(:replace)
+
     # If consumer who retrieved / registered by a Semian::Adapter, keep track
     # of who the consumer was so that we can clear the resource reference if needed.
     consumer = args.delete(:consumer)
@@ -269,7 +310,21 @@ module Semian
       consumer_set = consumers.compute_if_absent(name) { ObjectSpace::WeakMap.new }
       consumer_set[consumer] = true
     end
-    self[name] || register(name, **args)
+    return register(name, **args, replace: true) if replace
+
+    existing_resource = self[name]
+    if existing_resource && !args[:dynamic] && configuration_changed?(existing_resource, args)
+      return register(name, **args, replace: true)
+    end
+
+    existing_resource || register(name, **args)
+  end
+
+  # Returns the generation of the currently registered resource, or nil when
+  # the resource is not registered.
+  def resource_generation(name)
+    resource = resources[name]
+    resource.generation if resource.respond_to?(:generation)
   end
 
   # Retrieves a resource by name.
@@ -278,13 +333,26 @@ module Semian
   end
 
   def destroy(name)
+    if name.is_a?(ProtectedResource)
+      resource = name
+      current_resource = resources[resource.name]
+      if current_resource.equal?(resource)
+        resources.delete(resource.name)
+        previous_configurations.delete(resource.name)
+      end
+      resource.destroy
+      return resource
+    end
+
     resource = resources.delete(name)
+    previous_configurations.delete(name)
     resource&.destroy
   end
 
   def destroy_all_resources
     resources.values.each(&:destroy)
     resources.clear
+    previous_configurations.clear
   end
 
   # Unregister will not destroy the semian resource, but it will
@@ -297,6 +365,7 @@ module Semian
   # in use by any semian adapters if the weak reference is still alive.
   def unregister(name)
     resource = resources.delete(name)
+    previous_configurations.delete(name)
     if resource
       resource.bulkhead&.unregister_worker
       consumers_for_resource = consumers.delete(name) || ObjectSpace::WeakMap.new
@@ -314,6 +383,7 @@ module Semian
   def reset!
     @reset_mutex.synchronize do
       @consumers = Concurrent::Map.new
+      @previous_configurations = Concurrent::Map.new
       @resources = LRUHash.new
     end
   end
@@ -350,6 +420,75 @@ module Semian
   end
 
   private
+
+  def configuration_changed?(resource, options)
+    return false unless resource.respond_to?(:configuration)
+
+    configuration = resource.configuration
+    return false unless configuration
+    return false unless differing_configuration?(configuration, options)
+
+    previous_configurations_for_resource = previous_configurations[resource.name] || []
+    matches_previous_generation = previous_configurations_for_resource.any? do |previous_configuration|
+      !differing_configuration?(previous_configuration, options)
+    end
+    return false if matches_previous_generation
+
+    true
+  end
+
+  def differing_configuration?(configuration, options)
+    (configuration.keys & options.keys).any? { |key| configuration[key] != options[key] }
+  end
+
+  def record_previous_configuration(resource)
+    configuration = resource.configuration
+    return unless configuration
+
+    configurations = previous_configurations.compute_if_absent(resource.name) { Concurrent::Array.new }
+    configurations << configuration unless configurations.include?(configuration)
+  end
+
+  def previous_configurations
+    return @previous_configurations if defined?(@previous_configurations) && @previous_configurations
+
+    @reset_mutex.synchronize do
+      @previous_configurations ||= Concurrent::Map.new
+    end
+  end
+
+  def reusable_bulkhead(resource, options)
+    return unless resource&.bulkhead
+    return if ENV.key?("SEMIAN_BULKHEAD_DISABLED") || bulkheads_disabled_in_thread?(Thread.current)
+    return unless resource.configuration
+    return unless bulkhead_configuration(resource.configuration) == bulkhead_configuration(options)
+
+    resource.bulkhead
+  end
+
+  def bulkhead_configuration(options)
+    {
+      bulkhead: options.fetch(:bulkhead, true),
+      tickets: options[:tickets],
+      quota: options[:quota],
+      permissions: options[:permissions] || default_permissions,
+      timeout: options[:timeout] || 0,
+    }
+  end
+
+  def release_replaced_bulkhead(previous_resource, bulkhead)
+    previous_bulkhead = previous_resource.bulkhead
+    return if previous_bulkhead.nil? || previous_bulkhead.equal?(bulkhead)
+
+    previous_bulkhead.unregister_worker
+  rescue ::Semian::SyscallError
+    nil
+  end
+
+  def invalidate_consumers(name)
+    consumers_for_resource = consumers[name]
+    consumers_for_resource&.each_key(&:clear_semian_resource)
+  end
 
   def create_dual_circuit_breaker(name, **options)
     return if ENV.key?("SEMIAN_CIRCUIT_BREAKER_DISABLED")

@@ -633,6 +633,41 @@ It is possible to disable Circuit Breaker with environment variable
 For more information about configuring these parameters, please read
 [this post](https://shopify.engineering/circuit-breaker-misconfigured).
 
+#### Replacing a Resource
+
+Use `Semian.replace` to change the configuration of an existing resource without
+interrupting requests that are already using it:
+
+```ruby
+Semian.register(
+  :mysql_shard0,
+  tickets: 10,
+  error_threshold: 3,
+  error_timeout: 10,
+  success_threshold: 2,
+)
+
+Semian.replace(
+  :mysql_shard0,
+  tickets: 10,
+  error_threshold: 1,
+  error_timeout: 10,
+  success_threshold: 2,
+)
+```
+
+The replacement is atomic from the registry's point of view. The new
+configuration is validated and constructed before it is published; if either
+step fails, the existing registration remains in effect. The old and new
+resources have the same name but different `generation` values. New requests
+through `Semian[:mysql_shard0]` or an adapter use the current generation.
+Requests already in progress keep the generation they started with, so they
+settle using the configuration that was active when they began. The replaced
+resource is not destroyed during the swap.
+
+Calling `Semian.retrieve_or_register` without changing the registration still
+reuses the resource that is currently registered.
+
 #### Error-Rate Circuit Breaker
 
 The circuit breaker above opens after an absolute number of errors (`error_threshold`), regardless of how many

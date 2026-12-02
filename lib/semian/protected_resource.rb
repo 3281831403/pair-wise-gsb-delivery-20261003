@@ -14,18 +14,32 @@ module Semian
       :closed?,
       :half_open?
 
-    attr_reader :bulkhead, :circuit_breaker, :name
+    attr_reader :bulkhead, :circuit_breaker, :name, :generation, :configuration
     attr_accessor :updated_at
 
-    def initialize(name, bulkhead, circuit_breaker)
+    def initialize(name, bulkhead, circuit_breaker, generation: 0, configuration: nil)
       @name = name
       @bulkhead = bulkhead
       @circuit_breaker = circuit_breaker
+      @generation = generation
+      @configuration = configuration&.dup&.freeze
       @updated_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      @retired = false
+    end
+
+    # Marks a generation that has been replaced. Its bulkhead shares the same
+    # underlying semaphore as the replacement, so destroying it would break
+    # callers of the current generation.
+    def retire!
+      @retired = true
+    end
+
+    def retired?
+      @retired
     end
 
     def destroy
-      @bulkhead&.destroy
+      @bulkhead&.destroy unless retired?
       @circuit_breaker&.destroy
     end
 
