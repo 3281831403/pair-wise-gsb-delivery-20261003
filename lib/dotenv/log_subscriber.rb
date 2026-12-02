@@ -44,6 +44,22 @@ module Dotenv
       end
     end
 
+    def revert(event)
+      result = event.payload[:result]
+      return unless result
+
+      touched = result.touched_keys.map { |key| color_var(key) }
+      info "Keyed ENV revert checked #{touched.join(", ")}" if touched.any?
+
+      restored = result.reverted_entries.select(&:restoration?).map { |entry| color_var(entry.key) }
+      removed = result.removed.map { |key| color(key, :RED) }
+      conflicts = result.conflict_keys.map { |key| color(key, :YELLOW) }
+
+      debug "Restored #{restored.join(", ")}" if restored.any?
+      debug "Unset #{removed.join(", ")}" if removed.any?
+      info "Conflicting ENV keys left unchanged: #{conflicts.join(", ")}" if conflicts.any?
+    end
+
     private
 
     def color_filename(filename)

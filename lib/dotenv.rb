@@ -3,6 +3,7 @@ require "dotenv/parser"
 require "dotenv/environment"
 require "dotenv/missing_keys"
 require "dotenv/diff"
+require "dotenv/revert"
 
 # Shim to load environment variables from `.env files into `ENV`.
 module Dotenv
@@ -90,6 +91,67 @@ module Dotenv
     end
     instrument(:restore, diff: diff) { ENV.replace(env) }
   end
+
+  # Revert the keys recorded by a {Dotenv::Diff} using checked, key-by-key restoration.
+  #
+  # Unlike {#restore}, this does not replace the whole environment. A key is restored only
+  # when its current value and presence still match the state recorded immediately after the
+  # diff was applied. Conflicting keys are returned in `result.conflicts` and left unchanged.
+  #
+  # @param diff [Dotenv::Diff] the completed change to revert, defaults to the last saved diff
+  # @param env [#key?, #[]] environment to check and update
+  # @param safe [Boolean] raise in a non-main thread unless explicitly allowed
+  # @param options [Hash] options forwarded to `Dotenv::Diff#revert`
+  # @return [Dotenv::Diff::RevertResult, nil]
+  def revert(diff = nil, env = ENV, safe: Thread.current == Thread.main, **options)
+    diff ||= options.delete(:diff) || @diff
+    env = options.delete(:env) if options.key?(:env)
+
+    return unless diff.respond_to?(:revert)
+
+    unless safe
+      raise ThreadError, <<~EOE.tr("\n", " ")
+        Dotenv.revert is not thread safe. Use Dotenv::Diff#revert inside a synchronized
+        workflow or call Dotenv.revert(safe: true) to ignore this error.
+      EOE
+    end
+
+    instrument(:revert, diff: diff) do |payload|
+      result = diff.revert(env, **options)
+      payload[:result] = result
+      result
+    end
+  end
+
+  # Strict version of {#revert}; a conflict prevents all changes and raises
+  # {Dotenv::Diff::ConflictError}.
+  def revert!(diff = nil, env = ENV, safe: Thread.current == Thread.main, **options)
+    diff ||= options.delete(:diff) || @diff
+    env = options.delete(:env) if options.key?(:env)
+
+    return unless diff.respond_to?(:revert!)
+
+    unless safe
+      raise ThreadError, <<~EOE.tr("\n", " ")
+        Dotenv.revert! is not thread safe. Call Dotenv.revert!(safe: true) to ignore this error.
+      EOE
+    end
+
+    instrument(:revert, diff: diff) do |payload|
+      result = diff.revert!(env, **options)
+      payload[:result] = result
+      result
+    end
+  end
+
+  alias revert_diff revert
+  alias restore_diff revert
+  alias undo revert
+  alias rollback revert
+  alias revert_diff! revert!
+  alias restore_diff! revert!
+  alias undo! revert!
+  alias rollback! revert!
 
   # Update `ENV` with the given hash of keys and values
   #

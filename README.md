@@ -67,6 +67,35 @@ To use this behavior outside of a Rails app, just `require "dotenv/autorestore"`
 
 See [`Dotenv.save`](https://rubydoc.info/github/bkeepers/dotenv/main/Dotenv:save), [Dotenv.restore](https://rubydoc.info/github/bkeepers/dotenv/main/Dotenv:restore), and [`Dotenv.modify(hash) { ... }`](https://rubydoc.info/github/bkeepers/dotenv/main/Dotenv:modify) for manual usage.
 
+### Reverting one recorded change
+
+`Dotenv.restore` replaces the whole environment with a snapshot. When several steps share one process, wrap one completed change in a `Dotenv::Diff` and revert only the keys that still belong to that change:
+
+```ruby
+diff = Dotenv::Diff.new do
+  Dotenv.update("BUILD_TIER" => "new", "TRACE_LEVEL" => "on", overwrite: true)
+end
+
+# Another step may change one of the same keys or update unrelated variables.
+ENV["BUILD_TIER"] = "later"
+ENV["UNRELATED"] = "kept"
+
+result = diff.revert
+
+result.removed        # ["TRACE_LEVEL"]; the added key is deleted
+result.restored       # {"TRACE_LEVEL" => nil}
+result.conflict_keys  # ["BUILD_TIER"]
+result.conflicts.first
+# => #<Dotenv::Diff::Conflict key="BUILD_TIER" reason=:modified ...>
+
+ENV["BUILD_TIER"]  # "later", left untouched by the conflicting revert
+ENV["UNRELATED"]   # "kept"
+```
+
+A key is restored only when its current presence and value exactly match the state recorded after the diff. Empty strings are treated as present values, while a missing key is distinct from `""`. Conflicts include the old value, the value this diff applied, and the current value so they can be handled explicitly.
+
+Inspect the classification without changing `ENV` with `diff.plan` (or `diff.revert(dry_run: true)`). For a caller that rejects the entire operation when any conflict exists, use `diff.revert(on_conflict: :reject)`; the result still lists the otherwise reversible keys and nothing is changed. Use `diff.revert!` (or `Dotenv.revert!(diff)`) to raise `Dotenv::Diff::ConflictError` with the result. The original `Dotenv.restore(snapshot)` full-snapshot behavior remains available when replacing the complete environment is intended.
+
 ### Rake
 
 To ensure `.env` is loaded in rake, load the tasks:

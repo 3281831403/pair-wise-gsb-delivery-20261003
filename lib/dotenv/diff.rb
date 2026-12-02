@@ -57,3 +57,5 @@ module Dotenv
     end
   end
 end
+
+require "dotenv/revert"
