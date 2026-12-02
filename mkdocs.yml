@@ -33,6 +33,7 @@ nav:
       - user-guide/examples/rectilinear_chunks.md
       - user-guide/examples/codec_pipeline_performance.md
       - user-guide/examples/sharding_coalescing.md
+      - user-guide/examples/sharding_read_trace.md
   - subprojects.md
   - API Reference:
       - api/zarr/index.md

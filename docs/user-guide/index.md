@@ -43,6 +43,7 @@ Worked, end-to-end examples:
 
 - **[Custom Data Type](examples/custom_dtype.md)** - Extend Zarr-Python with a user-defined data type
 - **[Rectilinear Chunk Grids](examples/rectilinear_chunks.md)** - Use variable-sized chunks along each dimension
+- **[Tracing Sharded Reads](examples/sharding_read_trace.md)** - Inspect object keys, byte ranges, and fill values
 
 ## Reference
 
