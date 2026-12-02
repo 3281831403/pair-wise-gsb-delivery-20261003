@@ -117,4 +117,151 @@ def test_readwrite_eol_windows(tmp_path: Path) -> None:
     toml_f = TOMLFile(toml_path)
     toml_f.write(doc)
     readback = toml_f.read()
-    assert doc.as_string() == readback.as_string()
+    # The original file bytes (CRLF on this platform) are preserved on read
+    # instead of being flattened to LF; the value still round-trips and a
+    # second write is byte-for-byte idempotent.
+    assert readback["a"] == 1
+    toml_f.write(readback)
+    first = toml_path.read_bytes()
+    toml_f.write(toml_f.read())
+    assert first == toml_path.read_bytes()
+
+
+def test_mixed_eol_new_key_inherits_crlf_region(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(
+        b"[build]\r\na = 1\r\n\r\n[reports]\nb = 2\n"
+    )
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["build"]["jobs"] = 3
+    toml_f.write(content)
+
+    assert toml_path.read_bytes() == (
+        b"[build]\r\na = 1\r\njobs = 3\r\n\r\n[reports]\nb = 2\n"
+    )
+
+
+def test_mixed_eol_lf_region_is_untouched(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    original = b"[build]\r\na = 1\r\n\r\n[reports]\nb = 2\n"
+    toml_path.write_bytes(original)
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["reports"]["c"] = 3
+    toml_f.write(content)
+
+    assert toml_path.read_bytes() == (
+        b"[build]\r\na = 1\r\n\r\n[reports]\nb = 2\nc = 3\n"
+    )
+
+
+def test_mixed_eol_borrowed_multiline_block_is_byte_preserved(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    block = (
+        'note = """\r\n'
+        "path = C:\\\\temp\r\n"
+        "# not a comment\r\n"
+        '"""\r\n'
+    )
+    original = ("[build]\r\na = 1\r\n" + block).encode()
+    toml_path.write_bytes(original)
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["build"]["jobs"] = 3
+    toml_f.write(content)
+
+    raw = toml_path.read_bytes()
+    assert block.encode() in raw
+    assert raw == (
+        ("[build]\r\na = 1\r\n" + block + "jobs = 3\r\n").encode()
+    )
+
+
+def test_new_multiline_value_keeps_data_newlines(tmp_path: Path) -> None:
+    from tomlkit import string
+
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(b"[build]\r\na = 1\r\n")
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["build"]["note"] = string(
+        "back\\slash\n# hash\nend", multiline=True, literal=True
+    )
+    toml_f.write(content)
+
+    raw = toml_path.read_bytes()
+    # Internal value newlines stay LF (they are data); the structural trail
+    # follows the CRLF region. Backslashes and hashes inside do not delimit.
+    assert raw == (
+        b"[build]\r\na = 1\r\n"
+        b"note = '''back\\slash\n# hash\nend'''\r\n"
+    )
+    assert TOMLFile(toml_path).read()["build"]["note"] == (
+        "back\\slash\n# hash\nend"
+    )
+
+
+def test_mixed_eol_without_final_newline(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(b"[build]\r\na = 1\r\n[reports]\nb = 2")
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["build"]["jobs"] = 3
+    toml_f.write(content)
+
+    raw = toml_path.read_bytes()
+    assert raw == b"[build]\r\na = 1\r\njobs = 3\r\n[reports]\nb = 2"
+    assert not raw.endswith(b"\n")
+
+
+def test_two_new_keys_in_empty_section_share_region_eol(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(b"[build]\r\n[reports]\nb = 1\n")
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["build"]["x"] = 1
+    content["build"]["y"] = 2
+    toml_f.write(content)
+
+    assert toml_path.read_bytes() == (
+        b"[build]\r\nx = 1\r\ny = 2\r\n[reports]\nb = 1\n"
+    )
+
+
+def test_new_aot_element_inherits_region_eol(tmp_path: Path) -> None:
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(b"[[a]]\r\nx = 1\r\n")
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    content["a"].append({"y": 2})
+    toml_f.write(content)
+
+    assert toml_path.read_bytes() == (
+        b"[[a]]\r\nx = 1\r\n[[a]]\r\ny = 2\r\n"
+    )
+
+
+def test_new_nested_table_children_inherit_region_eol(tmp_path: Path) -> None:
+    from tomlkit import table
+
+    toml_path = tmp_path / "pyproject.toml"
+    toml_path.write_bytes(b"a = 1\r\n")
+
+    toml_f = TOMLFile(toml_path)
+    content = toml_f.read()
+    section = table()
+    section["k"] = 1
+    content["sec"] = section
+    toml_f.write(content)
+
+    assert toml_path.read_bytes() == (
+        b"a = 1\r\n\r\n[sec]\r\nk = 1\r\n"
+    )

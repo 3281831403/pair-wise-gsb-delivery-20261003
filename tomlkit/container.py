@@ -102,6 +102,34 @@ def _render_empty_aot(key: str, aot: AoT) -> str:
     )
 
 
+def _line_separator(text: str | None) -> str | None:
+    """The structural line separator used by a piece of trivia.
+
+    Only the line breaks carried by trivia are inspected: line breaks inside
+    parsed string values are data and never participate in this decision, so a
+    backslash or ``#`` seen inside a multiline value can never be mistaken for
+    a structural boundary.
+    """
+    if not text:
+        return None
+    if "\r\n" in text:
+        return "\r\n"
+    if "\n" in text:
+        return "\n"
+    return None
+
+
+def _with_line_separator(text: str, linesep: str) -> str:
+    """Rewrite every structural line break in trivia to ``linesep``.
+
+    A CRLF pair is normalized as a unit so the carriage return is never left
+    behind or doubled.
+    """
+    if linesep == "\r\n":
+        return text.replace("\r\n", "\n").replace("\n", "\r\n")
+    return text.replace("\r\n", "\n")
+
+
 class Container(_CustomDict):  # type: ignore[type-arg]
     """
     A container for items within a TOMLDocument.
@@ -114,6 +142,11 @@ class Container(_CustomDict):  # type: ignore[type-arg]
         self._body: list[tuple[Key | None, Item]] = []
         self._parsed = parsed
         self._table_keys: list[Key] = []
+        # Region line separator inherited from the scope this container was
+        # inserted into. Lets children added later (including the first key of
+        # a brand-new nested table) follow the same write-back rule even when
+        # the container itself has no sibling to learn from.
+        self._region_linesep: str | None = None
         # number of already-validated fragments and the temp container they
         # were merged into, per out-of-order key; lets parse-time validation
         # resume where the previous pass stopped instead of re-merging every
@@ -297,7 +330,11 @@ class Container(_CustomDict):  # type: ignore[type-arg]
         OutOfOrderTableProxy.validate(self, current_idx)
 
     def append(
-        self, key: Key | str | None, item: Any, validate: bool = True
+        self,
+        key: Key | str | None,
+        item: Any,
+        validate: bool = True,
+        _fallback_linesep: str | None = None,
     ) -> Container:
         """Similar to :meth:`add` but both key and value must be given."""
         if not isinstance(key, Key) and key is not None:
@@ -316,6 +353,7 @@ class Container(_CustomDict):  # type: ignore[type-arg]
 
         prev = self._previous_item()
         prev_ws = isinstance(prev, Whitespace) or ends_with_whitespace(prev)
+        region_linesep = self._region_line_separator(item) or _fallback_linesep
         if isinstance(item, Table):
             if not self._parsed:
                 item.invalidate_display_name()
@@ -325,12 +363,12 @@ class Container(_CustomDict):  # type: ignore[type-arg]
                 and key is not None
                 and not key.is_dotted()
             ):
-                item.trivia.indent = "\n"
+                item.trivia.indent = region_linesep or "\n"
 
         if isinstance(item, AoT) and self._body and not self._parsed:
             item.invalidate_display_name()
             if item and not ("\n" in item[0].trivia.indent or prev_ws):
-                item[0].trivia.indent = "\n" + item[0].trivia.indent
+                item[0].trivia.indent = (region_linesep or "\n") + item[0].trivia.indent
 
         if key is not None and key in self:
             current_idx = self._map[key]
@@ -353,6 +391,8 @@ class Container(_CustomDict):  # type: ignore[type-arg]
 
                         self._replace(key, key, current)
                     else:
+                        if not self._parsed:
+                            self._adopt_region_line_separator(item)
                         current.append(item)
 
                     return self
@@ -466,8 +506,12 @@ class Container(_CustomDict):  # type: ignore[type-arg]
                     isinstance(after_item, Whitespace)
                     or "\n" in after_item.trivia.indent
                 ):
-                    after_item.trivia.indent = "\n" + after_item.trivia.indent
-                return self._insert_at(last_index, key, item)
+                    after_item.trivia.indent = (
+                        region_linesep or "\n"
+                    ) + after_item.trivia.indent
+                return self._insert_at(
+                    last_index, key, item, _fallback_linesep
+                )
             else:
                 previous_item = self._body[-1][1]
                 if isinstance(previous_item, Table) and previous_item.is_super_table():
@@ -484,8 +528,10 @@ class Container(_CustomDict):  # type: ignore[type-arg]
                     or ends_with_whitespace(previous_item)
                     or "\n" in previous_item.trivia.trail
                 ):
-                    previous_item.trivia.trail += "\n"
+                    previous_item.trivia.trail += region_linesep or "\n"
 
+        if not self._parsed:
+            self._adopt_region_line_separator(item, _fallback_linesep)
         self._raw_append(key, item)
         if validate and key is not None:
             self._validate_out_of_order_table(key)
@@ -594,7 +640,13 @@ class Container(_CustomDict):  # type: ignore[type-arg]
 
         return self
 
-    def _insert_at(self, idx: int, key: Key | str, item: Any) -> Container:
+    def _insert_at(
+        self,
+        idx: int,
+        key: Key | str,
+        item: Any,
+        _fallback_linesep: str | None = None,
+    ) -> Container:
         if idx > len(self._body) - 1:
             raise ValueError(f"Unable to insert at position {idx}")
 
@@ -602,6 +654,11 @@ class Container(_CustomDict):  # type: ignore[type-arg]
             key = SingleKey(key)
 
         item = _item(item)
+        if not self._parsed:
+            self._adopt_region_line_separator(item, _fallback_linesep)
+        insert_linesep = (
+            self._region_line_separator(item) or _fallback_linesep or "\n"
+        )
 
         if idx > 0:
             previous_item = self._body[idx - 1][1]
@@ -611,7 +668,7 @@ class Container(_CustomDict):  # type: ignore[type-arg]
                 or isinstance(item, (AoT, Table))
                 or "\n" in previous_item.trivia.trail
             ):
-                previous_item.trivia.trail += "\n"
+                previous_item.trivia.trail += insert_linesep
 
         # Increment indices after the current index
         for k, v in self._map.items():
@@ -1119,6 +1176,116 @@ class Container(_CustomDict):  # type: ignore[type-arg]
         """
         prev = self._previous_item_with_index(idx, ignore)
         return prev[-1] if prev else None
+
+    def _region_line_separator(self, item: Item) -> str | None:
+        """Line separator a newly appended/inserted item should inherit.
+
+        New content follows the write-back rule of the region it lands in,
+        derived from this container's own siblings rather than from a single
+        document-wide setting: the nearest preceding non-whitespace sibling
+        wins, then the following sibling, then any sibling of the container.
+        ``None`` means the region gives no hint (e.g. a fresh document), so the
+        item keeps its default trivia and existing lines stay untouched.
+        """
+        previous = self._previous_item(ignore=(Null, Whitespace))
+        if previous is not None:
+            linesep = _line_separator(previous.trivia.trail)
+            if linesep is not None:
+                return linesep
+            if isinstance(previous, Table):
+                linesep = previous.value._region_line_separator(previous)
+                if linesep is not None:
+                    return linesep
+            if isinstance(previous, AoT):
+                linesep = previous._region_line_separator()
+                if linesep is not None:
+                    return linesep
+
+        for _, sibling in self._body:
+            if sibling is item or isinstance(sibling, (Null, Whitespace)):
+                continue
+            linesep = _line_separator(sibling.trivia.indent) or _line_separator(
+                sibling.trivia.trail
+            )
+            if linesep is not None:
+                return linesep
+            if isinstance(sibling, Table):
+                linesep = sibling.value._region_line_separator(sibling)
+                if linesep is not None:
+                    return linesep
+            if isinstance(sibling, AoT):
+                linesep = sibling._region_line_separator()
+                if linesep is not None:
+                    return linesep
+
+        return None
+
+    def _adopt_region_line_separator(
+        self, item: Item, fallback_linesep: str | None = None
+    ) -> None:
+        """Make a new item's structural newlines match its insertion region.
+
+        Only trivia-owned line breaks are rewritten, so multiline values keep
+        their data byte-for-byte; when the region has no line-ending hint the
+        item is left unchanged.
+        """
+        linesep = (
+            self._region_line_separator(item)
+            or fallback_linesep
+            or self._fallback_line_separator()
+        )
+        if linesep is None:
+            return
+        if isinstance(item, Whitespace):
+            item._s = _with_line_separator(item._s, linesep)
+            return
+
+        item.trivia.indent = _with_line_separator(item.trivia.indent, linesep)
+        item.trivia.trail = _with_line_separator(item.trivia.trail, linesep)
+
+        if isinstance(item, (Table, AoT)):
+            containers = (
+                [table.value for table in item.body]
+                if isinstance(item, AoT)
+                else [item.value]
+            )
+            for container in containers:
+                _apply_region_line_separator(container, linesep)
+
+    def _fallback_line_separator(self) -> str | None:
+        """Line separator inherited from an enclosing scope.
+
+        A container with no siblings of its own (e.g. an empty ``[section]``
+        receiving its first key, or a freshly built table nested inside a
+        parsed document) still belongs to a region: the marker is pinned when
+        the container is inserted into a region, and stays ``None`` for a
+        document created from scratch, which keeps its ``\\n`` defaults.
+        """
+        return self._region_linesep
+
+
+def _apply_region_line_separator(container: Container, linesep: str) -> None:
+    """Pin a container to a region line separator and rewrite its content.
+
+    The marker makes items added afterwards inherit the rule even when the
+    container has no siblings of its own. Children already present (a freshly
+    built table can hold keys before it is inserted) are rewritten at once,
+    recursively reaching nested tables and array-of-table elements. Only
+    trivia-owned structural newlines are touched: multiline string values stay
+    byte-for-byte intact.
+    """
+    container._region_linesep = linesep
+    for _, child in container.body:
+        if isinstance(child, Whitespace):
+            child._s = _with_line_separator(child._s, linesep)
+            continue
+        child.trivia.indent = _with_line_separator(child.trivia.indent, linesep)
+        child.trivia.trail = _with_line_separator(child.trivia.trail, linesep)
+        if isinstance(child, Table):
+            _apply_region_line_separator(child.value, linesep)
+        elif isinstance(child, AoT):
+            for element in child.body:
+                _apply_region_line_separator(element.value, linesep)
 
 
 class OutOfOrderTableProxy(_CustomDict):  # type: ignore[type-arg]

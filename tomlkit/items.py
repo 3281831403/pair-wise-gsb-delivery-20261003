@@ -2054,7 +2054,19 @@ class AbstractTable(Item, _CustomDict):  # type: ignore[type-arg]
             value = self._value._item_for_key(key, value, parent=self)
 
         is_replace = key in self
-        self._value[key] = value
+        if is_replace:
+            self._value[key] = value
+        else:
+            from tomlkit.container import _line_separator
+
+            fallback_linesep = (
+                _line_separator(self.trivia.trail)
+                or _line_separator(self.trivia.indent)
+                or self._value._region_linesep
+            )
+            self._value.append(
+                key, value, _fallback_linesep=fallback_linesep
+            )
 
         if key is not None:
             dict.__setitem__(self, key, value)
@@ -2129,7 +2141,16 @@ class Table(AbstractTable):
         if not isinstance(_item, Item):
             _item = item(_item, _parent=self)
 
-        self._value.append(key, _item)
+        from tomlkit.container import _line_separator
+
+        fallback_linesep = (
+            _line_separator(self.trivia.trail)
+            or _line_separator(self.trivia.indent)
+            or self._value._region_linesep
+        )
+        self._value.append(
+            key, _item, _fallback_linesep=fallback_linesep
+        )
 
         if isinstance(key, Key):
             key = next(iter(key)).key
@@ -2588,6 +2609,34 @@ class AoT(Item, _CustomList):  # type: ignore[type-arg]
         del self._body[key]
         list.__delitem__(self, key)
 
+    def _region_line_separator(self) -> str | None:
+        """Line separator shared by the existing ``[[aot]]`` elements.
+
+        An AoT itself carries no line break in its trivia; the region rule is
+        read from the element headers instead, so a new element joins the same
+        convention as its siblings.
+        """
+        from tomlkit.container import _line_separator
+
+        for table in self._body:
+            linesep = _line_separator(table.trivia.trail) or _line_separator(
+                table.trivia.indent
+            )
+            if linesep is not None:
+                return linesep
+            linesep = table.value._fallback_line_separator()
+            if linesep is not None:
+                return linesep
+        return None
+
+    def append(self, value: Any) -> None:
+        if not isinstance(value, Table):
+            value = item(value, _parent=self)
+        if not isinstance(value, Table):
+            raise ValueError(f"Unsupported append value type: {type(value)}")
+
+        self.insert(len(self._body), value)
+
     def insert(self, index: int, value: dict[str, Any]) -> None:  # type: ignore[override]
         value = item(value, _parent=self)
         if not isinstance(value, Table):
@@ -2610,11 +2659,31 @@ class AoT(Item, _CustomList):  # type: ignore[type-arg]
                 value.trivia.indent = m.group(1) + indent + m.group(2)
         prev_table = self._body[index - 1] if 0 < index and length else None
         next_table = self._body[index + 1] if index < length - 1 else None
+        region_linesep = self._region_line_separator()
         if not self._parsed:
             if prev_table and "\n" not in value.trivia.indent:
-                value.trivia.indent = "\n" + value.trivia.indent
+                value.trivia.indent = (region_linesep or "\n") + value.trivia.indent
             if next_table and "\n" not in next_table.trivia.indent:
-                next_table.trivia.indent = "\n" + next_table.trivia.indent
+                next_table.trivia.indent = (
+                    region_linesep or "\n"
+                ) + next_table.trivia.indent
+        if region_linesep is not None:
+            from tomlkit.container import _with_line_separator
+
+            value.trivia.indent = _with_line_separator(
+                value.trivia.indent, region_linesep
+            )
+            value.trivia.trail = _with_line_separator(
+                value.trivia.trail, region_linesep
+            )
+            for _, child in value.value.body:
+                if not isinstance(child, Whitespace):
+                    child.trivia.indent = _with_line_separator(
+                        child.trivia.indent, region_linesep
+                    )
+                    child.trivia.trail = _with_line_separator(
+                        child.trivia.trail, region_linesep
+                    )
         self._body.insert(index, value)
         list.insert(self, index, value)
 
