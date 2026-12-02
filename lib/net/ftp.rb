@@ -1124,6 +1124,260 @@ module Net
     end
     private :parse_mlsx_entry
 
+    class MLSDClose < StandardError # :nodoc:
+      attr_reader :reason
+
+      def initialize(reason = :canceled)
+        @reason = reason
+        super("MLSD stream closed (#{reason})")
+      end
+    end
+    private_constant :MLSDClose
+
+    #
+    # MLSDResult is returned by the streaming form of MLSD.  It is also an
+    # Array of the entries observed during the listing, so existing code that
+    # expects a list can keep using it.
+    #
+    # A streaming result is not a complete directory snapshot until
+    # +complete?+ is true.  Entries observed before a server error or before
+    # the caller closes the stream remain available for inspection, but must
+    # not be used to remove files that are absent from the listing.
+    #
+    class MLSDResult < Array
+      attr_reader :reason, :error, :response
+
+      def initialize # :nodoc:
+        super
+        @status = :running
+        @reason = nil
+        @error = nil
+        @response = nil
+        @fiber = nil
+        @started = false
+        @finished = false
+        @closed = false
+      end
+
+      # Returns the entries observed so far.  The result itself is the array.
+      def entries
+        self
+      end
+      alias observed entries
+      alias observed_entries entries
+      alias items entries
+
+      def status
+        @status
+      end
+      alias state status
+
+      def running?
+        @status == :running
+      end
+
+      def complete?
+        @status == :complete
+      end
+      alias completed? complete?
+
+      def incomplete?
+        @status == :incomplete
+      end
+
+      def failed?
+        incomplete?
+      end
+
+      def canceled?
+        @status == :canceled
+      end
+      alias cancelled? canceled?
+      alias stopped? canceled?
+
+      def closed?
+        @finished || @closed
+      end
+
+      def success?
+        complete?
+      end
+      alias succeeded? success?
+
+      # A result may be used as an authoritative directory snapshot only when
+      # the trailing control reply confirmed that the complete listing was
+      # transferred successfully.
+      def authoritative?
+        complete?
+      end
+      alias snapshot? authoritative?
+      alias usable_as_snapshot? authoritative?
+
+      def final_response
+        @response
+      end
+      alias control_response final_response
+
+      def each
+        return enum_for(:each) unless block_given?
+
+        if @fiber
+          begin
+            loop do
+              yield self.next
+            end
+          rescue StopIteration
+          ensure
+            close if @fiber && @fiber.alive? && !@finished
+          end
+        else
+          super { |entry| yield entry }
+        end
+        self
+      end
+
+      def next
+        if @fiber.nil? || @finished
+          raise StopIteration.new("MLSD iteration reached an end", self)
+        end
+
+        @started = true
+        value = @fiber.resume
+        unless @fiber.alive?
+          @fiber = nil
+          @finished = true
+          raise StopIteration.new("MLSD iteration reached an end", self)
+        end
+        value
+      end
+
+      def first(*args)
+        unless @fiber
+          return super
+        end
+
+        if args.empty?
+          value = begin
+            self.next
+          rescue StopIteration
+            nil
+          end
+          close unless @finished
+          value
+        else
+          take(*args)
+        end
+      end
+
+      def take(n)
+        unless @fiber
+          return super
+        end
+        return [] if n == 0
+
+        values = []
+        n.times do
+          begin
+            values << self.next
+          rescue StopIteration
+            break
+          end
+        end
+        close unless @finished
+        values
+      end
+
+      # Consumes the rest of the directory listing and returns this result.
+      def finish
+        return self if @finished
+
+        if @fiber
+          each { }
+        else
+          __complete!
+        end
+        self
+      end
+
+      # Stops an active stream and releases its data connection.  Calling
+      # +close+ more than once, or after the stream has finished, is a no-op.
+      def close(reason = :canceled)
+        return self if @finished || @closed
+
+        @closed = true
+        if @fiber
+          if @started && @fiber.alive?
+            begin
+              @fiber.raise(MLSDClose.new(reason))
+            rescue StandardError
+            end
+          end
+          @fiber = nil
+        end
+        __cancel!(reason) if running?
+        self
+      end
+      alias cancel close
+      alias stop close
+
+      def to_h
+        {
+          status: @status,
+          reason: @reason,
+          complete: complete?,
+          entries: to_a,
+          error: @error,
+          response: @response,
+        }
+      end
+
+      def __start_stream(ftp, cmd) # :nodoc:
+        @fiber = Fiber.new do
+          begin
+            ftp.__send__(:each_mlsd_entry, cmd) do |entry|
+              self << entry
+              Fiber.yield(entry)
+            end
+            __complete!(ftp.last_response)
+          rescue MLSDClose => e
+            __cancel!(e.reason)
+          rescue Net::FTPError => e
+            __incomplete!(e)
+          rescue StandardError => e
+            __incomplete!(e, :stream_error)
+          end
+          self
+        end
+        self
+      end
+
+      def __complete!(response = nil) # :nodoc:
+        @status = :complete
+        @reason = :completed
+        @response = response
+        @finished = true
+      end
+
+      def __incomplete!(error, reason = :server_error) # :nodoc:
+        @status = :incomplete
+        @reason = reason
+        @error = error
+        @response = if error && error.respond_to?(:response)
+                      error.response
+                    elsif error && error.message.match?(/\A\d{3}/)
+                      error.message
+                    end
+        @finished = true
+      end
+
+      def __cancel!(reason = :canceled) # :nodoc:
+        @status = :canceled
+        @reason = reason
+        @closed = true
+        @finished = true
+      end
+    end
+
     #
     # Returns data (e.g., size, last modification time, entry type, etc.)
     # about the file or directory specified by +pathname+.
@@ -1148,20 +1402,87 @@ module Net
     # +pathname+.
     # Each entry has the facts (e.g., size, last modification time, etc.)
     # and the pathname.
-    # If a block is given, it iterates through the listing.
+    # If a block is given, entries are yielded as soon as they are received
+    # and an MLSDResult is returned after the trailing control reply.  The
+    # result is the array of observed entries and tells whether the listing
+    # was completed, failed, or was closed early.
     # If +pathname+ is omitted, the current directory is assumed.
     #
     def mlsd(pathname = nil, &block) # :yield: entry
       cmd = pathname ? "MLSD #{pathname}" : "MLSD"
-      entries = []
-      retrlines(cmd) do |line|
-        entries << parse_mlsx_entry(line)
+      unless block
+        entries = []
+        retrlines(cmd) do |line|
+          entries << parse_mlsx_entry(line)
+        end
+        return entries
       end
-      if block
-        entries.each(&block)
+
+      result = MLSDResult.new
+      begin
+        each_mlsd_entry(cmd) do |entry|
+          result << entry
+          block.call(entry)
+        end
+        result.__complete!(@last_response)
+      rescue MLSDClose => e
+        result.__cancel!(e.reason)
+      rescue Net::FTPError => e
+        result.__incomplete!(e)
+      rescue StandardError => e
+        result.__incomplete!(e, :stream_error) if result.running?
+        raise
+      ensure
+        result.__cancel! if result.running?
       end
-      return entries
+      result
     end
+
+    #
+    # Returns an MLSDResult whose entries can be pulled one at a time.
+    # Use #next to read the next entry and #close to stop early.  The entries
+    # already observed remain in the result, but a closed or failed result is
+    # not a complete directory snapshot.
+    #
+    def mlsd_entries(pathname = nil, &block)
+      cmd = pathname ? "MLSD #{pathname}" : "MLSD"
+      result = MLSDResult.new.__start_stream(self, cmd)
+      if block
+        result.each(&block)
+      else
+        result
+      end
+    end
+    alias mlsd_stream mlsd_entries
+    alias mlsd_each mlsd_entries
+    alias each_mlsd mlsd_entries
+    alias mlsd_enumerator mlsd_entries
+    alias mlsd_with_result mlsd_entries
+
+    def each_mlsd_entry(cmd) # :nodoc:
+      completed = false
+      begin
+        retrlines(cmd) do |line|
+          yield parse_mlsx_entry(line)
+        end
+        completed = true
+      rescue Net::FTPError
+        raise
+      rescue StandardError
+        settle_mlsd_control
+        raise
+      ensure
+        settle_mlsd_control unless completed || $!
+      end
+    end
+    private :each_mlsd_entry
+
+    def settle_mlsd_control # :nodoc:
+      voidresp
+    rescue StandardError
+      nil
+    end
+    private :settle_mlsd_control
 
     #
     # Renames a file on the server.
