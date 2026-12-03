@@ -2,6 +2,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+* Add an optional `referencing.Cache` for reference resolution.
+  It can be passed to `Registry.resolver` or `Resolver.lookup`, and is
+  retained by the returned resolvers. Cached dynamic anchors remain
+  scoped to the parent chain which produced them.
+
 v0.37.0
 -------
 

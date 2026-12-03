@@ -41,6 +41,134 @@ class _MaybeInSubresource(Protocol[D]):
     ) -> Resolver[D]: ...
 
 
+class _CacheEntry:
+    """
+    A value stored within a `Cache`, along with the resources it depends on.
+
+    Keeping the dependencies alive prevents ``id``-based fingerprints from
+    being reused by unrelated resources after garbage collection.
+    """
+
+    __slots__ = ("dependencies", "registry", "value")
+
+    def __init__(
+        self,
+        value: Any,
+        dependencies: tuple[Any, ...],
+        registry: Registry[Any] | None = None,
+    ) -> None:
+        self.value = value
+        self.dependencies = dependencies
+        self.registry = registry
+
+
+class Cache(dict[Any, _CacheEntry]):
+    """
+    An optional cache for `Resolver.lookup` calls.
+
+    A cache may be shared by more than one `Resolver`, and may also be reused
+    after a `Registry` evolves. Cache entries only depend on the resources
+    which participated in producing them, so replacing an unrelated resource
+    does not invalidate (or corrupt) existing entries.
+
+    Dynamic resolution is cached per dynamic scope (i.e. per sequence of
+    parent resources), not merely per reference target.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        """
+        Retrieve a cached value, tracking hits and misses.
+        """
+        value = super().get(key, _UNSET)
+        if value is _UNSET:
+            self.misses += 1
+            return default
+        self.hits += 1
+        return value
+
+
+#: An alias for `Cache`, for callers who prefer a more explicit name.
+LookupCache = Cache
+
+
+def _resource_fingerprint(resource: Resource[Any]) -> tuple[int, int]:
+    """
+    Identify a resource by the objects it wraps.
+
+    ``Resource`` itself is unhashable (its contents need not be hashable), so
+    use object identity. Contents are used (rather than the resource wrapper)
+    so that lazily-created subresource wrappers around the same contents can
+    still share cache entries.
+    """
+    specification = resource._specification  # type: ignore[reportPrivateUsage]
+    return (id(resource.contents), id(specification))
+
+
+def _registry_compatible(
+    cached: Registry[Any],
+    current: Registry[Any],
+) -> bool:
+    """
+    Check whether a cached registry still describes the current resources.
+    """
+    if cached is current:
+        return True
+    cached_retrieve = cached._retrieve  # type: ignore[reportPrivateUsage]
+    current_retrieve = current._retrieve  # type: ignore[reportPrivateUsage]
+    if cached_retrieve is not current_retrieve:
+        return False
+    cached_resources = cached._resources  # type: ignore[reportPrivateUsage]
+    current_resources = current._resources  # type: ignore[reportPrivateUsage]
+    if len(cached_resources) != len(current_resources):
+        return False
+    for uri, resource in current_resources.items():
+        cached_resource = cached_resources.get(uri)
+        if cached_resource is None:
+            return False
+        if _resource_fingerprint(cached_resource) != _resource_fingerprint(
+            resource,
+        ):
+            return False
+    return True
+
+
+def _resource_cache_key(
+    registry: Registry[Any],
+    uri: URI,
+) -> tuple[Any, Resource[Any] | None]:
+    resource = registry._resources.get(uri)  # type: ignore[reportPrivateUsage]
+    if resource is None:
+        return (None, None)
+    return (
+        ("referencing:cached-resource", uri, _resource_fingerprint(resource)),
+        resource,
+    )
+
+
+def _anchor_cache_key(
+    registry: Registry[Any],
+    uri: URI,
+    name: str,
+) -> tuple[Any, Resource[Any] | None]:
+    resource = registry._resources.get(uri)  # type: ignore[reportPrivateUsage]
+    if resource is None:
+        return (None, None)
+    return (
+        (
+            "referencing:cached-anchor",
+            uri,
+            name,
+            _resource_fingerprint(resource),
+        ),
+        resource,
+    )
+
+
 def _detect_or_error(contents: D) -> Specification[D]:
     if not isinstance(contents, Mapping):
         raise exceptions.CannotDetermineSpecification(contents)
@@ -317,6 +445,10 @@ class Registry(Mapping[URI, Resource[D]]):
     registry is accessed. It must either return a `Resource` or else raise a
     `NoSuchResource` exception indicating that the resource does not exist
     even according to the retrieval logic.
+
+    The optional ``cache`` argument is a `Cache` (or any mapping) which may be
+    shared by resolvers produced from this registry. It is optional, and may
+    also be supplied directly to `Resolver.lookup`.
     """
 
     _resources: HashTrieMap[URI, Resource[D]] = field(
@@ -327,6 +459,7 @@ class Registry(Mapping[URI, Resource[D]]):
     _anchors: HashTrieMap[tuple[URI, str], AnchorType[D]] = HashTrieMap()
     _uncrawled: HashTrieSet[URI] = EMPTY_UNCRAWLED
     _retrieve: Retrieve[D] = field(default=_fail_to_retrieve, alias="retrieve")
+    _cache: Any = field(default=None, repr=False, eq=False, alias="cache")
 
     def __getitem__(self, uri: URI) -> Resource[D]:
         """
@@ -385,14 +518,24 @@ class Registry(Mapping[URI, Resource[D]]):
             new = (new,)
 
         resources = self._resources
+        anchors = self._anchors
         uncrawled = self._uncrawled
         for resource in new:
             id = resource.id()
             if id is None:
                 raise exceptions.NoInternalID(resource=resource)
+            if resources.get(id) is not resource:
+                anchors = HashTrieMap(
+                    (k, v) for k, v in anchors.items() if k[0] != id
+                )
             uncrawled = uncrawled.insert(id)
             resources = resources.insert(id, resource)
-        return evolve(self, resources=resources, uncrawled=uncrawled)
+        return evolve(
+            self,
+            resources=resources,
+            anchors=anchors,
+            uncrawled=uncrawled,
+        )
 
     def __repr__(self) -> str:
         size = len(self)
@@ -525,14 +668,24 @@ class Registry(Mapping[URI, Resource[D]]):
         Add the given `Resource`\ s to the registry, without crawling them.
         """
         resources = self._resources
+        anchors = self._anchors
         uncrawled = self._uncrawled
         for uri, resource in pairs:
             # Empty fragment URIs are equivalent to URIs without the fragment.
             # TODO: Is this true for non JSON Schema resources? Probably not.
             uri = uri.rstrip("#")
+            if resources.get(uri) is not resource:
+                anchors = HashTrieMap(
+                    (k, v) for k, v in anchors.items() if k[0] != uri
+                )
             uncrawled = uncrawled.insert(uri)
             resources = resources.insert(uri, resource)
-        return evolve(self, resources=resources, uncrawled=uncrawled)
+        return evolve(
+            self,
+            resources=resources,
+            anchors=anchors,
+            uncrawled=uncrawled,
+        )
 
     def with_contents(
         self,
@@ -577,20 +730,33 @@ class Registry(Mapping[URI, Resource[D]]):
             retrieve=retrieve,
         )
 
-    def resolver(self, base_uri: URI = "") -> Resolver[D]:
+    def resolver(
+        self,
+        base_uri: URI = "",
+        cache: Cache | None = None,
+    ) -> Resolver[D]:
         """
         Return a `Resolver` which resolves references against this registry.
         """
-        return Resolver(base_uri=base_uri, registry=self)
+        if cache is None:
+            cache = self._cache
+        return Resolver(base_uri=base_uri, registry=self, cache=cache)
 
-    def resolver_with_root(self, resource: Resource[D]) -> Resolver[D]:
+    def resolver_with_root(
+        self,
+        resource: Resource[D],
+        cache: Cache | None = None,
+    ) -> Resolver[D]:
         """
         Return a `Resolver` with a specific root resource.
         """
         uri = resource.id() or ""
+        if cache is None:
+            cache = self._cache
         return Resolver(
             base_uri=uri,
             registry=self.with_resource(uri, resource),
+            cache=cache,
         )
 
 
@@ -649,10 +815,23 @@ class Resolver(Generic[D]):
     _base_uri: URI = field(alias="base_uri")
     _registry: Registry[D] = field(alias="registry")
     _previous: List[URI] = field(default=List(), repr=False, alias="previous")
+    _cache: Any = field(default=None, repr=False, eq=False, alias="cache")
 
-    def lookup(self, ref: URI) -> Resolved[D]:
+    @property
+    def cache(self) -> Any:
+        """
+        The cache associated with this resolver, if any.
+        """
+        return self._cache
+
+    def lookup(self, ref: URI, cache: Any = None) -> Resolved[D]:
         """
         Resolve the given reference to the resource it points to.
+
+        If a ``cache`` is given, it is used for this lookup and is retained
+        by the returned resolver, so that subsequent relative references
+        continue to use the same (correctly scoped) context. Caches are
+        entirely optional; without one lookups behave exactly as before.
 
         Raises:
 
@@ -674,28 +853,158 @@ class Resolver(Generic[D]):
                 that does not exist
 
         """
+        resolver = self
+        if cache is True:
+            cache = Cache()
+        elif cache is False:
+            resolver = evolve(self, cache=None)
+            cache = None
+        if cache is not None and cache is not resolver._cache:
+            resolver = evolve(self, cache=cache)
+
         if ref.startswith("#"):
-            uri, fragment = self._base_uri, ref[1:]
+            uri, fragment = resolver._base_uri, ref[1:]
         else:
-            uri, fragment = urldefrag(urljoin(self._base_uri, ref))
+            uri, fragment = urldefrag(urljoin(resolver._base_uri, ref))
         try:
-            retrieved = self._registry.get_or_retrieve(uri)
+            retrieved = resolver._get_or_retrieve(uri)
         except exceptions.NoSuchResource:
             raise exceptions.Unresolvable(ref=ref) from None
         except exceptions.Unretrievable as error:
             raise exceptions.Unresolvable(ref=ref) from error
 
         if fragment.startswith("/"):
-            resolver = self._evolve(registry=retrieved.registry, base_uri=uri)
+            resolver = resolver._evolve(
+                registry=retrieved.registry, base_uri=uri,
+            )
             return retrieved.value.pointer(pointer=fragment, resolver=resolver)
 
         if fragment:
-            retrieved = retrieved.registry.anchor(uri, fragment)
-            resolver = self._evolve(registry=retrieved.registry, base_uri=uri)
-            return retrieved.value.resolve(resolver=resolver)
+            retrieved_anchor = resolver._anchor_lookup(
+                retrieved.registry, uri, fragment,
+            )
+            resolver = resolver._evolve(
+                registry=retrieved_anchor.registry, base_uri=uri,
+            )
+            return retrieved_anchor.value.resolve(resolver=resolver)
 
-        resolver = self._evolve(registry=retrieved.registry, base_uri=uri)
+        resolver = resolver._evolve(registry=retrieved.registry, base_uri=uri)
         return Resolved(contents=retrieved.value.contents, resolver=resolver)
+
+    def _get_or_retrieve(self, uri: URI) -> Retrieved[D, Resource[D]]:
+        key, dependency = _resource_cache_key(self._registry, uri)
+        entry = self._cache_entry(key)
+        if entry is not _UNSET:
+            registry = self._registry
+            if entry.registry is not None and _registry_compatible(
+                entry.registry,
+                registry,
+            ):
+                registry = entry.registry
+            return Retrieved(registry=registry, value=entry.value)
+
+        retrieved = self._registry.get_or_retrieve(uri)
+        key, dependency = _resource_cache_key(
+            retrieved.registry, uri,
+        )
+        dependencies = () if dependency is None else (dependency,)
+        self._cache_set(
+            key,
+            retrieved.value,
+            dependencies=dependencies,
+            registry=retrieved.registry,
+        )
+        return retrieved
+
+    def _anchor_lookup(
+        self,
+        registry: Registry[D],
+        uri: URI,
+        name: str,
+    ) -> Retrieved[D, AnchorOrResource]:
+        key, dependency = _anchor_cache_key(registry, uri, name)
+        entry = self._cache_entry(key)
+        if entry is not _UNSET:
+            chosen_registry = registry
+            if entry.registry is not None and _registry_compatible(
+                entry.registry,
+                chosen_registry,
+            ):
+                chosen_registry = entry.registry
+            return Retrieved(
+                registry=chosen_registry,
+                value=entry.value,
+            )
+
+        retrieved = registry.anchor(uri, name)
+        key, dependency = _anchor_cache_key(
+            retrieved.registry, uri, name,
+        )
+        dependencies = () if dependency is None else (dependency,)
+        self._cache_set(
+            key,
+            retrieved.value,
+            dependencies=dependencies,
+            registry=retrieved.registry,
+        )
+        return retrieved
+
+    def _dynamic_anchor_cache_key(
+        self,
+        name: str,
+        resource: Resource[D],
+    ) -> tuple[Any, tuple[Resource[Any], ...]]:
+        dependencies: list[Resource[Any]] = [resource]
+        seen = [_resource_fingerprint(resource)]
+        scope: list[tuple[URI, tuple[int, int]]] = []
+        resources = self._registry._resources  # type: ignore
+        for uri in self._previous:
+            dependency = resources.get(uri)
+            if dependency is None:
+                return (None, ())
+            scope.append((uri, _resource_fingerprint(dependency)))
+            dependencies.append(dependency)
+        return (
+            (
+                "referencing:cached-dynamic-anchor",
+                self._base_uri,
+                name,
+                tuple(seen),
+                tuple(scope),
+            ),
+            tuple(dependencies),
+        )
+
+    def _cache_get(self, key: Any) -> Any:
+        entry = self._cache_entry(key)
+        if entry is _UNSET:
+            return _UNSET
+        return entry.value
+
+    def _cache_entry(self, key: Any) -> Any:
+        if self._cache is None or key is None:
+            return _UNSET
+        entry = self._cache.get(key, _UNSET)
+        if entry is _UNSET:
+            return _UNSET
+        if isinstance(entry, _CacheEntry):
+            return entry
+        return _CacheEntry(value=entry, dependencies=())
+
+    def _cache_set(
+        self,
+        key: Any,
+        value: Any,
+        dependencies: tuple[Any, ...] = (),
+        registry: Registry[Any] | None = None,
+    ) -> None:
+        if self._cache is None or key is None:
+            return
+        self._cache[key] = _CacheEntry(
+            value=value,
+            dependencies=dependencies,
+            registry=registry,
+        )
 
     def in_subresource(self, subresource: Resource[D]) -> Resolver[D]:
         """

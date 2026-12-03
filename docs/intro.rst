@@ -267,3 +267,31 @@ The above example would be written:
     print(resolver.lookup("https://json-schema.org/draft/2020-12/schema"))
 
 It is otherwise functionally equivalent to the above, other than that retrieval will not repeatedly make a web request.
+
+
+Resolving with a Cache
+^^^^^^^^^^^^^^^^^^^^^^
+
+Separately from caching *retrieval*, `referencing.Cache` can cache the
+resolution performed by a `Resolver`. This is useful when repeatedly
+following references -- particularly dynamic anchors -- through the same
+schemas.
+
+.. code:: python
+
+    from referencing import Cache, Registry
+
+    cache = Cache()
+    registry = Registry(retrieve=...)
+    resolver = registry.resolver(cache=cache)
+    resolved = resolver.lookup("https://example.com/schema#anchor")
+
+    # The cache is carried by the result's resolver, so subsequent
+    # relative references continue from the correct context.
+    resolved.resolver.lookup("child")
+
+The cache may also be supplied per lookup, e.g.
+``resolver.lookup(ref, cache=cache)``. Passing no cache at all keeps the
+previous (uncached) behavior. Dynamic anchor results are cached separately
+for each dynamic scope, so two different parent chains which enter the same
+template still see their own overrides.

@@ -605,14 +605,26 @@ class DynamicAnchor:
         """
         Resolve this anchor dynamically.
         """
-        last = self.resource
-        for uri, registry in resolver.dynamic_scope():
-            try:
-                anchor = registry.anchor(uri, self.name).value
-            except exceptions.NoSuchAnchor:
-                continue
-            if isinstance(anchor, DynamicAnchor):
-                last = anchor.resource
+        key, dependencies = resolver._dynamic_anchor_cache_key(
+            self.name, self.resource,
+        )
+        last = resolver._cache_get(key)
+        if last is _UNSET:
+            last = self.resource
+            for uri, registry in resolver.dynamic_scope():
+                try:
+                    anchor = resolver._anchor_lookup(
+                        registry, uri, self.name,
+                    ).value
+                except exceptions.NoSuchAnchor:
+                    continue
+                if isinstance(anchor, DynamicAnchor):
+                    last = anchor.resource
+            resolver._cache_set(
+                key,
+                last,
+                dependencies=dependencies,
+            )
         return _Resolved(
             contents=last.contents,
             resolver=resolver.in_subresource(last),
