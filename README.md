@@ -402,6 +402,40 @@ Retained String Report
 
 The data is also available in the MemoryProfiler::Results object returned.
 
+### Multiple samples and pinned views
+
+A single `Results` object can be reused as a publisher. Calling
+`register_results` again atomically swaps the snapshot that every dimension
+(grouped reports, string reports and the totals) reads from. Use `#view` to
+pin the currently published snapshot before registering a newer sample:
+
+```ruby
+results = MemoryProfiler::Results.new
+results.register_results(allocated_a, retained_a, 50)
+
+page_one = results.view            # page one is now pinned to generation A
+page_one.allocated_objects_by_class
+
+results.register_results(allocated_b, retained_b, 50)   # publish generation B
+
+# page_one keeps observing generation A, even for dimensions it opens later
+page_one.allocated_memory_by_file
+
+# the publisher and any new view observe generation B
+page_two = results.view
+page_two.allocated_memory_by_file
+page_two.strings_allocated
+results.total_allocated
+```
+
+Each view lazily computes and memoizes its dimensions, but the underlying
+`Stat` objects are stored once per generation and are never copied for a
+dimension or page. When the last view of a generation goes out of scope the
+snapshot and its caches are reclaimed together. Data handed back from a view
+is a defensive copy, so callers can rearrange it for display without
+affecting what every other reader observes. Custom dimensions registered
+through `Results.register_type` follow the same pinning and caching rules.
+
 ### Retained vs Allocated
 
 The report breaks down 2 key concepts.

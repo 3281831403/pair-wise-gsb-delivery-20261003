@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `Results#register_results` now atomically swaps an immutable per-generation
+  snapshot shared by all dimensions, string reports and totals
+- Add `Results#view` to pin the current snapshot so open historical views keep
+  reading one consistent set of objects after newer samples are registered
+- Lazy dimension and string caches live on the snapshot and are reclaimed when
+  its last view goes away; raw Stats are stored once and never copied per page
+- Readers return defensive copies so callers can mutate their own display data
+  without corrupting observations made elsewhere
+
 ## 1.1.0 - 17-09-2024
 
 - Remove EOL Rubies: < 3.1 are no longer supported (use an earlier version of the gem if needed)
