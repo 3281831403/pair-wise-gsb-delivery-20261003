@@ -1,0 +1,4 @@
+Added :func:`trio.current_effective_deadline_info` and
+:meth:`trio.lowlevel.Task.deadline_info`, which return an immutable snapshot
+describing the current task's effective deadline, the cancel scope it comes
+from, deadlines hidden behind shields, and why the task is still waiting.

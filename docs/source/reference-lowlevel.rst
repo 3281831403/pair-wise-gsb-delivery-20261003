@@ -629,6 +629,8 @@ Task API
 
    .. automethod:: iter_await_frames
 
+   .. automethod:: deadline_info
+
    .. attribute:: context
 
       This task's :class:`contextvars.Context` object.

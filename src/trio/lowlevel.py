@@ -13,6 +13,8 @@ import typing as _t
 # Generally available symbols
 from ._core import (
     Abort as Abort,
+    DeadlineInfo as DeadlineInfo,
+    DeadlineScopeInfo as DeadlineScopeInfo,
     ParkingLot as ParkingLot,
     ParkingLotStatistics as ParkingLotStatistics,
     RaiseCancelT as RaiseCancelT,
@@ -29,6 +31,7 @@ from ._core import (
     checkpoint as checkpoint,
     checkpoint_if_cancelled as checkpoint_if_cancelled,
     current_clock as current_clock,
+    current_effective_deadline_info as current_effective_deadline_info,
     current_root_task as current_root_task,
     current_statistics as current_statistics,
     current_task as current_task,

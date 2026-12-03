@@ -24,6 +24,7 @@ import pytest
 import sniffio
 
 from ... import _core
+from ..._sync import Event
 from ..._threads import to_thread_run_sync
 from ..._timeouts import fail_after, sleep
 from ...testing import (
@@ -1841,6 +1842,155 @@ async def test_current_effective_deadline(mock_clock: _core.MockClock) -> None:
             assert _core.current_effective_deadline() == 10
         assert _core.current_effective_deadline() == -inf
     assert _core.current_effective_deadline() == inf
+
+
+async def test_current_effective_deadline_info(
+    mock_clock: _core.MockClock,
+) -> None:
+    info = _core.current_effective_deadline_info()
+    assert info.observed_at == _core.current_time()
+    assert info.effective_deadline == inf
+    assert info.deadline_source is None
+    assert info.masked_deadlines == ()
+    assert not info.cancel_called
+    assert not info.cancellation_requested
+    assert not info.effectively_cancelled
+    assert not info.cancelled
+    assert info.waiting_reason == "forever"
+
+    with _core.CancelScope(deadline=4) as outer:
+        with _core.CancelScope(deadline=12, shield=True) as inner:
+            first = _core.current_effective_deadline_info()
+            assert first.effective_deadline == 12
+            assert first.deadline_source is not None
+            assert first.deadline_source.scope_id == id(inner)
+            assert first.deadline_source.depth == 0
+            assert first.masked_deadlines == (4,)
+            assert first.masked_scopes[0].scope_id == id(outer)
+            assert first.waiting_reason == "deadline"
+            assert _core.current_effective_deadline() == 12
+
+            inner.shield = False
+            second = _core.current_effective_deadline_info()
+            assert second.effective_deadline == 4
+            assert second.deadline_source is not None
+            assert second.deadline_source.scope_id == id(outer)
+            assert second.masked_deadlines == ()
+            assert second.waiting_reason == "deadline"
+
+            outer.deadline = 20
+            assert first.effective_deadline == 12
+            assert first.masked_deadlines == (4,)
+            assert second.effective_deadline == 4
+
+
+async def test_deadline_info_reports_blocked_cancellation(
+    mock_clock: _core.MockClock,
+) -> None:
+    with _core.CancelScope(deadline=4) as outer:
+        with _core.CancelScope(deadline=12, shield=True) as inner:
+            outer.cancel("cleanup")
+
+            blocked = _core.current_effective_deadline_info()
+            assert blocked.effective_deadline == 12
+            assert blocked.deadline_source is not None
+            assert blocked.deadline_source.scope_id == id(inner)
+            assert blocked.masked_deadlines == (4,)
+            assert not blocked.cancel_called
+            assert blocked.cancellation_requested
+            assert not blocked.effectively_cancelled
+            assert not blocked.cancelled
+            assert blocked.waiting_reason == "cancellation_blocked"
+
+            inner.shield = False
+            cancelled = _core.current_effective_deadline_info()
+            assert cancelled.effective_deadline == -inf
+            assert cancelled.deadline_source is not None
+            assert cancelled.deadline_source.scope_id == id(outer)
+            assert cancelled.cancel_called
+            assert cancelled.cancellation_requested
+            assert cancelled.effectively_cancelled
+            assert cancelled.cancelled
+            assert cancelled.waiting_reason == "cancelled"
+            assert cancelled.deadline_source.cancel_reason == "cleanup"
+
+
+async def test_deadline_info_does_not_trigger_cancel(
+    mock_clock: _core.MockClock,
+) -> None:
+    with _core.CancelScope(deadline=4) as outer:
+        with _core.CancelScope(deadline=12, shield=True) as inner:
+            mock_clock.jump(5)
+            assert not outer._cancel_called
+
+            shielded = _core.current_effective_deadline_info()
+            assert shielded.effective_deadline == 12
+            assert shielded.masked_deadlines == (4,)
+            assert not shielded.deadline_expired
+            assert shielded.cancellation_requested
+            assert shielded.waiting_reason == "cancellation_blocked"
+            assert not outer._cancel_called
+
+            inner.shield = False
+            expired = _core.current_effective_deadline_info()
+            assert expired.effective_deadline == 4
+            assert expired.deadline_expired
+            assert expired.cancel_called
+            assert expired.cancellation_requested
+            assert not expired.effectively_cancelled
+            assert expired.cancelled
+            assert expired.waiting_reason == "deadline_expired"
+            assert not outer._cancel_called
+            assert _core.current_effective_deadline() == 4
+            with pytest.raises(_core.Cancelled):
+                await _core.checkpoint()
+
+
+async def test_deadline_info_nursery_inherited(mock_clock: _core.MockClock) -> None:
+    changed = Event()
+    stop = Event()
+    child_info: list[_core.DeadlineInfo] = []
+    child_tasks: list[_core.Task] = []
+
+    async def child(
+        task_status: _core.TaskStatus[_core.DeadlineInfo] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        child_tasks.append(_core.current_task())
+        with _core.CancelScope(deadline=12, shield=True):
+            task_status.started(
+                _core.current_task().deadline_info(),
+            )
+            await changed.wait()
+            child_info.append(_core.current_task().deadline_info())
+            await stop.wait()
+
+    with _core.CancelScope(deadline=4) as outer:
+        async with _core.open_nursery() as nursery:
+            try:
+                first = await nursery.start(child)
+                assert first.effective_deadline == 12, first
+                assert first.masked_deadlines == (4,)
+                assert any(
+                    scope.scope_id == id(outer) for scope in first.masked_scopes
+                )
+
+                outer.deadline = 8
+                changed.set()
+                await wait_all_tasks_blocked()
+                assert first.effective_deadline == 12
+                assert first.masked_deadlines == (4,)
+
+                other = child_tasks[0].deadline_info()
+                assert other.effective_deadline == 12
+                assert other.masked_deadlines == (8,)
+            finally:
+                changed.set()
+                stop.set()
+
+    assert len(child_info) == 1
+    assert child_info[0].effective_deadline == 12
+    assert child_info[0].masked_deadlines == (8,)
+    assert child_info[0].deadline_source is not None
 
 
 def test_nice_error_on_bad_calls_to_run_or_spawn() -> None:

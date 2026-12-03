@@ -32,6 +32,8 @@ from ._parking_lot import (
 from ._run import (
     TASK_STATUS_IGNORED,
     CancelScope,
+    DeadlineInfo,
+    DeadlineScopeInfo,
     Nursery,
     RunStatistics,
     Task,
@@ -41,6 +43,7 @@ from ._run import (
     checkpoint_if_cancelled,
     current_clock,
     current_effective_deadline,
+    current_effective_deadline_info,
     current_root_task,
     current_statistics,
     current_task,

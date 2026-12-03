@@ -602,6 +602,25 @@ which is sometimes useful:
 
 .. autofunction:: current_effective_deadline
 
+When you need to know where that deadline came from, or why it is not the
+earliest deadline in scope, use the diagnostic snapshot instead:
+
+.. autofunction:: current_effective_deadline_info
+
+.. autoclass:: DeadlineInfo
+
+   .. autoattribute:: effective_deadline
+
+   .. autoattribute:: deadline_source
+
+   .. autoattribute:: masked_deadlines
+
+   .. autoattribute:: waiting_reason
+
+   .. autoattribute:: observed_at
+
+.. autoclass:: DeadlineScopeInfo
+
 .. _tasks:
 
 Tasks let you do multiple things at once

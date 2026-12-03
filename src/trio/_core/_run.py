@@ -333,6 +333,207 @@ class CancelReason:
     reason: str | None = None
 
 
+@final
+@attrs.frozen
+class DeadlineScopeInfo:
+    """An immutable snapshot of one cancel scope in a task's deadline chain.
+
+    This deliberately stores values rather than a reference to the live
+    :class:`CancelScope`, so a :class:`DeadlineInfo` describes the moment when
+    it was created even if the scope is modified later.
+    """
+
+    scope_id: int
+    """The ``id`` of the cancel scope at observation time."""
+
+    deadline: float
+    """The scope's absolute deadline at observation time."""
+
+    shield: bool
+    """Whether the scope was shielding its contents at observation time."""
+
+    cancel_called: bool
+    """Whether this scope had already requested cancellation."""
+
+    effectively_cancelled: bool
+    """Whether Trio had already marked this cancel status as cancelled."""
+
+    depth: int
+    """Distance from the task's active cancel status, with zero being closest."""
+
+    cancel_reason: str | None = None
+    """The human-readable reason attached to the cancellation, if any."""
+
+    cancel_reason_source: str | None = None
+    """The internal source that requested cancellation, if any."""
+
+    cancel_reason_source_task: str | None = None
+    """The task that requested cancellation, if known."""
+
+    @classmethod
+    def _from_status(cls, status: CancelStatus, depth: int) -> DeadlineScopeInfo:
+        scope = status._scope
+        reason = scope._cancel_reason
+        return cls(
+            scope_id=id(scope),
+            deadline=scope._deadline,
+            shield=scope._shield,
+            cancel_called=scope._cancel_called,
+            effectively_cancelled=status.effectively_cancelled,
+            depth=depth,
+            cancel_reason=None if reason is None else reason.reason,
+            cancel_reason_source=None if reason is None else reason.source,
+            cancel_reason_source_task=None if reason is None else reason.source_task,
+        )
+
+
+@final
+@attrs.frozen
+class DeadlineInfo:
+    """An immutable diagnostic snapshot of a task's effective deadline.
+
+    ``effective_deadline`` matches the value returned by
+    :func:`current_effective_deadline` at observation time, except that it
+    becomes ``-inf`` once a visible cancellation is pending. ``deadline_source``
+    identifies the scope responsible for that value.
+
+    ``masked_deadlines`` contains the finite deadlines that are currently
+    blocked by a shield, sorted from earliest to latest. ``masked_scopes``
+    lists the corresponding scopes nearest first. ``waiting_reason`` explains
+    whether the task is waiting for a deadline, is blocked by a shield, has an
+    armed deadline that has expired, or has already been cancelled.
+
+    The snapshot is read-only. In particular, taking it never notices an
+    expired deadline by calling :attr:`CancelScope.cancel_called`, so it cannot
+    initiate cancellation as a side effect.
+    """
+
+    observed_at: float
+    """The clock value when this snapshot was taken."""
+
+    effective_deadline: float
+    """The deadline that currently applies, or ``-inf`` if cancellation is effective."""
+
+    deadline_source: DeadlineScopeInfo | None
+    """The scope supplying ``effective_deadline``, if there is one."""
+
+    masked_deadlines: tuple[float, ...]
+    """Finite deadlines hidden behind the nearest active shield."""
+
+    masked_scopes: tuple[DeadlineScopeInfo, ...]
+    """Snapshots of the scopes whose deadlines are masked."""
+
+    cancel_called: bool
+    """Whether a visible scope has requested cancellation or expired."""
+
+    cancellation_requested: bool
+    """Whether any scope has requested cancellation or expired."""
+
+    effectively_cancelled: bool
+    """Whether Trio had already marked the task's cancel status cancelled."""
+
+    cancelled: bool
+    """Whether cancellation is effective or a visible deadline has expired."""
+
+    deadline_expired: bool
+    """Whether the visible effective deadline is at or before ``observed_at``."""
+
+    waiting_reason: str
+    """Why waiting continues: ``"deadline"``, ``"shielded"``,
+    ``"cancellation_blocked"``, ``"deadline_expired"``, ``"cancelled"``, or
+    ``"forever"``."""
+
+    @property
+    def deadline(self) -> float:
+        """Alias for :attr:`effective_deadline`."""
+        return self.effective_deadline
+
+    @property
+    def effective(self) -> float:
+        """Alias for :attr:`effective_deadline`."""
+        return self.effective_deadline
+
+    @property
+    def now(self) -> float:
+        """Alias for :attr:`observed_at`."""
+        return self.observed_at
+
+    @property
+    def source(self) -> DeadlineScopeInfo | None:
+        """Alias for :attr:`deadline_source`."""
+        return self.deadline_source
+
+    @property
+    def effective_deadline_source(self) -> DeadlineScopeInfo | None:
+        """Alias for :attr:`deadline_source`."""
+        return self.deadline_source
+
+    @property
+    def source_scope(self) -> DeadlineScopeInfo | None:
+        """Alias for :attr:`deadline_source`."""
+        return self.deadline_source
+
+    @property
+    def source_scope_id(self) -> int | None:
+        """The ``id`` of the scope supplying :attr:`effective_deadline`."""
+        return None if self.deadline_source is None else self.deadline_source.scope_id
+
+    @property
+    def source_depth(self) -> int | None:
+        """The depth of the scope supplying :attr:`effective_deadline`."""
+        return None if self.deadline_source is None else self.deadline_source.depth
+
+    @property
+    def source_deadline(self) -> float | None:
+        """The source scope's deadline at observation time."""
+        return None if self.deadline_source is None else self.deadline_source.deadline
+
+    @property
+    def shielded_deadlines(self) -> tuple[float, ...]:
+        """Alias for :attr:`masked_deadlines`."""
+        return self.masked_deadlines
+
+    @property
+    def hidden(self) -> tuple[float, ...]:
+        """Alias for :attr:`masked_deadlines`."""
+        return self.masked_deadlines
+
+    @property
+    def hidden_deadlines(self) -> tuple[float, ...]:
+        """Alias for :attr:`masked_deadlines`."""
+        return self.masked_deadlines
+
+    @property
+    def masked(self) -> tuple[float, ...]:
+        """Alias for :attr:`masked_deadlines`."""
+        return self.masked_deadlines
+
+    @property
+    def blocked_deadlines(self) -> tuple[float, ...]:
+        """Alias for :attr:`masked_deadlines`."""
+        return self.masked_deadlines
+
+    @property
+    def waiting_for(self) -> str:
+        """Alias for :attr:`waiting_reason`."""
+        return self.waiting_reason
+
+    @property
+    def reason(self) -> str:
+        """Alias for :attr:`waiting_reason`."""
+        return self.waiting_reason
+
+    @property
+    def is_cancelled(self) -> bool:
+        """Alias for :attr:`cancelled`."""
+        return self.cancelled
+
+    @property
+    def cancel_requested(self) -> bool:
+        """Alias for :attr:`cancellation_requested`."""
+        return self.cancellation_requested
+
+
 @attrs.define(eq=False)
 class CancelStatus:
     """Tracks the cancellation status for a contiguous extent
@@ -512,6 +713,122 @@ class CancelStatus:
         if self._parent is None or self._scope.shield:
             return self._scope.deadline
         return min(self._scope.deadline, self._parent.effective_deadline())
+
+    def deadline_info(self) -> DeadlineInfo:
+        """Take an immutable snapshot of this cancel status' deadline state."""
+        now = current_time()
+
+        # Walk from the task's active status outwards. A shield hides every
+        # status above it, even if those scopes have earlier deadlines or have
+        # already requested cancellation.
+        chain: list[tuple[CancelStatus, int]] = []
+        current: CancelStatus | None = self
+        while current is not None:
+            chain.append((current, len(chain)))
+            current = current._parent
+
+        visible: list[tuple[CancelStatus, int]] = []
+        for status, depth in chain:
+            visible.append((status, depth))
+            if status._scope._shield:
+                break
+        masked = chain[len(visible) :]
+
+        visible_deadlines = [status._scope._deadline for status, _ in visible]
+        visible_deadline = min(visible_deadlines, default=inf)
+        deadline_expired = visible_deadline != inf and visible_deadline <= now
+
+        visible_cancel_called = any(
+            status._scope._cancel_called for status, _ in visible
+        )
+        cancellation_requested = any(
+            status._scope._cancel_called
+            or (
+                status._scope._deadline != inf
+                and status._scope._deadline <= now
+            )
+            for status, _ in chain
+        )
+
+        # ``effectively_cancelled`` is the state Trio has already applied.
+        # A visible ``cancel_called`` is included too so that the snapshot
+        # remains useful even before a propagation pass has run.
+        cancellation_effective = (
+            self.effectively_cancelled or visible_cancel_called
+        )
+        cancelled = cancellation_effective or deadline_expired
+        cancel_called = visible_cancel_called or deadline_expired
+
+        masked_scopes = tuple(
+            DeadlineScopeInfo._from_status(status, depth)
+            for status, depth in masked
+        )
+        masked_deadlines = tuple(
+            sorted(
+                scope.deadline
+                for scope in masked_scopes
+                if scope.deadline != inf
+            )
+        )
+
+        if cancellation_effective:
+            effective_deadline = -inf
+            source = next(
+                (
+                    DeadlineScopeInfo._from_status(status, depth)
+                    for status, depth in visible
+                    if status._scope._cancel_called
+                ),
+                None,
+            )
+            if source is None:
+                source = next(
+                    (
+                        DeadlineScopeInfo._from_status(status, depth)
+                        for status, depth in visible
+                        if status.effectively_cancelled
+                    ),
+                    None,
+                )
+        else:
+            effective_deadline = visible_deadline
+            source = None
+            if effective_deadline != inf:
+                source = next(
+                    (
+                        DeadlineScopeInfo._from_status(status, depth)
+                        for status, depth in visible
+                        if status._scope._deadline == effective_deadline
+                    ),
+                    None,
+                )
+
+        if cancellation_effective:
+            waiting_reason = "cancelled"
+        elif deadline_expired:
+            waiting_reason = "deadline_expired"
+        elif cancellation_requested:
+            waiting_reason = "cancellation_blocked"
+        elif effective_deadline != inf:
+            waiting_reason = "deadline"
+        elif masked_deadlines:
+            waiting_reason = "shielded"
+        else:
+            waiting_reason = "forever"
+
+        return DeadlineInfo(
+            observed_at=now,
+            effective_deadline=effective_deadline,
+            deadline_source=source,
+            masked_deadlines=masked_deadlines,
+            masked_scopes=masked_scopes,
+            cancel_called=cancel_called,
+            cancellation_requested=cancellation_requested,
+            effectively_cancelled=self.effectively_cancelled,
+            cancelled=cancelled,
+            deadline_expired=deadline_expired,
+            waiting_reason=waiting_reason,
+        )
 
 
 MISNESTING_ADVICE = """
@@ -1661,6 +1978,30 @@ class Task(metaclass=NoPublicConstructor):  # type: ignore[explicit-any]
                 )
 
         self._attempt_abort(raise_cancel)
+
+    def deadline_info(self) -> DeadlineInfo:
+        """Return an immutable snapshot of this task's effective deadline.
+
+        This is a read-only diagnostic. Unlike reading
+        :attr:`CancelScope.cancel_called`, it never notices an expired deadline
+        to initiate cancellation, and it does not schedule or run any code.
+        """
+        if self._cancel_status is None:
+            now = current_time()
+            return DeadlineInfo(
+                observed_at=now,
+                effective_deadline=inf,
+                deadline_source=None,
+                masked_deadlines=(),
+                masked_scopes=(),
+                cancel_called=False,
+                cancellation_requested=False,
+                effectively_cancelled=False,
+                cancelled=False,
+                deadline_expired=False,
+                waiting_reason="forever",
+            )
+        return self._cancel_status.deadline_info()
 
     def _attempt_delivery_of_pending_ki(self) -> None:
         assert self._runner.ki_pending
@@ -3014,6 +3355,30 @@ def current_effective_deadline() -> float:
 
     """
     return current_task()._cancel_status.effective_deadline()
+
+
+def current_effective_deadline_info() -> DeadlineInfo:
+    """Return an immutable diagnostic snapshot of the current task's deadline.
+
+    Unlike :func:`current_effective_deadline`, this explains *why* the
+    effective deadline has its current value. The snapshot records:
+
+    * ``effective_deadline`` and the cancel scope it came from,
+    * finite deadlines hidden behind shields in ``masked_deadlines``,
+    * whether cancellation was already requested, and
+    * ``waiting_reason``, such as ``"deadline"``, ``"shielded"``,
+      ``"cancellation_blocked"``, ``"deadline_expired"``, ``"cancelled"``, or
+      ``"forever"``.
+
+    The snapshot is immutable and keeps the values from the moment it was
+    taken, even if cancel scopes are later changed. This function is a pure
+    read: it does not apply an expired deadline or initiate cancellation.
+
+    Returns:
+        DeadlineInfo: A snapshot of the current task's deadline state.
+
+    """
+    return current_task().deadline_info()
 
 
 async def checkpoint() -> None:
