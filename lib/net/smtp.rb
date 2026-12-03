@@ -1106,6 +1106,16 @@ module Net
         h
       end
 
+      # Strict, conflict-aware view of the EHLO extension declarations.
+      #
+      # Unlike #capabilities, which keeps a single last-declaration-wins
+      # entry per keyword for display-only code, this method preserves every
+      # raw declaration and validates each extension independently. See
+      # Capabilities for the available strict and conservative strategies.
+      def verified_capabilities
+        @verified_capabilities ||= Capabilities.parse(self)
+      end
+
       # Determines whether there was an error and raises the appropriate error
       # based on the reply code of the response
       def exception_class
@@ -1156,6 +1166,7 @@ module Net
 end
 
 require_relative 'smtp/authenticator'
+require_relative 'smtp/capabilities'
 Dir.glob("#{__dir__}/smtp/auth_*.rb") do |r|
   require_relative r
 end
