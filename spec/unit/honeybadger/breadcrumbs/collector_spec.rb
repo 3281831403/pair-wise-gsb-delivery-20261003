@@ -102,4 +102,56 @@ describe Honeybadger::Breadcrumbs::Collector do
       expect(subject.trail.first).to eq(active_breadcrumb)
     end
   end
+
+  describe "read points" do
+    def crumb(message)
+      Honeybadger::Breadcrumbs::Breadcrumb.new(message: message)
+    end
+
+    let(:collector) do
+      described_class.new(
+        config,
+        Honeybadger::Breadcrumbs::RingBuffer.new(2, &described_class::DEFAULT_SNAPSHOT)
+      )
+    end
+
+    it "lets an old read point keep A/B while the live window shows C/D" do
+      a = crumb("A")
+      b = crumb("B")
+      collector.add!(a)
+      collector.add!(b)
+      point = collector.read_point
+
+      b.ignore!
+      collector.add!(crumb("C"))
+      collector.add!(crumb("D"))
+
+      expect(collector.to_a.map(&:message)).to eq(["C", "D"])
+
+      snapshot = collector.read(point)
+      expect(snapshot.map(&:message)).to eq(["A", "B", "C", "D"])
+      expect(snapshot.find { |item| item.message == "B" }).to be_active
+      expect(b).to_not be_active
+      expect(point.gap?).to be(true)
+      expect(point.reset?).to be(false)
+    end
+
+    it "treats clear as a separate generation" do
+      collector.add!(crumb("A"))
+      point = collector.read_point
+
+      collector.clear!
+
+      expect(point.reset?).to be(true)
+      expect(collector.read(point)).to eq([])
+    end
+
+    it "does not copy the whole buffer per consumer" do
+      collector.add!(crumb("A"))
+      point = collector.read_point
+
+      expect(point).to be_a(Honeybadger::Breadcrumbs::Cursor)
+      expect(collector.read(point).map(&:message)).to eq(["A"])
+    end
+  end
 end

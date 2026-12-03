@@ -32,6 +32,24 @@ module Honeybadger
         to_h <=> other.to_h
       end
 
+      # Returns an immutable snapshot of the breadcrumb as it exists now.
+      #
+      # The metadata Hash is duplicated so later mutation of the caller's
+      # object (or of this breadcrumb's flags) can never change a snapshot
+      # already handed to a fixed read point.
+      #
+      # @return [Breadcrumb] a frozen, detached copy
+      def snapshot
+        copy = self.class.new(
+          category: category,
+          message: message,
+          metadata: deep_dup(metadata)
+        )
+        copy.instance_variable_set(:@timestamp, timestamp)
+        copy.instance_variable_set(:@active, active?)
+        copy.freeze
+      end
+
       # Is the Breadcrumb active or not. Inactive Breadcrumbs not be included
       # with any outgoing payloads.
       #
@@ -46,6 +64,19 @@ module Honeybadger
       def ignore!
         @active = false
         self
+      end
+
+      private
+
+      def deep_dup(value)
+        case value
+        when Hash
+          value.each_with_object({}) { |(key, val), memo| memo[key] = deep_dup(val) }
+        when Array
+          value.map { |item| deep_dup(item) }
+        else
+          value
+        end
       end
     end
   end

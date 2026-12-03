@@ -5,6 +5,8 @@ module Honeybadger
     class Collector
       include Enumerable
       extend Forwardable
+
+      DEFAULT_SNAPSHOT = ->(breadcrumb) { breadcrumb.snapshot }
       # The Collector manages breadcrumbs and provides an interface for accessing
       # and affecting breadcrumbs
       #
@@ -26,9 +28,13 @@ module Honeybadger
       # @return [Breadcrumb]
       def_delegator :@buffer, :previous
 
-      def initialize(config, buffer = RingBuffer.new)
+      # Take a fixed read point over the current window, delegates to buffer
+      # @return [Cursor]
+      def_delegator :@buffer, :read_point
+
+      def initialize(config, buffer = nil)
         @config = config
-        @buffer = buffer
+        @buffer = buffer || RingBuffer.new(&DEFAULT_SNAPSHOT)
       end
 
       # Add Breadcrumb to stack
@@ -49,6 +55,16 @@ module Honeybadger
       #
       def drop_previous_breadcrumb_if
         @buffer.drop if previous && block_given? && yield(previous)
+      end
+
+      # Read a previously taken read point. Returns the entries reachable from
+      # that fixed position, including breadcrumbs that have since scrolled out
+      # of the live window.
+      #
+      # @param cursor [Cursor] read point returned by {#read_point}
+      # @return [Array] breadcrumbs reachable from the read point
+      def read(cursor)
+        @buffer.read_cursor(cursor)
       end
 
       # All active breadcrumbs you want to remove a breadcrumb from the trail,

@@ -40,4 +40,40 @@ describe Honeybadger::Breadcrumbs::Breadcrumb do
       expect(subject).to_not be_active
     end
   end
+
+  describe "#snapshot" do
+    let(:metadata) { {a: "foo", nested: {list: [1, 2]}} }
+
+    it "returns a frozen detached copy of the metadata" do
+      snapshot = subject.snapshot
+
+      expect(snapshot).to be_frozen
+      expect(snapshot.metadata).to_not equal(subject.metadata)
+      expect(snapshot.metadata).to eq(subject.metadata)
+    end
+
+    it "is unaffected by later mutation of the caller's metadata" do
+      snapshot = subject.snapshot
+
+      metadata[:a] = "bar"
+      metadata[:nested][:list] << 3
+
+      expect(snapshot.metadata).to eq({a: "foo", nested: {list: [1, 2]}})
+    end
+
+    it "captures the active flag at snapshot time" do
+      snapshot = subject.snapshot
+      subject.ignore!
+
+      expect(snapshot).to be_active
+      expect(subject).to_not be_active
+    end
+
+    it "preserves the timestamp and message" do
+      snapshot = subject.snapshot
+
+      expect(snapshot.timestamp).to eq(subject.timestamp)
+      expect(snapshot.message).to eq(subject.message)
+    end
+  end
 end
