@@ -2,6 +2,8 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import os
+import socket
 import signal
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,9 +13,18 @@ from signal import Signals
 from time import time
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union, cast
 
-from redis.exceptions import ResponseError, WatchError
+from redis.exceptions import RedisError, ResponseError, WatchError
 
 from arq.cron import CronJob
+from arq.health import (
+    HealthStorage,
+    RedisHealthStorage,
+    WorkerSnapshot,
+    build_stats,
+    format_legacy_health,
+    now_ms,
+    queue_health,
+)
 from arq.jobs import Deserializer, JobResult, SerializationError, Serializer, deserialize_job_raw, serialize_result
 
 from .connections import ArqRedis, RedisSettings, create_pool, log_redis_info
@@ -257,6 +268,16 @@ class Worker:
             self.health_check_key = self.queue_name + health_check_key_suffix
         else:
             self.health_check_key = health_check_key
+        # distinct name of this worker process; snapshots of workers sharing a queue
+        # are keyed by (worker_name, generation) and never overwrite each other
+        self.worker_name = f'{socket.gethostname()}-{os.getpid()}'
+        # the generation of this worker process; assigned lazily on the first heartbeat
+        # so a restart with the same worker_name gets a fresh, non-colliding snapshot
+        self.generation: Optional[int] = None
+        self._health_storage: Optional[HealthStorage] = None
+        # set once close() runs; any in-flight write whose result lands afterwards is
+        # fenced off and cannot resurrect the snapshot of a departed worker
+        self._closed = False
         self._pool = redis_pool
         if self._pool is None:
             self.redis_settings: Optional[RedisSettings] = redis_settings or RedisSettings()
@@ -774,22 +795,71 @@ class Worker:
         now_ts = time()
         if (now_ts - self._last_health_check) < self.health_check_interval:
             return
+        try:
+            pending_tasks = sum(not t.done() for t in self.tasks.values())
+            queued = await self.pool.zcard(self.queue_name)
+            stats = build_stats(self.jobs_complete, self.jobs_failed, self.jobs_retried, pending_tasks, queued)
+            now_text = f'{datetime.now():%b-%d %H:%M:%S}'
+            info = format_legacy_health(now_text, stats)
+            # only mark the round as refreshed once storage acknowledges the write; a failed
+            # attempt leaves _last_health_check untouched so the next poll retries on the
+            # original cadence instead of waiting a full interval
+            storage = await self._get_health_storage()
+            if self.generation is None:
+                self.generation = await self._allocate_generation(storage)
+            snapshot = WorkerSnapshot(
+                worker_name=self.worker_name,
+                generation=self.generation,
+                queue_name=self.queue_name,
+                updated_ms=now_ms(),
+                stats=stats,
+            )
+            ttl_ms = int((self.health_check_interval + 1) * 1000)
+            await asyncio.shield(self._write_health(storage, snapshot, info, ttl_ms))
+        except Exception as exc:
+            logger.warning('recording health failed, will retry: %s', exc)
+            return
         self._last_health_check = now_ts
-        pending_tasks = sum(not t.done() for t in self.tasks.values())
-        queued = await self.pool.zcard(self.queue_name)
-        info = (
-            f'{datetime.now():%b-%d %H:%M:%S} j_complete={self.jobs_complete} j_failed={self.jobs_failed} '
-            f'j_retried={self.jobs_retried} j_ongoing={pending_tasks} queued={queued}'
-        )
-        await self.pool.psetex(  # type: ignore[no-untyped-call]
-            self.health_check_key, int((self.health_check_interval + 1) * 1000), info.encode()
-        )
         log_suffix = info[info.index('j_complete=') :]
         if self._last_health_check_log and log_suffix != self._last_health_check_log:
             logger.info('recording health: %s', info)
             self._last_health_check_log = log_suffix
         elif not self._last_health_check_log:
             self._last_health_check_log = log_suffix
+
+    async def _get_health_storage(self) -> HealthStorage:
+        if self._health_storage is None:
+            self._health_storage = RedisHealthStorage(self.pool, self.health_check_key, self.queue_name)
+        return self._health_storage
+
+    async def _allocate_generation(self, storage: HealthStorage) -> int:
+        """
+        Pick a generation that cannot collide with an earlier process of the same name.
+
+        The registry retains the highest generation ever used by each worker name, so
+        reusing a name after a restart always gets a strictly higher generation and the
+        previous generation's cleanup can never delete the new one.
+        """
+        return (await storage.latest_generation(self.worker_name)) + 1
+
+    async def _write_health(
+        self, storage: HealthStorage, snapshot: WorkerSnapshot, legacy_info: str, ttl_ms: int
+    ) -> None:
+        try:
+            # the legacy queue-wide key keeps old readers working without any migration
+            await self.pool.psetex(self.health_check_key, ttl_ms, legacy_info.encode())  # type: ignore[no-untyped-call]
+            await storage.write_snapshot(snapshot, ttl_ms)
+        except BaseException:
+            # roll back the optimistic legacy write so a failed round leaves no partial state
+            with contextlib.suppress(Exception):
+                await self.pool.delete(self.health_check_key)
+            raise
+        # fence: if the worker departed while the write was in flight, undo it so the
+        # late-arriving result cannot bring a dead worker's snapshot back. The legacy key
+        # is shared and may hold another live worker's value, so it is left to its TTL.
+        if self._closed:
+            with contextlib.suppress(Exception):
+                await storage.remove_snapshot(snapshot.worker_name, snapshot.generation)
 
     def _add_signal_handler(self, signum: Signals, handler: Callable[[Signals], None]) -> None:
         try:
@@ -870,8 +940,13 @@ class Worker:
             self.handle_sig(signal.SIGUSR1)
         if not self._pool:
             return
+        self._closed = True
         await asyncio.gather(*self.tasks.values())
-        await self.pool.delete(self.health_check_key)
+        with contextlib.suppress(RedisError, ConnectionError, OSError):
+            if self.generation is not None and self._health_storage is not None:
+                await self._health_storage.remove_snapshot(self.worker_name, self.generation)
+        with contextlib.suppress(RedisError, ConnectionError, OSError):
+            await self.pool.delete(self.health_check_key)
         if self.on_shutdown:
             await self.on_shutdown(self.ctx)
         await self.pool.close(close_connection_pool=True)
@@ -915,6 +990,12 @@ async def async_check_health(
     else:
         logger.info('Health check successful: %s', data)
         r = 0
+        snapshots = await queue_health(redis, health_check_key, queue_name)
+        if snapshots:
+            participants = ', '.join(
+                f'{snapshot.worker_name}#gen{snapshot.generation}' for snapshot in snapshots
+            )
+            logger.info('Queue %s has %d active worker generation(s): %s', queue_name, len(snapshots), participants)
     await redis.close(close_connection_pool=True)
     return r
 

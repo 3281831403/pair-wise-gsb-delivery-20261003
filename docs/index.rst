@@ -201,6 +201,25 @@ Where the items have the following meaning:
 * ``j_ongoing`` the number of jobs currently being performed
 * ``j_retried`` the number of jobs retries run
 
+Multiple workers
+................
+
+When several workers share a queue they no longer overwrite a single health key. Every worker
+process gets an independently diagnosable snapshot keyed by its ``worker_name`` and a
+monotonic ``generation``; a new generation is allocated whenever a worker with the same name
+restarts, so cleaning up an old generation can never remove the new one.
+
+The queue-wide view is still available: :func:`arq.queue_health` returns the live
+:class:`arq.WorkerSnapshot` values participating in a queue, including which worker name and
+generation produced each one. The legacy queue-wide ``health_check_key`` continues to be
+written alongside the snapshots, so older readers (and ``arq --check``) keep working without
+any migration.
+
+A failed health write is not treated as a successful refresh: the next poll retries on the
+original cadence instead of waiting a full interval. If a worker leaves while a write is still
+in flight, the late-arriving result is fenced off and cannot resurrect the departed worker's
+snapshot.
+
 Cron Jobs
 .........
 

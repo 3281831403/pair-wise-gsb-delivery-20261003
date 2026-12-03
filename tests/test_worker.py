@@ -13,6 +13,7 @@ import redis.exceptions
 
 from arq.connections import ArqRedis, RedisSettings
 from arq.constants import abort_jobs_ss, default_queue_name, expires_extra_ms, health_check_key_suffix, job_key_prefix
+from arq.health import WorkerSnapshot, queue_health
 from arq.jobs import Job, JobStatus
 from arq.worker import (
     FailedJobs,
@@ -67,11 +68,61 @@ async def test_health_check_pass(test_redis_settings: RedisSettings, arq_redis: 
     assert 0 == await async_check_health(test_redis_settings)
 
 
+async def test_per_worker_snapshots_and_queue_view(arq_redis: ArqRedis, worker):
+    health_check_key = default_queue_name + health_check_key_suffix
+    worker1: Worker = worker(functions=[foobar], health_check_interval=0, burst=True)
+    worker2: Worker = worker(functions=[foobar], health_check_interval=0, burst=True)
+    worker1.worker_name = 'host-w1'
+    worker2.worker_name = 'host-w2'
+
+    await worker1.record_health()
+    await worker2.record_health()
+
+    snapshots = await queue_health(arq_redis, health_check_key, default_queue_name)
+    assert {snapshot.worker_name for snapshot in snapshots} == {'host-w1', 'host-w2'}
+    assert all(snapshot.generation == 1 for snapshot in snapshots)
+    assert all(isinstance(snapshot, WorkerSnapshot) for snapshot in snapshots)
+    # each worker has its own key and can be read independently
+    assert (await worker1._health_storage.read_snapshot('host-w1', 1)) is not None
+    assert (await worker2._health_storage.read_snapshot('host-w2', 1)) is not None
+    # the legacy queue-wide key still gives old readers a basic reading
+    assert await arq_redis.get(health_check_key) is not None
+
+    await worker1.close()
+    remaining = await queue_health(arq_redis, health_check_key, default_queue_name)
+    assert [snapshot.worker_name for snapshot in remaining] == ['host-w2']
+
+
+async def test_restart_allocates_new_generation(arq_redis: ArqRedis, worker):
+    health_check_key = default_queue_name + health_check_key_suffix
+    first: Worker = worker(functions=[foobar], health_check_interval=0, burst=True)
+    first.worker_name = 'host-restart'
+    await first.record_health()
+    assert first.generation == 1
+    await first.close()
+
+    restarted: Worker = worker(functions=[foobar], health_check_interval=0, burst=True)
+    restarted.worker_name = 'host-restart'
+    await restarted.record_health()
+    assert restarted.generation == 2
+
+    snapshots = await queue_health(arq_redis, health_check_key, default_queue_name)
+    assert [(snapshot.worker_name, snapshot.generation) for snapshot in snapshots] == [('host-restart', 2)]
+    # cleaning up the old generation's key cannot remove the new generation's snapshot
+    await restarted._health_storage.remove_snapshot('host-restart', 1)
+    assert (await restarted._health_storage.read_snapshot('host-restart', 2)) is not None
+    await restarted.close()
+
+
 async def test_set_health_check_key(arq_redis: ArqRedis, worker):
     await arq_redis.enqueue_job('foobar', _job_id='testing')
     worker: Worker = worker(functions=[func(foobar, keep_result=0)], health_check_key='arq:test:health-check')
     await worker.main()
-    assert sorted(await arq_redis.keys('*')) == [b'arq:test:health-check']
+    keys = [k.decode() for k in await arq_redis.keys('*')]
+    # legacy queue-wide key plus this worker generation's snapshot and registry
+    assert 'arq:test:health-check' in keys
+    assert any(k.startswith('arq:test:health-check:') for k in keys)
+    assert 'arq:test:health-check:workers' in keys
 
 
 async def test_handle_sig(caplog, arq_redis: ArqRedis):
@@ -520,9 +571,19 @@ async def test_remain_keys(test_redis_settings: RedisSettings, arq_redis: ArqRed
     assert sorted(await redis2.keys('*')) == [b'arq:job:testing', b'arq:queue']
     worker: Worker = worker(functions=[foobar])
     await worker.main()
-    assert sorted(await redis2.keys('*')) == [b'arq:queue:health-check', b'arq:result:testing']
+    keys = [k.decode() for k in await redis2.keys('*')]
+    assert 'arq:queue:health-check' in keys
+    assert 'arq:result:testing' in keys
+    assert any(k.startswith('arq:queue:health-check:') for k in keys)
     await worker.close()
-    assert sorted(await redis2.keys('*')) == [b'arq:result:testing']
+    keys = [k.decode() for k in await redis2.keys('*')]
+    # the per-worker snapshot and legacy key are gone; only the generation registry
+    # (kept so a restart allocates a fresh generation) and the result remain
+    assert 'arq:result:testing' in keys
+    assert 'arq:queue:health-check' not in keys
+    assert not any(
+        k.startswith('arq:queue:health-check:') and k != 'arq:queue:health-check:workers' for k in keys
+    )
 
 
 async def test_remain_keys_no_results(arq_redis: ArqRedis, worker):
@@ -530,7 +591,9 @@ async def test_remain_keys_no_results(arq_redis: ArqRedis, worker):
     assert sorted(await arq_redis.keys('*')) == [b'arq:job:testing', b'arq:queue']
     worker: Worker = worker(functions=[func(foobar, keep_result=0)])
     await worker.main()
-    assert sorted(await arq_redis.keys('*')) == [b'arq:queue:health-check']
+    keys = [k.decode() for k in await arq_redis.keys('*')]
+    assert 'arq:queue:health-check' in keys
+    assert any(k.startswith('arq:queue:health-check:') for k in keys)
 
 
 async def test_remain_keys_keep_results_forever_in_function(arq_redis: ArqRedis, worker):
@@ -538,7 +601,10 @@ async def test_remain_keys_keep_results_forever_in_function(arq_redis: ArqRedis,
     assert sorted(await arq_redis.keys('*')) == [b'arq:job:testing', b'arq:queue']
     worker: Worker = worker(functions=[func(foobar, keep_result_forever=True)])
     await worker.main()
-    assert sorted(await arq_redis.keys('*')) == [b'arq:queue:health-check', b'arq:result:testing']
+    keys = [k.decode() for k in await arq_redis.keys('*')]
+    assert 'arq:queue:health-check' in keys
+    assert 'arq:result:testing' in keys
+    assert any(k.startswith('arq:queue:health-check:') for k in keys)
     ttl_result = await arq_redis.ttl('arq:result:testing')
     assert ttl_result == -1
 
@@ -548,7 +614,10 @@ async def test_remain_keys_keep_results_forever(arq_redis: ArqRedis, worker):
     assert sorted(await arq_redis.keys('*')) == [b'arq:job:testing', b'arq:queue']
     worker: Worker = worker(functions=[func(foobar)], keep_result_forever=True)
     await worker.main()
-    assert sorted(await arq_redis.keys('*')) == [b'arq:queue:health-check', b'arq:result:testing']
+    keys = [k.decode() for k in await arq_redis.keys('*')]
+    assert 'arq:queue:health-check' in keys
+    assert 'arq:result:testing' in keys
+    assert any(k.startswith('arq:queue:health-check:') for k in keys)
     ttl_result = await arq_redis.ttl('arq:result:testing')
     assert ttl_result == -1
 

@@ -3,6 +3,15 @@
 History
 -------
 
+unreleased
+..........
+
+* Per-worker health snapshots keyed by ``worker_name`` and a restart-safe ``generation``,
+  with ``arq.queue_health``/``arq.WorkerSnapshot`` for the queue-wide view; the legacy
+  queue-wide health key is still written for old readers. Failed health writes no longer
+  count as a refreshed round (retried on the next poll), and late writes arriving after a
+  worker has left are fenced off so they cannot resurrect it.
+
 v0.28.0 (2026-04-16)
 ....................
 
