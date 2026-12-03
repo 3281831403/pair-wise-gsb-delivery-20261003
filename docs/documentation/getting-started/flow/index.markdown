@@ -24,6 +24,19 @@ deploy:finished    - finished hook
 Notice there are several hook tasks e.g. `:started`, `:updated` for
 you to hook up custom tasks into the flow using `after()` and `before()`.
 
+Hooks registered with `after()` and `before()` run at most once per
+deploy attempt: every stage of a single attempt shares one run of each
+hook. When the same Ruby process is reused for another attempt (for
+example a local release validation that retries a deploy against new
+artifacts), start a fresh attempt with
+`Capistrano::DeployAttempt.restart!`. This re-enables only the
+registered hooks, so they run again for the new attempt without
+reloading the Capfile or resetting the invocation state of unrelated
+tasks. `Capistrano::DeployAttempt.current` reports which hooks
+`succeeded`, which `failed`, and which are still `incomplete` for the
+current attempt, and raises `Capistrano::DeployAttempt::CircularHookError`
+if hooks (indirectly) trigger each other within one attempt.
+
 ### Rollback flow
 
 When you run `cap production deploy:rollback`, it invokes the following

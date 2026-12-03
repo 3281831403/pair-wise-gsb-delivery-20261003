@@ -1,19 +1,23 @@
 require "capistrano/upload_task"
+require "capistrano/deploy_attempt"
 
 module Capistrano
   module TaskEnhancements
     def before(task, prerequisite, *args, &block)
       prerequisite = Rake::Task.define_task(prerequisite, *args, &block) if block_given?
-      Rake::Task[task].enhance [prerequisite]
+      task = Rake::Task[task]
+      DeployAttempt.register(hook_task_name(prerequisite), task.scope, tracked: false)
+      task.enhance [prerequisite]
     end
 
     def after(task, post_task, *args, &block)
       Rake::Task.define_task(post_task, *args, &block) if block_given?
       task = Rake::Task[task]
+      DeployAttempt.register(post_task, task.scope, tracked: true)
       task.enhance do
         post = Rake.application.lookup(post_task, task.scope)
         raise ArgumentError, "Task #{post_task.inspect} not found" unless post
-        post.invoke
+        DeployAttempt.current.run_hook(post.name) { post.invoke }
       end
     end
 
@@ -56,6 +60,12 @@ module Capistrano
 
     def deploying?
       fetch(:deploying, false)
+    end
+
+    private
+
+    def hook_task_name(task_or_name)
+      task_or_name.respond_to?(:name) ? task_or_name.name : task_or_name
     end
   end
 end
