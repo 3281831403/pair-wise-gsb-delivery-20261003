@@ -22,6 +22,20 @@ class ResultNotFound(RuntimeError):
     pass
 
 
+def _consume_task_exception(task: 'asyncio.Future[Any]') -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+class JobCancelledError(asyncio.CancelledError):
+    """
+    Raised when a job result reports that the job was cancelled by the worker.
+
+    This is distinct from a coroutine being cancelled locally while waiting for
+    a result, which should propagate as a normal ``asyncio.CancelledError``.
+    """
+
+
 class JobStatus(str, Enum):
     """
     Enum of job statuses.
@@ -68,7 +82,7 @@ class Job:
     Holds data a reference to a job.
     """
 
-    __slots__ = 'job_id', '_redis', '_queue_name', '_deserializer'
+    __slots__ = 'job_id', '_redis', '_queue_name', '_deserializer', '_abort_requested', '_result_task'
 
     def __init__(
         self,
@@ -81,6 +95,8 @@ class Job:
         self._redis = redis
         self._queue_name = _queue_name
         self._deserializer = _deserializer
+        self._abort_requested = False
+        self._result_task: Optional['asyncio.Task[Any]'] = None
 
     async def result(
         self, timeout: Optional[float] = None, *, poll_delay: float = 0.5, pole_delay: Optional[float] = None
@@ -111,7 +127,9 @@ class Job:
                 info = deserialize_result(v, deserializer=self._deserializer)
                 if info.success:
                     return info.result
-                elif isinstance(info.result, (Exception, asyncio.CancelledError)):
+                elif isinstance(info.result, asyncio.CancelledError):
+                    raise JobCancelledError() from info.result
+                elif isinstance(info.result, Exception):
                     raise info.result
                 else:
                     raise SerializationError(info.result)
@@ -175,20 +193,48 @@ class Job:
         :param timeout: maximum time to wait for the job result before raising ``TimeoutError``,
             will wait forever on None
         :param poll_delay: how often to poll redis for the job result
-        :return: True if the job aborted properly, False otherwise
-        """
-        job_info = await self.info()
-        if job_info and job_info.score and job_info.score > timestamp_ms():
-            async with self._redis.pipeline(transaction=True) as tr:
-                tr.zrem(self._queue_name, self.job_id)
-                tr.zadd(self._queue_name, {self.job_id: 1})
-                await tr.execute()
+        :return: True if the worker confirmed the job was cancelled, False otherwise
 
-        await self._redis.zadd(abort_jobs_ss, {self.job_id: timestamp_ms()})
+        If the coroutine waiting for the result is cancelled, the
+        ``CancelledError`` is propagated. The abort request is reused if
+        ``abort`` is called again on the same :class:`Job`.
+        """
+        if not self._abort_requested:
+            job_info = await self.info()
+            if job_info and job_info.score and job_info.score > timestamp_ms():
+                async with self._redis.pipeline(transaction=True) as tr:
+                    tr.zrem(self._queue_name, self.job_id)
+                    tr.zadd(self._queue_name, {self.job_id: 1})
+                    await tr.execute()
+
+            await self._redis.zadd(abort_jobs_ss, {self.job_id: timestamp_ms()})
+            self._abort_requested = True
+
+        result_task = self._result_task
+        if result_task is None:
+            result_task = asyncio.create_task(self.result(poll_delay=poll_delay))
+            result_task.add_done_callback(_consume_task_exception)
+            self._result_task = result_task
 
         try:
-            await self.result(timeout=timeout, poll_delay=poll_delay)
+            if timeout is None:
+                await asyncio.shield(result_task)
+            else:
+                await asyncio.wait_for(asyncio.shield(result_task), timeout=timeout)
+        except JobCancelledError:
+            return True
+        except asyncio.TimeoutError:
+            if not result_task.done():
+                result_task.cancel()
+                if self._result_task is result_task:
+                    self._result_task = None
+            raise
         except asyncio.CancelledError:
+            task = asyncio.current_task()
+            cancelling = getattr(task, 'cancelling', None)
+            if cancelling is None or cancelling():
+                raise
+            # A bare CancelledError from ``result`` means the result itself records cancellation.
             return True
         except ResultNotFound:
             # We do not know if the job was cancelled or not

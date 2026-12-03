@@ -174,6 +174,10 @@ have any effect, you need to set ``allow_abort_jobs`` to ``True`` on the worker,
 :func:`arq.job.Job.abort` will abort a job if it's already running or prevent it being run if it's currently
 in the queue.
 
+If the coroutine waiting in :func:`arq.job.Job.abort` is cancelled, the ``CancelledError`` is propagated
+rather than treated as a successful abort. Calling ``abort()`` again on the same job reuses the existing
+abort request.
+
 .. literalinclude:: examples/job_abort.py
 
 Health checks

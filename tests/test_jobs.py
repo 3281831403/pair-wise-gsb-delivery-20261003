@@ -1,12 +1,15 @@
 import asyncio
 import pickle
+from types import SimpleNamespace
+from typing import Optional
+from unittest.mock import AsyncMock
 
 import pytest
 from dirty_equals import IsNow, IsStr
 
 from arq import Worker, func
 from arq.connections import ArqRedis, RedisSettings, create_pool
-from arq.constants import default_queue_name, in_progress_key_prefix, job_key_prefix, result_key_prefix
+from arq.constants import abort_jobs_ss, default_queue_name, in_progress_key_prefix, job_key_prefix, result_key_prefix
 from arq.jobs import (
     DeserializationError,
     Job,
@@ -222,3 +225,168 @@ async def test_result_pole_delay_dep(arq_redis: ArqRedis):
         DeprecationWarning, match='"pole_delay" is deprecated, use the correct spelling "poll_delay" instead'
     ):
         assert await j.result(pole_delay=0) == 42
+
+
+class FakeJobState:
+    def __init__(self):
+        self.results: dict[str, bytes] = {}
+        self.queue_scores: dict[str, float] = {}
+        self.abort_scores: dict[str, float] = {}
+        self.abort_requests = 0
+        self.abort_requested = asyncio.Event()
+
+    def set_result(self, job_id: str, result, success: bool = False) -> None:
+        self.results[result_key_prefix + job_id] = serialize_result(
+            'foobar',
+            (),
+            {},
+            1,
+            123,
+            success,
+            result,
+            123,
+            124,
+            'testing:foobar',
+            'test-queue',
+            job_id,
+        )
+
+    async def get(self, key: str) -> Optional[bytes]:
+        return self.results.get(key)
+
+    async def zscore(self, name: str, member: str) -> Optional[float]:
+        if name == abort_jobs_ss:
+            return self.abort_scores.get(member)
+        return self.queue_scores.get(member)
+
+    async def zadd(self, name: str, mapping: dict[str, float]) -> None:
+        if name == abort_jobs_ss:
+            self.abort_requests += 1
+            self.abort_scores.update(mapping)
+            self.abort_requested.set()
+        else:
+            self.queue_scores.update(mapping)
+
+    def pipeline(self, transaction: bool = True) -> 'FakePipeline':
+        return FakePipeline(self)
+
+
+class FakePipeline:
+    def __init__(self, state: FakeJobState):
+        self.state = state
+        self.operations: list[tuple[str, object]] = []
+
+    async def __aenter__(self) -> 'FakePipeline':
+        return self
+
+    async def __aexit__(self, *args) -> None:
+        pass
+
+    def get(self, key: str) -> 'FakePipeline':
+        self.operations.append(('get', key))
+        return self
+
+    def zscore(self, name: str, member: str) -> 'FakePipeline':
+        self.operations.append(('zscore', (name, member)))
+        return self
+
+    async def execute(self) -> list[object]:
+        results: list[object] = []
+        for operation, value in self.operations:
+            if operation == 'get':
+                results.append(self.state.results.get(value))
+            else:
+                name, member = value
+                results.append(await self.state.zscore(name, member))
+        return results
+
+
+async def test_abort_returns_true_when_worker_confirms_cancellation():
+    state = FakeJobState()
+    state.queue_scores['testing'] = 1
+    state.set_result('testing', asyncio.CancelledError())
+    job = Job('testing', state)
+
+    assert await job.abort(poll_delay=0) is True
+    assert state.abort_requests == 1
+
+
+async def test_abort_does_not_swallow_caller_cancellation():
+    state = FakeJobState()
+    state.queue_scores['testing'] = 1
+    job = Job('testing', state)
+
+    abort_task = asyncio.create_task(job.abort(poll_delay=0))
+    await asyncio.wait_for(state.abort_requested.wait(), timeout=1)
+    abort_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await abort_task
+    assert abort_task.cancelled()
+    assert state.abort_requests == 1
+
+    state.set_result('testing', asyncio.CancelledError())
+    assert await job.abort(poll_delay=0) is True
+    assert state.abort_requests == 1
+
+
+async def test_abort_keeps_result_observer_alive_after_caller_cancellation():
+    started = asyncio.Event()
+    released = asyncio.Event()
+    finished = []
+    redis = SimpleNamespace(zadd=AsyncMock())
+
+    class Fixture(Job):
+        pass
+
+    job = Fixture('testing', redis)
+    job.info = AsyncMock(return_value=None)
+
+    async def pending(*args, **kwargs):
+        started.set()
+        try:
+            await released.wait()
+            raise asyncio.CancelledError
+        finally:
+            finished.append('finished')
+
+    job.result = pending
+    abort_task = asyncio.create_task(job.abort())
+    await asyncio.wait_for(started.wait(), timeout=1)
+    abort_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await abort_task
+    assert finished == []
+
+    released.set()
+    assert await job.abort() is True
+    assert finished == ['finished']
+    assert redis.zadd.await_count == 1
+
+
+async def test_abort_timeout_still_raises():
+    state = FakeJobState()
+    state.queue_scores['testing'] = 1
+    job = Job('testing', state)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await job.abort(timeout=0.01, poll_delay=0)
+    assert state.abort_requests == 1
+
+
+async def test_abort_reuses_request_after_result_is_expired():
+    state = FakeJobState()
+    state.queue_scores['testing'] = 1
+    job = Job('testing', state)
+
+    abort_task = asyncio.create_task(job.abort(poll_delay=0))
+    await asyncio.wait_for(state.abort_requested.wait(), timeout=1)
+    abort_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await abort_task
+    state.queue_scores.clear()
+
+    assert await job.abort(poll_delay=0) is False
+    assert state.abort_requests == 1
