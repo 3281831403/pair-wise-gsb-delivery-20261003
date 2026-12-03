@@ -1,9 +1,15 @@
+import importlib.util
 import io
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 from installer.destinations import SchemeDictionaryDestination, WheelDestination
+from installer.exceptions import (
+    BytecodeCompilationError,
+    BytecodeCompilationFailure,
+)
 from installer.records import RecordEntry
 from installer.scripts import Script
 from installer.utils import SCHEME_NAMES
@@ -197,3 +203,295 @@ class TestSchemeDictionaryDestination:
     def test_blocking_path_traversal(self, destination):
         with pytest.raises(ValueError):
             destination._path_with_destdir("purelib", "subdir/../../outside.txt")
+
+    def test_strict_bytecode_failure_does_not_write_record(self, destination):
+        destination.bytecode_optimization_levels = (0, 1)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+        seen_levels = []
+
+        def compile_file(path, *, optimize, **kwargs):
+            if str(path).endswith(".py"):
+                seen_levels.append(optimize)
+                return optimize != 1
+            return True
+
+        with mock.patch("compileall.compile_file", compile_file):
+            with pytest.raises(BytecodeCompilationError) as ctx:
+                destination.finalize_installation("purelib", "RECORD", records)
+
+        assert seen_levels == [0, 1]
+        assert not (Path(destination.scheme_dict["purelib"]) / "RECORD").exists()
+        assert ctx.value.diagnostics == (
+            BytecodeCompilationFailure(
+                "mod.py", 1, "compileall reported a compilation failure"
+            ),
+        )
+
+    def test_strict_bytecode_success_writes_complete_record(self, destination):
+        destination.bytecode_optimization_levels = (0, 1)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+
+        destination.finalize_installation("purelib", "RECORD", records)
+
+        record_data = (
+            Path(destination.scheme_dict["purelib"]) / "RECORD"
+        ).read_bytes()
+        cache_names = {
+            Path(
+                importlib.util.cache_from_source("mod.py", optimization=optimization)
+            ).name.encode()
+            for optimization in ("", "1")
+        }
+        assert all(name in record_data for name in cache_names)
+
+    def test_strict_bytecode_retry_replaces_partial_attempt(self, destination):
+        destination.bytecode_optimization_levels = (0, 1)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+        old_cache = (
+            Path(destination.scheme_dict["purelib"])
+            / importlib.util.cache_from_source("mod.py", optimization="2")
+        )
+        old_cache.parent.mkdir()
+        old_cache.write_bytes(b"cache from an earlier installation")
+
+        def compile_file(path, *, optimize, **kwargs):
+            return optimize != 1
+
+        with mock.patch("compileall.compile_file", compile_file):
+            with pytest.raises(BytecodeCompilationError):
+                destination.finalize_installation("purelib", "RECORD", records)
+
+        assert not (Path(destination.scheme_dict["purelib"]) / "RECORD").exists()
+        assert destination.bytecode_diagnostics == [
+            BytecodeCompilationFailure(
+                "mod.py", 1, "compileall reported a compilation failure"
+            )
+        ]
+
+        destination.finalize_installation("purelib", "RECORD", records)
+
+        record_data = (
+            Path(destination.scheme_dict["purelib"]) / "RECORD"
+        ).read_bytes()
+        cache_names = {
+            Path(
+                importlib.util.cache_from_source("mod.py", optimization=optimization)
+            ).name.encode()
+            for optimization in ("", "1")
+        }
+        assert all(name in record_data for name in cache_names)
+        assert b"opt-2" not in record_data
+
+    def test_non_strict_bytecode_failure_keeps_record(self, destination):
+        destination.bytecode_optimization_levels = (1,)
+        destination.strict = False
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+
+        with mock.patch("compileall.compile_file", return_value=False):
+            destination.finalize_installation("purelib", "RECORD", records)
+
+        assert (Path(destination.scheme_dict["purelib"]) / "RECORD").is_file()
+        assert destination.bytecode_diagnostics == [
+            BytecodeCompilationFailure(
+                "mod.py", 1, "compileall reported a compilation failure"
+            )
+        ]
+
+    def test_strict_bytecode_compiler_exception_does_not_write_record(
+        self, destination
+    ):
+        destination.bytecode_optimization_levels = (1,)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+
+        def compile_file(path, **kwargs):
+            raise RuntimeError("compiler crashed")
+
+        with mock.patch("compileall.compile_file", compile_file):
+            with pytest.raises(BytecodeCompilationError) as ctx:
+                destination.finalize_installation("purelib", "RECORD", records)
+
+        assert not (Path(destination.scheme_dict["purelib"]) / "RECORD").exists()
+        assert ctx.value.diagnostics[0].optimization_level == 1
+        assert ctx.value.diagnostics[0].source_path == "mod.py"
+        assert "compiler crashed" in ctx.value.diagnostics[0].reason
+
+    def test_non_strict_bytecode_compiler_exception_keeps_record(self, destination):
+        destination.bytecode_optimization_levels = (1,)
+        destination.strict = False
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+
+        def compile_file(path, **kwargs):
+            raise RuntimeError("compiler crashed")
+
+        with mock.patch("compileall.compile_file", compile_file):
+            with pytest.raises(RuntimeError, match="compiler crashed"):
+                destination.finalize_installation("purelib", "RECORD", records)
+
+        assert (Path(destination.scheme_dict["purelib"]) / "RECORD").is_file()
+        assert "compiler crashed" in destination.bytecode_diagnostics[0].reason
+
+    def test_strict_bytecode_replacement_error_does_not_write_record(
+        self, destination
+    ):
+        destination.bytecode_optimization_levels = (0,)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+
+        with mock.patch.object(Path, "unlink", side_effect=OSError("cache is busy")):
+            with pytest.raises(BytecodeCompilationError) as ctx:
+                destination.finalize_installation("purelib", "RECORD", records)
+
+        assert not (Path(destination.scheme_dict["purelib"]) / "RECORD").exists()
+        assert "cache is busy" in ctx.value.diagnostics[0].reason
+
+    def test_strict_bytecode_invalid_cache_does_not_write_record(self, destination):
+        destination.bytecode_optimization_levels = (0,)
+        record = destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        records = [
+            ("purelib", record),
+            ("purelib", RecordEntry("RECORD", None, None)),
+        ]
+        cache_path = (
+            Path(destination.scheme_dict["purelib"])
+            / importlib.util.cache_from_source("mod.py")
+        )
+
+        def compile_file(path, **kwargs):
+            cache_path.parent.mkdir(exist_ok=True)
+            cache_path.write_bytes(b"not a real cache")
+            return True
+
+        with mock.patch("compileall.compile_file", compile_file):
+            with mock.patch.object(
+                SchemeDictionaryDestination,
+                "_validate_bytecode",
+                return_value="the generated cache is invalid",
+            ):
+                with pytest.raises(BytecodeCompilationError) as ctx:
+                    destination.finalize_installation("purelib", "RECORD", records)
+
+        assert not (Path(destination.scheme_dict["purelib"]) / "RECORD").exists()
+        assert ctx.value.diagnostics[0].reason == "the generated cache is invalid"
+
+    @pytest.mark.parametrize(
+        ("data", "reason"),
+        [
+            (None, "could not read"),
+            (b"", "truncated"),
+            (b"\0" * 16, "unexpected bytecode magic number"),
+            (
+                importlib.util.MAGIC_NUMBER + b"\0" * 12 + b"garbage",
+                "invalid",
+            ),
+        ],
+    )
+    def test_validate_bytecode_rejects_invalid_content(
+        self, tmp_path, data, reason
+    ):
+        cache_path = tmp_path / "mod.cpython.pyc"
+        if data is not None:
+            cache_path.write_bytes(data)
+
+        result = SchemeDictionaryDestination._validate_bytecode(cache_path)
+
+        assert result is not None
+        assert reason in result
+
+    def test_validate_bytecode_accepts_generated_content(self, destination):
+        destination.bytecode_optimization_levels = (0,)
+        destination.write_file(
+            "purelib", "mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        cache_path = (
+            Path(destination.scheme_dict["purelib"])
+            / importlib.util.cache_from_source("mod.py")
+        )
+        destination.finalize_installation(
+            "purelib",
+            "RECORD",
+            [
+                ("purelib", RecordEntry("mod.py", None, None)),
+                ("purelib", RecordEntry("RECORD", None, None)),
+            ],
+        )
+
+        assert SchemeDictionaryDestination._validate_bytecode(cache_path) is None
+
+    def test_bytecode_uses_write_path_and_embedded_path(self, tmp_path):
+        scheme_dict = {}
+        for scheme in SCHEME_NAMES:
+            full_path = tmp_path / "logical" / scheme
+            full_path.mkdir(parents=True)
+            scheme_dict[scheme] = str(full_path)
+        destination = SchemeDictionaryDestination(
+            scheme_dict,
+            "/my/python",
+            "posix",
+            bytecode_optimization_levels=(1,),
+            destdir=str(tmp_path / "staging"),
+        )
+        record = destination.write_file(
+            "purelib", "pkg/mod.py", io.BytesIO(b"value = 1\n"), is_executable=False
+        )
+        captured = {}
+
+        def compile_file(path, *, ddir, **kwargs):
+            captured["write_path"] = Path(path)
+            captured["embed_path"] = Path(ddir)
+            return True
+
+        with mock.patch("compileall.compile_file", compile_file):
+            destination.finalize_installation(
+                "purelib",
+                "RECORD",
+                [
+                    ("purelib", record),
+                    ("purelib", RecordEntry("RECORD", None, None)),
+                ],
+            )
+
+        assert captured["write_path"].is_relative_to(tmp_path / "staging")
+        assert captured["embed_path"] == tmp_path / "logical" / "purelib" / "pkg"

@@ -1,9 +1,11 @@
 """Handles all file writing and post-installation processing."""
 
+import importlib.util
 import io
+import marshal
 import os
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -11,6 +13,7 @@ from typing import (
     Union,
 )
 
+from installer.exceptions import BytecodeCompilationError, BytecodeCompilationFailure
 from installer.records import Hash, RecordEntry
 from installer.scripts import Script
 from installer.utils import (
@@ -135,6 +138,26 @@ class SchemeDictionaryDestination(WheelDestination):
     overwrite_existing: bool = False
     """Silently overwrite existing files."""
 
+    strict: bool = True
+    """
+    Require every requested bytecode cache to be produced before the RECORD
+    file is written. If compilation fails, the installation is not finalized
+    and :py:class:`installer.exceptions.BytecodeCompilationError` is raised.
+
+    Set this to false to preserve the legacy best-effort behavior, where
+    source files remain installed even if bytecode compilation fails.
+    """
+
+    bytecode_diagnostics: list[BytecodeCompilationFailure] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
+    """Diagnostics for bytecode caches that could not be produced this run."""
+
+    bytecode_records: list[tuple[Scheme, RecordEntry]] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
+    """Bytecode caches successfully produced this run, as RECORD entries."""
+
     def _path_with_destdir(self, scheme: Scheme, path: str) -> Path:
         # See https://docs.python.org/3/library/zipfile.html#zipfile.Path:
         #  When handling untrusted archives,
@@ -253,23 +276,129 @@ class SchemeDictionaryDestination(WheelDestination):
 
             return entry
 
-    def _compile_bytecode(self, scheme: Scheme, record: RecordEntry) -> None:
+    def _bytecode_cache_path(
+        self, scheme: Scheme, source_path: str, level: int
+    ) -> tuple[Path, str]:
+        """Return the on-disk cache path and its path within the scheme."""
+        target_path = self._path_with_destdir(scheme, source_path)
+        optimization = str(level) if level > 0 else ""
+        target_cache_path = Path(
+            importlib.util.cache_from_source(
+                os.fspath(target_path), optimization=optimization
+            )
+        )
+
+        scheme_path = Path(os.path.abspath(self.scheme_dict[scheme]))  # noqa: PTH100
+        logical_cache_path = Path(
+            importlib.util.cache_from_source(
+                os.fspath(scheme_path / source_path), optimization=optimization
+            )
+        )
+        try:
+            record_path = logical_cache_path.relative_to(scheme_path).as_posix()
+        except ValueError:  # pragma: no cover - defensive fallback
+            record_path = logical_cache_path.as_posix()
+        return target_cache_path, record_path
+
+    @staticmethod
+    def _validate_bytecode(cache_path: Path) -> str | None:
+        """Validate a generated cache without relying on its modification time."""
+        try:
+            data = cache_path.read_bytes()
+        except OSError as exc:
+            return f"could not read the generated cache: {exc}"
+
+        if len(data) < 16:
+            return "the generated cache is truncated"
+        if data[:4] != importlib.util.MAGIC_NUMBER:
+            return "the generated cache has an unexpected bytecode magic number"
+        try:
+            marshal.loads(data[16:])
+        except (EOFError, TypeError, ValueError) as exc:
+            return f"the generated cache is invalid: {exc}"
+        return None
+
+    def _record_bytecode(
+        self, scheme: Scheme, path: str, cache_path: Path
+    ) -> RecordEntry:
+        """Build a RECORD entry for a verified bytecode cache."""
+        with cache_path.open("rb") as stream, io.BytesIO() as sink:
+            hash_value, size = copyfileobj_with_hashing(
+                stream, sink, self.hash_algorithm
+            )
+        return RecordEntry(path, Hash(self.hash_algorithm, hash_value), size)
+
+    def _compile_bytecode(
+        self, scheme: Scheme, record: RecordEntry, *, strict: bool
+    ) -> list[tuple[Scheme, RecordEntry]]:
         """Compile bytecode for a single .py file."""
-        if not self.bytecode_optimization_levels or scheme not in (
-            "purelib",
-            "platlib",
+        if (
+            not self.bytecode_optimization_levels
+            or scheme not in ("purelib", "platlib")
+            or not record.path.endswith(".py")
         ):
-            return
+            return []
 
         import compileall
 
         target_path = self._path_with_destdir(scheme, record.path)
         dir_path_to_embed = (Path(self.scheme_dict[scheme]) / record.path).parent
+        generated: list[tuple[Scheme, RecordEntry]] = []
+
+        def report_failure(level: int, reason: str) -> None:
+            self.bytecode_diagnostics.append(
+                BytecodeCompilationFailure(record.path, level, reason)
+            )
 
         for level in self.bytecode_optimization_levels:
-            compileall.compile_file(
-                target_path, optimize=level, quiet=1, ddir=dir_path_to_embed
+            cache_path, cache_record_path = self._bytecode_cache_path(
+                scheme, record.path, level
             )
+            if strict:
+                try:
+                    cache_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    report_failure(level, f"could not replace an existing cache: {exc}")
+                    continue
+
+            try:
+                success = compileall.compile_file(
+                    target_path,
+                    optimize=level,
+                    quiet=1,
+                    ddir=dir_path_to_embed,
+                    force=strict,
+                )
+            except Exception as exc:
+                report_failure(level, f"compiler raised {type(exc).__name__}: {exc}")
+                if not strict:
+                    raise
+                continue
+
+            if not success:
+                report_failure(level, "compileall reported a compilation failure")
+                continue
+
+            if not cache_path.is_file():
+                # compileall reports success only after writing the cache.  Do
+                # not treat this as an installed cache if a caller replaced the
+                # compiler and did not actually produce one.
+                continue
+
+            validation_error = self._validate_bytecode(cache_path)
+            if validation_error is not None:
+                report_failure(level, validation_error)
+                continue
+
+            if strict:
+                generated.append(
+                    (
+                        scheme,
+                        self._record_bytecode(scheme, cache_record_path, cache_path),
+                    )
+                )
+
+        return generated
 
     def finalize_installation(
         self,
@@ -297,10 +426,23 @@ class SchemeDictionaryDestination(WheelDestination):
             return path + "/"
 
         record_list = list(records)
+        self.bytecode_diagnostics.clear()
+        self.bytecode_records.clear()
+
+        if self.strict:
+            for scheme_, record in record_list:
+                self.bytecode_records.extend(
+                    self._compile_bytecode(scheme_, record, strict=True)
+                )
+            if self.bytecode_diagnostics:
+                raise BytecodeCompilationError(self.bytecode_diagnostics)
+            record_list.extend(self.bytecode_records)
+
         with construct_record_file(record_list, prefix_for_scheme) as record_stream:
             self.write_to_fs(
                 scheme, record_file_path, record_stream, is_executable=False
             )
 
-        for scheme_, record in record_list:
-            self._compile_bytecode(scheme_, record)
+        if not self.strict:
+            for scheme_, record in record_list:
+                self._compile_bytecode(scheme_, record, strict=False)
