@@ -329,6 +329,10 @@ module Sidekiq
       #
       #     SomeJob.perform_bulk([[1], [2]], at: [Time.now.to_f + 30, Time.now.to_f + 60])
       #
+      # Pass +receipt: true+ to receive a Sidekiq::BulkReceipt with one
+      # entry per input instead of the plain jid Array. See
+      # `Sidekiq::Client#push_bulk` for the entry statuses.
+      #
       def perform_bulk(*args, **kwargs)
         Setter.new(self, {}).perform_bulk(*args, **kwargs)
       end

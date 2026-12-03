@@ -133,6 +133,16 @@ module Sidekiq
     # Returns an array of the of pushed jobs' jids, may contain nils if any client middleware
     # prevented a job push.
     #
+    # Pass +receipt: true+ to get a Sidekiq::BulkReceipt instead. The receipt
+    # keeps every input's zero-based position and one of four statuses:
+    # +:confirmed+ (Redis accepted it, jid known), +:filtered+ (client
+    # middleware stopped it), +:unknown+ (the request was sent but the
+    # connection broke before the reply) or +:not_started+ (never read from
+    # the args enumerator). If Redis raises mid-batch, a
+    # Sidekiq::BulkPushError carrying the partial receipt is raised instead of
+    # the bare Redis error; the caller inspects the receipt to decide what to
+    # resend. Sidekiq never resends anything itself.
+    #
     # Example (pushing jobs in batches):
     #   push_bulk('class' => MyJob, 'args' => (1..100_000).to_a, batch_size: 1_000)
     #
@@ -149,6 +159,8 @@ module Sidekiq
       raise ArgumentError, "Jobs 'spread_interval' must be a positive Numeric" if spread_interval && (!spread_interval.is_a?(Numeric) || spread_interval <= 0)
       raise ArgumentError, "Only one of 'at' or 'spread_interval' can be provided" if at && spread_interval
 
+      want_receipt = items.delete(:receipt) || items.delete("receipt")
+
       if !at && spread_interval
         # Do not use spread interval smaller than pooling interval.
         spread_interval = [spread_interval, 5].max
@@ -160,28 +172,103 @@ module Sidekiq
       batch_size = items.delete(:batch_size) || items.delete("batch_size") || (at ? 100 : 1_000)
 
       normed = normalize_item(items)
-      slice_index = 0
-      result = args.each_slice(batch_size).flat_map do |slice|
-        raise ArgumentError, "Bulk arguments must be an Array of Arrays: [[1], [2]]" unless slice.is_a?(Array) && slice.all?(Array)
-        break [] if slice.empty? # no jobs to push
+      receipt = BulkReceipt.new if want_receipt
+      jids = []
 
-        payloads = slice.map.with_index { |job_args, index|
-          copy = normed.merge("args" => job_args, "jid" => SecureRandom.hex(12))
-          copy["at"] = (at.is_a?(Array) ? at[slice_index + index] : at) if at
-          result = middleware.invoke(items["class"], copy, copy["queue"], @redis_pool) do
-            verify_json(copy)
-            copy
+      return push_bulk_slices(args, normed, items, at, batch_size, receipt, jids)
+    end
+
+    private
+
+    def push_bulk_slices(args, normed, items, at, batch_size, receipt, jids)
+      # An explicit enumerator keeps a single cursor over the (possibly lazy
+      # and one-pass) args so error handling can resume at the exact input
+      # that was never consumed.
+      slices = args.to_enum(:each_slice, batch_size)
+      next_index = 0
+      begin
+        # `while` rather than `loop`: loop swallows StopIteration itself,
+        # which would hide the end-of-enumeration signal from this rescue.
+        while true
+          slice = slices.next
+          raise ArgumentError, "Bulk arguments must be an Array of Arrays: [[1], [2]]" unless slice.is_a?(Array) && slice.all?(Array)
+          return receipt || jids if slice.empty? # no jobs to push
+
+          slice_start = next_index
+          payloads = slice.map.with_index { |job_args, index|
+            input_index = slice_start + index
+            copy = normed.merge("args" => job_args, "jid" => SecureRandom.hex(12))
+            copy["at"] = (at.is_a?(Array) ? at[input_index] : at) if at
+            result = middleware.invoke(items["class"], copy, copy["queue"], @redis_pool) do
+              verify_json(copy)
+              copy
+            end
+
+            if result
+              receipt&.record(input_index, BulkReceipt::CONFIRMED, copy["jid"])
+              result
+            else
+              receipt&.record(input_index, BulkReceipt::FILTERED)
+              nil
+            end
+          }
+          next_index += slice.size
+
+          to_push = payloads.compact
+          begin
+            raw_push(to_push) unless to_push.empty?
+          rescue StandardError => ex
+            if receipt
+              # Every non-filtered input in this slice was in the failed pipeline:
+              # it was sent but no reply confirmed it, so its outcome is unknown.
+              payloads.each_with_index do |payload, index|
+                receipt.mark_unknown!(slice_start + index, payload&.[]("jid")) if payload
+              end
+              mark_not_started(slices, receipt, next_index, args)
+              raise BulkPushError.new(
+                "Bulk push failed while sending inputs #{slice_start}..#{next_index - 1}; " \
+                "see the receipt for per-input status: #{ex.message}",
+                receipt.fail!(ex)
+              )
+            end
+            raise
           end
-          result || nil
-        }
-        slice_index += batch_size
 
-        to_push = payloads.compact
-        raw_push(to_push) unless to_push.empty?
-        payloads.map { |payload| payload&.[]("jid") }
+          jids.concat(payloads.map { |payload| payload&.[]("jid") }) unless receipt
+        end
+      rescue StopIteration
+        # every slice of the args enumerator has been processed
       end
 
-      result.is_a?(Enumerator::Lazy) ? result.force : result
+      receipt || jids
+    end
+
+    # Fill in every input the args enumerator did not reach so the receipt
+    # covers the whole original batch. Arrays know their size, so the
+    # remaining slots are filled without touching the enumerator. Anything
+    # enumerable is drained through the same slice cursor used for the push,
+    # one slice at a time, instead of materializing the whole collection.
+    def mark_not_started(slices, receipt, consumed, original_args)
+      if original_args.is_a?(Array)
+        receipt.mark_remaining_not_started!(original_args.size)
+      else
+        drain_not_started(slices, receipt, consumed)
+      end
+    end
+
+    def drain_not_started(slices, receipt, next_index)
+      begin
+        # see push_bulk_slices for why this uses `while` instead of `loop`
+        while true
+          slice = slices.next
+          slice.each do
+            receipt.record_not_started(next_index)
+            next_index += 1
+          end
+        end
+      rescue StopIteration
+        # drained every input the enumerator had left
+      end
     end
 
     # Allows sharding of jobs across any number of Redis instances.  All jobs

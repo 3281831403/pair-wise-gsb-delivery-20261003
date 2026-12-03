@@ -67,6 +67,47 @@ class MiddlewareDynamicQueue
   end
 end
 
+# Client middleware that stops the first input only, so a bulk push mixes
+# filtered and pushed jobs in a predictable order.
+class FirstInputStopper
+  def call(worker_class, job, queue, redis_pool)
+    yield unless job["args"].first.zero?
+  end
+end
+
+# A pool stand-in whose pipeline raises on the Nth raw_push round trip.
+class FailingPool
+  def initialize(fail_on_push:)
+    @fail_on_push = fail_on_push
+    @pushes = 0
+  end
+
+  attr_reader :pushes
+
+  def with
+    yield self
+  end
+
+  def close
+  end
+
+  def pipelined
+    @pushes += 1
+    raise RedisClient::Error, "connection lost" if @pushes == @fail_on_push
+
+    yield self
+  end
+
+  def sadd(*)
+  end
+
+  def lpush(*)
+  end
+
+  def zadd(*)
+  end
+end
+
 class DJob < BaseJob
 end
 
@@ -596,6 +637,123 @@ describe Sidekiq::Client do
           jids = MyJob.perform_bulk(lazy_array)
           assert_equal 1_001, jids.size
         end
+      end
+    end
+
+    describe "receipt" do
+      it "returns a BulkReceipt only when requested" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 999))
+        jids = client.push_bulk("class" => QueuedJob, "args" => [[1], [2]])
+        assert_kind_of Array, jids
+
+        receipt = client.push_bulk("class" => QueuedJob, "args" => [[1], [2]], :receipt => true)
+        assert_kind_of Sidekiq::BulkReceipt, receipt
+        assert(receipt.confirmed?)
+        assert_nil receipt.error
+      end
+
+      it "records one entry per input with the original index and jid" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 999))
+        client.middleware do |chain|
+          chain.add FirstInputStopper
+        end
+
+        receipt = client.push_bulk("class" => MyJob, "args" => [[0], [1], [2]], :receipt => true)
+
+        assert_equal [0, 1, 2], receipt.map(&:index)
+        assert_equal [:filtered, :confirmed, :confirmed], receipt.statuses
+        assert_nil receipt[0].jid
+        assert(receipt[1].jid.match?(/\A[0-9a-f]{24}\z/))
+        assert(receipt[1].confirmed? && receipt[0].filtered?)
+      end
+
+      it "exposes jids the same way as the legacy array, holes included" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 999))
+        client.middleware do |chain|
+          chain.add FirstInputStopper
+        end
+
+        legacy = client.push_bulk("class" => MyJob, "args" => [[0], [1], [2]])
+        receipt = client.push_bulk("class" => MyJob, "args" => [[0], [1], [2]], :receipt => true)
+
+        assert_nil legacy[0]
+        assert_equal [nil, receipt[1].jid, receipt[2].jid], receipt.jids
+      end
+
+      it "marks filtered, confirmed, unknown and not_started distinctly on disconnect" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 2))
+        client.middleware do |chain|
+          chain.add FirstInputStopper
+        end
+
+        error = assert_raises(Sidekiq::BulkPushError) do
+          client.push_bulk("class" => MyJob, "args" => [[0], [1], [2], [3], [4]], :batch_size => 2, :receipt => true)
+        end
+
+        receipt = error.receipt
+        assert_kind_of RedisClient::Error, receipt.error
+        refute(receipt.confirmed?)
+        assert_equal 5, receipt.size
+        assert(receipt[0].filtered?)
+        assert(receipt[1].confirmed? && receipt[1].jid)
+        assert(receipt[2].unknown? && receipt[2].jid)
+        assert(receipt[3].unknown? && receipt[3].jid)
+        assert(receipt[4].not_started? && receipt[4].jid.nil?)
+        assert_equal [:filtered, :confirmed, :unknown, :unknown, :not_started], receipt.statuses
+      end
+
+      it "still raises the bare Redis error when no receipt is requested" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 1))
+        assert_raises(RedisClient::Error) do
+          client.push_bulk("class" => MyJob, "args" => [[1], [2]], :batch_size => 1)
+        end
+      end
+
+      it "drains a lazy enumerator, marking unread inputs not_started without slurping" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 1))
+        client.middleware do |chain|
+          chain.add FirstInputStopper
+        end
+
+        seen = []
+        lazy_args = Enumerator.new { |yielder|
+          6.times { |i| seen << i; yielder << [i] }
+        }.lazy
+
+        error = assert_raises(Sidekiq::BulkPushError) do
+          client.push_bulk("class" => MyJob, "args" => lazy_args, :batch_size => 2, :receipt => true)
+        end
+
+        receipt = error.receipt
+        assert_equal [0, 1, 2, 3, 4, 5], receipt.map(&:index)
+        assert_equal [:filtered, :unknown, :not_started, :not_started, :not_started, :not_started],
+          receipt.statuses
+        assert_equal [0, 1, 2, 3, 4, 5], seen
+      end
+
+      it "keeps per-input schedule times aligned after a filtered gap" do
+        pool = FailingPool.new(fail_on_push: 999)
+        captured = []
+        pool.define_singleton_method(:zadd) { |_set, payloads| captured.concat(payloads) }
+        client = Sidekiq::Client.new(pool: pool)
+        client.middleware do |chain|
+          chain.add FirstInputStopper
+        end
+
+        times = [100.0, 200.0, 300.0]
+        client.push_bulk("class" => MyJob, "args" => [[0], [1], [2]], "at" => times, :receipt => true)
+
+        scores = captured.each_slice(2).map { |score, _payload| score.to_f }
+        assert_equal [200.0, 300.0], scores
+      end
+
+      it "handles an empty batch" do
+        client = Sidekiq::Client.new(pool: FailingPool.new(fail_on_push: 999))
+        receipt = client.push_bulk("class" => QueuedJob, "args" => [], :receipt => true)
+        assert_kind_of Sidekiq::BulkReceipt, receipt
+        assert_equal 0, receipt.size
+        assert(receipt.confirmed?)
+        assert_equal [], receipt.jids
       end
     end
   end

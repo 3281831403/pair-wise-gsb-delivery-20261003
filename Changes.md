@@ -5,6 +5,7 @@
 HEAD
 ----------
 
+- Add an optional batch receipt for `push_bulk`/`perform_bulk`. Pass `receipt: true` to get a `Sidekiq::BulkReceipt` with one entry per original input; each entry carries its zero-based index, jid and one of four statuses: `:confirmed`, `:filtered`, `:unknown` or `:not_started`. If Redis disconnects mid-batch, `Sidekiq::BulkPushError` wraps the partial receipt so the caller can decide what to retry; without `receipt: true` the existing jid Array and bare exception behavior is unchanged
 - Define job class attributes once instead of a set of closures per job class, saving ~6KB of retained memory per job class
 - Fix cancellation of iterable jobs before their first checkpoint [#7099]
 - Do not count or log an interrupted iterable job as a failure [#7103]
