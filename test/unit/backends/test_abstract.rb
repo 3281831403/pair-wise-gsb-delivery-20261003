@@ -125,6 +125,25 @@ module SSHKit
         assert_equal '/usr/bin/env cat file', backend.executed_command.to_command
       end
 
+      def test_snapshot_captures_environment_from_nested_with_blocks
+        SSHKit.config.default_env = { stage: "default" }
+        SSHKit.config.command_map[:release_tool] = "/opt/v1/release_tool"
+        backend = ExampleBackend.new do
+          with stage: "outer" do
+            with stage: "inner" do
+              execute :release_tool, snapshot: true
+            end
+          end
+        end
+
+        backend.run
+
+        SSHKit.config.default_env = { stage: "new" }
+        SSHKit.config.command_map[:release_tool] = "/opt/v2/release_tool"
+
+        assert_equal '( export STAGE="inner" ; /opt/v1/release_tool )', backend.executed_command.to_command
+      end
+
       def test_as_root
         backend = ExampleBackend.new do
           as :root do

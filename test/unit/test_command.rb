@@ -271,5 +271,74 @@ module SSHKit
       command_with_redaction = command.with_redaction
       assert_equal command.uuid, command_with_redaction.uuid, "UUID should be stable before and after redaction"
     end
+
+    def test_unsnapshotted_command_uses_the_current_configuration
+      SSHKit.config.default_env = { stage: "old" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v1/release_tool"
+      command = Command.new(:release_tool)
+
+      SSHKit.config.default_env = { stage: "new" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v2/release_tool"
+
+      assert_equal '( export STAGE="new" ; /opt/v2/release_tool )', command.to_command
+    end
+
+    def test_snapshot_captures_environment_command_map_and_umask
+      SSHKit.config.default_env = { stage: "old" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v1/release_tool"
+      SSHKit.config.umask = "007"
+      command = Command.new(:release_tool)
+      command.snapshot
+
+      SSHKit.config.default_env = { stage: "new" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v2/release_tool"
+      SSHKit.config.umask = "077"
+
+      assert_equal 'umask 007 && ( export STAGE="old" ; /opt/v1/release_tool )', command.to_command
+    end
+
+    def test_snapshot_captures_nested_environment_with_local_precedence
+      shared_config = { path: "v1" }
+      SSHKit.config.default_env = { stage: "old", tool: shared_config }
+      command = Command.new(:release_tool, env: { stage: "local", tool: shared_config })
+      command.snapshot
+
+      shared_config[:path] = "v2"
+      SSHKit.config.default_env = { stage: "new", tool: { path: "v2" } }
+
+      assert_equal "local", command.environment_hash[:stage]
+      assert_equal "v1", command.environment_hash[:tool][:path]
+    end
+
+    def test_snapshot_evaluates_and_captures_command_map_values
+      tool_path = "/opt/v1/release_tool"
+      SSHKit.config.command_map[:release_tool] = -> { tool_path }
+      command = Command.new(:release_tool)
+      command.snapshot
+
+      tool_path = "/opt/v2/release_tool"
+
+      assert_equal "/opt/v1/release_tool", command.to_command
+    end
+
+    def test_snapshot_deep_copies_arguments
+      argument = "release"
+      command = Command.new(:echo, argument)
+      command.snapshot
+      argument.replace("preview")
+
+      assert_equal "/usr/bin/env echo release", command.to_command
+    end
+
+    def test_command_can_snapshot_when_it_is_created
+      SSHKit.config.default_env = { stage: "old" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v1/release_tool"
+      command = Command.new(:release_tool, snapshot: true)
+
+      SSHKit.config.default_env = { stage: "new" }
+      SSHKit.config.command_map[:release_tool] = "/opt/v2/release_tool"
+
+      assert_equal '( export STAGE="old" ; /opt/v1/release_tool )', command.to_command
+    end
   end
 end

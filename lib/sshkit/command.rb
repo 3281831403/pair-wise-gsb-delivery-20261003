@@ -21,12 +21,75 @@ module SSHKit
     #
     def initialize(*args)
       raise ArgumentError, "Must pass arguments to Command.new" if args.empty?
-      @options = default_options.merge(args.extract_options!)
+      options = args.extract_options!
+      snapshot_value = options.delete(:snapshot)
+      freeze_value = options.delete(:freeze) || options.delete(:freeze_context)
+      context = options.delete(:context)
+
+      @options = default_options.merge(options)
       @command = sanitize_command(args.shift)
       @args    = args
       @options.symbolize_keys!
       @stdout, @stderr, @full_stdout, @full_stderr = String.new, String.new, String.new, String.new
       @uuid = Digest::SHA1.hexdigest(SecureRandom.random_bytes(10))[0..7]
+
+      if context || snapshot_value || freeze_value
+        snapshot(context || (snapshot_value == true ? nil : snapshot_value) || (freeze_value == true ? nil : freeze_value))
+      end
+    end
+
+    def snapshot(context = nil)
+      return self if snapshot?
+
+      context = command_context(context)
+      @command = self.class.deep_dup(@command)
+      @args = self.class.deep_dup(@args)
+      @options = self.class.deep_dup(@options)
+      @snapshot = {
+        default_env: context.default_env,
+        command: snapshot_command(context),
+        umask: context.umask
+      }
+      self
+    end
+    alias :snapshot! :snapshot
+    alias :freeze_context :snapshot
+    alias :capture_context :snapshot
+    alias :seal :snapshot
+    alias :seal_context :snapshot
+
+    def freeze
+      snapshot
+    end
+
+    def frozen?
+      snapshot?
+    end
+
+    def snapshot?
+      !@snapshot.nil?
+    end
+    alias :context_frozen? :snapshot?
+
+    def self.deep_dup(object, seen = {})
+      return seen[object.object_id] if seen.key?(object.object_id)
+
+      case object
+      when Hash
+        copy = object.class.new
+        seen[object.object_id] = copy
+        object.each { |key, value| copy[deep_dup(key, seen)] = deep_dup(value, seen) }
+        copy
+      when Array
+        copy = []
+        seen[object.object_id] = copy
+        object.each { |value| copy << deep_dup(value, seen) }
+        copy
+      when String
+        object.dup
+      else
+        object
+      end
     end
 
     def complete?
@@ -147,7 +210,7 @@ module SSHKit
     end
 
     def environment_hash
-      (SSHKit.config.default_env || {}).merge(options[:env] || {})
+      default_env.merge(options[:env] || {})
     end
 
     def environment_string
@@ -176,8 +239,9 @@ module SSHKit
     end
 
     def umask(&_block)
-      return yield unless SSHKit.config.umask
-      "umask #{SSHKit.config.umask} && #{yield}"
+      umask = configuration_umask
+      return yield unless umask
+      "umask #{umask} && #{yield}"
     end
 
     def group(&_block)
@@ -213,7 +277,7 @@ module SSHKit
 
     def to_s
       if should_map?
-        [SSHKit.config.command_map[command.to_sym], *Array(args)].join(' ')
+        [mapped_command, *Array(args)].join(' ')
       else
         command.to_s
       end
@@ -225,6 +289,55 @@ module SSHKit
     end
 
     private
+
+    CommandContext = Struct.new(:default_env, :command_map, :umask)
+
+    def command_context(context)
+      if context.nil?
+        CommandContext.new(
+          self.class.deep_dup(SSHKit.config.default_env || {}),
+          SSHKit.config.command_map,
+          self.class.deep_dup(SSHKit.config.umask)
+        )
+      elsif context.is_a?(CommandContext)
+        context
+      elsif context.respond_to?(:default_env) && context.respond_to?(:command_map) && context.respond_to?(:umask)
+        CommandContext.new(
+          self.class.deep_dup(context.default_env || {}),
+          context.command_map,
+          self.class.deep_dup(context.umask)
+        )
+      else
+        default_env = context[:default_env] || context["default_env"] || {}
+        command_map = context[:command_map] || context["command_map"] || SSHKit.config.command_map
+        umask = context.key?(:umask) ? context[:umask] : context["umask"]
+        CommandContext.new(
+          self.class.deep_dup(default_env),
+          command_map,
+          self.class.deep_dup(umask)
+        )
+      end
+    end
+
+    def snapshot_command(context)
+      return command.to_s unless should_map?
+      self.class.deep_dup(context.command_map[command.to_sym])
+    end
+
+    def default_env
+      return @snapshot[:default_env] if snapshot?
+      SSHKit.config.default_env || {}
+    end
+
+    def configuration_umask
+      return @snapshot[:umask] if snapshot?
+      SSHKit.config.umask
+    end
+
+    def mapped_command
+      return @snapshot[:command] if snapshot?
+      SSHKit.config.command_map[command.to_sym]
+    end
 
     def default_options
       {
