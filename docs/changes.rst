@@ -2,6 +2,13 @@
 Changelog
 =========
 
+v0.38.0
+-------
+
+* Add `Registry.build`, a strict, eagerly-crawled constructor which detects resources (or anchors) that resolve to the same canonical URI but differ, reporting both of their originating roots via the new `exceptions.BuildError`, `exceptions.ConflictingResources` and `exceptions.ConflictingAnchors` types.
+  The conflict behavior is selected explicitly via the new `OnConflict` policy: `OnConflict.RAISE` (the default) fails without producing a usable index (while still exposing non-conflicting candidates as a preview), and `OnConflict.OVERRIDE` retains the historical last-wins behavior.
+  Identical resources and anchors are never treated as conflicts, and nested relative URIs are resolved against their actual parent resource.
+
 v0.37.0
 -------
 

@@ -1,7 +1,14 @@
 from rpds import HashTrieMap
 import pytest
 
-from referencing import Anchor, Registry, Resource, Specification, exceptions
+from referencing import (
+    Anchor,
+    OnConflict,
+    Registry,
+    Resource,
+    Specification,
+    exceptions,
+)
 from referencing.jsonschema import DRAFT202012
 
 ID_AND_CHILDREN = Specification(
@@ -574,6 +581,291 @@ class TestRegistry:
 
     def test_repr_empty(self):
         assert repr(Registry()) == "<Registry (0 resources)>"
+
+
+class TestBuild:
+    def test_builds_and_crawls_a_single_registry(self):
+        child_id = "urn:child"
+        root = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:root", "children": [{"ID": child_id, "foo": 12}]},
+        )
+        registry = Registry.build(root @ Registry())
+        assert not registry._uncrawled
+        assert registry[child_id] == ID_AND_CHILDREN.create_resource(
+            {"ID": child_id, "foo": 12},
+        )
+
+    def test_builds_from_an_already_crawled_registry(self):
+        child_id = "urn:child"
+        root = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:root", "children": [{"ID": child_id, "foo": 12}]},
+        )
+        crawled = (root @ Registry()).crawl()
+        assert not crawled._uncrawled
+        registry = Registry.build(crawled)
+        assert set(registry) == {"urn:root", child_id}
+
+    def test_builds_from_uri_resource_pairs(self):
+        one = Resource.opaque(contents={})
+        registry = Registry.build([("urn:one", one)])
+        assert registry == Registry({"urn:one": one})
+
+    def test_combines_disjoint_inputs(self):
+        one = Resource.opaque(contents={})
+        two = Resource.opaque(contents={"foo": "bar"})
+        registry = Registry.build(
+            [("urn:one", one)],
+            Registry().with_resource("urn:two", two),
+        )
+        assert set(registry) == {"urn:one", "urn:two"}
+
+    def test_strict_build_detects_conflicting_resources(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [{"ID": shared_uri, "foo": 1}]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [{"ID": shared_uri, "foo": 2}]},
+        )
+        with pytest.raises(exceptions.BuildError) as error:
+            Registry.build(first @ Registry(), second @ Registry())
+
+        conflict = exceptions.ConflictingResources(
+            uri=shared_uri,
+            one_source="urn:a",
+            two_source="urn:b",
+            one=ID_AND_CHILDREN.create_resource(
+                {"ID": shared_uri, "foo": 1},
+            ),
+            two=ID_AND_CHILDREN.create_resource(
+                {"ID": shared_uri, "foo": 2},
+            ),
+        )
+        assert error.value.conflicts == (conflict,)
+
+    def test_conflict_diagnostics_are_order_independent(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [{"ID": shared_uri, "foo": 1}]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [{"ID": shared_uri, "foo": 2}]},
+        )
+        with pytest.raises(exceptions.BuildError) as one:
+            Registry.build(first @ Registry(), second @ Registry())
+        with pytest.raises(exceptions.BuildError) as two:
+            Registry.build(second @ Registry(), first @ Registry())
+        assert one.value.conflicts == two.value.conflicts
+
+    def test_strict_build_leaves_the_input_registries_readable(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [{"ID": shared_uri, "foo": 1}]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [{"ID": shared_uri, "foo": 2}]},
+        )
+        first_registry = first @ Registry()
+        second_registry = second @ Registry()
+        with pytest.raises(exceptions.BuildError):
+            Registry.build(first_registry, second_registry)
+        assert first_registry["urn:a"] == first
+        assert second_registry["urn:b"] == second
+
+    def test_preview_contains_non_conflicting_candidates_only(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [{"ID": shared_uri, "foo": 1}]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [{"ID": shared_uri, "foo": 2}]},
+        )
+        with pytest.raises(exceptions.BuildError) as error:
+            Registry.build(first @ Registry(), second @ Registry())
+
+        preview = error.value.preview
+        assert not preview._uncrawled
+        assert set(preview) == {"urn:a", "urn:b"}
+        assert shared_uri not in preview
+
+    def test_identical_resources_are_not_conflicting(self):
+        shared_uri = "urn:shared"
+        shared = {"ID": shared_uri, "foo": 1}
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [shared]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [shared]},
+        )
+        registry = Registry.build(first @ Registry(), second @ Registry())
+        assert registry[shared_uri] == ID_AND_CHILDREN.create_resource(shared)
+
+    def test_override_keeps_the_later_resource(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [{"ID": shared_uri, "foo": 1}]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [{"ID": shared_uri, "foo": 2}]},
+        )
+        registry = Registry.build(
+            first @ Registry(),
+            second @ Registry(),
+            on_conflict=OnConflict.OVERRIDE,
+        )
+        assert registry[shared_uri].contents == {"ID": shared_uri, "foo": 2}
+
+    def test_collects_every_conflict_in_one_build_error(self):
+        first = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:a",
+                "children": [
+                    {"ID": "urn:one", "foo": 1},
+                    {"ID": "urn:two", "foo": 1},
+                ],
+            },
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:b",
+                "children": [
+                    {"ID": "urn:one", "foo": 2},
+                    {"ID": "urn:two", "foo": 3},
+                ],
+            },
+        )
+        with pytest.raises(exceptions.BuildError) as error:
+            Registry.build(first @ Registry(), second @ Registry())
+        assert {each.uri for each in error.value.conflicts} == {
+            "urn:one",
+            "urn:two",
+        }
+        assert str(error.value).count("conflict(s)") == 1
+
+    def test_strict_build_detects_conflicting_anchors(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:a",
+                "children": [
+                    {"ID": shared_uri, "anchors": {"thing": {"foo": 1}}},
+                ],
+            },
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:b",
+                "children": [
+                    {"ID": shared_uri, "anchors": {"thing": {"foo": 2}}},
+                ],
+            },
+        )
+        with pytest.raises(exceptions.BuildError) as error:
+            Registry.build(first @ Registry(), second @ Registry())
+
+        anchor = Anchor(
+            name="thing",
+            resource=ID_AND_CHILDREN.create_resource({"foo": 1}),
+        )
+        other = Anchor(
+            name="thing",
+            resource=ID_AND_CHILDREN.create_resource({"foo": 2}),
+        )
+        anchor_conflicts = [
+            each
+            for each in error.value.conflicts
+            if isinstance(each, exceptions.ConflictingAnchors)
+        ]
+        assert anchor_conflicts == [
+            exceptions.ConflictingAnchors(
+                uri=shared_uri,
+                anchor="thing",
+                one_source="urn:a",
+                two_source="urn:b",
+                one=anchor,
+                two=other,
+            ),
+        ]
+
+    def test_identical_anchors_are_not_conflicting(self):
+        shared_uri = "urn:shared"
+        shared = {"ID": shared_uri, "anchors": {"thing": {"foo": 1}}}
+        first = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:a", "children": [shared]},
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {"ID": "urn:b", "children": [shared]},
+        )
+        registry = Registry.build(first @ Registry(), second @ Registry())
+        assert registry.anchor(shared_uri, "thing").value == Anchor(
+            name="thing",
+            resource=ID_AND_CHILDREN.create_resource({"foo": 1}),
+        )
+
+    def test_override_keeps_the_later_anchor(self):
+        shared_uri = "urn:shared"
+        first = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:a",
+                "children": [
+                    {"ID": shared_uri, "anchors": {"thing": {"foo": 1}}},
+                ],
+            },
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "urn:b",
+                "children": [
+                    {"ID": shared_uri, "anchors": {"thing": {"foo": 2}}},
+                ],
+            },
+        )
+        registry = Registry.build(
+            first @ Registry(),
+            second @ Registry(),
+            on_conflict=OnConflict.OVERRIDE,
+        )
+        assert registry.anchor(shared_uri, "thing").value == Anchor(
+            name="thing",
+            resource=ID_AND_CHILDREN.create_resource({"foo": 2}),
+        )
+
+    def test_relative_uris_resolve_against_their_actual_parent(self):
+        first = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "http://example.com/a/",
+                "children": [{"ID": "child", "foo": 1}],
+            },
+        )
+        second = ID_AND_CHILDREN.create_resource(
+            {
+                "ID": "http://example.com/b/",
+                "children": [{"ID": "child", "foo": 2}],
+            },
+        )
+        registry = Registry.build(first @ Registry(), second @ Registry())
+        assert set(registry) == {
+            "http://example.com/a/",
+            "http://example.com/a/child",
+            "http://example.com/b/",
+            "http://example.com/b/child",
+        }
+
+    def test_strips_empty_fragment_uris(self):
+        resource = Resource.opaque(contents={})
+        registry = Registry.build([("urn:example#", resource)])
+        assert set(registry) == {"urn:example"}
+
+    def test_build_propagates_the_retrieve_function(self):
+        foo = Resource.opaque({"foo": "bar"})
+        registry = Registry.build(
+            [("urn:seed", Resource.opaque({}))],
+            retrieve=lambda uri: foo,
+        )
+        assert registry._retrieve("urn:external") == foo
+
+    def test_build_with_no_inputs(self):
+        assert Registry.build() == Registry()
 
 
 class TestResource:

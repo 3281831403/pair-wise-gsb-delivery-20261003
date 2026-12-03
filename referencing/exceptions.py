@@ -12,6 +12,7 @@ from referencing._attrs import frozen
 
 if TYPE_CHECKING:
     from referencing import Resource
+    from referencing._core import Anchor, Registry
     from referencing.typing import URI
 
 
@@ -55,6 +56,104 @@ class NoInternalID(Exception):
 
     def __hash__(self) -> int:
         return hash(attrs.astuple(self))
+
+
+@attrs.frozen  # Because here we allow subclassing below.
+class Conflict(Exception):
+    """
+    A URI or anchor is declared by two incompatible sources.
+
+    Two concrete kinds of conflict exist:
+
+        * `ConflictingResources`, where two different `Resource`\\ s are
+          declared at the same canonical URI, and
+        * `ConflictingAnchors`, where two different anchors with the same
+          name are declared within the resource at a given URI.
+
+    Each conflict records both declarations (``one`` and ``two``) along
+    with where each declaration originated (``one_source`` and
+    ``two_source``), so that the two delivering modules can be identified.
+    """
+
+    uri: URI
+    one_source: URI
+    two_source: URI
+
+    def __eq__(self, other: object) -> bool:
+        if self.__class__ is not other.__class__:
+            return NotImplemented
+        return attrs.astuple(self) == attrs.astuple(other)
+
+    def __hash__(self) -> int:
+        return hash(attrs.astuple(self))
+
+
+@frozen
+class ConflictingResources(Conflict):
+    """
+    Two different `Resource`\\ s are declared at the same canonical URI.
+    """
+
+    one: Resource[Any]
+    two: Resource[Any]
+
+    def __str__(self) -> str:
+        return (
+            f"Different resources were declared at {self.uri!r} by "
+            f"{self.one_source!r} and {self.two_source!r}: "
+            f"{self.one.contents!r} vs. {self.two.contents!r}"
+        )
+
+
+@frozen
+class ConflictingAnchors(Conflict):
+    """
+    Two different anchors with the same name are declared in one resource.
+    """
+
+    anchor: str
+    one: Anchor[Any]
+    two: Anchor[Any]
+
+    def __str__(self) -> str:
+        return (
+            f"Different anchors named {self.anchor!r} were declared at "
+            f"{self.uri!r} by {self.one_source!r} and {self.two_source!r}: "
+            f"{self.one!r} vs. {self.two!r}"
+        )
+
+
+@frozen
+class BuildError(Exception):
+    """
+    A strict build found one or more `Conflict`\\ s.
+
+    The conflicting declarations are available as `conflicts`.
+
+    Every non-conflicting candidate discovered while crawling is still
+    available as a fully crawled (but provisional) registry in `preview`.
+    It is deliberately *not* returned as the result of the build, so that
+    a partial result cannot be mistaken for a finished, authoritative
+    index; callers must opt in to inspecting it.
+    """
+
+    conflicts: tuple[Conflict, ...]
+    preview: Registry[Any]
+
+    def __eq__(self, other: object) -> bool:
+        if self.__class__ is not other.__class__:
+            return NotImplemented
+        return attrs.astuple(self) == attrs.astuple(other)
+
+    def __hash__(self) -> int:
+        return hash(attrs.astuple(self))
+
+    def __str__(self) -> str:
+        conflicts = "\n".join(f"  - {each}" for each in self.conflicts)
+        return (
+            f"Strict registry build failed with {len(self.conflicts)} "
+            f"conflict(s):\n{conflicts}"
+        )
 
 
 @frozen

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from enum import Enum
 from typing import Any, ClassVar, Generic, Protocol
@@ -30,6 +31,19 @@ class _Unset(Enum):
 
 
 _UNSET = _Unset.SENTINEL
+
+
+class OnConflict(Enum):
+    """
+    How a strict build should react to conflicting declarations.
+    """
+
+    #: Fail the build, collecting every `exceptions.Conflict` found.
+    RAISE = "raise"
+
+    #: Keep the later declaration, mirroring the historical last-wins
+    #: behavior of `Registry.with_resources` and `Registry.crawl`.
+    OVERRIDE = "override"
 
 
 class _MaybeInSubresource(Protocol[D]):
@@ -407,6 +421,65 @@ class Registry(Mapping[URI, Resource[D]]):
             summary = f"{pluralized}"
         return f"<Registry ({size} {summary})>"
 
+    @classmethod
+    def build(
+        cls,
+        *inputs: Registry[D] | Iterable[tuple[URI, Resource[D]]],
+        on_conflict: OnConflict = OnConflict.RAISE,
+        retrieve: Retrieve[D] = _fail_to_retrieve,
+    ) -> Registry[D]:
+        r"""
+        Strictly build a fully crawled registry from one or more inputs.
+
+        Each input is either an existing `Registry` (whose resources are
+        treated as already-crawled) or else an iterable of
+        ``(uri, resource)`` pairs, as accepted by `with_resources`.
+
+        Unlike the lazy, last-wins `crawl` method, this eagerly crawls
+        every input, resolving nested relative URIs against their actual
+        parent resource, and detects both:
+
+            * `exceptions.ConflictingResources` -- two *different*
+              resources resolving to the same canonical URI, and
+            * `exceptions.ConflictingAnchors` -- two *different* anchors
+              with the same name within the same resource.
+
+        The behavior on such a conflict is selected explicitly via
+        ``on_conflict``:
+
+            * `OnConflict.RAISE` (the default) raises an
+              `exceptions.BuildError` describing every conflict, including
+              the two roots which declared each one. The non-conflicting
+              candidates remain available as a *preview* on the error.
+            * `OnConflict.OVERRIDE` keeps the later declaration, matching
+              the historical last-wins behavior.
+
+        Identical resources (or identical anchors) declared more than once
+        are never considered a conflict, even under `OnConflict.RAISE`;
+        they simply share the entry. This allows two modules which
+        genuinely deliver the same resource to coexist under an explicit
+        compatibility policy.
+        """
+        seeds: list[tuple[URI, Resource[D], URI]] = []
+        for each in inputs:
+            if isinstance(each, Registry):
+                # A fresh registry only contains its explicitly registered
+                # roots, so subresources discovered while crawling are still
+                # attributed to the root which delivered them. An already
+                # crawled registry is treated as a flat set of entries, each
+                # its own registration source.
+                for uri, resource in each._resources.items():
+                    seeds.append((uri, resource, uri))
+            else:
+                for uri, resource in each:
+                    uri = uri.rstrip("#")
+                    seeds.append((uri, resource, uri))
+        return cls()._strict_crawl(
+            seeds=seeds,
+            on_conflict=on_conflict,
+            retrieve=retrieve,
+        )
+
     def get_or_retrieve(self, uri: URI) -> Retrieved[D, Resource[D]]:
         """
         Get a resource from the registry, crawling or retrieving if necessary.
@@ -509,6 +582,132 @@ class Registry(Mapping[URI, Resource[D]]):
             resources=resources,
             anchors=anchors,
             uncrawled=EMPTY_UNCRAWLED,
+        )
+
+    def _strict_crawl(
+        self,
+        seeds: Iterable[tuple[URI, Resource[D], URI]],
+        on_conflict: OnConflict,
+        retrieve: Retrieve[D],
+    ) -> Registry[D]:
+        resources: HashTrieMap[URI, Resource[D]] = HashTrieMap()
+        anchors: HashTrieMap[tuple[URI, str], AnchorType[D]] = HashTrieMap()
+        resource_sources: dict[URI, URI] = {}
+        anchor_sources: dict[tuple[URI, str], URI] = {}
+        conflicts: list[exceptions.Conflict] = []
+        work: deque[tuple[URI, Resource[D], URI]] = deque(seeds)
+
+        while work:
+            base_uri, resource, origin = work.popleft()
+
+            id = resource.id()
+            uri = urljoin(base_uri, id) if id is not None else base_uri
+
+            existing = resources.get(uri)
+            if existing is None:
+                resources = resources.insert(uri, resource)
+                resource_sources[uri] = origin
+            elif existing != resource:
+                previous_source_uri = resource_sources[uri]
+                if on_conflict is OnConflict.OVERRIDE:
+                    resources = resources.insert(uri, resource)
+                    resource_sources[uri] = origin
+                else:
+                    first, second = sorted(
+                        (
+                            (previous_source_uri, existing),
+                            (origin, resource),
+                        ),
+                        key=lambda each: (
+                            each[0],
+                            repr(each[1].contents),
+                        ),
+                    )
+                    conflicts.append(
+                        exceptions.ConflictingResources(
+                            uri=uri,
+                            one_source=first[0],
+                            two_source=second[0],
+                            one=first[1],
+                            two=second[1],
+                        ),
+                    )
+
+            for anchor in resource.anchors():
+                key = (uri, anchor.name)
+                existing_anchor = anchors.get(key)
+                if existing_anchor is None:
+                    anchors = anchors.insert(key, anchor)
+                    anchor_sources[key] = origin
+                elif existing_anchor != anchor:
+                    previous_source_uri = anchor_sources[key]
+                    if on_conflict is OnConflict.OVERRIDE:
+                        anchors = anchors.insert(key, anchor)
+                        anchor_sources[key] = origin
+                    else:
+                        first, second = sorted(
+                            (
+                                (previous_source_uri, existing_anchor),
+                                (origin, anchor),
+                            ),
+                            key=lambda each: (
+                                each[0],
+                                repr(each[1].resource.contents),
+                            ),
+                        )
+                        conflicts.append(
+                            exceptions.ConflictingAnchors(
+                                uri=uri,
+                                anchor=anchor.name,
+                                one_source=first[0],
+                                two_source=second[0],
+                                one=first[1],
+                                two=second[1],
+                            ),
+                        )
+
+            work.extend(
+                (uri, subresource, origin)
+                for subresource in resource.subresources()
+            )
+
+        if conflicts:
+            conflicts.sort(key=lambda each: str(each))
+            conflicting_uris = HashTrieSet(
+                each.uri for each in conflicts
+            )
+            preview_resources: HashTrieMap[
+                URI, Resource[D]
+            ] = HashTrieMap(
+                (uri, resource)
+                for uri, resource in resources.items()
+                if uri not in conflicting_uris
+            )
+            preview_anchors: HashTrieMap[
+                tuple[URI, str], AnchorType[D]
+            ] = HashTrieMap(
+                (key, anchor)
+                for key, anchor in anchors.items()
+                if key[0] not in conflicting_uris
+            )
+            preview = evolve(
+                self,
+                resources=preview_resources,
+                anchors=preview_anchors,
+                uncrawled=EMPTY_UNCRAWLED,
+                retrieve=retrieve,
+            )
+            raise exceptions.BuildError(
+                conflicts=tuple(conflicts),
+                preview=preview,
+            )
+
+        return evolve(
+            self,
+            resources=resources,
+            anchors=anchors,
+            uncrawled=EMPTY_UNCRAWLED,
+            retrieve=retrieve,
         )
 
     def with_resource(self, uri: URI, resource: Resource[D]):
