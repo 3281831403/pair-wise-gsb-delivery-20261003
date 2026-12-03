@@ -384,6 +384,61 @@ class CapacityLimiter(AsyncContextManagerMixin):
         self._borrowers.remove(borrower)
         self._wake_waiters()
 
+    @enable_ki_protection
+    def handoff_on_behalf_of(
+        self,
+        borrower: Task | object,
+        new_borrower: Task | object,
+    ) -> None:
+        """Hand off a borrowed token from one borrower to another.
+
+        This atomically transfers a token from ``borrower`` to
+        ``new_borrower`` without releasing it back into the sack. The
+        caller does not have to be either borrower, and the token
+        remains counted as borrowed throughout the handoff.
+
+        ``new_borrower`` must already be waiting to acquire a token on its
+        own behalf. Its waiting task is woken exactly once and takes over
+        the token. Other tasks waiting for this limiter keep their
+        original queue order.
+
+        Args:
+          borrower: The task or other opaque object that currently holds
+             the token.
+          new_borrower: The task or other opaque object that should receive
+             the token. It must not already hold a token, and a task
+             waiting on its behalf must be present in the queue.
+
+        Raises:
+          RuntimeError: if ``borrower`` does not hold a token, if
+              ``new_borrower`` already holds one, or if no task is waiting
+              on behalf of ``new_borrower``.
+
+        """
+        if borrower not in self._borrowers:
+            raise RuntimeError(
+                "this borrower isn't holding any of this CapacityLimiter's tokens",
+            )
+        if new_borrower in self._borrowers:
+            raise RuntimeError(
+                "the new borrower is already holding one of this CapacityLimiter's tokens",
+            )
+
+        waiting_task = None
+        for task, pending_borrower in self._pending_borrowers.items():
+            if pending_borrower == new_borrower and task in self._lot._parked:
+                waiting_task = task
+                break
+        if waiting_task is None:
+            raise RuntimeError(
+                "the new borrower isn't waiting for one of this CapacityLimiter's tokens",
+            )
+
+        self._borrowers.remove(borrower)
+        self._borrowers.add(new_borrower)
+        del self._pending_borrowers[waiting_task]
+        self._lot._unpark_task(waiting_task)
+
     def statistics(self) -> CapacityLimiterStatistics:
         """Return an object containing debugging information.
 

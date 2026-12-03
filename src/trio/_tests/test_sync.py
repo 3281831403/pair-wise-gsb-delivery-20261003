@@ -117,6 +117,140 @@ async def test_CapacityLimiter() -> None:
     c.release_on_behalf_of("value 1")
 
 
+async def test_CapacityLimiter_handoff() -> None:
+    c = CapacityLimiter(1)
+    acquired: list[str] = []
+
+    async def acquire(borrower: str) -> None:
+        await c.acquire_on_behalf_of(borrower)
+        acquired.append(borrower)
+
+    c.acquire_on_behalf_of_nowait("A")
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(acquire, "B")
+        nursery.start_soon(acquire, "C")
+        await wait_all_tasks_blocked()
+
+        assert c.statistics().borrowers == ["A"]
+        assert c.statistics().tasks_waiting == 2
+
+        c.handoff_on_behalf_of("A", "B")
+        assert c.statistics().borrowers == ["B"]
+        assert c.statistics().tasks_waiting == 1
+
+        await wait_all_tasks_blocked()
+        assert acquired == ["B"]
+
+        c.release_on_behalf_of("B")
+        await wait_all_tasks_blocked()
+        assert acquired == ["B", "C"]
+        assert c.statistics().borrowers == ["C"]
+        assert c.statistics().tasks_waiting == 0
+
+        c.release_on_behalf_of("C")
+        assert c.borrowed_tokens == 0
+        assert c.statistics().tasks_waiting == 0
+        assert c._pending_borrowers == {}
+
+
+async def test_CapacityLimiter_handoff_cancelled_successor() -> None:
+    c = CapacityLimiter(1)
+    c.acquire_on_behalf_of_nowait("A")
+    successor_cancelled = Event()
+    cancel_scope: _core.CancelScope | None = None
+
+    async def acquire_then_cancel() -> None:
+        nonlocal cancel_scope
+        with _core.CancelScope() as scope:
+            cancel_scope = scope
+            try:
+                await c.acquire_on_behalf_of("B")
+            finally:
+                successor_cancelled.set()
+
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(acquire_then_cancel)
+        nursery.start_soon(c.acquire_on_behalf_of, "C")
+        await wait_all_tasks_blocked()
+
+        assert cancel_scope is not None
+        cancel_scope.cancel()
+        await wait_all_tasks_blocked()
+        await successor_cancelled.wait()
+
+        assert c.statistics().borrowers == ["A"]
+        assert c.statistics().tasks_waiting == 1
+        with pytest.raises(RuntimeError, match="isn't waiting"):
+            c.handoff_on_behalf_of("A", "B")
+        assert c.statistics().borrowers == ["A"]
+        assert c.statistics().tasks_waiting == 1
+
+        c.release_on_behalf_of("A")
+        await wait_all_tasks_blocked()
+        assert c.statistics().borrowers == ["C"]
+        assert c.statistics().tasks_waiting == 0
+        c.release_on_behalf_of("C")
+        assert c.borrowed_tokens == 0
+        assert c._pending_borrowers == {}
+
+
+async def test_CapacityLimiter_handoff_zero_tokens() -> None:
+    c = CapacityLimiter(1)
+    c.acquire_on_behalf_of_nowait("A")
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(c.acquire_on_behalf_of, "B")
+        nursery.start_soon(c.acquire_on_behalf_of, "C")
+        await wait_all_tasks_blocked()
+
+        c.total_tokens = 0
+        assert c.statistics().borrowers == ["A"]
+        assert c.statistics().tasks_waiting == 2
+
+        c.handoff_on_behalf_of("A", "B")
+        await wait_all_tasks_blocked()
+        assert c.statistics().borrowers == ["B"]
+        assert c.statistics().tasks_waiting == 1
+
+        c.release_on_behalf_of("B")
+        assert c.statistics().borrowers == []
+        assert c.statistics().tasks_waiting == 1
+
+        c.total_tokens = 1
+        await wait_all_tasks_blocked()
+        assert c.statistics().borrowers == ["C"]
+        assert c.statistics().tasks_waiting == 0
+        c.release_on_behalf_of("C")
+        assert c.borrowed_tokens == 0
+        assert c._pending_borrowers == {}
+
+
+async def test_CapacityLimiter_handoff_invalid() -> None:
+    c = CapacityLimiter(2)
+    c.acquire_on_behalf_of_nowait("A")
+    c.acquire_on_behalf_of_nowait("B")
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(c.acquire_on_behalf_of, "C")
+        await wait_all_tasks_blocked()
+
+        with pytest.raises(RuntimeError, match="isn't holding"):
+            c.handoff_on_behalf_of("missing", "C")
+        with pytest.raises(RuntimeError, match="already holding"):
+            c.handoff_on_behalf_of("A", "B")
+        with pytest.raises(RuntimeError, match="isn't waiting"):
+            c.handoff_on_behalf_of("A", "D")
+
+        assert set(c.statistics().borrowers) == {"A", "B"}
+        assert c.statistics().tasks_waiting == 1
+
+        c.release_on_behalf_of("A")
+        await wait_all_tasks_blocked()
+        assert set(c.statistics().borrowers) == {"B", "C"}
+        c.release_on_behalf_of("B")
+        c.release_on_behalf_of("C")
+        assert c.borrowed_tokens == 0
+        assert c._pending_borrowers == {}
+
+
 async def test_CapacityLimiter_inf() -> None:
     from math import inf
 

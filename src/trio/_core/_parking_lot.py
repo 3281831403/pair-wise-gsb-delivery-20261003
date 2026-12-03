@@ -218,6 +218,20 @@ class ParkingLot:
             _core.reschedule(task)
         return tasks
 
+    @_core.enable_ki_protection
+    def _unpark_task(self, task: Task) -> bool:
+        """Unpark a specific task, if it is parked in this lot.
+
+        This is an internal helper for primitives that need to wake a task
+        other than the one at the head of the queue.
+
+        """
+        if task not in self._parked:
+            return False
+        del self._parked[task]
+        _core.reschedule(task)
+        return True
+
     def unpark_all(self) -> list[Task]:
         """Unpark all parked tasks."""
         return self.unpark(count=len(self))
