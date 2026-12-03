@@ -159,6 +159,16 @@ class Minitest::Bisect
   # 5. Cull all tests after the bad test from #1, they're not involved.
   # 6. Bisect the culprits + bad until you find a minimal combo that passes.
   # 7. Display minimal combo by running one last time.
+  #
+  # Intermittent failures need a bounded number of samples: a candidate
+  # can miss on its first run and reproduce on a later one. Set
+  # MTB_RECHECK=N to give every provisional negative N extra samples and
+  # print the evidence ledger. The cache is scoped by the seed and the
+  # located failure identity. The final command keeps the exact ordered
+  # candidate from the trial that observed the target.
+  #
+  # Without MTB_RECHECK, the original single-pass search and step count
+  # are used unchanged.
 
   def bisect_methods files, rb_flags, mt_flags
     bad_names, mt_flags = mt_flags.partition { |s| s =~ /^(?:-n|--name)/ }
@@ -199,24 +209,97 @@ class Minitest::Bisect
     idx = culprits.index bad.first
     self.culprits = culprits.take idx+1 if idx # cull tests after bad
 
-    # culprits populated by initial reproduction via minitest/server
-    found, count = culprits.find_minimal_combination_and_count do |test|
-      prompt = "# of culprit methods: #{test.size}"
+    scope    = combo_scope mt_flags, bad, normal
+    rechecks = ENV["MTB_RECHECK"].to_i
 
-      time_it prompt, build_methods_cmd(cmd, test, bad)
+    if rechecks.positive? then
+      report = culprits.find_minimal_combination_with_evidence(
+        rechecks: rechecks, scope: scope
+      ) do |test|
+        prompt = "# of culprit methods: #{test.size}"
 
-      normal == tainted? # either normal and failed, or inverse and passed
+        time_it prompt, build_methods_cmd(cmd, test, bad)
+
+        normal == tainted? # either normal and failed, or inverse and passed
+      end
+
+      found = report.winner&.candidate || report.combination
+      count = report.attempt_count
+
+      puts
+      puts "Finite re-check evidence (#{report.status}):"
+      puts report.summary
+      puts
+
+      unless report.conclusive? then
+        warn report.reason
+        warn "The minimal combination below is a best-effort first-pass " \
+             "candidate, not a proven minimum."
+      end
+    else
+      # culprits populated by initial reproduction via minitest/server
+      found, count = culprits.find_minimal_combination_and_count do |test|
+        prompt = "# of culprit methods: #{test.size}"
+
+        time_it prompt, build_methods_cmd(cmd, test, bad)
+
+        normal == tainted? # either normal and failed, or inverse and passed
+      end
     end
 
     puts
-    puts "Minimal methods found in #{count} steps:"
+    if rechecks.positive? && !report.conclusive? then
+      puts "Candidate methods after #{count} steps (undetermined):"
+    else
+      puts "Minimal methods found in #{count} steps:"
+    end
     puts
     puts "Culprit methods: %p" % [found + bad]
     puts
-    cmd = build_methods_cmd cmd, found, bad
+    cmd = reproduction_cmd cmd, found, bad
     puts cmd.sub(/--server \d+/, "")
     puts
     cmd
+  end
+
+  ##
+  # Partition combination caches by random seed, located failure identity,
+  # and search polarity. This prevents a provisional negative from one
+  # seed or failure type being reused for another.
+
+  def combo_scope mt_flags, bad, normal = true # :nodoc:
+    ComboFinder::Scope.key_for(
+      seed:     extract_seed(mt_flags),
+      failures: Array(bad),
+      mode:     normal ? "normal" : "inverted"
+    )
+  end
+
+  ##
+  # Extract the random seed from minitest flags. Supports
+  # +--seed N+, +--seed=N+, +-s N+, and +-sN+, falling back to +SEED+.
+
+  def extract_seed flags # :nodoc:
+    flags = Array(flags)
+
+    flags.each_with_index do |flag, index|
+      return Regexp.last_match(1).to_i if flag =~ /\A--seed=(\d+)\z/
+      return Regexp.last_match(1).to_i if flag =~ /\A-s(\d+)\z/
+      if flag =~ /\A(?:--seed|-s)\z/ && flags[index + 1]
+        return flags[index + 1].to_i
+      end
+    end
+
+    ENV["SEED"]&.to_i
+  end
+
+  ##
+  # Build the final reproducer from the actual ordered candidate observed
+  # in the winning round. Do not sort or canonicalize it: transforming
+  # the order can reverse an order-dependent result.
+
+  def reproduction_cmd cmd, observed_combination, bad # :nodoc:
+    build_methods_cmd cmd, Array(observed_combination), bad
   end
 
   def time_it prompt, cmd # :nodoc:

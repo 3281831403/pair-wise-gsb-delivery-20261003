@@ -31,6 +31,7 @@ lib/minitest/test_task.rb
 test/minitest/metametameta.rb
 test/minitest/test_bisect.rb
 test/minitest/test_find_minimal_combination.rb
+test/minitest/test_find_minimal_combination_recheck.rb
 test/minitest/test_minitest_assertions.rb
 test/minitest/test_minitest_benchmark.rb
 test/minitest/test_minitest_reporter.rb
