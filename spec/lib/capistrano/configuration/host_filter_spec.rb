@@ -65,6 +65,43 @@ module Capistrano
           let(:values) { "server" }
           it_behaves_like "it filters hosts correctly", %w{}
         end
+
+        context "with identity-qualified endpoint strings" do
+          let(:available) do
+            [Server.new("alice@fixture:2222"),
+             Server.new("bob@fixture:2222"),
+             Server.new("alice@fixture:2223"),
+             Server.new("db1")]
+          end
+
+          context "naming the endpoint with port only" do
+            let(:values) { "fixture:2222" }
+            it "matches every login identity bound to that endpoint" do
+              expect(host_filter.filter(available).map(&:user).sort).to eq(%w(alice bob))
+            end
+          end
+
+          context "naming user, host and port" do
+            let(:values) { "alice@fixture:2222" }
+            it "selects exactly that identity" do
+              matches = host_filter.filter(available)
+              expect(matches.map(&:user)).to eq(%w(alice))
+              expect(matches.map(&:port)).to eq([2222])
+            end
+          end
+
+          context "using a comma separated identity list" do
+            let(:values) { "alice@fixture:2222,bob@fixture:2222" }
+            it "selects both named identities" do
+              expect(host_filter.filter(available).map(&:user).sort).to eq(%w(alice bob))
+            end
+          end
+
+          context "matching the legacy bare hostname" do
+            let(:values) { "db1" }
+            it_behaves_like "it filters hosts correctly", %w{db1}
+          end
+        end
       end
     end
   end

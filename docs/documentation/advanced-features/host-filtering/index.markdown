@@ -17,6 +17,22 @@ If you specify a filter, it will match servers that have the listed hostnames,
 and it will run *all* the roles for each server. In other words, it only affects
 the servers the task runs on, not what tasks are run on a server.
 
+A host reference may also carry the login identity and port, using the same
+`user@host:port` spelling used when declaring a server. This matters when one
+endpoint (the same hostname and port) backs several targets with different
+login configurations, for example `alice@fixture:2222` and
+`bob@fixture:2222`. Filtering by the full identity selects a single target:
+
+```bash
+HOSTS=alice@fixture:2222 cap production deploy
+```
+
+Filtering by the endpoint alone (`fixture:2222`, or the bare hostname
+`fixture`) matches every login identity bound to that endpoint, so all of
+those targets are selected with their own login configuration and properties.
+Comma-separated lists may mix bare hostnames and identity-qualified references.
+
+
 ### Specifying a host filter
 
 There are three ways to specify the host filter.

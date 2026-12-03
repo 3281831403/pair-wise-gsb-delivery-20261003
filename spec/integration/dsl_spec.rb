@@ -266,24 +266,27 @@ describe Capistrano::DSL do
       end
 
       describe "fetching all servers" do
-        it "creates one server per hostname, ignoring user combinations" do
-          expect(dsl.roles(:all).size).to eq(2)
+        it "keeps distinct login identities on the same endpoint as separate servers" do
+          identities = dsl.roles(:all).map { |server| [server.user, server.hostname, server.port] }
+          expect(identities).to match_array([
+            [nil, "example1.com", 5678],
+            ["db", "example1.com", 1234],
+            ["deployer", "example1.com", 1234],
+            ["root", "example1.com", 1234]
+          ])
         end
       end
 
       describe "fetching servers for a role" do
         it "roles defined using the `server` syntax are included" do
-          as = dsl.roles(:web).map { |server| "#{server.user}@#{server.hostname}:#{server.port}" }
-          expect(as.size).to eq(2)
-          expect(as[0]).to eq("deployer@example1.com:1234")
-          expect(as[1]).to eq("@example1.com:5678")
+          web = dsl.roles(:web).map { |server| [server.user, server.port] }
+          expect(web).to match_array([[nil, 5678], ["root", 1234]])
+          expect(dsl.roles(:db).map(&:user)).to eq(%w(db))
         end
 
         it "roles defined using the `role` syntax are included" do
-          as = dsl.roles(:app).map { |server| "#{server.user}@#{server.hostname}:#{server.port}" }
-          expect(as.size).to eq(2)
-          expect(as[0]).to eq("deployer@example1.com:1234")
-          expect(as[1]).to eq("@example1.com:5678")
+          app = dsl.roles(:app).map { |server| [server.user, server.port] }
+          expect(app).to match_array([[nil, 5678], ["deployer", 1234]])
         end
       end
     end

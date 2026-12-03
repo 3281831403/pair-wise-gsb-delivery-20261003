@@ -1,6 +1,54 @@
 require "set"
 module Capistrano
   class Configuration
+    # Identity of a logical backend target.
+    #
+    # A single endpoint (hostname + port) can back more than one release
+    # target when the roles bound to it use different login configurations
+    # (for example `alice@fixture:2222` and `bob@fixture:2222`). The login
+    # user is therefore part of the identity. This is the same tuple SSHKit
+    # uses to deduplicate the hosts handed to a coordinator, so the Capistrano
+    # registry, the host filter and the execution batch all agree on what a
+    # target is.
+    class ServerIdentity
+      attr_reader :user, :hostname, :port
+
+      def initialize(user:, hostname:, port:)
+        @user = user
+        @hostname = hostname
+        @port = port
+      end
+
+      def self.for(server)
+        new(user: server.user, hostname: server.hostname, port: server.port)
+      end
+
+      def key
+        [user, hostname, port]
+      end
+
+      def ==(other)
+        other.is_a?(ServerIdentity) && key == other.key
+      end
+      alias eql? ==
+
+      def hash
+        key.hash
+      end
+
+      # `user@hostname:port`, omitting the parts that were not declared.
+      def to_s
+        [("#{user}@" if user), hostname.to_s, (":#{port}" if port)].compact.join
+      end
+
+      # The endpoint without the login identity (`hostname:port`). A host
+      # selector that only names the endpoint matches every identity bound
+      # to that endpoint.
+      def endpoint_string
+        "#{hostname}#{":#{port}" if port}"
+      end
+    end
+
     class Server < SSHKit::Host
       extend Forwardable
       def_delegators :properties, :roles, :fetch, :set
@@ -63,9 +111,14 @@ module Capistrano
         roles.to_a
       end
 
+      def identity
+        ServerIdentity.for(self)
+      end
+
       def matches?(other)
-        # This matching logic must stay in sync with `Servers#add_host`.
-        hostname == other.hostname && port == other.port
+        # This matching logic must stay in sync with `Servers#add_host` and
+        # with the `ServerIdentity` tuple used by the host filter.
+        identity == ServerIdentity.for(other)
       end
 
       private

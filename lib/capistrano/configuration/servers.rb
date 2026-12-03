@@ -10,15 +10,22 @@ module Capistrano
       def add_host(host, properties={})
         new_host = Server[host]
         new_host.port = properties[:port] if properties.key?(:port)
-        # This matching logic must stay in sync with `Server#matches?`.
-        key = ServerKey.new(new_host.hostname, new_host.port)
+        # The login user is part of the target identity, whether it comes from
+        # the `user@` prefix of the host reference or the `:user` property
+        # (the property takes precedence, per the documented SSH property
+        # precedence). Together with hostname and port this is the same tuple
+        # SSHKit uses to deduplicate execution hosts, so registry merging,
+        # `Server#matches?` and host filtering all share one identity.
+        new_host.user = properties[:user] if properties.key?(:user) && properties[:user]
+        key = new_host.identity
         existing = servers_by_key[key]
         if existing
-          existing.user = new_host.user if new_host.user
           existing.with(properties)
         else
-          servers_by_key[key] = new_host.with(properties)
+          new_host.with(properties)
+          servers_by_key[key] = new_host
         end
+        servers_by_key[key]
       end
 
       # rubocop:disable Security/MarshalLoad
@@ -61,8 +68,6 @@ module Capistrano
       end
 
       private
-
-      ServerKey = Struct.new(:hostname, :port)
 
       def servers_by_key
         @servers_by_key ||= {}
