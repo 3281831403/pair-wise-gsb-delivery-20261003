@@ -408,6 +408,388 @@ async def test_channel_fairness() -> None:
         assert (await r.receive()) == 2
 
 
+async def test_send_batch_nowait_atomic_decision() -> None:
+    s, r = open_memory_channel[str](1)
+    received: list[str] = []
+
+    async def receiver() -> None:
+        received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+
+        # One waiting receiver takes x directly; y uses the last buffer slot.
+        s.send_batch_nowait(["x", "y"])
+        assert list(s._state.data) == ["y"]
+        assert s.statistics().current_buffer_used == 1
+        assert s.statistics().tasks_waiting_receive == 0
+        assert await r.receive() == "y"
+        await wait_all_tasks_blocked()
+        assert received == ["x"]
+
+    # Without a waiting receiver, one free slot cannot hold both items.
+    blocked_s, blocked_r = open_memory_channel[str](1)
+    with pytest.raises(trio.WouldBlock):
+        blocked_s.send_batch_nowait(["x", "y"])
+    assert list(blocked_s._state.data) == []
+    assert blocked_s.statistics().current_buffer_used == 0
+    assert blocked_s.statistics().tasks_waiting_send == 0
+    assert blocked_s.statistics().tasks_waiting_receive == 0
+
+    # When all capacity is available, the complete batch is committed in order.
+    full_s, full_r = open_memory_channel[str](2)
+    full_s.send_batch_nowait(("x", "y"))
+    assert full_r.receive_nowait() == "x"
+    assert full_r.receive_nowait() == "y"
+
+
+async def test_send_batch_nowait_pairs_waiting_receivers_fifo() -> None:
+    s, r = open_memory_channel[int](1)
+    results: dict[str, int] = {}
+
+    async def receiver(name: str) -> None:
+        results[name] = await r.receive()
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(receiver, "first")
+        await wait_all_tasks_blocked()
+        nursery.start_soon(receiver, "second")
+        await wait_all_tasks_blocked()
+
+        s.send_batch_nowait([1, 2, 3])
+
+        assert list(s._state.data) == [3]
+        assert await r.receive() == 3
+        await wait_all_tasks_blocked()
+        assert results == {"first": 1, "second": 2}
+
+
+async def test_send_batch_waits_then_commits_in_order() -> None:
+    s, r = open_memory_channel[str](1)
+    received: list[str] = []
+    batch_completed = False
+
+    async def batch_sender() -> None:
+        nonlocal batch_completed
+        await s.send_batch(["x", "y"])
+        batch_completed = True
+
+    async def receiver() -> None:
+        received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(batch_sender)
+        await wait_all_tasks_blocked()
+        stats = s.statistics()
+        assert stats.tasks_waiting_send == 1
+        assert stats.current_buffer_used == 0
+
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+
+        assert list(s._state.data) == ["y"]
+        assert await r.receive() == "y"
+        await wait_all_tasks_blocked()
+
+        assert received == ["x"]
+        assert batch_completed is True
+        assert s.statistics().tasks_waiting_send == 0
+
+
+async def test_send_batch_cancellation_preserves_receiver_slot() -> None:
+    s, r = open_memory_channel[int](1)
+    received: list[int] = []
+
+    async def receiver() -> None:
+        received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+
+        cancel_scope = trio.CancelScope()
+
+        async def canceled_batch() -> None:
+            with cancel_scope:
+                await s.send_batch([1, 2, 3])
+
+        nursery.start_soon(canceled_batch)
+        await wait_all_tasks_blocked()
+        stats = s.statistics()
+        assert stats.tasks_waiting_send == 1
+        assert stats.tasks_waiting_receive == 1
+        assert stats.current_buffer_used == 0
+
+        cancel_scope.cancel()
+        await wait_all_tasks_blocked()
+
+        stats = s.statistics()
+        assert stats.tasks_waiting_send == 0
+        assert stats.tasks_waiting_receive == 1
+        assert stats.current_buffer_used == 0
+        assert received == []
+
+        # The still-waiting receiver was not consumed by the canceled batch.
+        s.send_nowait(4)
+        await wait_all_tasks_blocked()
+        assert received == [4]
+
+
+async def test_send_batch_respects_queued_single_sender_fifo() -> None:
+    s, r = open_memory_channel[str](1)
+    s.send_nowait("buffered")
+
+    single_outcome: list[str] = []
+    batch_outcome: list[str] = []
+    first_received: list[str] = []
+    second_received: list[str] = []
+
+    async def single_sender() -> None:
+        await s.send("queued-single")
+        single_outcome.append("done")
+
+    async def batch_sender() -> None:
+        await s.send_batch(["batch-x", "batch-y"])
+        batch_outcome.append("done")
+
+    async def first_receiver() -> None:
+        first_received.append(await r.receive())
+
+    async def second_receiver() -> None:
+        second_received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(single_sender)
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 1
+
+        nursery.start_soon(batch_sender)
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 2
+
+        # The arriving receiver services the ordinary sender queued first.
+        nursery.start_soon(first_receiver)
+        await wait_all_tasks_blocked()
+        assert first_received == ["buffered"]
+        assert single_outcome == ["done"]
+        assert list(s._state.data) == ["queued-single"]
+        assert s.statistics().tasks_waiting_send == 1
+        assert batch_outcome == []
+
+        assert r.receive_nowait() == "queued-single"
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 1
+
+        # Only now does the later batch get its receiver plus buffer slot.
+        nursery.start_soon(second_receiver)
+        await wait_all_tasks_blocked()
+        assert list(s._state.data) == ["batch-y"]
+        assert await r.receive() == "batch-y"
+        await wait_all_tasks_blocked()
+        assert second_received == ["batch-x"]
+        assert batch_outcome == ["done"]
+
+
+async def test_send_batch_clone_and_close_rules() -> None:
+    s, r = open_memory_channel[int](2)
+    cloned_s = s.clone()
+    assert s.statistics().open_send_channels == 2
+
+    cloned_s.send_nowait_batch([1, 2])
+    assert r.receive_nowait() == 1
+    assert r.receive_nowait() == 2
+
+    cloned_s.close()
+    assert s.statistics().open_send_channels == 1
+    s.send_batch_nowait([3])
+    assert r.receive_nowait() == 3
+
+    s.close()
+    with pytest.raises(EndOfChannel):
+        r.receive_nowait()
+
+    await r.aclose()
+    with pytest.raises(trio.ClosedResourceError):
+        s.send_batch_nowait([4])
+
+
+async def test_send_batch_wait_broken_when_receivers_closed() -> None:
+    s, r = open_memory_channel[int](1)
+    errors: list[BaseException] = []
+
+    async def batch_sender() -> None:
+        try:
+            await s.send_batch([1, 2])
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(batch_sender)
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 1
+        await r.aclose()
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], trio.BrokenResourceError)
+    assert s.statistics().tasks_waiting_send == 0
+    with pytest.raises(trio.BrokenResourceError):
+        s.send_batch_nowait([3])
+
+
+async def test_send_batch_nowait_fewer_items_than_receivers() -> None:
+    s, r = open_memory_channel[int](0)
+    received: list[int] = []
+
+    async def receiver() -> None:
+        received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_receive == 2
+
+        # The single item pairs with the oldest receiver; the other stays.
+        s.send_batch_nowait([42])
+        await wait_all_tasks_blocked()
+        assert received == [42]
+        assert s.statistics().tasks_waiting_receive == 1
+
+        s.send_nowait(7)
+        await wait_all_tasks_blocked()
+        assert received == [42, 7]
+
+
+async def test_send_batch_fifo_between_batch_senders() -> None:
+    s, r = open_memory_channel[str](1)
+    received: list[tuple[str, str]] = []
+    completed: list[str] = []
+
+    async def batch_sender(name: str, values: list[str]) -> None:
+        await s.send_batch(values)
+        completed.append(name)
+
+    async def receiver(name: str) -> None:
+        received.append((name, await r.receive()))
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(batch_sender, "b1", ["a", "b"])
+        await wait_all_tasks_blocked()
+        nursery.start_soon(batch_sender, "b2", ["c", "d"])
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 2
+
+        # The oldest batch gets the first receiver and the last buffer slot.
+        nursery.start_soon(receiver, "r1")
+        await wait_all_tasks_blocked()
+        assert list(s._state.data) == ["b"]
+        assert received == [("r1", "a")]
+        assert completed == ["b1"]
+
+        assert await r.receive() == "b"
+        await wait_all_tasks_blocked()
+        # The younger batch still cannot commit with only one free slot.
+        assert completed == ["b1"]
+
+        nursery.start_soon(receiver, "r2")
+        await wait_all_tasks_blocked()
+        assert list(s._state.data) == ["d"]
+        assert received == [("r1", "a"), ("r2", "c")]
+        assert completed == ["b1", "b2"]
+        assert await r.receive() == "d"
+        await wait_all_tasks_blocked()
+
+
+async def test_send_batch_wait_closed_by_send_endpoint() -> None:
+    s, r = open_memory_channel[int](1)
+    errors: list[BaseException] = []
+
+    async def batch_sender() -> None:
+        try:
+            await s.send_batch([1, 2])
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(batch_sender)
+        await wait_all_tasks_blocked()
+        s.close()
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], trio.ClosedResourceError)
+    assert s.statistics().tasks_waiting_send == 0
+    with pytest.raises(EndOfChannel):
+        r.receive_nowait()
+    await r.aclose()
+
+    s, r = open_memory_channel[int](1)
+    cloned_s = s.clone()
+    clone_errors: list[BaseException] = []
+
+    async def cloned_batch_sender() -> None:
+        try:
+            await cloned_s.send_batch([1, 2])
+        except BaseException as exc:  # noqa: BLE001
+            clone_errors.append(exc)
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(cloned_batch_sender)
+        await wait_all_tasks_blocked()
+        cloned_s.close()
+
+    assert len(clone_errors) == 1
+    assert isinstance(clone_errors[0], trio.ClosedResourceError)
+    assert s.statistics().open_send_channels == 1
+    assert s.statistics().tasks_waiting_send == 0
+
+    s.send_nowait(3)
+    assert r.receive_nowait() == 3
+    s.close()
+    await r.aclose()
+
+
+async def test_send_batch_cancellation_wakes_next_batch() -> None:
+    s, r = open_memory_channel[int](1)
+    completed: list[int] = []
+    received: list[int] = []
+    cancel_scope = trio.CancelScope()
+
+    async def first_batch_sender() -> None:
+        with cancel_scope:
+            await s.send_batch([1, 2, 3])
+            completed.append(1)
+
+    async def second_batch_sender() -> None:
+        await s.send_batch([4, 5])
+        completed.append(2)
+
+    async def receiver() -> None:
+        received.append(await r.receive())
+
+    async with trio.open_nursery() as nursery:
+        nursery.start_soon(first_batch_sender)
+        await wait_all_tasks_blocked()
+        nursery.start_soon(second_batch_sender)
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 2
+
+        cancel_scope.cancel()
+        await wait_all_tasks_blocked()
+        assert s.statistics().tasks_waiting_send == 1
+        assert s.statistics().current_buffer_used == 0
+        assert completed == []
+
+        nursery.start_soon(receiver)
+        await wait_all_tasks_blocked()
+        assert completed == [2]
+        assert list(s._state.data) == [5]
+        assert await r.receive() == 5
+        await wait_all_tasks_blocked()
+        assert received == [4]
+
+
 async def test_unbuffered() -> None:
     s, r = open_memory_channel[int](0)
     with pytest.raises(trio.WouldBlock):

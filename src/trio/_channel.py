@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import sys
 from collections import OrderedDict, deque
-from collections.abc import AsyncGenerator, Callable  # noqa: TC003  # Needed for Sphinx
+from collections.abc import (  # noqa: TC003  # Needed for Sphinx
+    AsyncGenerator,
+    Callable,
+    Iterable,
+)
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import wraps
 from math import inf
@@ -92,8 +96,8 @@ class open_memory_channel(tuple["MemorySendChannel[T]", "MemoryReceiveChannel[T]
       :meth:`MemorySendChannel.clone`.
     * ``open_receive_channels``: Likewise, but for open
       :class:`MemoryReceiveChannel` endpoints.
-    * ``tasks_waiting_send``: The number of tasks blocked in ``send`` on this
-      channel (summing over all clones).
+    * ``tasks_waiting_send``: The number of tasks blocked in ``send`` or
+      ``send_batch`` on this channel (summing over all clones).
     * ``tasks_waiting_receive``: The number of tasks blocked in ``receive`` on
       this channel (summing over all clones).
     * ``peak_buffer_used``: The largest number of items that have been in the
@@ -139,7 +143,7 @@ class MemoryChannelStatistics:
     """The number of open :class:`MemoryReceiveChannel` endpoints pointing to this channel."""
 
     tasks_waiting_send: int
-    """The number of tasks currently blocked waiting to send."""
+    """The number of tasks currently blocked waiting to send or send a batch."""
 
     tasks_waiting_receive: int
     """The number of tasks currently blocked waiting to receive."""
@@ -160,6 +164,10 @@ class MemoryChannelState(Generic[T]):
     send_tasks: OrderedDict[Task, T] = attrs.Factory(OrderedDict)
     # {task: None}
     receive_tasks: OrderedDict[Task, None] = attrs.Factory(OrderedDict)
+    # {task: values} for atomic batch sends waiting for enough capacity
+    batch_send_tasks: OrderedDict[Task, tuple[T, ...]] = attrs.Factory(OrderedDict)
+    # Batch tasks that have been rescheduled but have not retried yet
+    batch_send_resumed: set[Task] = attrs.Factory(set)
     # The largest len(self.data) has ever been
     peak_buffer_used: int = 0
 
@@ -169,10 +177,49 @@ class MemoryChannelState(Generic[T]):
             max_buffer_size=self.max_buffer_size,
             open_send_channels=self.open_send_channels,
             open_receive_channels=self.open_receive_channels,
-            tasks_waiting_send=len(self.send_tasks),
+            tasks_waiting_send=len(self.send_tasks) + len(self.batch_send_tasks),
             tasks_waiting_receive=len(self.receive_tasks),
             peak_buffer_used=self.peak_buffer_used,
         )
+
+
+def _commit_batch(state: MemoryChannelState[T], values: tuple[T, ...]) -> bool:
+    """Try to commit an atomic batch without changing state on failure."""
+    if state.send_tasks:
+        return False
+
+    waiting_receivers = list(state.receive_tasks)
+    direct_count = min(len(waiting_receivers), len(values))
+    buffered_values = values[direct_count:]
+    available_buffer = state.max_buffer_size - len(state.data)
+
+    if len(buffered_values) > available_buffer:
+        return False
+
+    for task, value in zip(
+        waiting_receivers[:direct_count], values[:direct_count], strict=True
+    ):
+        del state.receive_tasks[task]
+        task.custom_sleep_data._tasks.remove(task)
+        trio.lowlevel.reschedule(task, Value(value))
+
+    state.data.extend(buffered_values)
+    state.peak_buffer_used = max(
+        state.peak_buffer_used,
+        len(state.data),
+    )
+    return True
+
+
+def _wake_next_batch_sender(state: MemoryChannelState[T]) -> None:
+    """Wake the oldest waiting batch when no ordinary sender is ahead."""
+    if state.send_tasks or not state.batch_send_tasks:
+        return
+    task = next(iter(state.batch_send_tasks))
+    if task in state.batch_send_resumed:
+        return
+    state.batch_send_resumed.add(task)
+    trio.lowlevel.reschedule(task)
 
 
 @final
@@ -255,6 +302,88 @@ class MemorySendChannel(SendChannel[SendType], metaclass=NoPublicConstructor):
 
         await trio.lowlevel.wait_task_rescheduled(abort_fn)
 
+    @enable_ki_protection
+    def send_batch_nowait(self, values: Iterable[SendType]) -> None:
+        """Send all values as one atomic batch without blocking.
+
+        If every value can be paired with a waiting receiver or stored in
+        the buffer, the whole batch is committed in order. Otherwise
+        :class:`trio.WouldBlock` is raised and the channel is left unchanged.
+
+        A commit can use both kinds of capacity at once: the leading values
+        are handed to waiting receivers in FIFO order, and the remaining
+        values are appended to the buffer.
+        """
+        batch = tuple(values)
+        self._send_batch_nowait(batch, respect_queue=True)
+
+    @enable_ki_protection
+    def _send_batch_nowait(
+        self, batch: tuple[SendType, ...], *, respect_queue: bool = False
+    ) -> None:
+        if self._closed:
+            raise trio.ClosedResourceError
+        if self._state.open_receive_channels == 0:
+            raise trio.BrokenResourceError
+        if not batch:
+            return
+        if respect_queue and self._state.batch_send_tasks:
+            raise trio.WouldBlock
+        if not _commit_batch(self._state, batch):
+            raise trio.WouldBlock
+
+    @enable_ki_protection
+    async def send_batch(self, values: Iterable[SendType]) -> None:
+        """Send all values as one atomic batch, waiting until it can commit.
+
+        The batch is not partially delivered while it waits. Cancellation
+        removes only this waiting batch request; it does not consume a
+        waiting receiver or buffer slot. Ordinary sends already queued before
+        this batch retain their FIFO priority.
+        """
+        await trio.lowlevel.checkpoint_if_cancelled()
+        batch = tuple(values)
+        try:
+            self._send_batch_nowait(batch, respect_queue=True)
+        except trio.WouldBlock:
+            pass
+        else:
+            await trio.lowlevel.cancel_shielded_checkpoint()
+            return
+
+        task = trio.lowlevel.current_task()
+
+        def abort_fn(_: RaiseCancelT) -> Abort:
+            self._state.batch_send_resumed.discard(task)
+            self._tasks.discard(task)
+            if self._state.batch_send_tasks.pop(task, None) is not None:
+                _wake_next_batch_sender(self._state)
+            return trio.lowlevel.Abort.SUCCEEDED
+
+        self._tasks.add(task)
+        self._state.batch_send_tasks[task] = batch
+        try:
+            while True:
+                task.custom_sleep_data = self
+                await trio.lowlevel.wait_task_rescheduled(abort_fn)
+                self._state.batch_send_resumed.discard(task)
+                try:
+                    self._send_batch_nowait(batch)
+                except trio.WouldBlock:
+                    continue
+                else:
+                    return
+        finally:
+            # Commit, cancellation, close, or a channel error all leave the
+            # request queue in the same consistent state.
+            self._state.batch_send_resumed.discard(task)
+            self._tasks.discard(task)
+            if self._state.batch_send_tasks.pop(task, None) is not None:
+                _wake_next_batch_sender(self._state)
+
+    # Alternative spelling pairing the batch operation with ``send_nowait``.
+    send_nowait_batch = send_batch_nowait
+
     # Return type must be stringified or use a TypeVar
     @enable_ki_protection
     def clone(self) -> MemorySendChannel[SendType]:
@@ -313,16 +442,28 @@ class MemorySendChannel(SendChannel[SendType], metaclass=NoPublicConstructor):
             return
         self._closed = True
         for task in self._tasks:
-            trio.lowlevel.reschedule(task, Error(trio.ClosedResourceError()))
-            del self._state.send_tasks[task]
+            if task in self._state.batch_send_tasks:
+                was_resumed = task in self._state.batch_send_resumed
+                del self._state.batch_send_tasks[task]
+                self._state.batch_send_resumed.discard(task)
+                if not was_resumed:
+                    trio.lowlevel.reschedule(
+                        task, Error(trio.ClosedResourceError())
+                    )
+            else:
+                self._state.send_tasks.pop(task, None)
+                trio.lowlevel.reschedule(task, Error(trio.ClosedResourceError()))
         self._tasks.clear()
         self._state.open_send_channels -= 1
         if self._state.open_send_channels == 0:
             assert not self._state.send_tasks
+            assert not self._state.batch_send_tasks
             for task in self._state.receive_tasks:
                 task.custom_sleep_data._tasks.remove(task)
                 trio.lowlevel.reschedule(task, Error(trio.EndOfChannel()))
             self._state.receive_tasks.clear()
+        else:
+            _wake_next_batch_sender(self._state)
 
     @enable_ki_protection
     async def aclose(self) -> None:
@@ -374,7 +515,9 @@ class MemoryReceiveChannel(ReceiveChannel[ReceiveType], metaclass=NoPublicConstr
             self._state.data.append(value)
             # Fall through
         if self._state.data:
-            return self._state.data.popleft()
+            value = self._state.data.popleft()
+            _wake_next_batch_sender(self._state)
+            return value
         if not self._state.open_send_channels:
             raise trio.EndOfChannel
         raise trio.WouldBlock
@@ -401,6 +544,7 @@ class MemoryReceiveChannel(ReceiveChannel[ReceiveType], metaclass=NoPublicConstr
         self._tasks.add(task)
         self._state.receive_tasks[task] = None
         task.custom_sleep_data = self
+        _wake_next_batch_sender(self._state)
 
         def abort_fn(_: RaiseCancelT) -> Abort:
             self._tasks.remove(task)
@@ -481,6 +625,15 @@ class MemoryReceiveChannel(ReceiveChannel[ReceiveType], metaclass=NoPublicConstr
                 task.custom_sleep_data._tasks.remove(task)
                 trio.lowlevel.reschedule(task, Error(trio.BrokenResourceError()))
             self._state.send_tasks.clear()
+            for task in self._state.batch_send_tasks:
+                if task in self._state.batch_send_resumed:
+                    self._state.batch_send_resumed.discard(task)
+                else:
+                    task.custom_sleep_data._tasks.remove(task)
+                    trio.lowlevel.reschedule(
+                        task, Error(trio.BrokenResourceError())
+                    )
+            self._state.batch_send_tasks.clear()
             self._state.data.clear()
 
     @enable_ki_protection
