@@ -271,6 +271,45 @@ Allowed values for precision are:
 - `InfluxDB2::WritePrecision::MILLISECOND` for millisecond
 - `InfluxDB2::WritePrecision::SECOND` for second
 
+#### Mixed precision in one synchronous call
+
+A single `write` call may mix samples that use different timestamp units:
+`Point` objects carry their own precision (set in `Point.new(precision: ...)` or
+`Point#time(time, precision)`), while raw line-protocol strings and `Hash`
+inputs are interpreted with the outer `precision` argument (or the client
+default).
+
+The synchronous writer keeps every rendered line paired with the precision its
+numbers actually use. Consecutive samples with the same effective precision are
+coalesced into one request under a fixed run-length rule; a precision change
+starts the next request in the original order, and equal-precision runs separated
+by another precision are never merged or reordered. Raw lines are forwarded as
+written and integer timestamps are not converted or rounded to a common unit.
+Input that shares one precision still produces exactly one request, and the
+`WriteType::BATCHING` worker path is unchanged.
+
+Use `write_precision_batches` when you need the per-batch reconciliation: it
+returns an `InfluxDB2::WriteApi::BatchWriteResult` with one ordered
+`BatchOutcome` per submitted group, including the batch precision, the original
+input indexes, and the actual response or error status of that group.
+
+```ruby
+result = write_api.write_precision_batches(
+  data: [
+    millisecond_point,                       # Point#precision == 'ms'
+    nanosecond_point,                        # Point#precision == 'ns'
+    'p,host=lab value=42i 1700000000123456' # raw line, outer precision 'us'
+  ],
+  precision: InfluxDB2::WritePrecision::MICROSECOND,
+  bucket: 'my-bucket',
+  org: 'my-org'
+)
+
+result.statuses
+# => [['ms', :success, '204'], ['ns', :failed, '500'], ['us', :success, '204']]
+result.success? # => false when any group failed; every group is still recorded
+```
+
 #### Configure destination
 
 Default `bucket` and `organization` destination are configured via `InfluxDB::Client`:

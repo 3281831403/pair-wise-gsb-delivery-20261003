@@ -1,5 +1,15 @@
 ## 3.3.0 [unreleased]
 
+### Features
+1. Mixed-precision synchronous writes now pair each ordered run of samples with
+   its actual transport precision: `Point` precision and the outer precision for
+   raw line-protocol strings/Hashes each take effect, consecutive equal-precision
+   samples are coalesced without reordering, and integer timestamps are preserved
+   byte-for-byte. The new `WriteApi#write_precision_batches` returns an ordered
+   `BatchWriteResult` with per-batch input attribution and response/error
+   status. Single-precision `write` keeps one request and the batching worker
+   path is unchanged.
+
 ### CI
 1. [152](https://github.com/influxdata/influxdb-client-ruby/pull/152):
 - Switches the JRuby jobs from jruby:9.3.1.0-jdk11 to jruby:9.4-dev-jdk11.
