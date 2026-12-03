@@ -216,7 +216,9 @@ class TestMinitestReporter < MetaMetaMetaTestCase
     r.record fail_test
 
     assert_equal "F", io.string
-    assert_equal [fail_test], r.results
+    assert_equal 1, r.results.size
+    refute_same fail_test, r.results.first
+    assert_equal fail_test.result_code, r.results.first.result_code
     assert_equal 1, r.count
     assert_equal 0, r.assertions
   end
@@ -226,7 +228,9 @@ class TestMinitestReporter < MetaMetaMetaTestCase
     r.record error_test
 
     assert_equal "E", io.string
-    assert_equal [error_test], r.results
+    assert_equal 1, r.results.size
+    refute_same error_test, r.results.first
+    assert_equal error_test.result_code, r.results.first.result_code
     assert_equal 1, r.count
     assert_equal 0, r.assertions
   end
@@ -236,9 +240,147 @@ class TestMinitestReporter < MetaMetaMetaTestCase
     r.record skip_test
 
     assert_equal "S", io.string
-    assert_equal [skip_test], r.results
+    assert_equal 1, r.results.size
+    refute_same skip_test, r.results.first
+    assert_equal skip_test.result_code, r.results.first.result_code
     assert_equal 1, r.count
     assert_equal 0, r.assertions
+  end
+
+  def test_record_isolates_reporter_results
+    result = Minitest::Result.from FakeTest.new(:woot)
+    result.metadata[:labels] = ["core"]
+
+    first = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def record result
+        @result = result
+        result.metadata[:labels] << "ui"
+      end
+    end.new
+
+    second = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def record result
+        @result = result
+      end
+    end.new
+
+    composite = Minitest::CompositeReporter.new first, second
+    composite.record result
+
+    assert_equal ["core", "ui"], first.result.metadata[:labels]
+    assert_equal ["core"], second.result.metadata[:labels]
+    assert_equal ["core"], result.metadata[:labels]
+
+    refute_same result, first.result
+    refute_same result, second.result
+    refute_same first.result, second.result
+    refute_same result.metadata, second.result.metadata
+    refute_same result.metadata[:labels], second.result.metadata[:labels]
+  end
+
+  def test_record_isolates_repeated_delivery
+    result = Minitest::Result.from FakeTest.new(:woot)
+    result.metadata[:labels] = ["core"]
+
+    first = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def record result
+        @result = result
+        result.metadata[:labels] << "ui"
+      end
+    end.new
+
+    second = Class.new(Minitest::AbstractReporter) do
+      attr_reader :raw
+
+      def record result
+        (@raw ||= []) << result
+      end
+    end.new
+
+    composite = Minitest::CompositeReporter.new first, second
+    2.times { composite.record result }
+
+    assert_equal ["core", "ui"], first.result.metadata[:labels]
+    assert_equal [["core"], ["core"]], second.raw.map { |r| r.metadata[:labels] }
+    assert_equal ["core"], result.metadata[:labels]
+  end
+
+  def test_record_share_passes_original
+    reporter = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def record result
+        @result = result
+      end
+    end.new
+
+    composite = Minitest::CompositeReporter.new reporter
+    result = Minitest::Result.from FakeTest.new(:woot)
+    composite.record result, share: true
+
+    assert_same result, reporter.result
+  end
+
+  def test_record_legacy_share_result
+    reporter = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def share_result?
+        true
+      end
+
+      def record result
+        @result = result
+      end
+    end.new
+
+    composite = Minitest::CompositeReporter.new reporter
+    result = Minitest::Result.from FakeTest.new(:woot)
+    composite.record result
+
+    assert_same result, reporter.result
+  end
+
+  def test_record_multiple_failures_with_local_context
+    context = proc { }
+    failure = Class.new(Minitest::Assertion) do
+      define_method(:initialize) do |message, ctx|
+        super message
+        @context = ctx
+      end
+
+      attr_reader :context
+    end
+
+    test = FakeTest.new :woot
+    test.failures << failure.new("first", context)
+    test.failures << failure.new("second", context)
+    result = Minitest::Result.from test
+    result.metadata[:labels] = [["core"]]
+
+    reporter = Class.new(Minitest::AbstractReporter) do
+      attr_reader :result
+
+      def record result
+        @result = result
+      end
+    end.new
+
+    Minitest::CompositeReporter.new(reporter).record result
+
+    assert_equal 2, reporter.result.failures.size
+    assert_equal ["first", "second"], reporter.result.failures.map(&:message)
+    refute_same result.failures, reporter.result.failures
+    refute_same result.failures.first, reporter.result.failures.first
+
+    reporter.result.metadata[:labels].first << "ui"
+    assert_equal [["core"]], result.metadata[:labels]
   end
 
   def test_report_empty

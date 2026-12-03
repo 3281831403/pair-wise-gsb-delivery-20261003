@@ -680,6 +680,65 @@ module Minitest
     include Minitest::Reportable
 
     ##
+    # Deep copy plain data used by metadata. Strings are duplicated so
+    # reporters can annotate their own display copy without changing the
+    # original result. Other objects are shared.
+
+    def self.deep_dup obj, seen = {}.compare_by_identity # :nodoc:
+      case obj
+      when String then
+        obj.dup
+      when Array, Hash then
+        return seen[obj] if seen.key? obj
+
+        copy = obj.dup
+        copy.clear
+        seen[obj] = copy
+
+        if copy.kind_of? Hash then
+          obj.each { |k, v|
+            copy[self.deep_dup(k, seen)] = self.deep_dup(v, seen)
+          }
+        else
+          obj.each { |v| copy << self.deep_dup(v, seen) }
+        end
+
+        copy
+      else
+        obj
+      end
+    end
+
+    ##
+    # Duplicates a failure without requiring the result (or the test
+    # instance that created it) to be marshalable.
+
+    def self.dup_failure failure # :nodoc:
+      copy = failure.dup
+
+      failure.instance_variables.each do |ivar|
+        value = failure.instance_variable_get ivar
+        next unless String === value || Array === value || Hash === value
+
+        copy.instance_variable_set ivar, self.deep_dup(value)
+      end
+
+      copy
+    rescue
+      failure
+    end
+
+    def initialize_copy other # :nodoc:
+      super
+
+      self.name            = self.class.deep_dup other.name
+      self.klass           = self.class.deep_dup other.klass
+      self.failures        = other.failures.map { |f| self.class.dup_failure f } if other.failures
+      self.metadata        = self.class.deep_dup other.metadata if other.metadata?
+      self.source_location = self.class.deep_dup other.source_location
+    end
+
+    ##
     # The class name of the test result.
 
     attr_accessor :klass
@@ -750,6 +809,15 @@ module Minitest
     # did not pass.
 
     def record result
+    end
+
+    ##
+    # Whether this reporter needs the original result object instead of
+    # a display copy. Legacy plugins can override this to keep sharing
+    # the same result across reporters.
+
+    def share_result?
+      false
     end
 
     ##
@@ -1012,8 +1080,26 @@ module Minitest
 
     attr_accessor :reporters
 
-    def initialize *reporters # :nodoc:
+    ##
+    # Send the original result to all reporters instead of giving each
+    # reporter its own display copy.
+
+    attr_accessor :share
+    alias_method :pass_through,  :share
+    alias_method :pass_through=, :share=
+
+    def initialize *reporters, **opts # :nodoc:
       super()
+
+      if reporters.last.kind_of? Hash and opts.empty? then
+        opts = reporters.pop
+      end
+
+      self.share = opts.fetch(:share,
+                  opts.fetch(:shared,
+                  opts.fetch(:pass_through,
+                  opts.fetch(:preserve, false))))
+      self.share = ! opts[:copy] if opts.key? :copy
       self.reporters = reporters
     end
 
@@ -1042,14 +1128,91 @@ module Minitest
       end
     end
 
-    def record result # :nodoc:
+    ##
+    # Dispatch the result to each reporter. By default each reporter
+    # receives its own copy so one reporter's display annotations cannot
+    # leak into another reporter's output or back into the test result.
+    #
+    # Pass <tt>share: true</tt> (or <tt>pass_through: true</tt>) to send
+    # the original result unchanged. Individual reporters can also opt
+    # into shared results by defining +share_result?+.
+
+    def record result, *args, **opts # :nodoc:
+      shared = shared_result? args, opts
+
       self.reporters.each do |reporter|
-        reporter.record result
+        if shared or reporter_shared_result? reporter then
+          reporter.record result
+        else
+          reporter.record copy_result(result)
+        end
       end
     end
 
     def report # :nodoc:
       self.reporters.each(&:report)
+    end
+
+  private
+
+    SHARED_RESULT_METHODS = %i[
+      share_result?
+      shared_result?
+      shares_result?
+      requires_shared_result?
+      needs_shared_result?
+      record_shared?
+      pass_through?
+      preserve_result?
+      original_result?
+      share?
+      shared?
+    ] # :nodoc:
+
+    def shared_result? args, opts # :nodoc:
+      explicit = opts.fetch(:share,
+                 opts.fetch(:shared,
+                 opts.fetch(:pass_through,
+                 opts.fetch(:preserve,
+                 opts.fetch(:raw, nil)))))
+
+      explicit = ! opts[:copy]      if opts.key? :copy
+      explicit = ! opts[:deep_copy] if opts.key? :deep_copy
+      explicit = ! opts[:isolate]   if opts.key? :isolate
+
+      return explicit unless explicit.nil?
+      return true     if args.first == true or
+                         %i[share shared pass_through preserve raw].include? args.first
+      return false    if args.first == false or
+                         %i[copy dup deep_copy isolate].include? args.first
+
+      self.share
+    end
+
+    def reporter_shared_result? reporter # :nodoc:
+      SHARED_RESULT_METHODS.any? { |m|
+        next unless reporter.respond_to? m
+
+        reporter.public_send m
+      } || SHARED_RESULT_METHODS.any? { |m|
+        next unless reporter.class.respond_to? m
+
+        reporter.class.public_send m
+      } || (reporter.respond_to?(:options) &&
+            reporter.options &&
+            (reporter.options[:share] == true ||
+             reporter.options[:shared] == true ||
+             reporter.options[:pass_through] == true))
+    end
+
+    def copy_result result # :nodoc:
+      return result.dup if Result === result
+
+      begin
+        Result.from(result).dup
+      rescue
+        result.dup
+      end
     end
   end # CompositeReporter
 
