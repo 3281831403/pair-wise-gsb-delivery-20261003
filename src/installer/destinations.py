@@ -1,7 +1,11 @@
 """Handles all file writing and post-installation processing."""
 
+from __future__ import annotations
+
 import io
 import os
+import shutil
+import uuid
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +28,54 @@ from installer.utils import (
 
 if TYPE_CHECKING:
     from installer.scripts import LauncherKind, ScriptSection
+
+
+@dataclass(frozen=True)
+class InstalledFile:
+    """A single file that is part of a confirmed installation.
+
+    The same logical file is described on both the filesystem (via
+    ``scheme`` and the path within that scheme) and in the wheel
+    :pep:`376` ``RECORD`` (via the :class:`~installer.records.RecordEntry`).
+
+    :param scheme: scheme that the file was written into.
+    :param path: path of the file, relative to ``scheme``'s base directory.
+    :param existed: whether the destination already held a file before this
+        installation committed it. ``True`` means the previous contents were
+        replaced; ``False`` means the file was newly deployed.
+    """
+
+    scheme: Scheme
+    path: str
+    existed: bool
+
+
+@dataclass
+class InstallationResult:
+    """The confirmed boundary of a successfully committed installation.
+
+    This object only describes files that were swapped in by
+    :meth:`StagedSchemeDestination.commit`. Files that already existed on disk
+    but were not touched by the installation are deliberately absent, so
+    readers, cleanup jobs and subsequent installs never mistake a
+    pre-existing resource for one owned by this deployment.
+
+    :param files: every file deployed by the installation, in commit order.
+    :param records: the ``(scheme, RecordEntry)`` pairs written to ``RECORD``.
+    """
+
+    files: list[InstalledFile]
+    records: list[tuple[Scheme, RecordEntry]]
+
+    @property
+    def newly_deployed(self) -> list[InstalledFile]:
+        """Files that did not exist before this installation committed."""
+        return [installed for installed in self.files if not installed.existed]
+
+    @property
+    def replaced(self) -> list[InstalledFile]:
+        """Files whose previous contents were replaced by this installation."""
+        return [installed for installed in self.files if installed.existed]
 
 
 class WheelDestination:
@@ -304,3 +356,216 @@ class SchemeDictionaryDestination(WheelDestination):
 
         for scheme_, record in record_list:
             self._compile_bytecode(scheme_, record)
+
+
+class StagedSchemeDestination(SchemeDictionaryDestination):
+    """A destination that stages writes and swaps them in on explicit commit.
+
+    Unlike :class:`SchemeDictionaryDestination`, which mutates the target
+    tree immediately, this destination writes every file (including the
+    freshly generated ``RECORD``) into a per-scheme staging directory. Nothing
+    reaches the real target tree until :meth:`commit` is called.
+
+    ``commit`` performs an explicit, all-or-nothing switch:
+
+    - every staged file is moved onto its destination with
+      :func:`os.replace` (an atomic, same-filesystem rename), with the
+      ``RECORD`` file always switched last;
+    - if any single replacement fails, every replacement already made is
+      rolled back, restoring the previous bytes (or removing files that did
+      not previously exist), and the original error is re-raised;
+    - on success it returns an :class:`InstallationResult` describing exactly
+      which files this deployment confirmed, including which ones already
+      existed.
+
+    Because each scheme may live on a different base directory (or even a
+    different filesystem), staging directories are created next to their
+    corresponding scheme roots and files are swapped individually; two whole
+    directories are never renamed as a single operation.
+
+    The class is also a context manager, which simply guarantees the staging
+    directories are removed once they are no longer needed. An uncommitted
+    destination leaving the ``with`` block leaves the target tree untouched.
+
+    Target trees known to be empty can keep using
+    :class:`SchemeDictionaryDestination` directly, which writes files in place
+    without the staging indirection.
+    """
+
+    def __init__(
+        self,
+        scheme_dict: dict[str, str],
+        interpreter: str,
+        script_kind: "LauncherKind",
+        hash_algorithm: str = "sha256",
+        bytecode_optimization_levels: Collection[int] = (),
+    ) -> None:
+        super().__init__(
+            scheme_dict=scheme_dict,
+            interpreter=interpreter,
+            script_kind=script_kind,
+            hash_algorithm=hash_algorithm,
+            bytecode_optimization_levels=bytecode_optimization_levels,
+            # Staging writes never touch the real tree, so overwriting there
+            # is irrelevant; the commit step controls replacement instead.
+            overwrite_existing=True,
+        )
+        # Keep the token short: staging directories and backup files embed it
+        # in otherwise long paths, which must stay under Windows' MAX_PATH.
+        self._token = f".is-{uuid.uuid4().hex[:12]}"
+        self._staging_roots: dict[Scheme, Path] = {}
+        self._record_paths: set[tuple[Scheme, str]] = set()
+        self._records: list[tuple[Scheme, RecordEntry]] = []
+        self._committed = False
+
+    def _staging_root_for(self, scheme: Scheme) -> Path:
+        """Return (creating once) the staging directory for ``scheme``."""
+        root = self._staging_roots.get(scheme)
+        if root is None:
+            # Place the staging tree next to the scheme's real root, so that
+            # every os.replace below stays within one filesystem.
+            root = Path(os.path.abspath(self.scheme_dict[scheme])) / self._token
+            root.mkdir(parents=True, exist_ok=True)
+            self._staging_roots[scheme] = root
+        return root
+
+    def _path_with_destdir(self, scheme: Scheme, path: str) -> Path:
+        target = super()._path_with_destdir(scheme, path)
+        root = self._staging_root_for(scheme)
+        scheme_root = Path(os.path.abspath(self.scheme_dict[scheme]))
+        return root / target.relative_to(scheme_root)
+
+    def finalize_installation(
+        self,
+        scheme: Scheme,
+        record_file_path: str,
+        records: Iterable[tuple[Scheme, RecordEntry]],
+    ) -> None:
+        """Write ``RECORD`` into staging, remembering its logical location."""
+        record_list = list(records)
+        self._records = record_list
+        self._record_paths.add((scheme, record_file_path))
+        super().finalize_installation(scheme, record_file_path, record_list)
+
+    def _staged_files(self) -> list[tuple[Scheme, str, Path]]:
+        """Collect every staged file as ``(scheme, relative_path, path)``."""
+        staged: list[tuple[Scheme, str, Path]] = []
+        for scheme, root in self._staging_roots.items():
+            for staged_path in sorted(root.rglob("*")):
+                if not staged_path.is_file():
+                    continue
+                relative = staged_path.relative_to(root).as_posix()
+                staged.append((scheme, relative, staged_path))
+        return staged
+
+    def _commit_order(
+        self, staged: list[tuple[Scheme, str, Path]]
+    ) -> list[tuple[Scheme, str, Path]]:
+        # Regular files first, the RECORD marker last. A reader therefore only
+        # ever observes the new RECORD once all the bytes it describes are in
+        # place, and never a RECORD describing half-switched files.
+        regular = [
+            item for item in staged if (item[0], item[1]) not in self._record_paths
+        ]
+        records = [
+            item for item in staged if (item[0], item[1]) in self._record_paths
+        ]
+        return regular + records
+
+    def _real_target(self, scheme: Scheme, relative_path: str) -> Path:
+        return Path(os.path.abspath(self.scheme_dict[scheme])) / relative_path
+
+    def _swap_file(self, staged_path: Path, target_path: Path) -> None:
+        """Replace ``target_path`` with ``staged_path``.
+
+        Indirection exists so tests can simulate a failing replacement.
+        """
+        os.replace(staged_path, target_path)  # noqa: PTH105
+
+    def commit(self) -> InstallationResult:
+        """Atomically switch the staged files into the target tree.
+
+        :raises Exception: re-raises the first replacement failure after
+            rolling back every replacement already performed.
+        :return: the confirmed boundary of this installation.
+        """
+        if self._committed:
+            msg = "This installation has already been committed."
+            raise RuntimeError(msg)
+
+        ordered = self._commit_order(self._staged_files())
+        deployed: list[InstalledFile] = []
+        backups: list[tuple[Path, Path | None, bool, Scheme]] = []
+
+        try:
+            for scheme, relative_path, staged_path in ordered:
+                target_path = self._real_target(scheme, relative_path)
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+
+                existed = target_path.exists()
+                backup_path: Path | None = None
+                if existed:
+                    backup_path = (
+                        target_path.parent
+                        / f"{target_path.name}{self._token}.bak"
+                    )
+                    # Move the current bytes aside first; the target slot is
+                    # then empty for the atomic replacement.
+                    os.replace(target_path, backup_path)  # noqa: PTH105
+
+                try:
+                    self._swap_file(staged_path, target_path)
+                except BaseException:
+                    # Nothing was deployed at this slot; put the original
+                    # bytes back before unwinding the earlier replacements.
+                    if backup_path is not None:
+                        os.replace(backup_path, target_path)  # noqa: PTH105
+                    raise
+
+                backups.append((target_path, backup_path, existed, scheme))
+                deployed.append(InstalledFile(scheme, relative_path, existed))
+        except BaseException:
+            self._rollback(backups)
+            raise
+
+        # Everything switched. Drop the backups and the now-empty staging
+        # trees; the previous version is no longer reachable by design.
+        for _target_path, backup_path, _existed, _scheme in reversed(backups):
+            if backup_path is not None:
+                backup_path.unlink()
+        self._cleanup_staging()
+        self._committed = True
+        return InstallationResult(files=deployed, records=list(self._records))
+
+    def _rollback(
+        self,
+        backups: list[tuple[Path, Path | None, bool, Scheme]],
+    ) -> None:
+        """Undo every performed replacement, in reverse order."""
+        for target_path, backup_path, existed, scheme in reversed(backups):
+            # Remove the freshly deployed file, then restore prior contents.
+            target_path.unlink(missing_ok=True)
+            if backup_path is not None and backup_path.exists():
+                os.replace(backup_path, target_path)  # noqa: PTH105
+            elif not existed:
+                # Remove directories that this deployment had to create, so
+                # the tree looks exactly as it did before commit began.
+                parent = target_path.parent
+                scheme_root = Path(os.path.abspath(self.scheme_dict[scheme]))
+                while parent != scheme_root and not any(parent.iterdir()):
+                    empty_parent = parent
+                    parent = parent.parent
+                    empty_parent.rmdir()
+        self._cleanup_staging()
+
+    def _cleanup_staging(self) -> None:
+        for root in self._staging_roots.values():
+            shutil.rmtree(root, ignore_errors=True)
+
+    def __enter__(self) -> "StagedSchemeDestination":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        # On a clean exit without commit the target tree was never touched;
+        # just make sure no staging data lingers.
+        self._cleanup_staging()
