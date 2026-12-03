@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `MemoryProfiler::StringAggregator` for combining offline string samples from multiple processes. Samples are received per (process, sample, revision, type); the allocated and retained halves of a revision are buffered and published atomically, revisions replace prior contributions in one step, identical redeliveries are tolerated retries, and conflicting redeliveries raise `ConflictingSampleError` without disturbing confirmed counts. Strings are identified by full bytes plus original encoding.
+
 ## 1.1.0 - 17-09-2024
 
 - Remove EOL Rubies: < 3.1 are no longer supported (use an earlier version of the gem if needed)

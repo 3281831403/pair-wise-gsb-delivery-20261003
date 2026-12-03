@@ -78,6 +78,50 @@ report.pretty_print
 **NOTE:**  `.start`/`.stop` can only be run once per report, and `.stop` will
 be the only time you can retrieve the report using this API.
 
+## Aggregating offline string samples
+
+When several Ruby processes are profiled separately and their string samples
+are shipped to a consumer out of band, use `StringAggregator`. Each process
+sends an `allocated` and a `retained` half for every sample. A sample is
+identified by the collecting `process` and a `sample` number, and a corrected
+re-send uses a new `revision`. Both halves of the same revision must arrive
+before the sample contributes to the visible totals, so readers never observe
+a mix of two revisions.
+
+```ruby
+require 'memory_profiler'
+
+aggregator = MemoryProfiler::StringAggregator.new
+
+# One delivery per (process, sample, revision, type).
+aggregator.receive(process: 'worker-1', sample: 7, revision: 1,
+                   type: 'allocated', stats: allocated_stat_hash)
+aggregator.receive(process: 'worker-1', sample: 7, revision: 1,
+                   type: 'retained', stats: retained_stat_hash)
+
+# A later correction ships revision 2; revision 1 is retracted atomically once
+# both halves of revision 2 arrive.
+aggregator.receive(process: 'worker-1', sample: 7, revision: 2,
+                   type: 'allocated', stats: new_allocated_stat_hash)
+aggregator.receive(process: 'worker-1', sample: 7, revision: 2,
+                   type: 'retained', stats: new_retained_stat_hash)
+
+# Re-delivery of an identical half is an idempotent retry. Re-delivering a half
+# with different content raises StringAggregator::ConflictingSampleError and
+# leaves the previously confirmed counts untouched.
+
+aggregator.strings_allocated   # same shape as Results#strings_allocated
+aggregator.strings_retained    # same shape as Results#strings_retained
+aggregator.allocated_count_for('code', 'app.rb:12')
+aggregator.retained_count_for('code', 'app.rb:12')
+```
+
+Strings are counted by the full bytes of their original encoding: a UTF-8
+string and a byte-identical `ASCII-8BIT` string remain distinct. The short
+display names used in the report are diagnostic only and never affect
+identity. The aggregator keeps just the per-string, per-location counts needed
+to retract a revision; the incoming `Stat` objects are not retained.
+
 ## Options
 
 ### `report`
