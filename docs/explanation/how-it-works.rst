@@ -277,8 +277,10 @@ learn what was built.
 ``--report`` writes this information to a JSON file. It uses a file rather than ``stdout`` because the build backend
 runs as a subprocess that inherits build's streams and may print to them, so a consumer could not separate the report
 from backend chatter on ``stdout``. A file build controls keeps the machine-readable output apart from the human- and
-backend-facing log. Build writes the report only after the build succeeds and replaces it atomically, so a consumer
-never reads a half-written file. See :ref:`build-report` for the schema.
+backend-facing log. Build replaces the report atomically, so a consumer never reads a half-written file. A stage receipt
+is written to ``PATH.receipt.json`` after each stage to retain the artifacts this run actually produced, including when
+a later stage fails. The final report is written to ``PATH`` only after every artifact has been rehashed and the group
+can be published. See :ref:`build-report` for the schema.
 
 ****************************
  Performance Considerations

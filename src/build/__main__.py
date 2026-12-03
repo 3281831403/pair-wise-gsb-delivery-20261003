@@ -10,6 +10,7 @@ __lazy_modules__ = {
     'build._exceptions',
     'build._util',
     'build.env',
+    'copy',
     'functools',
     'hashlib',
     'json',
@@ -22,6 +23,7 @@ __lazy_modules__ = {
     'subprocess',
     'tempfile',
     'textwrap',
+    'time',
     'traceback',
     'warnings',
     'zipfile',
@@ -30,6 +32,7 @@ __lazy_modules__ = {
 import argparse
 import contextlib
 import contextvars
+import copy
 import hashlib
 import json
 import os
@@ -39,13 +42,14 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import traceback
 import warnings
 import zipfile
 
 from functools import partial
 from pathlib import PurePosixPath
-from typing import NoReturn, TextIO, TypedDict
+from typing import Literal, NoReturn, TextIO, TypedDict
 
 import pyproject_hooks
 
@@ -324,6 +328,368 @@ def _natural_language_list(elements: Sequence[str]) -> str:
     )
 
 
+_ArtifactStatus = Literal['not-produced', 'failed', 'ready', 'published']
+
+
+def _sha256_file(path: StrPath) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, 'rb') as artifact:
+        while chunk := artifact.read(65536):
+            size += len(chunk)
+            digest.update(chunk)
+    return size, digest.hexdigest()
+
+
+def _file_identity(path: StrPath) -> dict[str, int]:
+    stat = os.stat(path)
+    return {
+        'size': stat.st_size,
+        'mtime_ns': stat.st_mtime_ns,
+        'ctime_ns': stat.st_ctime_ns,
+        'inode': stat.st_ino,
+        'device': stat.st_dev,
+    }
+
+
+def _snapshot_output_directory(outdir: StrPath) -> dict[str, dict[str, int]]:
+    snapshot: dict[str, dict[str, int]] = {}
+    try:
+        with os.scandir(outdir) as entries:
+            for entry in entries:
+                if entry.is_file(follow_symlinks=False):
+                    snapshot[entry.name] = _file_identity(entry.path)
+    except FileNotFoundError:
+        pass
+    return snapshot
+
+
+def _stage_receipt_path(report_path: StrPath) -> str:
+    """Return the path of the stage receipt retained for a final report."""
+    return f'{os.fspath(report_path)}.receipt.json'
+
+
+def _artifact_reference(artifact: Mapping[str, object]) -> dict[str, object]:
+    hashes = copy.deepcopy(artifact.get('hashes', {}))
+    return {
+        'id': artifact.get('id'),
+        'kind': artifact.get('kind'),
+        'name': artifact.get('name'),
+        'path': artifact.get('path'),
+        'size': artifact.get('size'),
+        'hashes': hashes,
+    }
+
+
+class _BuildJournal:
+    """
+    Record artifacts and stages as they happen, then publish a final report.
+
+    A receipt is written to ``<report>.receipt.json`` after every stage.  It
+    only contains artifacts returned by the backend during this run.  The final
+    report is written to the requested path only after every artifact has been
+    verified and the artifact group can be published.
+    """
+
+    def __init__(
+        self,
+        report_path: StrPath,
+        outdir: StrPath,
+        source_dir: StrPath,
+        input_sdist: StrPath | None = None,
+    ) -> None:
+        self.report_path = os.path.abspath(os.fspath(report_path))
+        self.receipt_path = _stage_receipt_path(self.report_path)
+        self.outdir = os.path.abspath(os.fspath(outdir))
+        self.source_dir = os.path.abspath(os.fspath(source_dir))
+        self.run_id = os.urandom(8).hex()
+        self.started_at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        self._before = _snapshot_output_directory(self.outdir)
+        self._artifacts: list[dict[str, object]] = []
+        self._stages: list[dict[str, object]] = []
+        self._inputs: list[dict[str, object]] = []
+        self._attempts: dict[str, int] = {}
+        self._failure: dict[str, object] | None = None
+        self._complete = False
+        self._default_input: dict[str, object] | None = None
+
+        if os.path.isfile(self.report_path):
+            os.unlink(self.report_path)
+        if input_sdist is not None:
+            self._default_input = self.add_external_input(input_sdist)
+        self._write_receipt()
+
+    def _run_record(self) -> dict[str, object]:
+        return {
+            'id': self.run_id,
+            'started_at': self.started_at,
+            'source': self.source_dir,
+            'outdir': self.outdir,
+            'report': self.report_path,
+            'receipt': self.receipt_path,
+        }
+
+    def _payload(self, *, complete: bool, published: bool = False) -> dict[str, object]:
+        artifacts = copy.deepcopy(self._artifacts)
+        stages = copy.deepcopy(self._stages)
+        inputs = copy.deepcopy(self._inputs)
+        if published:
+            for artifact in artifacts:
+                if not artifact.get('superseded') and artifact.get('status') == 'ready':
+                    artifact['status'] = 'published'
+            for stage in stages:
+                if not stage.get('superseded') and stage.get('status') == 'ready':
+                    stage['status'] = 'published'
+        for record in [*artifacts, *stages, *inputs]:
+            record['state'] = record.get('status')
+        return {
+            'version': '1.0',
+            'complete': complete,
+            'status': 'complete' if complete else 'incomplete',
+            'run': self._run_record(),
+            'artifacts': artifacts,
+            'stages': stages,
+            'inputs': inputs,
+            'failure': copy.deepcopy(self._failure),
+        }
+
+    def _write_receipt(self) -> None:
+        _atomic_write_json(self.receipt_path, self._payload(complete=self._complete))
+
+    def _stage(self, stage: dict[str, object]) -> dict[str, object]:
+        if not any(stage is item for item in self._stages):  # pragma: no cover - defensive
+            msg = 'stage does not belong to this build journal'
+            raise ValueError(msg)
+        return stage
+
+    def add_external_input(self, path: StrPath, kind: str = 'sdist', origin: str = 'existing') -> dict[str, object]:
+        absolute = os.path.abspath(os.fspath(path))
+        record = _describe_artifact(absolute, os.path.basename(absolute))
+        artifact: dict[str, object] = {
+            'id': f'{kind}-input:{len(self._inputs) + 1}',
+            'kind': kind,
+            'name': record['name'],
+            'path': record['path'],
+            'size': record['size'],
+            'hashes': copy.deepcopy(record['hashes']),
+            'origin': origin,
+            'status': 'ready',
+        }
+        self._inputs.append(artifact)
+        return _artifact_reference(artifact)
+
+    def begin(
+        self,
+        distribution: Distribution,
+        *,
+        source: StrPath | None = None,
+        input_artifact: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        self._attempts[distribution] = self._attempts.get(distribution, 0) + 1
+        stage_input = (
+            copy.deepcopy(input_artifact)
+            if input_artifact is not None
+            else copy.deepcopy(self._default_input)
+            if self._default_input is not None
+            else {'kind': 'source', 'path': os.path.abspath(os.fspath(source or self.source_dir))}
+        )
+        stage: dict[str, object] = {
+            'id': f'{distribution}:{self._attempts[distribution]}',
+            'stage': distribution,
+            'distribution': distribution,
+            'attempt': self._attempts[distribution],
+            'status': 'not-produced',
+            'in_progress': True,
+            'input': stage_input,
+            'source': copy.deepcopy(stage_input),
+            'artifact': None,
+            'error': None,
+        }
+        self._stages.append(stage)
+        self._write_receipt()
+        return stage
+
+    def ready(self, stage: dict[str, object], artifact_path: StrPath) -> dict[str, object]:
+        stage = self._stage(stage)
+        absolute = os.path.abspath(os.fspath(artifact_path))
+        name = os.path.basename(absolute)
+        if os.path.dirname(absolute) != self.outdir:
+            msg = f'Backend returned an artifact outside the output directory: {absolute}'
+            self.fail(stage, BuildException(msg))
+            raise BuildException(msg)
+        if not os.path.isfile(absolute):
+            msg = f'Backend returned an artifact that was not produced: {name}'
+            self.fail(stage, BuildException(msg))
+            raise BuildException(msg)
+
+        before = self._before.get(name)
+        identity = _file_identity(absolute)
+        if before is not None and all(before[key] == identity[key] for key in before):
+            msg = (
+                f'Backend returned pre-existing artifact {name!r} unchanged; '
+                'it was not produced by this build'
+            )
+            self.fail(stage, BuildException(msg))
+            raise BuildException(msg)
+
+        description = _describe_artifact(absolute, name)
+        artifact: dict[str, object] = {
+            **description,
+            'id': stage['id'],
+            'status': 'ready',
+            'stage': stage['stage'],
+            'attempt': stage['attempt'],
+            'input': copy.deepcopy(stage['input']),
+            'source': copy.deepcopy(stage['input']),
+            'identity': identity,
+        }
+        self._supersede(absolute, stage['id'])
+        self._artifacts.append(artifact)
+        stage['status'] = 'ready'
+        stage['in_progress'] = False
+        stage['artifact'] = _artifact_reference(artifact)
+        self._write_receipt()
+        return artifact
+
+    def _supersede(self, path: str, stage_id: object) -> None:
+        for previous in self._artifacts:
+            if previous.get('path') == path:
+                previous['superseded'] = True
+                previous['superseded_by'] = stage_id
+                for previous_stage in self._stages:
+                    if previous_stage.get('id') == previous.get('id'):
+                        previous_stage['superseded'] = True
+                        previous_stage['superseded_by'] = stage_id
+
+    def fail(self, stage: dict[str, object], error: BaseException) -> None:
+        stage = self._stage(stage)
+        stage['status'] = 'failed'
+        stage['in_progress'] = False
+        stage['error'] = str(error)
+        if self._failure is None:
+            self._failure = {
+                'stage': stage['id'],
+                'type': type(error).__name__,
+                'message': str(error),
+            }
+        self._write_receipt()
+
+    def not_produced(
+        self,
+        distribution: Distribution,
+        *,
+        source: StrPath | None = None,
+        input_artifact: Mapping[str, object] | None = None,
+        reason: str = 'not attempted because an earlier stage failed',
+    ) -> dict[str, object]:
+        stage = self.begin(distribution, source=source, input_artifact=input_artifact)
+        stage['status'] = 'not-produced'
+        stage['in_progress'] = False
+        stage['reason'] = reason
+        self._write_receipt()
+        return stage
+
+    def note_failure(self, error: BaseException) -> None:
+        if self._failure is None:
+            self._failure = {
+                'stage': None,
+                'type': type(error).__name__,
+                'message': str(error),
+            }
+            self._write_receipt()
+
+    def has_failure(self) -> bool:
+        return self._failure is not None
+
+    def _same_artifact(self, artifact: Mapping[str, object]) -> bool:
+        path = os.fspath(artifact['path'])
+        if not os.path.isfile(path):
+            return False
+        hashes = artifact.get('hashes')
+        if not isinstance(hashes, dict) or 'sha256' not in hashes:
+            return False
+        if _file_identity(path) != artifact['identity']:
+            return False
+        _size, digest = _sha256_file(path)
+        return digest == hashes['sha256']
+
+    def _same_input(self, artifact: Mapping[str, object]) -> bool:
+        path = os.fspath(artifact['path'])
+        if not os.path.isfile(path):
+            return False
+        hashes = artifact.get('hashes')
+        if not isinstance(hashes, dict) or 'sha256' not in hashes:
+            return False
+        size, digest = _sha256_file(path)
+        return size == artifact.get('size') and digest == hashes['sha256']
+
+    def _add_fallback_artifacts(self, artifacts: Sequence[str]) -> None:
+        for index, name in enumerate(artifacts, 1):
+            path = os.path.abspath(os.path.join(self.outdir, name))
+            description = _describe_artifact(path, name)
+            identity = _file_identity(path)
+            self._artifacts.append(
+                {
+                    **description,
+                    'id': f'published:{index}',
+                    'status': 'ready',
+                    'stage': 'published',
+                    'attempt': index,
+                    'input': copy.deepcopy(self._default_input) or {'kind': 'source', 'path': self.source_dir},
+                    'identity': identity,
+                }
+            )
+
+    def _verification_failed(
+        self,
+        invalid: Sequence[dict[str, object]],
+        invalid_inputs: Sequence[dict[str, object]],
+    ) -> NoReturn:
+        for artifact in invalid:
+            artifact['status'] = 'failed'
+            stage_id = artifact.get('id')
+            for stage in self._stages:
+                if stage.get('id') == stage_id:
+                    stage['status'] = 'failed'
+                    stage['in_progress'] = False
+                    stage['error'] = 'artifact changed after it was built'
+        for artifact in invalid_inputs:
+            artifact['status'] = 'failed'
+        changed = [*invalid, *invalid_inputs]
+        error = BuildException(f'Artifact verification failed: {", ".join(map(str, [a["name"] for a in changed]))}')
+        self.note_failure(error)
+        raise error
+
+    def _mark_published(self) -> None:
+        for artifact in self._artifacts:
+            if not artifact.get('superseded') and artifact.get('status') == 'ready':
+                artifact['status'] = 'published'
+        for stage in self._stages:
+            if not stage.get('superseded') and stage.get('status') == 'ready':
+                stage['status'] = 'published'
+        self._complete = True
+
+    def publish(self, artifacts: Sequence[str] | None = None) -> None:
+        if self._complete:
+            return
+        if not self._artifacts and artifacts:
+            self._add_fallback_artifacts(artifacts)
+
+        invalid = [
+            artifact
+            for artifact in self._artifacts
+            if not artifact.get('superseded') and not self._same_artifact(artifact)
+        ]
+        invalid_inputs = [artifact for artifact in self._inputs if not self._same_input(artifact)]
+        if invalid or invalid_inputs:
+            self._verification_failed(invalid, invalid_inputs)
+
+        payload = self._payload(complete=True, published=True)
+        _atomic_write_json(self.report_path, payload)
+        self._mark_published()
+        self._write_receipt()
+
+
 def build_package(
     srcdir: StrPath,
     outdir: StrPath,
@@ -334,6 +700,9 @@ def build_package(
     dependency_constraints_txt: os.PathLike[str] | None = None,
     installer: _env.Installer = 'pip',
     env_dir: str | None = None,
+    *,
+    report: StrPath | None = None,
+    journal: _BuildJournal | None = None,
 ) -> list[str]:
     """
     Run the build process.
@@ -346,20 +715,40 @@ def build_package(
     :param skip_dependency_check: Do not perform the dependency check
     :param env_dir: Location of the isolated build environment (a temporary directory is used when not set)
     """
+    own_journal = journal is None and report is not None
+    if own_journal:
+        journal = _BuildJournal(report, outdir, srcdir)
+
     built: list[str] = []
-    for distribution in distributions:
-        out = _build(
-            isolation,
-            srcdir,
-            outdir,
-            distribution,
-            config_settings,
-            skip_dependency_check,
-            dependency_constraints_txt,
-            installer,
-            env_dir,
-        )
+    remaining = list(distributions)
+    while remaining:
+        distribution = remaining.pop(0)
+        stage = journal.begin(distribution, source=srcdir) if journal is not None else None
+        try:
+            out = _build(
+                isolation,
+                srcdir,
+                outdir,
+                distribution,
+                config_settings,
+                skip_dependency_check,
+                dependency_constraints_txt,
+                installer,
+                env_dir,
+            )
+        except BaseException as error:
+            if journal is not None and stage is not None:
+                journal.fail(stage, error)
+                for distribution in remaining:
+                    journal.not_produced(distribution, source=srcdir)
+            raise
+        if journal is not None and stage is not None:
+            journal.ready(stage, out)
         built.append(os.path.basename(out))
+
+    if own_journal:
+        assert journal is not None
+        journal.publish(built)
     return built
 
 
@@ -374,6 +763,10 @@ def build_package_via_sdist(
     installer: _env.Installer = 'pip',
     sdist_extract_dir: StrPath | None = None,
     env_dir: str | None = None,
+    *,
+    sdist: StrPath | None = None,
+    report: StrPath | None = None,
+    journal: _BuildJournal | None = None,
 ) -> list[str]:
     """
     Build a sdist and then the specified distributions from it.
@@ -392,37 +785,121 @@ def build_package_via_sdist(
         msg = 'Only binary distributions are allowed but sdist was specified'
         raise ValueError(msg)
 
-    sdist = _build(
-        isolation,
-        srcdir,
-        outdir,
-        'sdist',
-        config_settings,
-        skip_dependency_check,
-        dependency_constraints_txt,
-        installer,
-        env_dir,
-    )
+    own_journal = journal is None and report is not None
+    if own_journal:
+        journal = _BuildJournal(report, outdir, srcdir, input_sdist=sdist)
 
+    if sdist is None:
+        sdist_stage = journal.begin('sdist', source=srcdir) if journal is not None else None
+        try:
+            sdist = _build(
+                isolation,
+                srcdir,
+                outdir,
+                'sdist',
+                config_settings,
+                skip_dependency_check,
+                dependency_constraints_txt,
+                installer,
+                env_dir,
+            )
+        except BaseException as error:
+            if journal is not None and sdist_stage is not None:
+                journal.fail(sdist_stage, error)
+                for distribution in distributions:
+                    journal.not_produced(distribution, source=srcdir)
+            raise
+        sdist_artifact = journal.ready(sdist_stage, sdist) if journal is not None and sdist_stage is not None else None
+    else:
+        sdist_artifact = (
+            journal.add_external_input(sdist, origin='confirmed')
+            if journal is not None and journal._default_input is None
+            else journal._default_input
+            if journal is not None
+            else None
+        )
+
+    assert sdist is not None
     sdist_name = os.path.basename(sdist)
     built: list[str] = []
     if distributions:
-        with _extract_sdist(sdist, extract_dir=sdist_extract_dir) as extracted_srcdir:
-            _ctx.log(f'Building {_natural_language_list(distributions)} from sdist', kind=('step',))
-            for distribution in distributions:
-                out = _build(
-                    isolation,
-                    extracted_srcdir,
-                    outdir,
-                    distribution,
-                    config_settings,
-                    skip_dependency_check,
-                    dependency_constraints_txt,
-                    installer,
-                    env_dir,
-                )
-                built.append(os.path.basename(out))
+        try:
+            with _extract_sdist(sdist, extract_dir=sdist_extract_dir) as extracted_srcdir:
+                _ctx.log(f'Building {_natural_language_list(distributions)} from sdist', kind=('step',))
+                remaining = list(distributions)
+                while remaining:
+                    distribution = remaining.pop(0)
+                    stage = (
+                        journal.begin(distribution, source=extracted_srcdir, input_artifact=sdist_artifact)
+                        if journal is not None
+                        else None
+                    )
+                    try:
+                        out = _build(
+                            isolation,
+                            extracted_srcdir,
+                            outdir,
+                            distribution,
+                            config_settings,
+                            skip_dependency_check,
+                            dependency_constraints_txt,
+                            installer,
+                            env_dir,
+                        )
+                    except BaseException as error:
+                        if journal is not None and stage is not None:
+                            journal.fail(stage, error)
+                            for distribution in remaining:
+                                journal.not_produced(
+                                    distribution, source=extracted_srcdir, input_artifact=sdist_artifact
+                                )
+                        raise
+                    if journal is not None and stage is not None:
+                        journal.ready(stage, out)
+                    built.append(os.path.basename(out))
+        except BaseException as error:
+            if journal is not None and not journal.has_failure():
+                journal.note_failure(error)
+                for distribution in distributions:
+                    journal.not_produced(distribution, input_artifact=sdist_artifact)
+            raise
+    if own_journal:
+        assert journal is not None
+        journal.publish([sdist_name, *built])
     return [sdist_name, *built]
+
+
+def build_package_from_sdist(
+    sdist: StrPath,
+    outdir: StrPath,
+    distributions: Sequence[Distribution],
+    config_settings: ConfigSettings | None = None,
+    isolation: bool = True,
+    skip_dependency_check: bool = False,
+    dependency_constraints_txt: os.PathLike[str] | None = None,
+    installer: _env.Installer = 'pip',
+    sdist_extract_dir: StrPath | None = None,
+    env_dir: str | None = None,
+    *,
+    report: StrPath | None = None,
+    journal: _BuildJournal | None = None,
+) -> list[str]:
+    """Build distributions from an already confirmed sdist without rebuilding it."""
+    return build_package_via_sdist(
+        os.path.dirname(os.path.abspath(sdist)),
+        outdir,
+        distributions,
+        config_settings,
+        isolation,
+        skip_dependency_check,
+        dependency_constraints_txt,
+        installer,
+        sdist_extract_dir,
+        env_dir,
+        sdist=sdist,
+        report=report,
+        journal=journal,
+    )
 
 
 def _build_metadata(
@@ -615,8 +1092,9 @@ def main_parser() -> argparse.ArgumentParser:
     )
     build_group.add_argument(
         '--report',
-        help='write a machine-readable JSON report of the built artifacts (name, path, kind, size and SHA-256 hash) '
-        'to this path. Cannot be used together with ``--metadata``',
+        help='write a machine-readable JSON report of the built artifacts (name, path, kind, size, SHA-256 hash, '
+        'stage status and input provenance) to this path. A stage receipt is kept at PATH.receipt.json even if a '
+        'later stage fails. Cannot be used together with ``--metadata``',
         metavar='PATH',
     )
     config_exclusive_group = build_group.add_mutually_exclusive_group()
@@ -735,14 +1213,29 @@ def main(cli_args: Sequence[str], prog: str | None = None) -> None:
     else:
         outdir = os.path.join(args.srcdir, 'dist')
 
+    journal = None
+    if args.report is not None:
+        journal = _BuildJournal(
+            args.report,
+            outdir,
+            args.srcdir,
+            input_sdist=args.srcdir if sdist_input else None,
+        )
+        run_build = partial(run_build, journal=journal)
+
     with _handle_build_error(env_dir=args.env_dir, sdist_extract_dir=args.sdist_extract_dir, isolation=not args.no_isolation):
-        if sdist_input:
-            with _extract_sdist(args.srcdir, extract_dir=args.sdist_extract_dir) as extracted_srcdir:
-                built = run_build(extracted_srcdir, outdir)
-        else:
-            built = run_build(args.srcdir, outdir)
-        if args.report is not None:
-            _write_report(args.report, outdir, built)
+        try:
+            if sdist_input:
+                with _extract_sdist(args.srcdir, extract_dir=args.sdist_extract_dir) as extracted_srcdir:
+                    built = run_build(extracted_srcdir, outdir)
+            else:
+                built = run_build(args.srcdir, outdir)
+        except BaseException as error:
+            if journal is not None:
+                journal.note_failure(error)
+            raise
+        if journal is not None:
+            journal.publish(built)
         if _ctx.verbosity >= -1 and built:
             artifact_list = _natural_language_list(
                 ['{underline}{}{reset}{bold}{green}'.format(artifact, **_styles.get()['stdout']) for artifact in built]
@@ -763,36 +1256,59 @@ class _BuildReport(TypedDict):
     artifacts: list[_ArtifactReport]
 
 
+@contextlib.contextmanager
+def _temporary_directory(parent: str) -> Generator[str]:
+    # ``tempfile.TemporaryDirectory`` creates a 0700 directory.  Besides being
+    # unnecessarily private, some managed Windows environments deny writing
+    # below directories with that ACL.  ``os.mkdir`` follows the umask and the
+    # file written below it inherits the same permission policy as a report in
+    # the destination directory.
+    for _ in range(100):
+        path = os.path.join(parent, f'.build-report-{os.urandom(8).hex()}')
+        try:
+            os.mkdir(path)
+        except FileExistsError:  # pragma: no cover - practically impossible
+            continue
+        break
+    else:  # pragma: no cover
+        msg = 'Could not create a temporary report directory'
+        raise OSError(msg)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _atomic_write_json(path: StrPath, payload: Mapping[str, object]) -> None:
+    data = json.dumps(payload, indent=2) + '\n'
+
+    target = os.path.abspath(os.fspath(path))
+    report_dir = os.path.dirname(target)
+    os.makedirs(report_dir, exist_ok=True)
+    # A file made by mkstemp has mode 0600; a file in a temporary directory obeys the umask.
+    with _temporary_directory(report_dir) as tmp_dir:
+        tmp = os.path.join(tmp_dir, os.path.basename(target))
+        with open(tmp, 'w', encoding='utf-8') as report_file:
+            report_file.write(data)
+        os.replace(tmp, target)
+
+
 def _write_report(path: StrPath, outdir: StrPath, artifacts: Sequence[str]) -> None:
     report: _BuildReport = {
         'version': '1.0',
         'artifacts': [_describe_artifact(os.path.abspath(os.path.join(outdir, name)), name) for name in artifacts],
     }
-    data = json.dumps(report, indent=2) + '\n'
-
-    report_dir = os.path.dirname(os.path.abspath(path))
-    os.makedirs(report_dir, exist_ok=True)
-    # A file made by mkstemp has mode 0600; a file in a temporary directory obeys the umask.
-    with tempfile.TemporaryDirectory(dir=report_dir) as tmp_dir:
-        tmp = os.path.join(tmp_dir, os.path.basename(path))
-        with open(tmp, 'w', encoding='utf-8') as report_file:
-            report_file.write(data)
-        os.replace(tmp, path)
+    _atomic_write_json(path, report)
 
 
 def _describe_artifact(path: str, name: str) -> _ArtifactReport:
-    digest = hashlib.sha256()
-    size = 0
-    with open(path, 'rb') as artifact:
-        while chunk := artifact.read(65536):
-            size += len(chunk)
-            digest.update(chunk)
+    size, digest = _sha256_file(path)
     return {
         'name': name,
         'path': path,
         'kind': 'sdist' if name.endswith('.tar.gz') else 'wheel',
         'size': size,
-        'hashes': {'sha256': digest.hexdigest()},
+        'hashes': {'sha256': digest},
     }
 
 

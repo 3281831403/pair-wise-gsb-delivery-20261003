@@ -1,0 +1,2 @@
+Retain a stage receipt while building via an sdist, verify artifact hashes and inputs before publishing the final
+``--report``, and reject pre-existing files that a backend returns without producing them.

@@ -78,7 +78,11 @@ At normal verbosity, isolated builds also print the installed versions of declar
  Build Report
 **************
 
-``--report PATH`` writes a JSON description of the built artifacts to ``PATH`` after a successful build.
+``--report PATH`` writes a JSON description of the built artifacts to ``PATH`` after a successful build. Build also
+writes a stage receipt to ``PATH.receipt.json`` after every stage, including stages that fail. The receipt is replaced
+atomically after each stage, so operations can inspect what this run actually produced even when a later stage fails.
+The final report at ``PATH`` is still written only after every requested artifact has been verified. A stale report
+left by an earlier run is removed when the new run starts.
 
 .. code-block:: console
 
@@ -95,37 +99,101 @@ At normal verbosity, isolated builds also print the installed versions of declar
 See :ref:`discovering-built-artifacts` for using reports in CI and :ref:`build-report-design` for why reports use a
 separate file.
 
+Artifacts are recorded from the backend's return values, not by scanning the output directory. If a backend returns a
+name that already existed before the run and the file did not change, the stage fails: the file is a leftover from an
+earlier run, not an artifact of this one. Each artifact records the SHA-256 and file identity observed when it was
+produced. Before publishing, build hashes the file again and refuses to publish an artifact whose content changed after
+its stage completed.
+
+The receipt and final report use the same schema. ``complete`` and ``status`` distinguish a partial stage receipt
+(``false`` / ``incomplete``) from a published report (``true`` / ``complete``). Artifacts move from ``ready`` to
+``published`` only when the complete artifact group is published. Stages that were never attempted are recorded as
+``not-produced``, while attempted stages that raised are ``failed``. ``input`` (also exposed as ``source``) identifies
+the exact source directory or confirmed sdist used by that artifact.
+
 The schema is:
 
 .. code-block:: json
 
     {
       "version": "1.0",
+      "complete": true,
+      "status": "complete",
+      "run": {
+        "id": "68f5e4b7e0b9c5c1",
+        "started_at": "2026-12-04T00:00:00Z",
+        "source": "/path/to/example",
+        "outdir": "/path/to/example/dist",
+        "report": "/path/to/build-report.json",
+        "receipt": "/path/to/build-report.json.receipt.json"
+      },
       "artifacts": [
         {
+          "id": "sdist:1",
           "name": "mypackage-1.0.0.tar.gz",
           "path": "/path/to/example/dist/mypackage-1.0.0.tar.gz",
           "kind": "sdist",
+          "status": "published",
+          "stage": "sdist",
+          "attempt": 1,
           "size": 852,
           "hashes": {
             "sha256": "dbd5486e6e893663263caf84a4b87d67cc28f6963b6650f69eaa54b78e42ece4"
+          },
+          "input": {
+            "kind": "source",
+            "path": "/path/to/example"
           }
         },
         {
+          "id": "wheel:1",
           "name": "mypackage-1.0.0-py3-none-any.whl",
           "path": "/path/to/example/dist/mypackage-1.0.0-py3-none-any.whl",
           "kind": "wheel",
+          "status": "published",
+          "stage": "wheel",
+          "attempt": 1,
           "size": 1121,
           "hashes": {
             "sha256": "ef460897fdce998634efc3385aa4261b4280a2fe2ab0e08ddcacc8496658465d"
+          },
+          "input": {
+            "id": "sdist:1",
+            "kind": "sdist",
+            "name": "mypackage-1.0.0.tar.gz",
+            "path": "/path/to/example/dist/mypackage-1.0.0.tar.gz",
+            "size": 852,
+            "hashes": {
+              "sha256": "dbd5486e6e893663263caf84a4b87d67cc28f6963b6650f69eaa54b78e42ece4"
+            }
           }
         }
-      ]
+      ],
+      "stages": [
+        {
+          "id": "sdist:1",
+          "stage": "sdist",
+          "distribution": "sdist",
+          "attempt": 1,
+          "status": "published"
+        },
+        {
+          "id": "wheel:1",
+          "stage": "wheel",
+          "distribution": "wheel",
+          "attempt": 1,
+          "status": "published"
+        }
+      ],
+      "inputs": [],
+      "failure": null
     }
 
 ``version`` is the schema version. Each artifact lists its ``name`` (basename), ``path`` (absolute, so the report reads
 the same wherever it is saved), ``kind`` (``sdist`` or ``wheel``), ``size`` in bytes, and ``hashes`` keyed by algorithm.
-``--report`` cannot be combined with ``--metadata``.
+The ``stages`` array retains every attempt, including failed and unattempted stages, so stages that reuse the same
+filename do not overwrite an earlier record. ``inputs`` lists confirmed inputs such as a reused sdist when they were
+not produced by this run. ``--report`` cannot be combined with ``--metadata``.
 
 To inspect a wheel listed in the report, pass its path straight to ``--metadata``: when the source argument is a
 ``.whl`` file, build reads ``METADATA`` from the archive and prints it as JSON instead of building anything.
