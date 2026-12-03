@@ -15,6 +15,13 @@ module Sidekiq
         @jobs = Hash.new(0)
         @totals = Hash.new(0)
         @grams = Hash.new { |hash, key| hash[key] = Histogram.new(key) }
+        # Per-queue breakdown. Keyed by the actual queue the job ran on so a
+        # wrapper rename or same-class rerouting within a batch is attributed to
+        # where it really executed. These live in separate Redis structures so
+        # the class-level view stays the single source for overall totals and
+        # never double counts the extra axis.
+        @qjobs = Hash.new(0)
+        @qgrams = Hash.new { |hash, key| hash[key] = Histogram.new(key[1], key[0]) }
         @lock = Mutex.new
       end
 
@@ -31,21 +38,23 @@ module Sidekiq
           # We don't track time for failed jobs as they can have very unpredictable
           # execution times. more important to know average time for successful jobs so we
           # can better recognize when a perf regression is introduced.
-          track_time(klass, time_ms)
+          track_time(queue, klass, time_ms)
         rescue JobRetry::Skip
           # This is raised when iterable job is interrupted.
-          track_time(klass, time_ms)
+          track_time(queue, klass, time_ms)
           raise
         rescue Exception
           @lock.synchronize {
             @jobs["#{klass}|f"] += 1
             @totals["f"] += 1
+            @qjobs["#{queue}|#{klass}|f"] += 1
           }
           raise
         ensure
           @lock.synchronize {
             @jobs["#{klass}|p"] += 1
             @totals["p"] += 1
+            @qjobs["#{queue}|#{klass}|p"] += 1
           }
         end
       end
@@ -55,7 +64,7 @@ module Sidekiq
       SHORT_TERM = 8 * 60 * 60
 
       def flush(time = Time.now)
-        totals, jobs, grams = reset
+        totals, jobs, grams, qjobs, qgrams = reset
         procd = totals["p"]
         fails = totals["f"]
         return if procd == 0 && fails == 0
@@ -73,6 +82,14 @@ module Sidekiq
           if grams.size > 0
             conn.pipelined do |pipe|
               grams.each do |_, gram|
+                gram.persist(pipe, now)
+              end
+            end
+          end
+          # persist per-queue fine-grained histogram data
+          if qgrams.size > 0
+            conn.pipelined do |pipe|
+              qgrams.each do |_, gram|
                 gram.persist(pipe, now)
               end
             end
@@ -95,6 +112,22 @@ module Sidekiq
               xa.expire(stats, ttl)
             end
           end
+          # Per-queue counters use a parallel "qj" namespace. They reuse the exact
+          # same buckets, time windows and command/TTL limits as the class data;
+          # only the hash name and field layout ("<queue>|<klass>|<metric>") differ.
+          [
+            ["qj", qjobs, nowmid, MID_TERM],
+            ["qj", qjobs, nowshort, SHORT_TERM]
+          ].each do |prefix, data, bucket, ttl|
+            conn.pipelined do |xa|
+              stats = "#{prefix}|#{bucket}"
+              data.each_pair do |key, value|
+                xa.hincrby stats, key, value
+                count += 1
+              end
+              xa.expire(stats, ttl)
+            end
+          end
           logger.debug "Flushed #{count} metrics"
           count
         end
@@ -102,17 +135,19 @@ module Sidekiq
 
       private
 
-      def track_time(klass, time_ms)
+      def track_time(queue, klass, time_ms)
         @lock.synchronize {
           @grams[klass].record_time(time_ms)
           @jobs["#{klass}|ms"] += time_ms
           @totals["ms"] += time_ms
+          @qgrams[[queue, klass]].record_time(time_ms)
+          @qjobs["#{queue}|#{klass}|ms"] += time_ms
         }
       end
 
       def reset
         @lock.synchronize {
-          array = [@totals, @jobs, @grams]
+          array = [@totals, @jobs, @grams, @qjobs, @qgrams]
           reset_instance_variables
           array
         }
@@ -122,6 +157,8 @@ module Sidekiq
         @totals = Hash.new(0)
         @jobs = Hash.new(0)
         @grams = Hash.new { |hash, key| hash[key] = Histogram.new(key) }
+        @qjobs = Hash.new(0)
+        @qgrams = Hash.new { |hash, key| hash[key] = Histogram.new(key[1], key[0]) }
       end
     end
 

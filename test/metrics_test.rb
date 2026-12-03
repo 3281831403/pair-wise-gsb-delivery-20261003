@@ -235,4 +235,100 @@ describe Sidekiq::Metrics do
       assert_equal({"2022-07-22T22:00:00Z" => 4, "2022-07-22T20:20:00Z" => 2}, result.job_results["App::FooJob"].series["p"])
     end
   end
+
+  describe "per-queue breakdown" do
+    def flush_queue_samples(at)
+      smet = Sidekiq::Metrics::ExecutionTracker.new(@config)
+      mono = [0, 1, 2, 3].each
+      smet.stub(:mono_ms, -> { mono.next }) do
+        # one success on the fast queue
+        smet.track("fast", "App::RouteJob") {}
+        # one failure on the bulk queue (still counts as processed)
+        assert_raises RuntimeError do
+          smet.track("bulk", "App::RouteJob") do
+            raise "boom"
+          end
+        end
+        smet.flush(at)
+      end
+    end
+
+    it "attributes each execution to the queue it actually ran on" do
+      at = fixed_time - 120
+      flush_queue_samples(at)
+
+      fast = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::RouteJob", queue: "fast", minutes: 5)
+      fast_result = fast.job_results["App::RouteJob"]
+      assert_equal 1, fast_result.totals["p"]
+      assert_equal 0, fast_result.totals["f"]
+
+      bulk = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::RouteJob", queue: "bulk", minutes: 5)
+      bulk_result = bulk.job_results["App::RouteJob"]
+      assert_equal 1, bulk_result.totals["p"]
+      assert_equal 1, bulk_result.totals["f"]
+    end
+
+    it "keeps the class-level rollup counting every execution exactly once" do
+      at = fixed_time - 120
+      flush_queue_samples(at)
+
+      # A legacy record that never carried a queue. It must stay in the overall
+      # view but never be assigned to a queue based on current routing.
+      minute_key = at.utc.strftime("j|%y%m%d|%-H:%M")
+      @config.redis { |c| c.hincrby(minute_key, "App::RouteJob|p", 1) }
+
+      overall = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::RouteJob", minutes: 5)
+      assert_equal 3, overall.job_results["App::RouteJob"].totals["p"]
+      assert_equal 1, overall.job_results["App::RouteJob"].totals["f"]
+
+      top = Sidekiq::Metrics::Query.new(now: fixed_time).top_jobs(minutes: 5)
+      assert_equal 3, top.job_results["App::RouteJob"].totals["p"]
+
+      # The extra axis must not leak into, or be inferred for, a queue reader.
+      fast = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::RouteJob", queue: "fast", minutes: 5)
+      assert_equal 1, fast.job_results["App::RouteJob"].totals["p"]
+
+      unknown = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::RouteJob", queue: "other", minutes: 5)
+      assert_equal 0, unknown.job_results["App::RouteJob"].totals["p"]
+    end
+
+    it "filters top_jobs to the requested queue" do
+      flush_queue_samples(fixed_time - 120)
+
+      fast = Sidekiq::Metrics::Query.new(now: fixed_time).top_jobs(queue: "fast", minutes: 5)
+      assert_equal ["App::RouteJob"], fast.job_results.keys
+      assert_equal 1, fast.job_results["App::RouteJob"].totals["p"]
+      assert_equal 0, fast.job_results["App::RouteJob"].totals["f"]
+
+      bulk = Sidekiq::Metrics::Query.new(now: fixed_time).top_jobs(queue: "bulk", minutes: 5)
+      assert_equal 1, bulk.job_results["App::RouteJob"].totals["f"]
+    end
+
+    it "uses the runtime queue when the same class is rerouted within a batch" do
+      smet = Sidekiq::Metrics::ExecutionTracker.new(@config)
+      mono = [0, 1, 2, 3].each
+      smet.stub(:mono_ms, -> { mono.next }) do
+        smet.track("fast", "App::ReroutedJob") {}
+        smet.track("bulk", "App::ReroutedJob") {}
+        smet.flush(fixed_time - 60)
+      end
+
+      fast = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::ReroutedJob", queue: "fast", minutes: 5)
+      bulk = Sidekiq::Metrics::Query.new(now: fixed_time).for_job("App::ReroutedJob", queue: "bulk", minutes: 5)
+      assert_equal 1, fast.job_results["App::ReroutedJob"].totals["p"]
+      assert_equal 1, bulk.job_results["App::ReroutedJob"].totals["p"]
+    end
+
+    it "stores queue histograms under distinct keys from the class histogram" do
+      gram = Sidekiq::Metrics::Histogram.new("App::RouteJob", "fast")
+      gram.record_time(10)
+      key = @config.redis { |c| gram.persist(c, fixed_time) }
+      assert_equal "qh|fast|App::RouteJob-22-22:3", key
+
+      class_gram = Sidekiq::Metrics::Histogram.new("App::RouteJob")
+      class_gram.record_time(10)
+      class_key = @config.redis { |c| class_gram.persist(c, fixed_time) }
+      assert_equal "h|App::RouteJob-22-22:3", class_key
+    end
+  end
 end

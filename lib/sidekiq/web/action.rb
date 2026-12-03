@@ -54,6 +54,13 @@ module Sidekiq
         request.params[key.to_s]
       end
 
+      # Optional queue filter for the metrics screens. Returns nil when absent or
+      # blank so callers only opt into the per-queue breakdown explicitly.
+      def queue_param
+        value = url_params("queue")
+        value.nil? || value.empty? ? nil : value
+      end
+
       # variables embedded in path, `/metrics/:name`
       # uses Symbol keys, no Strings!
       def route_params(key)

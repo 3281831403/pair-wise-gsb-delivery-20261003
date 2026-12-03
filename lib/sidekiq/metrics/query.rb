@@ -32,9 +32,12 @@ module Sidekiq
 
       # Get metric data for all jobs from the last hour
       #  +class_filter+: return only results for classes matching filter
+      #  +queue+: when set, return the per-queue breakdown for that queue instead
+      #    of the class-level totals. Reads only records which actually carry the
+      #    queue, so legacy class-only records are never attributed by routing rules.
       #  +minutes+: the number of fine-grained minute buckets to retrieve
       #  +hours+: the number of coarser-grained 10-minute buckets to retrieve, in hours
-      def top_jobs(class_filter: nil, minutes: nil, hours: nil)
+      def top_jobs(class_filter: nil, queue: nil, minutes: nil, hours: nil)
         time = @time
         minutes = 60 unless minutes || hours
 
@@ -42,16 +45,14 @@ module Sidekiq
         minutes = 60 if minutes && minutes > 480
         hours = 72 if hours && hours > 72
 
-        granularity = hours ? :hourly : :minutely
+        granularity, count, stride, keyproc = window(hours, minutes)
         result = Result.new(granularity)
         result.ends_at = time
-        count = hours ? hours * 6 : minutes
-        stride, keyproc = ROLLUPS[granularity]
 
         redis_results = @pool.with do |conn|
           conn.pipelined do |pipe|
             count.times do |idx|
-              key = keyproc.call(time)
+              key = scoped_key(keyproc.call(time), queue)
               pipe.hgetall key
               time -= stride
             end
@@ -62,7 +63,12 @@ module Sidekiq
         time = @time
         redis_results.each do |hash|
           hash.each do |k, v|
-            kls, metric = k.split("|")
+            if queue
+              qname, rest = k.split("|", 2)
+              next unless qname == queue
+              k = rest
+            end
+            kls, metric = k.split("|", 2)
             next if class_filter && !class_filter.match?(kls)
             result.job_results[kls].add_metric metric, time, v.to_i
           end
@@ -73,7 +79,7 @@ module Sidekiq
         result
       end
 
-      def for_job(klass, minutes: nil, hours: nil)
+      def for_job(klass, queue: nil, minutes: nil, hours: nil)
         time = @time
         minutes = 60 unless minutes || hours
 
@@ -81,17 +87,16 @@ module Sidekiq
         minutes = 60 if minutes && minutes > 480
         hours = 72 if hours && hours > 72
 
-        granularity = hours ? :hourly : :minutely
+        granularity, count, stride, keyproc = window(hours, minutes)
         result = Result.new(granularity)
         result.ends_at = time
-        count = hours ? hours * 6 : minutes
-        stride, keyproc = ROLLUPS[granularity]
 
         redis_results = @pool.with do |conn|
           conn.pipelined do |pipe|
             count.times do |idx|
-              key = keyproc.call(time)
-              pipe.hmget key, "#{klass}|ms", "#{klass}|p", "#{klass}|f"
+              key = scoped_key(keyproc.call(time), queue)
+              fields = ["ms", "p", "f"].map { |metric| field_for(klass, metric, queue) }
+              pipe.hmget key, *fields
               time -= stride
             end
           end
@@ -104,7 +109,10 @@ module Sidekiq
             result.job_results[klass].add_metric "ms", time, ms.to_i if ms
             result.job_results[klass].add_metric "p", time, p.to_i if p
             result.job_results[klass].add_metric "f", time, f.to_i if f
-            result.job_results[klass].add_hist time, Histogram.new(klass).fetch(conn, time).reverse if minutes
+            if minutes
+              gram = Histogram.new(klass, queue)
+              result.job_results[klass].add_hist time, gram.fetch(conn, time).reverse
+            end
             time -= stride
           end
         end
@@ -166,6 +174,26 @@ module Sidekiq
       end
 
       private
+
+      def window(hours, minutes)
+        granularity = hours ? :hourly : :minutely
+        count = hours ? hours * 6 : minutes
+        stride, keyproc = ROLLUPS[granularity]
+        [granularity, count, stride, keyproc]
+      end
+
+      # Class-level data lives in "j|..." hashes with "<klass>|<metric>" fields.
+      # Queue-scoped data lives in parallel "qj|..." hashes whose fields are
+      # "<queue>|<klass>|<metric>". Keeping the two namespaces disjoint means a
+      # queue reader only ever sees real per-queue samples while the class reader
+      # keeps counting each execution exactly once.
+      def scoped_key(key, queue)
+        queue ? key.sub(/\Aj/, "qj") : key
+      end
+
+      def field_for(klass, metric, queue)
+        queue ? "#{queue}|#{klass}|#{metric}" : "#{klass}|#{metric}"
+      end
 
       def fetch_marks(time_range, granularity)
         [].tap do |result|

@@ -1076,6 +1076,33 @@ describe Sidekiq::Web do
           refute_match(/24h/, last_response.body)
         end
       end
+
+      it "passes the queue filter through to the Query" do
+        job_result_mock = Minitest::Mock.new
+        job_result_mock.expect(:totals, {"s" => 1})
+        3.times { job_result_mock.expect(:hist, {"FooJob" => []}) }
+
+        result_mock = Minitest::Mock.new
+        result_mock.expect(:job_results, {"FooJob" => job_result_mock})
+        result_mock.expect(:starts_at, Time.now - 3600)
+        result_mock.expect(:starts_at, Time.now - 3600)
+        result_mock.expect(:ends_at, Time.now)
+        result_mock.expect(:ends_at, Time.now)
+        result_mock.expect(:marks, [])
+
+        query_mock = Minitest::Mock.new
+        query_mock.expect :for_job, result_mock do |job, minutes:, queue:|
+          assert_equal "FooJob", job
+          assert_equal minutes, 120
+          assert_equal "bulk", queue
+        end
+
+        Sidekiq::Metrics::Query.stub :new, query_mock do
+          get "/metrics/FooJob", {period: "2h", queue: "bulk"}
+          assert_equal 200, last_response.status
+          query_mock.verify
+        end
+      end
     end
   end
 end

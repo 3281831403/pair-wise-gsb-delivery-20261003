@@ -71,8 +71,9 @@ module Sidekiq
       end
 
       attr_reader :buckets
-      def initialize(klass)
+      def initialize(klass, queue = nil)
         @klass = klass
+        @queue = queue
         @buckets = Array.new(BUCKET_INTERVALS.size) { Counter.new }
       end
 
@@ -86,14 +87,14 @@ module Sidekiq
 
       def fetch(conn, now = Time.now)
         window = now.utc.strftime("%-d-%-H:%-M")
-        key = "h|#{@klass}-#{window}"
+        key = key_for(window)
         conn.bitfield_ro(key, *FETCH)
       end
 
       def persist(conn, now = Time.now)
         buckets, @buckets = @buckets, []
         window = now.utc.strftime("%-d-%-H:%-M")
-        key = "h|#{@klass}-#{window}"
+        key = key_for(window)
         cmd = [key, "OVERFLOW", "SAT"]
         buckets.each_with_index do |counter, idx|
           val = counter.value
@@ -103,6 +104,17 @@ module Sidekiq
         conn.bitfield(*cmd) if cmd.size > 3
         conn.expire(key, HISTOGRAM_TTL)
         key
+      end
+
+      private
+
+      # Class-level histograms keep their historical "h|<klass>-<window>" key so
+      # existing data and readers are unaffected. Queue-scoped histograms use a
+      # distinct "qh|<queue>|<klass>-<window>" key so the extra axis never gets
+      # merged into (and double-counted within) the class-level totals.
+      def key_for(window)
+        base = "#{@klass}-#{window}"
+        @queue ? "qh|#{@queue}|#{base}" : "h|#{base}"
       end
     end
   end

@@ -63,12 +63,15 @@ module Sidekiq
       get "/metrics" do
         x = url_params("substr")
         class_filter = (x.nil? || x == "") ? nil : Regexp.new(Regexp.escape(x), Regexp::IGNORECASE)
+        @queue = queue_param
 
         q = Sidekiq::Metrics::Query.new
         @period = h(url_params("period") || "1h")
         @periods = METRICS_PERIODS
         args = @periods.fetch(@period, @periods.values.first)
-        @query_result = q.top_jobs(**args.merge(class_filter: class_filter))
+        args = args.merge(class_filter: class_filter)
+        args[:queue] = @queue if @queue
+        @query_result = q.top_jobs(**args)
 
         header "refresh", 60 if @period == "1h"
         erb(:metrics)
@@ -76,12 +79,14 @@ module Sidekiq
 
       get "/metrics/:name" do
         @name = route_params(:name)
+        @queue = queue_param
         @period = h(url_params("period") || "1h")
         # Periods larger than 8 hours are not supported for histogram chart
         @period = "8h" if @period.to_i > 8
         @periods = METRICS_PERIODS.reject { |k, v| k.to_i > 8 }
         args = @periods.fetch(@period, @periods.values.first)
         q = Sidekiq::Metrics::Query.new
+        args[:queue] = @queue if @queue
         @query_result = q.for_job(@name, **args)
 
         header "refresh", 60 if @period == "1h"
