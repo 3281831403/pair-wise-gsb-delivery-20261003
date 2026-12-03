@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 from redis.asyncio import Redis
 
 from .constants import abort_jobs_ss, default_queue_name, in_progress_key_prefix, job_key_prefix, result_key_prefix
-from .utils import ms_to_datetime, poll, timestamp_ms
+from .utils import ms_to_datetime, poll, timestamp_ms, to_unix_ms
 
 logger = logging.getLogger('arq.jobs')
 
@@ -61,6 +61,41 @@ class JobResult(JobDef):
     start_time: datetime
     finish_time: datetime
     queue_name: str
+
+
+@dataclass
+class QueuedJobInfo:
+    """
+    Diagnostic view of a single entry observed in a queue's sorted set,
+    see :func:`arq.connections.ArqRedis.queued_jobs_detailed`.
+
+    ``score`` is the score observed when the queue index was read. ``job_def`` is the job body
+    read afterwards, or ``None`` if the body was already gone (e.g. a worker picked the job up
+    between the two reads).
+    """
+
+    job_id: str
+    score: int
+    job_def: Optional[JobDef]
+
+    def __post_init__(self) -> None:
+        if isinstance(self.score, float):
+            self.score = int(self.score)
+
+    @property
+    def missing(self) -> bool:
+        """
+        True if the job body could not be read, only the observed index entry is known.
+        """
+        return self.job_def is None
+
+    @property
+    def id_reused(self) -> bool:
+        """
+        True if the job body was enqueued after ``score`` was recorded, meaning the job ID
+        was reused and the observed score does not describe this body.
+        """
+        return self.job_def is not None and to_unix_ms(self.job_def.enqueue_time) > self.score
 
 
 class Job:

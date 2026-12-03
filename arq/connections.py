@@ -14,7 +14,7 @@ from redis.asyncio.sentinel import Sentinel
 from redis.exceptions import RedisError, WatchError
 
 from .constants import default_queue_name, expires_extra_ms, job_key_prefix, result_key_prefix
-from .jobs import Deserializer, Job, JobDef, JobResult, Serializer, deserialize_job, serialize_job
+from .jobs import Deserializer, Job, JobDef, JobResult, QueuedJobInfo, Serializer, deserialize_job, serialize_job
 from .utils import timestamp_ms, to_ms, to_unix_ms
 
 logger = logging.getLogger('arq.connections')
@@ -215,6 +215,35 @@ class ArqRedis(BaseRedis):
             queue_name = self.default_queue_name
         jobs = await self.zrange(queue_name, withscores=True, start=0, end=-1)
         return await asyncio.gather(*[self._get_job_def(job_id, int(score)) for job_id, score in jobs])
+
+    async def _get_queued_job_info(self, job_id: bytes, score: int) -> QueuedJobInfo:
+        v = await self.get(job_key_prefix + job_id.decode())
+        job_def: Optional[JobDef] = None
+        if v is not None:
+            job_def = deserialize_job(v, deserializer=self.job_deserializer)
+            job_def.score = score
+            job_def.job_id = job_id.decode()
+        return QueuedJobInfo(job_id=job_id.decode(), score=score, job_def=job_def)
+
+    async def queued_jobs_detailed(self, *, queue_name: Optional[str] = None) -> list[QueuedJobInfo]:
+        """
+        Diagnostic view of the queue, tolerating jobs being picked up by workers while reading.
+
+        The queue index is read first, then each job body is fetched. Unlike
+        :func:`arq.connections.ArqRedis.queued_jobs` this does not fail if a body disappears
+        in between: every observed index entry is returned in order with its score, and entries
+        whose body is gone are marked via :attr:`arq.jobs.QueuedJobInfo.missing`.
+
+        If a job ID was reused between the two reads, the returned body belongs to the newer
+        job; :attr:`arq.jobs.QueuedJobInfo.id_reused` detects this so the stale score is not
+        used to describe the new job.
+
+        This is read-only: it does not change the queue's delivery or retry state.
+        """
+        if queue_name is None:
+            queue_name = self.default_queue_name
+        jobs = await self.zrange(queue_name, withscores=True, start=0, end=-1)
+        return await asyncio.gather(*[self._get_queued_job_info(job_id, int(score)) for job_id, score in jobs])
 
 
 async def create_pool(
