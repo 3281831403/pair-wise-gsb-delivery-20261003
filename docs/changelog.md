@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+- Write relocatable relative ``RECORD`` paths for schemes sharing a filesystem
+  anchor on Windows, instead of absolute build-machine paths
+- Add `SchemeDictionaryDestination.record_prefixes` to declare explicit
+  external anchors for schemes installed under a different filesystem anchor
+  (on Windows, a different drive)
+- Add `SchemeDictionaryDestination.absolute_record_paths` to opt into the
+  historical absolute ``RECORD`` behaviour
+- Add `SchemeDictionaryDestination.validate_layout` and `preflight` to report
+  non-relocatable layouts before any file is written, raising
+  `installer.exceptions.NonRelocatableLayoutError`
+
 ## v1.1.0 (Oct 12, 2026)
 - Add early return when there are no optimization levels to compile bytecode for (#341)
 - Avoid building a `pathlib.Path` object for each record entry (#342)
