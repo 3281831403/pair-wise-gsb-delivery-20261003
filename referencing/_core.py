@@ -547,34 +547,61 @@ class Registry(Mapping[URI, Resource[D]]):
             for uri, each in pairs
         )
 
-    def combine(self, *registries: Registry[D]) -> Registry[D]:
+    def combine(
+        self,
+        *registries: Registry[D],
+        retrieve: Retrieve[D] | _Unset = _UNSET,
+    ) -> Registry[D]:
         """
         Combine together one or more other registries, producing a unified one.
+
+        By default, the combined registry reuses the single retrieval
+        function shared by the input registries (and raises ``ValueError``
+        if more than one distinct one is found).
+
+        Pass ``retrieve`` to explicitly provide a combined retrieval
+        strategy (such as one built using `referencing.retrieval.route` or
+        `referencing.retrieval.with_fallback`) which decides how URIs that
+        are not present in any of the registries are sourced. Doing so
+        permits combining registries which themselves have different
+        retrieval functions, as their individual functions are left in
+        place and the given strategy is used instead.
+
+        No resource is retrieved as a result of calling this method; the
+        given retrieval function (if any) is only invoked later, when an
+        unknown URI is actually looked up.
         """
         if registries == (self,):
             return self
         resources = self._resources
         anchors = self._anchors
         uncrawled = self._uncrawled
-        retrieve = self._retrieve
+        combined_retrieve = self._retrieve
         for registry in registries:
             resources = resources.update(registry._resources)
             anchors = anchors.update(registry._anchors)
             uncrawled = uncrawled.update(registry._uncrawled)
 
-            if registry._retrieve is not _fail_to_retrieve:
-                if registry._retrieve is not retrieve is not _fail_to_retrieve:
-                    raise ValueError(  # noqa: TRY003
-                        "Cannot combine registries with conflicting retrieval "
-                        "functions.",
-                    )
-                retrieve = registry._retrieve
+            if isinstance(retrieve, _Unset):
+                if registry._retrieve is not _fail_to_retrieve:
+                    if (
+                        registry._retrieve
+                        is not combined_retrieve
+                        is not _fail_to_retrieve
+                    ):
+                        raise ValueError(  # noqa: TRY003
+                            "Cannot combine registries with conflicting "
+                            "retrieval functions.",
+                        )
+                    combined_retrieve = registry._retrieve
+        if not isinstance(retrieve, _Unset):
+            combined_retrieve = retrieve
         return evolve(
             self,
             anchors=anchors,
             resources=resources,
             uncrawled=uncrawled,
-            retrieve=retrieve,
+            retrieve=combined_retrieve,
         )
 
     def resolver(self, base_uri: URI = "") -> Resolver[D]:

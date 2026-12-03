@@ -3,6 +3,7 @@ import pytest
 
 from referencing import Anchor, Registry, Resource, Specification, exceptions
 from referencing.jsonschema import DRAFT202012
+from referencing.retrieval import route, with_fallback
 
 ID_AND_CHILDREN = Specification(
     name="id-and-children",
@@ -29,6 +30,30 @@ def blow_up(uri):  # pragma: no cover
     A retriever suitable for use in tests which expect it never to be used.
     """
     raise RuntimeError("This retrieve function expects to never be called!")
+
+
+class FakeRetriever:
+    """
+    An in-memory retriever which records every URI it is asked for.
+    """
+
+    def __init__(self, name, responses=None, missing=(), errors=None):
+        self.name = name
+        self.responses = dict(responses or {})
+        self.missing = set(missing)
+        self.errors = dict(errors or {})
+        self.calls = []
+
+    def __call__(self, uri):
+        self.calls.append(uri)
+        if uri in self.errors:
+            raise self.errors[uri]
+        if uri in self.missing:
+            raise exceptions.NoSuchResource(ref=uri)
+        resource = self.responses.get(uri)
+        if resource is None:
+            raise exceptions.NoSuchResource(ref=uri)
+        return resource
 
 
 class TestRegistry:
@@ -430,6 +455,152 @@ class TestRegistry:
 
         with pytest.raises(Exception, match="conflict.*retriev"):
             first.combine(second, third)
+
+    def test_combine_with_explicit_routing_strategy(self):
+
+        def retrieve(uri):  # pragma: no cover
+            pass
+
+        def other_retrieve(uri):  # pragma: no cover
+            pass
+
+        first = Registry(retrieve=retrieve).with_resource(
+            "http://example.com/1",
+            Resource.opaque({}),
+        )
+        second = Registry(retrieve=other_retrieve)
+
+        strategy = route({"http://example.com/": retrieve})
+        combined = first.combine(second, retrieve=strategy)
+        assert combined._retrieve is strategy
+
+    def test_combine_explicit_retrieve_does_not_eagerly_retrieve(self):
+
+        config = "https://example.com/library/config"
+        first = Registry(
+            retrieve=FakeRetriever("A", missing={config}),
+        )
+        second = Registry(retrieve=FakeRetriever("B"))
+
+        combined = first.combine(
+            second,
+            retrieve=route({"https://example.com/": first._retrieve}),
+        )
+        assert first._retrieve.calls == []
+        assert second._retrieve.calls == []
+        assert combined.crawl() is not None
+        assert first._retrieve.calls == []
+
+    def test_routed_fallback_reads_b_when_a_confirms_missing(self):
+
+        config = "https://example.com/library/config"
+        local_resource = Resource.opaque({"version": "from-B"})
+        library_a = FakeRetriever("A", missing={config})
+        library_b = FakeRetriever("B", responses={config: local_resource})
+
+        first = Registry(retrieve=library_a)
+        second = Registry(retrieve=library_b)
+        strategy = route(
+            {"https://example.com/": with_fallback(library_a, library_b)},
+        )
+        combined = first.combine(second, retrieve=strategy)
+
+        retrieved = combined.get_or_retrieve(config)
+        assert retrieved.value is local_resource
+        assert library_a.calls == [config]
+        assert library_b.calls == [config]
+
+        # The provenance is cached within the same source route.
+        again = retrieved.registry.get_or_retrieve(config)
+        assert again.value is local_resource
+        assert library_a.calls == [config]
+        assert library_b.calls == [config]
+
+    def test_transient_error_from_a_is_kept_instead_of_using_b(self):
+
+        config = "https://example.com/library/config"
+        connection_error = ConnectionError("connection interrupted")
+        library_a = FakeRetriever("A", errors={config: connection_error})
+        library_b = FakeRetriever(
+            "B",
+            responses={config: Resource.opaque({"version": "stale"})},
+        )
+
+        combined = Registry().combine(
+            Registry(retrieve=library_b),
+            retrieve=route(
+                {"https://example.com/": with_fallback(library_a, library_b)},
+            ),
+        )
+
+        with pytest.raises(exceptions.Unretrievable) as e:
+            combined.get_or_retrieve(config)
+        assert e.value == exceptions.Unretrievable(ref=config)
+        assert isinstance(e.value.__cause__, ConnectionError)
+        assert library_a.calls == [config]
+        assert library_b.calls == []
+
+    def test_distinct_routes_keep_separate_caches_after_config_changes(self):
+
+        config = "https://example.com/library/config"
+        old_resource = Resource.opaque({"version": "old"})
+        new_resource = Resource.opaque({"version": "new"})
+
+        original_a = FakeRetriever("A", missing={config})
+        original_b = FakeRetriever("B", responses={config: old_resource})
+        old_combined = Registry().combine(
+            Registry(retrieve=original_b),
+            retrieve=route(
+                {
+                    "https://example.com/": with_fallback(
+                        original_a,
+                        original_b,
+                    ),
+                },
+            ),
+        )
+
+        # The old reading object confirms its own previously found hit.
+        previously = old_combined.get_or_retrieve(config)
+        assert previously.value is old_resource
+
+        # The library configuration changes; new requests build a new route.
+        changed_a = FakeRetriever("A", responses={config: new_resource})
+        changed_b = FakeRetriever("B", responses={config: old_resource})
+        new_combined = Registry().combine(
+            Registry(retrieve=changed_b),
+            retrieve=route(
+                {
+                    "https://example.com/": with_fallback(
+                        changed_a,
+                        changed_b,
+                    ),
+                },
+            ),
+        )
+
+        assert (
+            old_combined.get_or_retrieve(config).value
+            is old_resource
+        )
+        assert new_combined.get_or_retrieve(config).value is new_resource
+        assert original_a.calls == [config]
+        assert original_b.calls == [config]
+        assert changed_a.calls == [config]
+        assert changed_b.calls == []
+
+    def test_single_registry_keeps_its_original_retrieval_behavior(self):
+        resource = Resource.opaque({"foo": "bar"})
+
+        def retrieve(uri):
+            if uri == "urn:succeed":
+                return resource
+            raise exceptions.NoSuchResource(ref=uri)
+
+        registry = Registry(retrieve=retrieve)
+        assert registry.get_or_retrieve("urn:succeed").value is resource
+        with pytest.raises(exceptions.NoSuchResource):
+            registry.get_or_retrieve("urn:missing")
 
     def test_remove(self):
         one = Resource.opaque(contents={})

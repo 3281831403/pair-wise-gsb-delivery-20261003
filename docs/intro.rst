@@ -267,3 +267,56 @@ The above example would be written:
     print(resolver.lookup("https://json-schema.org/draft/2020-12/schema"))
 
 It is otherwise functionally equivalent to the above, other than that retrieval will not repeatedly make a web request.
+
+Routing and Fallback Sources
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+You may maintain more than one collection of resources, each with its own retrieval function, and wish to describe how their address ranges relate to one another instead of being forced into a single global retrieval function.
+Two small combinators in the `referencing.retrieval` module make these routing policies expressible.
+
+`referencing.retrieval.route` dispatches URIs to retrieval functions based on declared URI prefixes, with the longest matching prefix winning:
+
+.. code:: python
+
+    from referencing import Registry
+    import referencing.retrieval
+
+
+    registry = Registry(
+        retrieve=referencing.retrieval.route(
+            {
+                "https://example.com/library/": retrieve_from_library,
+                "https://example.com/archive/": retrieve_from_archive,
+            },
+            default=some_other_retriever,
+        ),
+    )
+
+A prefix may also name an explicit backup source via `referencing.retrieval.with_fallback`.
+Its retrievers are tried in order, but a later retriever is only consulted once an earlier one raises `referencing.exceptions.NoSuchResource`, which represents an authoritative answer that the resource is not available there.
+Any other exception is treated as a transient failure (like a dropped connection) and is reported via `referencing.exceptions.Unretrievable` without consulting the backup source, so a stale copy is never mistaken for the current version:
+
+.. code:: python
+
+    retrieve = referencing.retrieval.with_fallback(
+        retrieve_from_library,
+        retrieve_from_archive,
+    )
+
+Both combinators cache successful lookups in a cache that belongs solely to the object they return, so each composed source route keeps its caching closed off from the others, and neither combinator contacts any retriever while it is being built.
+They can be combined together and passed explicitly when joining registries that have different retrieval functions:
+
+.. code:: python
+
+    strategy = referencing.retrieval.route(
+        {
+            "https://example.com/": referencing.retrieval.with_fallback(
+                retrieve_from_library,
+                retrieve_from_archive,
+            ),
+        },
+    )
+    combined = library_registry.combine(
+        archive_registry,
+        retrieve=strategy,
+    )

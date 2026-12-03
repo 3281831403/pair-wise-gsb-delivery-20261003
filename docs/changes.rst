@@ -2,6 +2,13 @@
 Changelog
 =========
 
+v0.38.0
+-------
+
+* Add `referencing.retrieval.route`, which dispatches URIs to retrieval functions based on declared URI prefixes, and `referencing.retrieval.with_fallback`, which arranges explicit fallback sources consulted only after a `referencing.exceptions.NoSuchResource` answer.
+  Both keep their caching local to the composed source route they return.
+* Support combining registries which have different retrieval functions by passing an explicit ``retrieve`` strategy to `Registry.combine`.
+
 v0.37.0
 -------
 
