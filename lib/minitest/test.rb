@@ -141,22 +141,55 @@ module Minitest
 
     def run
       time_it do
-        capture_exceptions do
-          SETUP_METHODS.each do |hook|
-            self.send hook
-          end
+        prepare_stages
 
-          self.send self.name
+        setup_passed = true
+
+        SETUP_METHODS.each do |hook|
+          setup_passed = run_phase :setup, hook if setup_passed
         end
 
+        run_phase :body, self.name.to_s if setup_passed
+
         TEARDOWN_METHODS.each do |hook|
-          capture_exceptions do
-            self.send hook
-          end
+          run_phase :teardown, hook
         end
       end
 
       Result.from self # per contract
+    end
+
+    def prepare_stages # :nodoc:
+      self.stages = SETUP_METHODS.map { |hook|
+        Result::Stage.new :setup, hook, :not_run, nil
+      }
+
+      self.stages << Result::Stage.new(:body, self.name.to_s, :not_run, nil)
+
+      self.stages.concat TEARDOWN_METHODS.map { |hook|
+        Result::Stage.new :teardown, hook, :not_run, nil
+      }
+    end
+
+    def run_phase phase, name # :nodoc:
+      name = name.to_s
+      stage = self.stages.find { |s| s.phase == phase and s.name == name }
+      before = self.failures.length
+
+      capture_exceptions { self.send name }
+
+      new_failures = self.failures[before..] || []
+      failure = new_failures.first
+      self.phases.concat Array.new(new_failures.length, phase.to_s)
+
+      if failure then
+        stage.status  = Skip === failure ? :skipped : :failed
+        stage.failure = failure
+        false
+      else
+        stage.status = :passed
+        true
+      end
     end
 
     ##
@@ -243,12 +276,16 @@ module Minitest
 
     def capture_exceptions # :nodoc:
       yield
+      nil
     rescue *PASSTHROUGH_EXCEPTIONS
       raise
     rescue Assertion => e
       self.failures << e
+      e
     rescue Exception => e
-      self.failures << UnexpectedError.new(sanitize_exception e)
+      e = UnexpectedError.new(sanitize_exception e)
+      self.failures << e
+      e
     end
 
     def sanitize_exception e # :nodoc:

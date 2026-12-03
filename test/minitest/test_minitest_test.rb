@@ -1226,6 +1226,168 @@ class TestMinitestTestRecording < MetaMetaMetaTestCase
   end
 end
 
+class TestMinitestPhases < Minitest::Test
+  def test_setup_failure_and_teardown_error_have_distinct_phases
+    marks = []
+
+    tc = Class.new FakeNamedTest do
+      define_method(:before_setup) { marks << :before_setup }
+      define_method(:setup) {
+        marks << :setup
+        raise "resource not ready"
+      }
+      define_method(:after_setup) { marks << :after_setup }
+      define_method(:test_method) { marks << :test_method }
+      define_method(:before_teardown) { marks << :before_teardown }
+      define_method(:teardown) {
+        marks << :teardown
+        raise "cleanup failed"
+      }
+      define_method(:after_teardown) { marks << :after_teardown }
+    end
+
+    result = tc.new(:test_method).run
+
+    assert_equal %w[setup teardown], result.phases
+    assert_equal %w[before_setup setup after_setup test_method
+                    before_teardown teardown after_teardown],
+                 result.stages.map(&:name)
+
+    setup = result.stages.find { |phase| phase.name == "setup" }
+    test  = result.stages.find { |phase| phase.phase == :body }
+    boom  = result.stages.find { |phase| phase.name == "teardown" }
+
+    assert_equal :failed, setup.status
+    assert_equal :not_run, test.status
+    assert_equal :failed, boom.status
+
+    assert_equal %i[before_setup setup before_teardown teardown after_teardown],
+                 marks
+
+    assert_equal ["resource not ready", "cleanup failed"],
+                 result.failures.map { |failure| failure.error.message }
+
+    assert_same result.failures[0], setup.failure
+    assert_same result.failures[1], boom.failure
+    refute_predicate result, :passed?
+  end
+
+  def test_test_and_teardown_failures_keep_order_and_attribution
+    tc = Class.new FakeNamedTest do
+      def test_method
+        assert false, "body failed"
+      end
+
+      def teardown
+        raise "cleanup failed"
+      end
+    end
+
+    result = tc.new(:test_method).run
+
+    assert_equal %w[body teardown], result.phases
+    assert_equal ["body failed", "cleanup failed"],
+                 result.failures.map { |failure| failure.error.message }
+
+    test     = result.phase_for result.failures[0]
+    teardown = result.phase_for result.failures[1]
+
+    assert_equal [:body, "test_method", :failed], [test.phase, test.name, test.status]
+    assert_equal [:teardown, "teardown", :failed],
+                 [teardown.phase, teardown.name, teardown.status]
+  end
+
+  def test_every_failing_teardown_hook_is_recorded
+    tc = Class.new FakeNamedTest do
+      def test_method
+        assert true
+      end
+
+      def before_teardown
+        raise "before cleanup failed"
+      end
+
+      def teardown
+        raise "cleanup failed"
+      end
+
+      def after_teardown
+        raise "after cleanup failed"
+      end
+    end
+
+    result = tc.new(:test_method).run
+
+    assert_equal %w[teardown teardown teardown], result.phases
+
+    teardowns = result.stages.select { |phase| phase.phase == :teardown }
+
+    assert_equal %w[before_teardown teardown after_teardown], teardowns.map(&:name)
+    assert_equal %i[failed failed failed], teardowns.map(&:status)
+    assert_equal ["before cleanup failed", "cleanup failed", "after cleanup failed"],
+                 teardowns.map { |phase| phase.error.message }
+    assert_equal result.failures, teardowns.map(&:failure)
+  end
+
+  def test_phases_survive_marshal_with_unmarshalable_exception
+    tc = Class.new FakeNamedTest do
+      def test_method
+        @raw_test_state = proc { :not_marshalable }
+        error = RuntimeError.new "unmarshalable binding"
+        error.instance_variable_set :@binding, binding
+        raise error
+      end
+    end
+
+    result = tc.new(:test_method).run
+    over_the_wire = Marshal.load Marshal.dump(result)
+
+    test = over_the_wire.stages.find { |phase| phase.phase == :body }
+
+    assert_equal :failed, test.status
+    assert_equal "unmarshalable binding", test.error.message
+    assert_equal %w[body], over_the_wire.phases
+    assert_same over_the_wire.failures[0], test.failure
+    assert_same test, over_the_wire.phase_for(over_the_wire.failures[0])
+  end
+
+  def test_body_skip_and_not_run_are_distinct
+    tc = Class.new FakeNamedTest do
+      def test_method
+        skip "not applicable"
+      end
+    end
+
+    result = tc.new(:test_method).run
+    body = result.stages.find { |stage| stage.phase == :body }
+
+    assert_equal %w[body], result.phases
+    assert_equal :skipped, body.status
+    refute_predicate body, :not_run?
+  end
+
+  def test_setup_skip_leaves_body_not_run
+    tc = Class.new FakeNamedTest do
+      def setup
+        skip "not ready"
+      end
+
+      def test_method
+        flunk "must not run"
+      end
+    end
+
+    result = tc.new(:test_method).run
+    setup = result.stages.find { |stage| stage.name == "setup" }
+    body  = result.stages.find { |stage| stage.phase == :body }
+
+    assert_equal %w[setup], result.phases
+    assert_equal :skipped, setup.status
+    assert_equal :not_run, body.status
+    assert_predicate body, :not_run?
+  end
+end
+
 class TestUnexpectedError < Minitest::Test
   def assert_compress exp, input
     e = Minitest::UnexpectedError.new RuntimeError.new

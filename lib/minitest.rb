@@ -407,6 +407,22 @@ module Minitest
     attr_accessor :failures
 
     ##
+    # The lifecycle phase for each entry in #failures, in the same order.
+    #
+    # Values are <tt>"setup"</tt>, <tt>"body"</tt>, or <tt>"teardown"</tt>.
+
+    attr_accessor :phases
+
+    ##
+    # The detailed lifecycle stages for this run.
+    #
+    # Each entry records the hook or test method name, the broad execution
+    # phase, whether it ran, and the failure assigned to it, if any. See
+    # Minitest::Result::Stage for details.
+
+    attr_accessor :stages
+
+    ##
     # The time it took to run.
 
     attr_accessor :time
@@ -556,6 +572,8 @@ module Minitest
       self.name       = name
       self.failures   = []
       self.assertions = 0
+      self.phases     = []
+      self.stages     = []
       # lazy initializer for metadata
     end
 
@@ -675,9 +693,79 @@ module Minitest
   # test instance and can create conditions that cause Marshal.dump to
   # blow up. By using Result.from(a_test) you can be reasonably sure
   # that the test result can be marshalled.
+  #
+  # In addition to the original #failures list, a result carries
+  # #phases (one <tt>"setup"</tt>, <tt>"body"</tt>, or
+  # <tt>"teardown"</tt> label per failure) and #stages (detailed
+  # lifecycle records for every setup hook, the test body, and every
+  # teardown hook).
 
   class Result < Runnable
     include Minitest::Reportable
+
+    ##
+    # A single step in a test's lifecycle.
+    #
+    # +phase+ is the broad execution phase (<tt>:setup</tt>,
+    # <tt>:body</tt>, or <tt>:teardown</tt>), +name+ is the hook or test
+    # method name, and +status+ is one of <tt>:passed</tt>,
+    # <tt>:failed</tt>, <tt>:skipped</tt>, or <tt>:not_run</tt>.
+    #
+    # +failure+ points at the same failure object stored in
+    # Runnable#failures, allowing a failure to be matched back to the step
+    # that produced it.
+
+    class Stage < Struct.new(:phase, :name, :status, :failure)
+      def initialize phase = nil, name = nil, status = :not_run, failure = nil,
+                     **kwargs
+        phase   = kwargs.fetch :phase, phase
+        name    = kwargs.fetch :name, name
+        status  = kwargs.fetch :status, status
+        failure = kwargs.fetch :failure, failure
+
+        super phase, name, status, failure
+      end
+
+      ##
+      # A human-readable description of the associated failure.
+
+      def error
+        failure.respond_to?(:error) ? failure.error : failure
+      end
+      alias exception error
+
+      alias hook name
+      alias stage phase
+
+      ##
+      # Was this stage started?
+
+      def entered?
+        status != :not_run
+      end
+
+      def passed?
+        status == :passed
+      end
+
+      def failed?
+        status == :failed
+      end
+
+      def skipped?
+        status == :skipped
+      end
+
+      def not_run?
+        status == :not_run
+      end
+
+      def failure?
+        not failure.nil?
+      end
+    end
+
+    Phase = Stage # :nodoc:
 
     ##
     # The class name of the test result.
@@ -699,6 +787,8 @@ module Minitest
       r.klass      = o.class.name
       r.assertions = o.assertions
       r.failures   = o.failures.dup
+      r.phases     = (o.phases || []).dup if o.respond_to? :phases
+      r.stages     = (o.stages || []).map(&:dup) if o.respond_to? :stages
       r.time       = o.time
       r.metadata   = o.metadata if o.metadata?
 
@@ -710,6 +800,29 @@ module Minitest
     def class_name # :nodoc:
       self.klass # for Minitest::Reportable
     end
+
+    ##
+    # Returns the lifecycle stage that produced +failure+.
+
+    def phase_for failure
+      stages.find { |stage| stage.failure.equal? failure }
+    end
+    alias stage_for phase_for
+    alias stage_for_failure phase_for
+
+    ##
+    # Aliases for Runnable#phases.
+
+    alias failure_phases phases
+    alias failure_phases= phases=
+
+    ##
+    # Aliases for Runnable#stages.
+
+    alias stage_records stages
+    alias stage_records= stages=
+    alias phase_records stages
+    alias phase_records= stages=
 
     def to_s # :nodoc:
       return location if passed? and not skipped?

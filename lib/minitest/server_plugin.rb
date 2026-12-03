@@ -44,40 +44,59 @@ class Minitest::ServerReporter < Minitest::AbstractReporter
       cn = c.name
     end
 
-    sanitize r.failures
+    sanitize r
 
     @mt_server.result file, cn, r.name, r.failures, r.assertions, r.time
   end
 
-  def sanitize failures
+  def sanitize result
+    failures = Array === result ? result : result.failures
+    replacements = {}
+
     failures.map! { |e|
-      case e
-      when Minitest::UnexpectedError then
-        # embedded exception might not be able to be marshaled.
-        bt = e.error.backtrace
-
-        ex = RuntimeError.new(e.error.message)
-        e.error = ex
-        ex.set_backtrace bt
-
-        e = Minitest::UnexpectedError.new ex # ugh. some rails plugin. ugh.
-
-        if ex.instance_variables.include? :@bindings then # web-console is Evil
-          ex.instance_variable_set :@bindings, nil
-          e.instance_variable_set  :@bindings, nil
-        end
-      when Minitest::Skip then
-        # do nothing
-      when Minitest::Assertion then
-        bt = e.backtrace
-        e = e.class.new(e.message)
-        e.set_backtrace bt
-      else
-        warn "Unhandled exception type: #{e.class}\n\n#{e.inspect}"
-      end
-
-      e
+      replacements[e.object_id] ||= sanitize_failure e
     }
+
+    if result.respond_to? :stages then
+      result.stages.each do |stage|
+        next unless stage.failure
+
+        stage.failure = replacements.fetch(stage.failure.object_id) {
+          sanitize_failure stage.failure
+        }
+      end
+    end
+
+    result
+  end
+
+  def sanitize_failure e
+    case e
+    when Minitest::UnexpectedError then
+      # embedded exception might not be able to be marshaled.
+      bt = e.error.backtrace
+
+      ex = RuntimeError.new(e.error.message)
+      e.error = ex
+      ex.set_backtrace bt
+
+      e = Minitest::UnexpectedError.new ex # ugh. some rails plugin. ugh.
+
+      if ex.instance_variables.include? :@bindings then # web-console is Evil
+        ex.instance_variable_set :@bindings, nil
+        e.instance_variable_set  :@bindings, nil
+      end
+    when Minitest::Skip then
+      # do nothing
+    when Minitest::Assertion then
+      bt = e.backtrace
+      e = e.class.new(e.message)
+      e.set_backtrace bt
+    else
+      warn "Unhandled exception type: #{e.class}\n\n#{e.inspect}"
+    end
+
+    e
   end
 
   def report

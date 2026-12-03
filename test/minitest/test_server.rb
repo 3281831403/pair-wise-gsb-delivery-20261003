@@ -127,6 +127,21 @@ class ServerTest < Minitest::Test
     assert_run "wtf", ["wtf"], 1
   end
 
+  def test_sanitize_keeps_phases_and_stages_marshalable
+    result = BogoTests.new(:unmarshalable_ivar_test).run
+
+    reporter = Minitest::ServerReporter.allocate
+    reporter.sanitize result
+
+    over_the_wire = Marshal.load Marshal.dump(result)
+    body = over_the_wire.stages.find { |stage| stage.phase == :body }
+
+    assert_equal ["body"], over_the_wire.phases
+    assert_equal :failed, body.status
+    assert_same over_the_wire.failures[0], body.failure
+    assert_equal "error", body.error.message
+  end
+
   def assert_run type, e, n
     e[0] = e[0].sub "`", "'BogoTests#" if RUBY_VERSION > "3.4" if e[0]
 
