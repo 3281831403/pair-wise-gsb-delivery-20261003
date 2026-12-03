@@ -557,3 +557,145 @@ class FluxCsvParserErrorTest < MiniTest::Test
     assert_equal '', out
   end
 end
+
+class FluxCsvParserEachTableTest < MiniTest::Test
+  def test_each_table
+    data = "#datatype,string,long,dateTime:RFC3339,dateTime:RFC3339,dateTime:RFC3339,double,string,string\n" \
+      "#group,false,false,true,true,false,false,true,true\n" \
+      "#default,_result,,,,,,,\n" \
+      ",result,table,_start,_stop,_time,_value,_field,_measurement\n" \
+      ",,0,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:10Z,1,free,mem\n" \
+      ",,0,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:11Z,2,free,mem\n" \
+      ",,1,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:10Z,10,usage,cpu\n"
+
+    tables = []
+    InfluxDB2::FluxCsvParser.new(data).each_table do |table|
+      tables.push(table)
+    end
+
+    assert_equal 2, tables.size
+
+    assert_equal true, tables[0].complete?
+    assert_nil tables[0].error
+    assert_equal 2, tables[0].records.size
+    assert_equal 8, tables[0].columns.size
+    assert_equal 'free', tables[0].records[0].field
+
+    # the second table reuses the column definitions of the first one
+    assert_equal true, tables[1].complete?
+    assert_equal 1, tables[1].records.size
+    assert_equal 'usage', tables[1].records[0].field
+    assert_equal tables[0].columns.map(&:label), tables[1].columns.map(&:label)
+  end
+
+  def test_each_table_with_own_annotations
+    data = "#datatype,string,long,dateTime:RFC3339,double\n" \
+      "#group,false,false,true,false\n" \
+      "#default,_result,,,\n" \
+      ",result,table,_time,_value\n" \
+      ",,0,1970-01-01T00:00:10Z,1\n" \
+      "#datatype,string,long,dateTime:RFC3339,long,string\n" \
+      "#group,false,false,false,false,true\n" \
+      "#default,sum,,,0,unknown\n" \
+      ",result,table,_time,_value,location\n" \
+      ",,1,1970-01-01T00:00:10Z,,\n"
+
+    tables = []
+    InfluxDB2::FluxCsvParser.new(data).each_table do |table|
+      tables.push(table)
+    end
+
+    assert_equal 2, tables.size
+
+    assert_equal true, tables[0].complete?
+    assert_equal 4, tables[0].columns.size
+    assert_equal 1, tables[0].records[0].value
+
+    # the second table brings its own annotations and default values
+    assert_equal true, tables[1].complete?
+    assert_equal 5, tables[1].columns.size
+    assert_equal 'sum', tables[1].columns[0].default_value
+    assert_equal 1, tables[1].records.size
+    assert_equal 0, tables[1].records[0].value
+    assert_equal 'unknown', tables[1].records[0].values['location']
+  end
+
+  def test_each_table_partial_table_with_error
+    data = "#datatype,string,long,dateTime:RFC3339,dateTime:RFC3339,dateTime:RFC3339,double,string,string\n" \
+      "#group,false,false,true,true,false,false,true,true\n" \
+      "#default,_result,,,,,,,\n" \
+      ",result,table,_start,_stop,_time,_value,_field,_measurement\n" \
+      ",,0,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:10Z,1,free,mem\n" \
+      ",,0,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:11Z,2,free,mem\n" \
+      ",,1,1970-01-01T00:00:10Z,1970-01-01T00:00:20Z,1970-01-01T00:00:10Z,10,usage,cpu\n" \
+      ",error,reference\n" \
+      ',query interrupted: table 1 not finished,897'
+
+    tables = []
+    parser = InfluxDB2::FluxCsvParser.new(data)
+
+    error = assert_raises InfluxDB2::FluxQueryError do
+      parser.each_table do |table|
+        tables.push(table)
+      end
+    end
+
+    assert_equal 'query interrupted: table 1 not finished', error.message
+    assert_equal 897, error.reference
+
+    assert_equal 2, tables.size
+
+    # the first table is fully received and usable
+    assert_equal true, tables[0].complete?
+    assert_nil tables[0].error
+    assert_equal 2, tables[0].records.size
+
+    # the second table keeps its received prefix and the error is attributed to it
+    assert_equal false, tables[1].complete?
+    assert_equal 1, tables[1].records.size
+    assert_equal 'usage', tables[1].records[0].field
+    assert_instance_of InfluxDB2::FluxQueryError, tables[1].error
+    assert_equal 'query interrupted: table 1 not finished', tables[1].error.message
+    assert_equal 897, tables[1].error.reference
+  end
+
+  def test_each_table_client_break
+    data = "#datatype,string,long,dateTime:RFC3339,double\n" \
+      "#group,false,false,true,false\n" \
+      "#default,_result,,\n" \
+      ",result,table,_time,_value\n" \
+      ",,0,1970-01-01T00:00:10Z,1\n" \
+      ",,1,1970-01-01T00:00:10Z,2\n" \
+      ",,2,1970-01-01T00:00:10Z,3\n"
+
+    tables = []
+    parser = InfluxDB2::FluxCsvParser.new(data)
+
+    parser.each_table do |table|
+      tables.push(table)
+      break
+    end
+
+    # a client-side stop is not a server failure: the bounded table stays complete and usable
+    assert_equal 1, tables.size
+    assert_equal true, tables[0].complete?
+    assert_nil tables[0].error
+    assert_equal 1, tables[0].records.size
+    assert_equal true, parser.closed
+  end
+
+  def test_query_tables_are_complete
+    data = "#datatype,string,long,dateTime:RFC3339,double\n" \
+      "#group,false,false,true,false\n" \
+      "#default,_result,,\n" \
+      ",result,table,_time,_value\n" \
+      ",,0,1970-01-01T00:00:10Z,1\n" \
+      ",,1,1970-01-01T00:00:10Z,2\n"
+
+    tables = InfluxDB2::FluxCsvParser.new(data).parse.tables
+
+    assert_equal 2, tables.size
+    assert_equal true, tables[0].complete?
+    assert_equal true, tables[1].complete?
+  end
+end

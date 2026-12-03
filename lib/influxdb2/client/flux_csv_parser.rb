@@ -69,6 +69,9 @@ module InfluxDB2
       @groups = []
       @parsing_state_error = false
 
+      @table_stream = false
+      @table_consumer = nil
+
       @closed = false
       @response_mode = response_mode
     end
@@ -91,13 +94,18 @@ module InfluxDB2
         if @parsing_state_error
           error = csv[1]
           reference_value = csv[2]
-          raise FluxQueryError.new(error, reference_value.nil? || reference_value.empty? ? 0 : reference_value.to_i)
+          flux_error = FluxQueryError.new(error,
+                                          reference_value.nil? || reference_value.empty? ? 0 : reference_value.to_i)
+          _finalize_table(error: flux_error)
+          raise flux_error
         end
 
         result = _parse_line(csv)
 
         yield result if @stream && result.instance_of?(InfluxDB2::FluxRecord)
       end
+
+      _finalize_table
 
       self
     end
@@ -108,6 +116,25 @@ module InfluxDB2
       parse do |record|
         yield record
       end
+
+      self
+    ensure
+      _close_connection
+    end
+
+    # Stream the response table by table. Each table is yielded after its last row is received,
+    # so the consumer can process it as a whole. A completed table has +complete?+ set to +true+.
+    #
+    # When the response is interrupted by a Flux error, the partially received table is yielded
+    # with +complete?+ set to +false+ and the FluxQueryError available in +error+; the error is
+    # then raised to signal that the response failed. Tables yielded before a client-side +break+
+    # stay complete and usable.
+    def each_table(&block)
+      return enum_for(:each_table) unless block
+
+      @table_stream = true
+      @table_consumer = block
+      parse
 
       self
     ensure
@@ -129,11 +156,12 @@ module InfluxDB2
         InfluxDB2::FluxResponseMode::ONLY_NAMES && @table.nil?)
 
         # Return already parsed DataFrame
+        _finalize_table
         @start_new_table = true
         @table = InfluxDB2::FluxTable.new
         @groups = []
 
-        @tables[@table_index] = @table unless @stream
+        @tables[@table_index] = @table unless @stream || @table_stream
 
         @table_index += 1
         @table_id = -1
@@ -213,6 +241,7 @@ You should use the 'FluxRecord.row to access your data instead of 'FluxRecord.va
 
       if @table_id != current_id
         # create new table with previous column headers settings
+        _finalize_table
         @flux_columns = @table.columns
         @table = InfluxDB2::FluxTable.new
 
@@ -220,18 +249,28 @@ You should use the 'FluxRecord.row to access your data instead of 'FluxRecord.va
           @table.columns.push(column)
         end
 
-        @tables[@table_index] = @table unless @stream
+        @tables[@table_index] = @table unless @stream || @table_stream
         @table_index += 1
         @table_id = current_id
       end
 
       flux_record = _parse_record(@table_index - 1, @table, csv)
 
-      if @stream
+      if @stream && !@table_stream
         flux_record
       else
-        @tables[@table_index - 1].records.push(flux_record)
+        @table.records.push(flux_record)
       end
+    end
+
+    # Mark the currently parsed table as finished. A table finished without an error is complete;
+    # a table finished by a response error keeps its records but is marked as incomplete.
+    def _finalize_table(error: nil)
+      return if @table.nil?
+
+      @table.complete = error.nil?
+      @table.error = error unless error.nil?
+      @table_consumer&.call(@table) if @table_stream
     end
 
     def _parse_record(table_index, table, csv)
@@ -254,7 +293,7 @@ You should use the 'FluxRecord.row to access your data instead of 'FluxRecord.va
 
         return nil if default_value.nil? || default_value.empty?
 
-        _to_value(default_value, column)
+        return _to_value(default_value, column)
       end
 
       case column.data_type

@@ -1,5 +1,13 @@
 ## 3.3.0 [unreleased]
 
+### Features
+1. Add `FluxCsvParser#each_table` to stream a query response table by table. Each yielded `FluxTable` reports
+   whether it was fully received via `complete?`; a table truncated by a server-side error keeps its received
+   records and exposes the `FluxQueryError` via `error`.
+
+### Bug Fixes
+1. Fix `FluxCsvParser` ignoring the `#default` annotation value of empty non-boolean columns.
+
 ### CI
 1. [152](https://github.com/influxdata/influxdb-client-ruby/pull/152):
 - Switches the JRuby jobs from jruby:9.3.1.0-jdk11 to jruby:9.4-dev-jdk11.

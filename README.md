@@ -169,6 +169,33 @@ InfluxDB2::Client.use('https://localhost:8086', 'my-token', org: 'my-org') do |c
 end
 ```
 
+#### Query stream by tables
+Synchronously executes the Flux query and streams whole
+[FluxTables](https://github.com/influxdata/influxdb-client-ruby/blob/master/lib/influxdb2/client/flux_table.rb).
+Each table is yielded after its last row is received, so it can be processed as a whole. A table that was
+only partially received before a server-side error is yielded with `complete? == false` and the
+`InfluxDB2::FluxQueryError` available in `error`; the error is then raised.
+```ruby
+InfluxDB2::Client.use('https://localhost:8086', 'my-token', org: 'my-org') do |client|
+
+  stream = client
+    .create_query_api
+    .query_stream(query: 'from(bucket:"my-bucket") |> range(start: 1970-01-01) |> last()')
+
+  begin
+    stream.each_table do |table|
+      if table.complete?
+        puts "received #{table.records.size} records"
+      else
+        puts "table truncated by: #{table.error.message}"
+      end
+    end
+  rescue InfluxDB2::FluxQueryError => e
+    puts "query failed: #{e.message}"
+  end
+end
+```
+
 #### Parameterized queries
 InfluxDB Cloud supports [Parameterized Queries](https://docs.influxdata.com/influxdb/cloud/query-data/parameterized-queries/)
 that let you dynamically change values in a query using the InfluxDB API. Parameterized queries make Flux queries more

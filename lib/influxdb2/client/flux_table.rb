@@ -25,9 +25,18 @@ module InfluxDB2
     def initialize
       @columns = []
       @records = []
+      @complete = false
+      @error = nil
     end
 
-    attr_reader :columns, :records
+    attr_reader :columns, :records, :error
+    attr_writer :complete, :error
+
+    # @return [Boolean] true if the whole table was received from the response. The table is
+    #   incomplete when the response was interrupted by an error or by closing the stream.
+    def complete?
+      @complete
+    end
 
     # A table's group key is subset of the entire columns dataset that assigned to the table.
     # As such, all records within a table will have the same values for each column that is part of the group key.
