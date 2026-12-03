@@ -86,6 +86,36 @@ Accessing build dependencies:
     wheel_requires = builder.get_requires_for_build("wheel")
     print(f"Wheel build requires: {wheel_requires}")
 
+Checking dependencies against another interpreter:
+
+When a release pipeline builds with a different Python interpreter than the one
+running ``build`` (for example ``ProjectBuilder(source, python_executable=...)``),
+the dependency check must read that interpreter's distribution metadata and
+marker environment. Pass a :class:`~build.DependencyTarget` to
+:meth:`~build.ProjectBuilder.check_dependencies`; every selected root and the
+whole transitive dependency chain then use the same target snapshot, so packages
+that happen to be installed in the host cannot satisfy target requirements:
+
+.. code-block:: python
+
+    from build import DependencyTarget, ProjectBuilder, format_unmet_dependencies
+
+    builder = ProjectBuilder(".", python_executable=r"C:\target\Scripts\python.exe")
+    # Snapshot the target interpreter's versions, platform markers and packages.
+    target = DependencyTarget.from_interpreter(builder.python_executable)
+    missing = builder.check_dependencies("wheel", target=target)
+    if missing:
+        print(format_unmet_dependencies(missing, target=target))
+
+``DependencyTarget`` can also be built from an explicit snapshot for tests or
+custom views: pass a mapping (or callable) of distribution-like objects with
+``version`` and ``requires`` attributes together with the target marker
+environment (``python_version``, ``sys_platform``, ``platform_system``, ...).
+When no target is given, ``check_dependency``, ``check_dependencies`` and
+:meth:`~build.ProjectBuilder.check_dependencies` keep checking the current
+process environment, and ``format_unmet_dependencies`` reports the host
+interpreter as before.
+
 Handling errors:
 
 .. code-block:: python

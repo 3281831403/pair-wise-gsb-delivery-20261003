@@ -1,0 +1,8 @@
+Add :class:`build.DependencyTarget` and target-aware dependency checking so
+``ProjectBuilder.check_dependencies`` (and ``build.check_dependency`` /
+``build.check_dependencies``) can verify build dependencies against another
+Python interpreter's own installed distributions and marker environment instead
+of the process running ``build``. All selected roots and the full dependency
+chain share one target snapshot, missing packages and unsatisfied versions are
+reported with the target's own version, and the legacy current-environment
+behaviour is unchanged when no target is specified.

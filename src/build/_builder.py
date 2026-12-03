@@ -32,7 +32,7 @@ from ._exceptions import (
     BuildSystemTableValidationError,
     TypoWarning,
 )
-from ._util import check_dependency
+from ._util import DependencyTarget, check_dependencies as _check_dependencies, interpreter_is_different
 
 
 TYPE_CHECKING = False
@@ -54,6 +54,24 @@ _DEFAULT_BACKEND: BuildSystemTable = {
     'build-backend': 'setuptools.build_meta:__legacy__',
     'requires': ['setuptools >= 40.8.0'],
 }
+
+
+def _resolve_builder_target(builder: object, target: DependencyTarget | None) -> DependencyTarget | None:
+    """Resolve the target view for a ``check_dependencies`` call.
+
+    Uses only duck-typed attributes so the method remains callable on a
+    minimal stand-in exposing ``build_system_requires`` and
+    ``get_requires_for_build``.
+    """
+    if target is not None:
+        return target
+    override = getattr(builder, '_dependency_target_override', None)
+    if override is not None:
+        return override
+    python_executable = getattr(builder, '_python_executable', None)
+    if python_executable and interpreter_is_different(python_executable):
+        return DependencyTarget.from_interpreter(python_executable)
+    return None
 
 
 def _is_list_of_str(value: object) -> TypeGuard[list[str]]:
@@ -182,11 +200,17 @@ class ProjectBuilder:
         source_dir: StrPath,
         python_executable: str = sys.executable,
         runner: SubprocessRunner = pyproject_hooks.default_subprocess_runner,
+        dependency_target: DependencyTarget | None = None,
     ) -> None:
         """
         :param source_dir: The source directory
         :param python_executable: The python executable where the backend lives
         :param runner: Runner for backend subprocesses
+        :param dependency_target: Optional target view used by
+            :meth:`check_dependencies`. When omitted and ``python_executable``
+            points at a different interpreter than the one running ``build``,
+            the target view is snapshotted from that interpreter; otherwise the
+            current process environment is checked.
 
         The ``runner``, if provided, must accept the following arguments:
 
@@ -205,6 +229,8 @@ class ProjectBuilder:
 
         self._python_executable = python_executable
         self._runner = runner
+        self._dependency_target_override = dependency_target
+        self._dependency_check_target: DependencyTarget | None = None
 
         pyproject_toml_path = os.path.join(source_dir, 'pyproject.toml')
         self._build_system = _parse_build_system_table(_read_pyproject_toml(pyproject_toml_path))
@@ -248,6 +274,15 @@ class ProjectBuilder:
         return self._python_executable
 
     @property
+    def dependency_target(self) -> DependencyTarget | None:
+        """
+        The target view used by the most recent :meth:`check_dependencies` call,
+        or the explicit target supplied at construction. ``None`` means the
+        current process environment is (or will be) checked.
+        """
+        return self._dependency_check_target or self._dependency_target_override
+
+    @property
     def build_system_requires(self) -> set[str]:
         """
         The dependencies defined in the ``pyproject.toml``'s
@@ -285,6 +320,8 @@ class ProjectBuilder:
         self,
         distribution: Distribution,
         config_settings: ConfigSettings | None = None,
+        *,
+        target: DependencyTarget | None = None,
     ) -> set[tuple[str, ...]]:
         """
         Return the dependencies which are not satisfied from the combined set of
@@ -293,10 +330,20 @@ class ProjectBuilder:
 
         :param distribution: Distribution to check (``sdist`` or ``wheel``)
         :param config_settings: Config settings for the build backend
+        :param target: Explicit target view to check against. When omitted, the
+            builder's configured interpreter is used as the target when it differs
+            from the running interpreter; otherwise the current environment is
+            checked. All roots and dependency chains share the one resolved view.
         :returns: Set of variable-length unmet dependency tuples
         """
         dependencies = self.get_requires_for_build(distribution, config_settings).union(self.build_system_requires)
-        return {u for d in dependencies for u in check_dependency(d)}
+        resolved_target = _resolve_builder_target(self, target)
+        try:
+            self._dependency_check_target = resolved_target
+        except AttributeError:
+            # Duck-typed stand-ins may not allow recording the resolved view.
+            pass
+        return _check_dependencies(dependencies, target=resolved_target)
 
     def prepare(
         self,

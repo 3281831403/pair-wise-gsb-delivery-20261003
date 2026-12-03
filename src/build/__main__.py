@@ -232,7 +232,7 @@ def _bootstrap_build_env(
 
         if not skip_dependency_check and (missing := builder.check_dependencies(distribution, config_settings)):
             _cprint()
-            _error(format_unmet_dependencies(missing))
+            _error(format_unmet_dependencies(missing, target=builder.dependency_target))
 
         yield builder
 

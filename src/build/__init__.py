@@ -23,7 +23,17 @@ from ._exceptions import (
 from ._types import ConfigSettings as ConfigSettingsType
 from ._types import Distribution as DistributionType
 from ._types import SubprocessRunner as RunnerType
-from ._util import check_dependency
+from ._util import (
+    DependencyTarget,
+    TargetDistribution,
+    TargetEnvironment,
+    TargetView,
+    UnmetDependency,
+    check_dependencies,
+    check_dependency,
+    describe_unmet_dependency,
+    format_unmet_dependencies,
+)
 
 
 __version__ = '1.6.1'
@@ -39,7 +49,15 @@ __all__ = [
     'RunnerType',
     'TypoWarning',
     '__version__',
+    'DependencyTarget',
+    'TargetDistribution',
+    'TargetEnvironment',
+    'TargetView',
+    'UnmetDependency',
     'check_dependency',
+    'check_dependencies',
+    'describe_unmet_dependency',
+    'format_unmet_dependencies',
 ]
 
 
