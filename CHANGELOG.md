@@ -1,3 +1,15 @@
+# Unreleased
+
+- Add `msgpack.fingerprint`, a deterministic verification entry point for
+  MessagePack manifests. It decodes maps into an ordered `OrderedMap` of
+  pairs instead of a `dict`, so repeated keys are retained and a text `str`
+  key stays distinct from a binary `bytes` key with the same value.
+  `canonical_fingerprint()` sorts unambiguous maps into stable bytes and a
+  digest; the default `canonical` mode raises `DuplicateMapKey` for repeated
+  same-typed keys, while `pairs` keeps a stable pair order and `preserve`
+  keeps the exact stream order. Extension types, timestamps and binary lengths
+  are preserved, and arrays are never reordered.
+
 # 1.2.4
 
 Release Date: 2026-10-27

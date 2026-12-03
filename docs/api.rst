@@ -31,6 +31,13 @@ API reference
     :members:
     :special-members: __init__
 
+Deterministic fingerprints
+--------------------------
+
+.. automodule:: msgpack.fingerprint
+    :members:
+    :undoc-members:
+
 exceptions
 ----------
 

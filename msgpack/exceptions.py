@@ -42,6 +42,27 @@ class ExtraData(UnpackValueError):
         return "unpack(b) received extra data."
 
 
+class FingerprintError(ValueError):
+    """Base class for errors raised while building a deterministic fingerprint."""
+
+
+class DuplicateMapKey(FingerprintError):
+    """Raised in ``canonical`` mode when a map repeats a key of the same type.
+
+    A text ``str`` key and a binary ``bytes`` key with the same surface value
+    (for example ``"k"`` and ``b"k"``) are distinct keys and never collide.
+    Only two keys that are equal *and* share the exact same Python type are
+    treated as duplicates.
+    """
+
+    def __init__(self, key):
+        self.key = key
+        super().__init__(
+            "duplicate map key %r of type %s; use mode='pairs' or 'preserve'"
+            % (key, type(key).__name__)
+        )
+
+
 # Deprecated.  Use Exception instead to catch all exception during packing.
 PackException = Exception
 PackValueError = ValueError
