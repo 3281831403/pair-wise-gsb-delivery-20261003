@@ -71,6 +71,16 @@ module Net
     include SMTPError
   end
 
+  # Mixed into exceptions raised while a message DATA transaction is in
+  # progress.  The original exception class is preserved (for example
+  # Net::ReadTimeout or EOFError), and the Net::SMTP::DeliveryStatus
+  # describing how far the transaction actually progressed is attached
+  # through the #delivery_status accessor.
+  module DeliveryStatusError
+    # The Net::SMTP::DeliveryStatus recorded for the failed transaction.
+    attr_accessor :delivery_status
+  end
+
   #
   # == What is This Library?
   #
@@ -251,6 +261,7 @@ module Net
       @open_timeout = 30
       @read_timeout = 60
       @error_occurred = false
+      @last_delivery_status = nil
       @debug_output = nil
       @tls = tls
       @starttls = starttls
@@ -274,6 +285,15 @@ module Net
     def inspect
       "#<#{self.class} #{@address}:#{@port} started=#{@started}>"
     end
+
+    # The Net::SMTP::DeliveryStatus of the most recent message DATA
+    # transaction, or +nil+ before any transaction has been attempted.
+    #
+    # The receipt records the submission boundary that was actually reached,
+    # even when the server's final reply could not be read.  It is available
+    # after both successful and failed transactions; see
+    # Net::SMTP::DeliveryStatus for the recorded states.
+    attr_reader :last_delivery_status
 
     #
     # Set whether to use ESMTP or not.  This should be done before
@@ -788,12 +808,25 @@ module Net
     # * Net::ReadTimeout
     # * IOError
     #
+    # === Delivery status
+    #
+    # On success this method still returns the final Net::SMTP::Response.
+    # Every attempt also records a Net::SMTP::DeliveryStatus, available from
+    # #last_delivery_status, which states how far the DATA transaction
+    # actually progressed.  If an exception interrupts the transaction it is
+    # extended with Net::SMTP::DeliveryStatusError and exposes the same
+    # receipt through its +delivery_status+ accessor.  In particular, a full
+    # message flushed to the server without a final reply is reported as
+    # Net::SMTP::DeliveryStatus::SUBMITTED with an unknown result, which is
+    # distinct from never receiving the 354 reply (the body never started).
+    # The client does not resend the message itself.
+    #
     def send_message(msgstr, from_addr, *to_addrs)
       to_addrs.flatten!
       raise IOError, 'closed session' unless @socket
       from_addr = Address.new(from_addr, 'SMTPUTF8') if any_require_smtputf8(to_addrs) && capable?('SMTPUTF8')
       mailfrom from_addr
-      rcptto_list(to_addrs) {data msgstr}
+      rcptto_list(to_addrs) {send_data(msgstr, nil, from_addr, to_addrs)}
     end
 
     alias send_mail send_message
@@ -848,7 +881,7 @@ module Net
       raise IOError, 'closed session' unless @socket
       from_addr = Address.new(from_addr, 'SMTPUTF8') if any_require_smtputf8(to_addrs) && capable?('SMTPUTF8')
       mailfrom from_addr
-      rcptto_list(to_addrs) {data(&block)}
+      rcptto_list(to_addrs) {send_data(nil, block, from_addr, to_addrs)}
     end
 
     alias ready open_message_stream   # obsolete
@@ -952,6 +985,11 @@ module Net
     #     f.puts "Check vm.c:58879."
     #   }
     #
+    # The returned Net::SMTP::Response is unchanged.  The transaction's
+    # Net::SMTP::DeliveryStatus is exposed through #last_delivery_status, and
+    # exceptions raised while the transaction is in progress carry it in
+    # their +delivery_status+ accessor (see Net::SMTP::DeliveryStatusError).
+    #
     def data(msgstr = nil, &block)   #:yield: stream
       if msgstr and block
         raise ArgumentError, "message and block are exclusive"
@@ -959,25 +997,79 @@ module Net
       unless msgstr or block
         raise ArgumentError, "message or block is required"
       end
+      send_data(msgstr, block, nil, [])
+    end
+
+    private
+
+    def send_data(msgstr, block, from_addr, to_addrs)
+      status = DeliveryStatus.new(
+        sender: from_addr,
+        recipients: to_addrs,
+        message: msgstr
+      )
+      @last_delivery_status = status
       res = critical {
-        check_continue get_response('DATA')
+        begin
+          check_continue get_response('DATA')
+        rescue Exception => error
+          status.record_error(error)
+          attach_delivery_status(error, status)
+          raise
+        end
+        status.mark_body_started!
         socket_sync_bak = @socket.io.sync
         begin
           @socket.io.sync = false
           if msgstr
-            @socket.write_message msgstr
+            status.record_bytes_written(@socket.write_message(msgstr))
           else
-            @socket.write_message_by_block(&block)
+            status.record_bytes_written(@socket.write_message_by_block(&block))
           end
+        rescue Exception => write_error
+          status.record_error(write_error)
+          attach_delivery_status(write_error, status)
+          raise
         ensure
-          @socket.io.flush
-          @socket.io.sync = socket_sync_bak
+          begin
+            @socket.io.flush
+            status.mark_submitted! unless status.error
+          rescue Exception => cleanup_error
+            status.record_cleanup_error(cleanup_error)
+            attach_delivery_status(cleanup_error, status)
+            raise
+          ensure
+            @socket.io.sync = socket_sync_bak
+          end
         end
-        recv_response()
+        begin
+          final_response = recv_response()
+          status.record_response(final_response)
+          final_response
+        rescue Exception => error
+          if error.is_a?(Net::ReadTimeout) || error.is_a?(EOFError)
+            status.mark_unknown_result!(error)
+          end
+          attach_delivery_status(error, status)
+          raise
+        end
       }
-      check_response res
+      begin
+        check_response res
+      rescue Exception => error
+        attach_delivery_status(error, status)
+        raise
+      end
       res
     end
+
+    def attach_delivery_status(error, status)
+      error.extend(DeliveryStatusError) unless error.is_a?(DeliveryStatusError)
+      error.delivery_status = status
+      error
+    end
+
+    public
 
     def quit
       getok('QUIT')
@@ -1037,6 +1129,206 @@ module Net
     def check_continue(res)
       unless res.continue?
         raise SMTPUnknownError.new(res, message: "could not get 3xx (#{res.status}: #{res.string})")
+      end
+    end
+
+    # A delivery receipt for a single message DATA transaction.
+    #
+    # An offline queue needs to tell apart failures that happen before the
+    # message body started, failures while the body was being transmitted,
+    # and failures after the whole message (including its terminating
+    # <tt>.\r\n</tt>) was handed to the server but before the final reply was
+    # received.  Only the last case means the message was actually submitted,
+    # with an unknown result that must be reconciled rather than retried
+    # blindly.
+    #
+    # Reading or flushing the local message completely only proves the bytes
+    # left the client; the state only advances to SUBMITTED after the
+    # terminating sequence has been flushed.  The final state is only known
+    # once a server reply is read.
+    #
+    # Instances are created by Net::SMTP and exposed through
+    # Net::SMTP#last_delivery_status and, for failed transactions, through
+    # the raised exception's +delivery_status+ accessor.  They should not be
+    # constructed directly.
+    class DeliveryStatus
+      # The DATA command was sent, but the 354 intermediate reply (the entry
+      # point for the message body) has not been received yet.
+      AWAITING_CONTINUE = :awaiting_continue
+
+      # The 354 reply was received and the message body is being
+      # transmitted; the terminating <tt>.\r\n</tt> has not been flushed yet.
+      SENDING = :sending
+
+      # The complete message and its terminating <tt>.\r\n</tt> were flushed
+      # to the server, but the final reply has not been received.  The
+      # message is submitted with an unknown result and must be reconciled.
+      SUBMITTED = :submitted
+
+      # A final reply was received and accepted the message (2xx).
+      ACCEPTED = :accepted
+
+      # A final reply was received and rejected the message (4xx/5xx or
+      # another non-2xx code).  The original Net::SMTP::Response is kept in
+      # #response so its status code can be inspected unchanged.
+      REJECTED = :rejected
+
+      # Creates a new receipt for a transaction carrying +sender+ (a String,
+      # Net::SMTP::Address or +nil+ when DATA is called directly), the
+      # +recipients+ array, and the +message+ string when DATA was given a
+      # message instead of a writer block.
+      def initialize(sender: nil, recipients: [], message: nil)
+        @state = AWAITING_CONTINUE
+        @sender = sender
+        @recipients = recipients.dup
+        @message = message
+        @bytes_written = 0
+        @body_started = false
+        @response = nil
+        @error = nil
+        @cleanup_error = nil
+      end
+
+      # The current state of the transaction, one of the constants defined
+      # on this class.
+      attr_reader :state
+
+      # The envelope sender (MAIL FROM) of the transaction, or +nil+ when
+      # the transaction was started by calling #data directly.
+      attr_reader :sender
+
+      # The envelope recipients (RCPT TO) of the transaction.  It is empty
+      # when the transaction was started by calling #data directly.
+      attr_reader :recipients
+
+      # The message given to #data or #send_message as a String, or +nil+
+      # when the message was produced through a writer block.  It identifies
+      # the specific message awaiting confirmation.
+      attr_reader :message
+
+      # Number of message bytes written to the socket so far.  This counts
+      # the body bytes emitted through the message writer, excluding the
+      # SMTP command lines and the terminating <tt>.\r\n</tt>.
+      attr_reader :bytes_written
+
+      # The final Net::SMTP::Response, or +nil+ if no final reply was read.
+      attr_reader :response
+
+      # The exception that interrupted the transaction, if any.
+      attr_reader :error
+
+      # The exception raised while flushing the message (for example a
+      # Net::WriteTimeout), or +nil+ when cleanup succeeded.  It is recorded
+      # separately so the diagnostic is not lost even though the original
+      # exception remains the one that is raised.
+      attr_reader :cleanup_error
+
+      # Returns +true+ once the 354 intermediate reply has been received,
+      # meaning the message body transmission has started.
+      def body_started?
+        @body_started
+      end
+
+      # Returns +true+ when the complete message was flushed to the server,
+      # including the terminating <tt>.\r\n</tt>.
+      def submitted?
+        state == SUBMITTED || state == ACCEPTED || state == REJECTED
+      end
+
+      # Returns +true+ when the message was fully submitted but the final
+      # server reply could not be read, so the delivery result is unknown.
+      def result_unknown?
+        state == SUBMITTED
+      end
+
+      # Returns +true+ when a final server reply accepted the message.
+      def accepted?
+        state == ACCEPTED
+      end
+
+      # Returns +true+ when a final server reply rejected the message.
+      def rejected?
+        state == REJECTED
+      end
+
+      # Returns +true+ when the body transmission never started, because the
+      # 354 intermediate reply was not received.
+      def body_not_started?
+        state == AWAITING_CONTINUE
+      end
+
+      # A serializable view of the receipt, suitable for an offline queue's
+      # journal.  The message body itself is never embedded; #message and
+      # #bytes_written let the caller locate the queued message instead.
+      def to_h
+        {
+          state: @state,
+          sender: normalize_address(@sender),
+          recipients: @recipients.map { |addr| normalize_address(addr) },
+          message_bytesize: @message ? @message.bytesize : nil,
+          bytes_written: @bytes_written,
+          body_started: @body_started,
+          status: @response&.status,
+          error: @error && @error.class.name,
+          cleanup_error: @cleanup_error && @cleanup_error.class.name,
+        }
+      end
+
+      def inspect
+        "#<#{self.class} #{@state} sender=#{normalize_address(@sender).inspect} " \
+          "recipients=#{@recipients.map { |addr| normalize_address(addr) }.inspect} " \
+          "bytes_written=#{@bytes_written}>"
+      end
+
+      # :stopdoc:
+      def mark_body_started!
+        @body_started = true
+        @state = SENDING
+        self
+      end
+
+      def mark_submitted!
+        @state = SUBMITTED
+        self
+      end
+
+      def record_bytes_written(count)
+        @bytes_written += count
+      end
+
+      def mark_unknown_result!(error)
+        @state = SUBMITTED
+        @error = error
+        self
+      end
+
+      def record_response(res)
+        @response = res
+        @state = res.success? ? ACCEPTED : REJECTED
+        self
+      end
+
+      def record_error(error)
+        @error = error
+        self
+      end
+
+      def record_cleanup_error(error)
+        @cleanup_error = error
+        @error = error
+        self
+      end
+      # :startdoc:
+
+      private
+
+      def normalize_address(addr)
+        case addr
+        when Address
+          addr.address
+        else
+          addr
+        end
       end
     end
 

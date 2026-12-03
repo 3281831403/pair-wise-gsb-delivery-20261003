@@ -1,5 +1,21 @@
 # NEWS
 
+## Unreleased
+
+### Improvements
+
+* Add `Net::SMTP::DeliveryStatus`, a delivery receipt for each message DATA
+  transaction, exposed through `Net::SMTP#last_delivery_status` and through
+  the `delivery_status` accessor of exceptions raised while the transaction
+  is in progress (the exception classes themselves are unchanged).
+  The receipt distinguishes a message fully submitted without a final reply
+  (`Net::SMTP::DeliveryStatus::SUBMITTED`, unknown result) from a
+  transaction that never received the 354 reply
+  (`Net::SMTP::DeliveryStatus::AWAITING_CONTINUE`, body not started), and
+  keeps the original response when the server rejects the message.
+  Successful `send_message` and `data` calls still return the same
+  `Net::SMTP::Response`; the client never resends a message on its own.
+
 ## Version 0.5.0 (2024-03-27)
 
 ### Improvements

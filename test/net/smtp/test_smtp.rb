@@ -620,6 +620,277 @@ module Net
       assert_equal "MAIL FROM:<rené@example.com> SMTPUTF8\r\n", server.commands.last
     end
 
+    def test_delivery_status_success_string_message
+      server = FakeServer.start
+      smtp = Net::SMTP.start 'localhost', server.port
+      res = smtp.send_message("message\r\n", "sender@example.com", "rcpt@example.com")
+
+      assert_kind_of Net::SMTP::Response, res
+      assert res.success?
+      assert_equal "250", res.status
+
+      status = smtp.last_delivery_status
+      assert_kind_of Net::SMTP::DeliveryStatus, status
+      assert_equal Net::SMTP::DeliveryStatus::ACCEPTED, status.state
+      assert status.accepted?
+      assert status.submitted?
+      assert !status.result_unknown?
+      assert status.body_started?
+      assert_equal "sender@example.com", status.sender
+      assert_equal ["rcpt@example.com"], status.recipients
+      assert_equal "message\r\n", status.message
+      assert_equal "250", status.response.status
+      assert_equal "message\r\n", server.body
+    end
+
+    def test_delivery_status_success_block_message
+      server = FakeServer.start
+      smtp = Net::SMTP.start 'localhost', server.port
+      res = smtp.open_message_stream("sender@example.com", "rcpt@example.com") do |stream|
+        stream.puts "line one"
+        stream.puts "line two"
+      end
+
+      assert_kind_of Net::SMTP::Response, res
+      assert res.success?
+
+      status = smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::ACCEPTED, status.state
+      assert status.accepted?
+      assert_nil status.message
+      assert status.body_started?
+      assert status.bytes_written > 0
+      assert_equal "sender@example.com", status.sender
+      assert_equal ["rcpt@example.com"], status.recipients
+      assert_equal "line one\r\nline two\r\n", server.body
+    end
+
+    def test_delivery_status_submitted_result_unknown
+      server = FakeServer.new
+      def server.data
+        @sock.puts "354 End data with <CR><LF>.<CR><LF>\r\n"
+        while (line = @sock.gets)
+          break if line.chomp == '.'
+          @body.concat line.sub(/^\./, '')
+        end
+        # The whole message and its terminator were received, but the
+        # final reply never arrives.
+        sleep
+      end
+      server.start
+
+      smtp = Net::SMTP.new('localhost', server.port)
+      smtp.read_timeout = 0.2
+      smtp.start
+      error = assert_raise(Net::ReadTimeout) do
+        smtp.send_message("the whole message\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_kind_of Net::SMTP::DeliveryStatus, status
+      assert_equal Net::SMTP::DeliveryStatus::SUBMITTED, status.state
+      assert status.submitted?
+      assert status.result_unknown?
+      assert status.body_started?
+      assert !status.rejected?
+      assert_nil status.response
+      assert_equal "the whole message\r\n", status.message
+      assert_equal "sender@example.com", status.sender
+      assert_equal ["rcpt@example.com"], status.recipients
+      assert_kind_of Net::ReadTimeout, status.error
+      assert_equal "the whole message\r\n", server.body
+
+      journal = status.to_h
+      assert_equal Net::SMTP::DeliveryStatus::SUBMITTED, journal[:state]
+      assert_equal "sender@example.com", journal[:sender]
+      assert_equal ["rcpt@example.com"], journal[:recipients]
+      assert_equal "the whole message\r\n".bytesize, journal[:message_bytesize]
+      assert_nil journal[:status]
+    ensure
+      server.stop
+    end
+
+    def test_delivery_status_body_not_started
+      server = FakeServer.new
+      def server.data
+        # Never sends the 354 intermediate reply.
+        sleep
+      end
+      server.start
+
+      smtp = Net::SMTP.new('localhost', server.port)
+      smtp.read_timeout = 0.2
+      smtp.start
+      error = assert_raise(Net::ReadTimeout) do
+        smtp.send_message("never transmitted\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::AWAITING_CONTINUE, status.state
+      assert status.body_not_started?
+      assert !status.body_started?
+      assert !status.submitted?
+      assert !status.result_unknown?
+      assert_nil status.response
+      assert_equal "never transmitted\r\n", status.message
+      assert_equal 0, status.bytes_written
+      assert_equal "", server.body
+    ensure
+      server.stop
+    end
+
+    def test_delivery_status_eof_after_submission
+      server = FakeServer.new
+      def server.data
+        @sock.puts "354 End data with <CR><LF>.<CR><LF>\r\n"
+        while (line = @sock.gets)
+          break if line.chomp == '.'
+          @body.concat line.sub(/^\./, '')
+        end
+        @sock.close
+      end
+      server.start
+
+      smtp = Net::SMTP.new('localhost', server.port)
+      smtp.read_timeout = 0.2
+      smtp.start
+      assert_raise(EOFError) do
+        smtp.send_message("submitted without reply\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      status = smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::SUBMITTED, status.state
+      assert status.result_unknown?
+      assert_nil status.response
+      assert_kind_of EOFError, status.error
+    ensure
+      server.stop
+    end
+
+    def test_delivery_status_final_rejection_keeps_status_code
+      server = FakeServer.new
+      def server.data
+        @sock.puts "354 End data with <CR><LF>.<CR><LF>\r\n"
+        while (line = @sock.gets)
+          break if line.chomp == '.'
+          @body.concat line.sub(/^\./, '')
+        end
+        @sock.puts "550 5.7.1 Message rejected\r\n"
+      end
+      server.start
+
+      smtp = Net::SMTP.start 'localhost', server.port
+      error = assert_raise(Net::SMTPFatalError) do
+        smtp.send_message("rejected message\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      assert_equal "550", error.response.status
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::REJECTED, status.state
+      assert status.rejected?
+      assert status.submitted?
+      assert !status.result_unknown?
+      assert_equal "550", status.response.status
+      assert_equal "550 5.7.1 Message rejected\n", status.response.message
+    ensure
+      server.stop
+    end
+
+    def test_delivery_status_partial_body_write_failure
+      server = FakeServer.new
+      def server.data
+        @sock.puts "354 End data with <CR><LF>.<CR><LF>\r\n"
+        while (line = @sock.gets)
+          break if line.chomp == '.'
+          @body.concat line.sub(/^\./, '')
+        end
+      end
+      server.start
+
+      smtp = Net::SMTP.start 'localhost', server.port
+      write_error = RuntimeError.new("writer broke midway")
+      error = assert_raise(RuntimeError) do
+        smtp.open_message_stream("sender@example.com", "rcpt@example.com") do |stream|
+          stream.puts "first line"
+          raise write_error
+        end
+      end
+
+      assert_same write_error, error
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::SENDING, status.state
+      assert status.body_started?
+      assert !status.submitted?
+      assert !status.result_unknown?
+      assert_same write_error, status.error
+      assert_nil status.response
+    ensure
+      server.stop
+    end
+
+    def test_delivery_status_cleanup_failure_keeps_diagnostic
+      server = FakeServer.start
+      smtp = Net::SMTP.start 'localhost', server.port
+      smtp.instance_variable_get(:@socket).io.define_singleton_method(:flush) do
+        raise IOError, "flush failed during cleanup"
+      end
+
+      error = assert_raise(IOError) do
+        smtp.send_message("message pending flush\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      assert_equal "flush failed during cleanup", error.message
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::SENDING, status.state
+      assert !status.submitted?
+      assert_kind_of IOError, status.cleanup_error
+      assert_kind_of IOError, status.error
+      assert_equal "flush failed during cleanup", status.cleanup_error.message
+    end
+
+    def test_delivery_status_direct_data
+      server = FakeServer.start
+      smtp = Net::SMTP.start 'localhost', server.port
+      smtp.mailfrom("sender@example.com")
+      smtp.rcptto("rcpt@example.com")
+      res = smtp.data("direct message\r\n")
+
+      assert res.success?
+      status = smtp.last_delivery_status
+      assert status.accepted?
+      assert_nil status.sender
+      assert_equal [], status.recipients
+      assert_equal "direct message\r\n", status.message
+    end
+
+    def test_delivery_status_rejected_before_body
+      server = FakeServer.new
+      def server.data
+        @sock.puts "451 4.3.2 Try again later\r\n"
+      end
+      server.start
+
+      smtp = Net::SMTP.start 'localhost', server.port
+      error = assert_raise(Net::SMTPUnknownError) do
+        smtp.send_message("not accepted at DATA\r\n", "sender@example.com", "rcpt@example.com")
+      end
+
+      assert_equal "451", error.response.status
+      status = error.delivery_status
+      assert_same status, smtp.last_delivery_status
+      assert_equal Net::SMTP::DeliveryStatus::AWAITING_CONTINUE, status.state
+      assert status.body_not_started?
+      assert !status.submitted?
+      assert_equal "451", status.error.response.status
+    ensure
+      server.stop
+    end
+
     def fake_server_start(**kw)
       server = FakeServer.new
       server.start(**kw)
@@ -815,8 +1086,9 @@ module Net
           @sock.puts "502 5.5.2 Error: command not recognized\r\n"
         end
       end
-    rescue Errno::ECONNRESET, Errno::ECONNABORTED
+    rescue Errno::ECONNRESET, Errno::ECONNABORTED, IOError
       nil
     end
   end
 end
+
