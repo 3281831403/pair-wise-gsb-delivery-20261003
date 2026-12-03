@@ -28,6 +28,7 @@ require_relative 'formatters/dot'
 require_relative 'runners/abstract'
 require_relative 'runners/sequential'
 require_relative 'runners/parallel'
+require_relative 'runners/dynamic_group'
 require_relative 'runners/group'
 require_relative 'runners/null'
 

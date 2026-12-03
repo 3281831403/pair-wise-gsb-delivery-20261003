@@ -16,6 +16,8 @@ module SSHKit
         when :parallel then Runner::Parallel
         when :sequence then Runner::Sequential
         when :groups   then Runner::Group
+        when :fixed_group, :fixed_groups, :batches then Runner::FixedGroup
+        when :dynamic, :dynamic_groups, :rolling, :rolling_group, :rolling_groups, :fill_groups, :adaptive then Runner::DynamicGroup
         else
           options[:in]
         end.new(hosts, options, &block).execute

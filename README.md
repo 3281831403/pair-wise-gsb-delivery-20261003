@@ -140,6 +140,50 @@ Groups were designed in this case to relieve problems (mass Git checkouts)
 where you rely on a contested resource that you don't want to DDOS by hitting
 it too hard.
 
+### Dynamic groups
+
+The original group runner waits for a whole batch to finish before starting
+the next one. A dynamic group keeps filling free slots instead, while still
+enforcing an overall limit and a per-domain limit:
+
+```ruby
+on(in: :dynamic,
+   limit: 2,
+   domain_limit: 1,
+   domain: ->(host) { host.properties.domain },
+   wait: 0) do |host|
+  # ...
+end
+
+on(in: :groups,
+   dynamic: true,
+   limit: 2,
+   domain_limit: 1,
+   domain: :domain) do |host|
+  # ...
+end
+```
+
+Domains are selected in waiting order, so a domain that has been waiting
+cannot be skipped indefinitely by newer work. `domain` can be a proc, a host
+property name, a host-to-domain hash, or an array aligned with the host list.
+
+Failures are recorded before the failure policy is applied. The default
+`on_error: :fail_fast` stops admitting new targets but lets in-flight targets
+finish; pending targets receive a `not_started` result and reason. Use
+`on_error: :continue` to keep filling free slots after a failure, or
+`:continue_and_raise` to continue and still raise the first error. The runner
+also exposes `results`, `result_for(host)`, `slot_for(host)`, `diagnostics`,
+and `explain` for checking the actual slot, peak concurrency, duplicate
+aliases, input-resolution warnings, and under-used capacity. A target whose
+domain cannot be resolved is recorded as `not_started` with that reason rather
+than being admitted into the wrong domain.
+
+Pass `fixed: true` or `strategy: :fixed` to `in: :groups` (or use
+`in: :fixed_groups`) to retain the old batch behavior, including its wait and
+error handling. `in: :groups` without dynamic options or domain-bearing hosts
+remains fixed for backwards compatibility.
+
 Sequential runs were intended to be used for rolling restarts, amongst other
 similar use-cases.
 
@@ -149,6 +193,7 @@ example:
 SSHKit.config.default_runner = :parallel
 SSHKit.config.default_runner = :sequence
 SSHKit.config.default_runner = :groups
+SSHKit.config.default_runner = :dynamic
 SSHKit.config.default_runner = MyRunner # A custom runner
 ```
 
