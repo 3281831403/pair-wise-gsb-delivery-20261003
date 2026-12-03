@@ -800,6 +800,72 @@ module Net
     alias sendmail send_message   # obsolete
 
     #
+    # Sends +msgstr+ as a message, like #send_message, but tolerates
+    # partial acceptance of the recipients: instead of raising on the
+    # first rejected RCPT TO command, every address is tried in order
+    # and the per-recipient result is collected into a Net::SMTP::SendReceipt.
+    #
+    # The message is sent with DATA only when at least one recipient was
+    # accepted by the server.  The reply to DATA is reported separately
+    # (SendReceipt#data_response); an accepted recipient is not a proof
+    # of delivery.  If the connection is lost after the message has been
+    # written but before the final reply arrives, accepted recipients are
+    # marked as :unknown and the error is kept in SendReceipt#data_error.
+    #
+    # +from_addr+ and +to_addrs+ take the same values as #send_message.
+    #
+    # === Example
+    #
+    #     Net::SMTP.start('smtp.example.com') do |smtp|
+    #       receipt = smtp.send_message_with_receipt msgstr,
+    #                       'from@example.com',
+    #                       ['dest@example.com', 'dest2@example.com']
+    #       receipt.each do |rcpt|
+    #         puts "#{rcpt.index}: #{rcpt.address} #{rcpt.status}"
+    #       end
+    #     end
+    #
+    # === Errors
+    #
+    # This method may raise:
+    #
+    # * Net::SMTPServerBusy
+    # * Net::SMTPSyntaxError
+    # * Net::SMTPFatalError
+    # * Net::SMTPUnknownError
+    # * Net::ReadTimeout
+    # * IOError
+    #
+    # Errors raised by MAIL FROM are raised as with #send_message.
+    # Errors concerning RCPT TO or DATA are reported in the returned
+    # Net::SMTP::SendReceipt instead of being raised.
+    #
+    def send_message_with_receipt(msgstr, from_addr, *to_addrs)
+      to_addrs.flatten!
+      raise IOError, 'closed session' unless @socket
+      raise ArgumentError, 'mail destination not given' if to_addrs.empty?
+      from_addr = Address.new(from_addr, 'SMTPUTF8') if any_require_smtputf8(to_addrs) && capable?('SMTPUTF8')
+      mailfrom from_addr
+      receipt = SendReceipt.new
+      to_addrs.each_with_index do |to_addr, index|
+        addr = Address.new(to_addr)
+        res = get_response((["RCPT TO:<#{addr.address}>"] + addr.parameters).join(' '))
+        receipt.add_recipient(index, addr, res)
+      end
+      unless receipt.accepted.empty?
+        begin
+          receipt.data_response = data(msgstr)
+        rescue SMTPError => exc
+          receipt.data_response = exc.response
+        rescue StandardError => exc
+          receipt.data_error = exc
+          receipt.mark_delivery_unknown!
+        end
+      end
+      receipt
+    end
+
+    #
     # Opens a message writer stream and gives it to the block.
     # The stream is valid only in the block, and has these methods:
     #
@@ -1037,6 +1103,155 @@ module Net
     def check_continue(res)
       unless res.continue?
         raise SMTPUnknownError.new(res, message: "could not get 3xx (#{res.status}: #{res.string})")
+      end
+    end
+
+    # The result of SMTP#send_message_with_receipt.  It keeps one
+    # SendReceipt::Recipient entry per destination address, in the exact
+    # order the addresses were given, so duplicated addresses are kept as
+    # separate entries and every entry can be found by its original
+    # position.  The reply to the DATA command is accounted separately
+    # (see #data_response and #data_error).
+    class SendReceipt
+      include Enumerable
+
+      # The delivery state of a single destination address.
+      class Recipient
+        # The position of this address in the original destination list.
+        attr_reader :index
+        # The Net::SMTP::Address sent with the RCPT TO command.
+        attr_reader :address
+        # One of :accepted, :rejected, :temporary or :unknown.
+        attr_reader :status
+        # The Net::SMTP::Response received for the RCPT TO command.
+        attr_reader :response
+
+        def initialize(index, address, status, response)   # :nodoc:
+          @index = index
+          @address = address
+          @status = status
+          @response = response
+        end
+
+        # The server accepted this recipient (2xx reply to RCPT TO).
+        def accepted?
+          @status == :accepted
+        end
+
+        # The server permanently rejected this recipient (5xx reply).
+        def rejected?
+          @status == :rejected
+        end
+
+        # The server cannot accept this recipient for now (4xx reply).
+        def temporary?
+          @status == :temporary
+        end
+
+        # This recipient was accepted, but the connection was lost after
+        # the message was written and before the final DATA reply, so the
+        # delivery could not be confirmed.
+        def unknown?
+          @status == :unknown
+        end
+
+        def to_s
+          "#{@index}: #{@address} #{@status} (#{@response.string.chomp})"
+        end
+
+        def mark_unknown!   # :nodoc:
+          @status = :unknown if @status == :accepted
+        end
+      end
+
+      # The Net::SMTP::Response to the DATA command, or nil if DATA was
+      # not sent (no recipient was accepted) or its reply was lost.
+      attr_reader :data_response
+      # The error raised while sending DATA, or nil.  When set, accepted
+      # recipients are marked as :unknown.
+      attr_reader :data_error
+
+      def initialize   # :nodoc:
+        @recipients = []
+        @data_response = nil
+        @data_error = nil
+      end
+
+      # All SendReceipt::Recipient entries, in the order the destination
+      # addresses were given.
+      attr_reader :recipients
+
+      # Returns the entry for the address at +index+ in the original
+      # destination list.
+      def [](index)
+        @recipients.find {|rcpt| rcpt.index == index }
+      end
+
+      def each(&block)   # :yield: recipient
+        @recipients.each(&block)
+      end
+
+      # Entries accepted by the server.
+      def accepted
+        @recipients.select {|rcpt| rcpt.accepted? }
+      end
+
+      # Entries permanently rejected by the server.
+      def rejected
+        @recipients.select {|rcpt| rcpt.rejected? }
+      end
+
+      # Entries the server cannot accept for now.
+      def temporary
+        @recipients.select {|rcpt| rcpt.temporary? }
+      end
+
+      # Entries whose delivery could not be confirmed.
+      def unknown
+        @recipients.select {|rcpt| rcpt.unknown? }
+      end
+
+      # Whether the DATA command was sent at all.
+      def data_sent?
+        !@data_response.nil? || !@data_error.nil?
+      end
+
+      # Whether the server accepted the message with a 2xx reply to DATA.
+      def data_accepted?
+        !!(@data_response && @data_response.success?)
+      end
+
+      def to_s
+        lines = @recipients.map {|rcpt| rcpt.to_s }
+        if @data_response
+          lines << "DATA: #{@data_response.string.chomp}"
+        elsif @data_error
+          lines << "DATA: reply lost (#{@data_error.class}: #{@data_error.message})"
+        else
+          lines << "DATA: not sent"
+        end
+        lines.join("\n")
+      end
+
+      def add_recipient(index, address, response)   # :nodoc:
+        status = case response.status_type_char
+                 when '2' then :accepted
+                 when '4' then :temporary
+                 else          :rejected
+                 end
+        @recipients.push Recipient.new(index, address, status, response)
+      end
+
+      def data_response=(response)   # :nodoc:
+        @data_response = response
+      end
+
+      def data_error=(error)   # :nodoc:
+        @data_error = error
+      end
+
+      def mark_delivery_unknown!   # :nodoc:
+        @recipients.each {|rcpt| rcpt.mark_unknown! }
       end
     end
 

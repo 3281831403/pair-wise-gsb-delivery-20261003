@@ -1,6 +1,7 @@
 # coding: utf-8
 
 require 'net/smtp'
+require 'stringio'
 require 'test/unit'
 
 module Net
@@ -184,6 +185,121 @@ module Net
       assert_nothing_raised do
         smtp.send_message("message", "sender@example.com", ["rcpt1@example.com", "rcpt2@example.com"])
       end
+    end
+
+    def test_send_message_with_receipt_partial_acceptance
+      sock = InMemorySocket.new(
+        "250 2.1.0 Ok\r\n",                    # MAIL FROM
+        "250 2.1.5 Ok\r\n",                    # RCPT a
+        "550 5.1.1 No such user\r\n",          # RCPT b
+        "450 4.2.1 Mailbox busy\r\n",          # RCPT c
+        "354 End data with <CR><LF>.<CR><LF>\r\n",
+        "250 2.0.0 Ok: queued as ABCDEFG\r\n"
+      )
+      smtp = smtp_over(sock)
+      receipt = smtp.send_message_with_receipt("message", "sender@example.com",
+                                               "a@example.com", "b@example.com", "c@example.com")
+
+      assert_equal ["MAIL FROM:<sender@example.com>",
+                    "RCPT TO:<a@example.com>",
+                    "RCPT TO:<b@example.com>",
+                    "RCPT TO:<c@example.com>",
+                    "DATA"], sock.commands
+      assert_equal "message", sock.written_message
+
+      assert_equal [0, 1, 2], receipt.recipients.map(&:index)
+      assert receipt[0].accepted?
+      assert receipt[1].rejected?
+      assert receipt[2].temporary?
+      assert_equal "a@example.com", receipt[0].address.address
+      assert_equal "550", receipt[1].response.status
+      assert_equal "450", receipt[2].response.status
+      assert_equal ["a@example.com"], receipt.accepted.map {|rcpt| rcpt.address.address }
+
+      assert receipt.data_sent?
+      assert receipt.data_accepted?
+      assert_equal "250", receipt.data_response.status
+      assert_nil receipt.data_error
+    end
+
+    def test_send_message_with_receipt_all_recipients_rejected
+      sock = InMemorySocket.new(
+        "250 2.1.0 Ok\r\n",
+        "550 5.1.1 No such user\r\n",
+        "450 4.2.1 Mailbox busy\r\n"
+      )
+      smtp = smtp_over(sock)
+      receipt = smtp.send_message_with_receipt("message", "sender@example.com",
+                                               "a@example.com", "b@example.com")
+
+      assert_equal ["MAIL FROM:<sender@example.com>",
+                    "RCPT TO:<a@example.com>",
+                    "RCPT TO:<b@example.com>"], sock.commands
+      assert_nil sock.written_message
+      assert_empty receipt.accepted
+      assert receipt[0].rejected?
+      assert receipt[1].temporary?
+      assert_equal false, receipt.data_sent?
+      assert_nil receipt.data_response
+      assert_nil receipt.data_error
+    end
+
+    def test_send_message_with_receipt_keeps_duplicate_addresses_separate
+      sock = InMemorySocket.new(
+        "250 2.1.0 Ok\r\n",
+        "550 5.7.1 Delivery not authorized\r\n",
+        "250 2.1.5 Ok\r\n",
+        "354 End data with <CR><LF>.<CR><LF>\r\n",
+        "250 2.0.0 Ok: queued as ABCDEFG\r\n"
+      )
+      smtp = smtp_over(sock)
+      first = Net::SMTP::Address.new("dup@example.com", notify: :success)
+      second = Net::SMTP::Address.new("dup@example.com", notify: :failure)
+      receipt = smtp.send_message_with_receipt("message", "sender@example.com", first, second)
+
+      assert_equal ["RCPT TO:<dup@example.com> notify=success",
+                    "RCPT TO:<dup@example.com> notify=failure"],
+                   sock.commands.grep(/\ARCPT TO:/)
+      assert_equal 2, receipt.recipients.size
+      assert receipt[0].rejected?
+      assert receipt[1].accepted?
+      assert_equal ["notify=success"], receipt[0].address.parameters
+      assert_equal ["notify=failure"], receipt[1].address.parameters
+    end
+
+    def test_send_message_with_receipt_connection_lost_after_data
+      sock = InMemorySocket.new(
+        "250 2.1.0 Ok\r\n",
+        "250 2.1.5 Ok\r\n",
+        "354 End data with <CR><LF>.<CR><LF>\r\n"
+      )
+      smtp = smtp_over(sock)
+      receipt = nil
+      assert_nothing_raised do
+        receipt = smtp.send_message_with_receipt("message", "sender@example.com", "a@example.com")
+      end
+
+      assert_equal "message", sock.written_message
+      assert receipt[0].unknown?
+      assert_equal ["a@example.com"], receipt.unknown.map {|rcpt| rcpt.address.address }
+      assert receipt.data_sent?
+      assert_equal false, receipt.data_accepted?
+      assert_nil receipt.data_response
+      assert_kind_of EOFError, receipt.data_error
+    end
+
+    def test_send_message_still_raises_on_first_rejected_recipient
+      sock = InMemorySocket.new(
+        "250 2.1.0 Ok\r\n",
+        "550 5.1.1 No such user\r\n"
+      )
+      smtp = smtp_over(sock)
+      err = assert_raise(Net::SMTPFatalError) do
+        smtp.send_message("message", "sender@example.com", "a@example.com", "b@example.com")
+      end
+      assert_equal "550", err.response.status
+      assert_equal ["MAIL FROM:<sender@example.com>",
+                    "RCPT TO:<a@example.com>"], sock.commands
     end
 
     def test_unsuccessful_send_message_server_busy
@@ -624,6 +740,38 @@ module Net
       server = FakeServer.new
       server.start(**kw)
       server.port
+    end
+
+    def smtp_over(sock)
+      smtp = Net::SMTP.new('localhost', 25)
+      smtp.instance_variable_set(:@socket, sock)
+      smtp
+    end
+  end
+
+  # A minimal in-memory stand-in for Net::InternetMessageIO, replying
+  # with the queued responses and recording the written commands.
+  class InMemorySocket
+    attr_reader :commands, :written_message, :io
+
+    def initialize(*responses)
+      @responses = responses
+      @commands = []
+      @written_message = nil
+      @io = StringIO.new
+    end
+
+    def writeline(line)
+      @commands.push line
+    end
+
+    def readline
+      raise EOFError, 'connection lost' if @responses.empty?
+      @responses.shift
+    end
+
+    def write_message(msgstr)
+      @written_message = msgstr
     end
   end
 
