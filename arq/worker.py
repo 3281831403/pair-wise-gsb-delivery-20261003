@@ -11,7 +11,7 @@ from signal import Signals
 from time import time
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union, cast
 
-from redis.exceptions import ResponseError, WatchError
+from redis.exceptions import RedisError, ResponseError, WatchError
 
 from arq.cron import CronJob
 from arq.jobs import Deserializer, JobResult, SerializationError, Serializer, deserialize_job_raw, serialize_result
@@ -734,11 +734,9 @@ class Worker:
         await self.run_cron(now, cron_window_size)
 
     async def run_cron(self, n: datetime, delay: float, num_windows: int = 2) -> None:
-        job_futures = set()
-
         cron_delay = timedelta(seconds=delay * num_windows)
-
         this_hb_cutoff = n + cron_delay
+        enqueue_coroutines = []
 
         for cron_job in self.cron_jobs:
             if cron_job.next_run is None:
@@ -752,23 +750,71 @@ class Worker:
             # We queue up the cron if the next execution time is in the next
             # delay * num_windows (by default 0.5 * 2 = 1 second).
             if cron_job.next_run < this_hb_cutoff:
-                if cron_job.job_id:
-                    job_id: Optional[str] = cron_job.job_id
-                else:
-                    job_id = f'{cron_job.name}:{to_unix_ms(cron_job.next_run)}' if cron_job.unique else None
-                job_futures.add(
-                    self.pool.enqueue_job(
-                        cron_job.name,
-                        _job_id=job_id,
-                        _queue_name=self.queue_name,
-                        _defer_until=(
-                            cron_job.next_run if cron_job.next_run > datetime.now(tz=self.timezone) else None
-                        ),
-                    )
-                )
-                cron_job.calculate_next(cron_job.next_run)
+                enqueue_coroutines.append(self._enqueue_cron_job(cron_job, n))
 
-        job_futures and await asyncio.gather(*job_futures)
+        if enqueue_coroutines:
+            await asyncio.gather(*enqueue_coroutines)
+
+    async def _enqueue_cron_job(self, cron_job: CronJob, now: datetime) -> None:
+        """
+        Enqueue a single scheduled cron instance and only move the cron cursor once the outcome of
+        this instance is known, so a failed write can be retried against the same scheduled time.
+        """
+        scheduled_at = cron_job.next_run
+        if scheduled_at is None:
+            return
+
+        if cron_job.job_id:
+            job_id: Optional[str] = cron_job.job_id
+        else:
+            # A deterministic id per scheduled time keeps two workers from enqueuing the same instance;
+            # unique=False leaves the id unset and allows every attempt to be enqueued.
+            job_id = f'{cron_job.name}:{to_unix_ms(scheduled_at)}' if cron_job.unique else None
+
+        try:
+            job = await self.pool.enqueue_job(
+                cron_job.name,
+                _job_id=job_id,
+                _queue_name=self.queue_name,
+                _defer_until=scheduled_at if scheduled_at > now else None,
+            )
+        except RedisError as e:
+            # The command may or may not have reached redis and been applied; with a stable id retrying
+            # is safe, so keep pointing at the same scheduled time and try again on the next heartbeat.
+            logger.warning(
+                'cron job %s scheduled at %s not confirmed, will retry: %s',
+                cron_job.name,
+                scheduled_at.isoformat(),
+                e,
+            )
+        except Exception as e:
+            # Raised before the write could reach redis, the job definitely was not enqueued.
+            logger.warning(
+                'cron job %s scheduled at %s was not enqueued, will retry: %s',
+                cron_job.name,
+                scheduled_at.isoformat(),
+                e,
+            )
+        else:
+            if job is None:
+                logger.info(
+                    'cron job %s scheduled at %s already enqueued elsewhere',
+                    cron_job.name,
+                    scheduled_at.isoformat(),
+                )
+            else:
+                logger.info('cron job %s scheduled for %s enqueued', cron_job.name, scheduled_at.isoformat())
+
+            # Ignore a late receipt if another iteration already moved this cron on, so stale state
+            # can never push the cursor backwards or re-create an instance for an older time.
+            if cron_job.next_run == scheduled_at:
+                cron_job.calculate_next(scheduled_at)
+            else:
+                logger.debug(
+                    'cron job %s advanced past %s before enqueue was confirmed; stale receipt ignored',
+                    cron_job.name,
+                    scheduled_at.isoformat(),
+                )
 
     async def record_health(self) -> None:
         now_ts = time()

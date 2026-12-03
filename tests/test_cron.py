@@ -6,11 +6,13 @@ from random import random
 
 import pytest
 from pytest_mock import MockerFixture
+from redis.exceptions import RedisError
 
 import arq
 from arq import Worker
 from arq.constants import in_progress_key_prefix
 from arq.cron import cron, next_cron
+from arq.jobs import Job
 
 tz = timezone(offset=timedelta(hours=3))
 
@@ -286,3 +288,199 @@ async def test_run_at_startup_no_id_only_runs_once(worker):
     assert worker.jobs_complete == 1
     assert worker.jobs_failed == 0
     assert worker.jobs_retried == 0
+
+
+class FakeArqRedis:
+    """
+    Stand-in for ArqRedis that records enqueue calls and plays scripted receipts.
+    Each entry is a Job, None (id already taken) or an exception to raise.
+    """
+
+    def __init__(self, receipts=()):
+        self.receipts = list(receipts)
+        self.calls = []
+        self.default_queue_name = 'arq:queue'
+
+    async def enqueue_job(self, function, *args, _job_id=None, _queue_name=None, _defer_until=None, **kwargs):
+        self.calls.append(
+            {'function': function, 'job_id': _job_id, 'queue_name': _queue_name, 'defer_until': _defer_until}
+        )
+        receipt = self.receipts.pop(0)
+        if isinstance(receipt, Exception):
+            raise receipt
+        if receipt is None:
+            return None
+        return Job(_job_id or f'job-{len(self.calls)}', redis=self, _queue_name=_queue_name)
+
+
+def cron_worker(cron_jobs, *, timezone=tz):
+    pool = FakeArqRedis()
+    worker = Worker(cron_jobs=list(cron_jobs), redis_pool=pool, timezone=timezone)
+    return worker, pool
+
+
+def at(hour=10, minute=0, second=0):
+    return datetime(2032, 1, 1, hour, minute, second, tzinfo=tz)
+
+
+async def test_run_cron_cursor_follows_each_enqueue_receipt(caplog):
+    caplog.set_level(logging.DEBUG)
+    job_a = cron(foobar, name='cron:a', minute=0, second=0, microsecond=123_456)
+    job_b = cron(barfoo, name='cron:b', minute=0, second=0, microsecond=123_456)
+    worker, pool = cron_worker([job_a, job_b])
+    scheduled = at()
+    job_a.next_run = scheduled
+    job_b.next_run = scheduled
+    pool.receipts = [Job('a', redis=pool), RuntimeError('write failed before redis')]
+
+    await worker.run_cron(scheduled, delay=0.5)
+
+    # A is confirmed and moves on; B keeps pointing at the same scheduled time and can be retried.
+    assert job_a.next_run > scheduled
+    assert job_b.next_run == scheduled
+    assert [call['function'] for call in pool.calls] == ['cron:a', 'cron:b']
+    assert 'cron:a' in caplog.messages[-2] and 'enqueued' in caplog.messages[-2]
+    assert any('cron:b' in message and 'not enqueued' in message for message in caplog.messages)
+
+    # Second round: A is not re-created for 10:00, B retries the same instance with the same identity.
+    pool.receipts = [Job('b', redis=pool)]
+    await worker.run_cron(scheduled + timedelta(seconds=1), delay=0.5)
+
+    assert len(pool.calls) == 3
+    retry_call = pool.calls[-1]
+    assert retry_call['function'] == 'cron:b'
+    assert retry_call['job_id'] == f'cron:b:{int(scheduled.timestamp() * 1000)}'
+    assert job_b.next_run > scheduled
+
+
+async def test_run_cron_unknown_receipt_keeps_scheduled_time(caplog):
+    caplog.set_level(logging.WARNING)
+    cron_job = cron(foobar, minute=0, second=0, microsecond=123_456)
+    worker, pool = cron_worker([cron_job])
+    scheduled = at()
+    cron_job.next_run = scheduled
+    pool.receipts = [RedisError('connection lost after sending command')]
+
+    await worker.run_cron(scheduled, delay=0.5)
+
+    assert cron_job.next_run == scheduled
+    retry_job_id = f'cron:foobar:{int(scheduled.timestamp() * 1000)}'
+    assert pool.calls[0]['job_id'] == retry_job_id
+    assert any('not confirmed' in message for message in caplog.messages)
+
+    # Retrying uses the same identity, so redis-side dedup still applies if the first write did land.
+    pool.receipts = [None]
+    await worker.run_cron(scheduled + timedelta(seconds=1), delay=0.5)
+
+    assert pool.calls[1]['job_id'] == retry_job_id
+    assert cron_job.next_run > scheduled
+    assert any('already enqueued elsewhere' in message for message in caplog.messages)
+
+
+async def test_run_cron_one_failure_does_not_block_the_others():
+    failing = cron(foobar, name='cron:fail', minute=0, second=0, microsecond=123_456)
+    healthy = cron(barfoo, name='cron:ok', minute=0, second=0, microsecond=123_456)
+    worker, pool = cron_worker([failing, healthy])
+    scheduled = at()
+    failing.next_run = scheduled
+    healthy.next_run = scheduled
+    pool.receipts = [ConnectionError('redis down'), Job('ok', redis=pool)]
+
+    await worker.run_cron(scheduled, delay=0.5)
+
+    assert failing.next_run == scheduled
+    assert healthy.next_run > scheduled
+
+
+async def test_run_cron_stale_receipt_cannot_roll_cursor_back(caplog):
+    caplog.set_level(logging.DEBUG)
+    cron_job = cron(foobar, minute=0, second=0, microsecond=123_456)
+    worker, pool = cron_worker([cron_job])
+    scheduled = at()
+    cron_job.next_run = scheduled
+    first_enqueued = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def delayed_enqueue(*args, **kwargs):
+        first_enqueued.set()
+        await release_first.wait()
+        return Job('late', redis=pool)
+
+    pool.enqueue_job = delayed_enqueue
+    round_one = asyncio.create_task(worker.run_cron(scheduled, delay=0.5))
+    await first_enqueued.wait()
+
+    # Another manager already advanced the plan while the first receipt is still in flight.
+    cron_job.calculate_next(scheduled)
+    assert cron_job.next_run > scheduled
+
+    release_first.set()
+    await round_one
+
+    assert cron_job.next_run > scheduled and cron_job.next_run != scheduled
+    assert any('stale receipt ignored' in message for message in caplog.messages)
+
+
+async def test_run_cron_run_at_startup_uses_startup_time_identity():
+    cron_job = cron(foobar, run_at_startup=True)
+    worker, pool = cron_worker([cron_job])
+    startup = at(9, 59, 59)
+    pool.receipts = [Job('startup', redis=pool)]
+
+    await worker.run_cron(startup, delay=0.5)
+
+    assert pool.calls[0]['job_id'] == f'cron:foobar:{int(startup.timestamp() * 1000)}'
+    assert cron_job.next_run > startup
+
+
+async def test_run_cron_non_unique_retries_each_attempt():
+    cron_job = cron(foobar, unique=False, minute=0, second=0, microsecond=123_456)
+    worker, pool = cron_worker([cron_job])
+    scheduled = at()
+    cron_job.next_run = scheduled
+    pool.receipts = [RuntimeError('local failure'), Job('retry', redis=pool)]
+
+    await worker.run_cron(scheduled, delay=0.5)
+    assert cron_job.next_run == scheduled
+    assert pool.calls[0]['job_id'] is None
+
+    await worker.run_cron(scheduled + timedelta(seconds=1), delay=0.5)
+
+    assert cron_job.next_run > scheduled
+    assert [call['job_id'] for call in pool.calls] == [None, None]
+
+
+async def test_run_cron_two_workers_share_unique_identity():
+    scheduled = at()
+    worker_one, pool_one = cron_worker([cron(foobar, name='cron:shared', minute=0, second=0, microsecond=123_456)])
+    worker_two, pool_two = cron_worker([cron(foobar, name='cron:shared', minute=0, second=0, microsecond=123_456)])
+    worker_one.cron_jobs[0].next_run = scheduled
+    worker_two.cron_jobs[0].next_run = scheduled
+    shared_id = f'cron:shared:{int(scheduled.timestamp() * 1000)}'
+    pool_one.receipts = [Job(shared_id, redis=pool_one)]
+    pool_two.receipts = [None]
+
+    await asyncio.gather(
+        worker_one.run_cron(scheduled, delay=0.5),
+        worker_two.run_cron(scheduled, delay=0.5),
+    )
+
+    assert pool_one.calls[0]['job_id'] == shared_id
+    assert pool_two.calls[0]['job_id'] == shared_id
+    assert worker_one.cron_jobs[0].next_run > scheduled
+    assert worker_two.cron_jobs[0].next_run > scheduled
+
+
+async def test_run_cron_uses_passed_clock_for_deferral():
+    cron_job = cron(foobar, minute=10, second=0, microsecond=123_456)
+    worker, pool = cron_worker([cron_job])
+    now = at(10, 9, 59)
+    scheduled = now + timedelta(milliseconds=500)
+    cron_job.next_run = scheduled
+    pool.receipts = [Job('deferred', redis=pool)]
+
+    # The heartbeat time lags real wall-clock time; deferral must still be derived from it.
+    await worker.run_cron(now, delay=0.5)
+
+    assert pool.calls[0]['defer_until'] == scheduled
+    assert cron_job.next_run > scheduled
