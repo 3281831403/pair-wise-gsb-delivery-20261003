@@ -16,3 +16,6 @@ timezone_env_vars = 'ARQ_TIMEZONE', 'arq_timezone', 'TIMEZONE', 'timezone'
 
 # extra time after the job is expected to start when the job key should expire, 1 day in ms
 expires_extra_ms = 86_400_000
+
+# how many times to attempt the enqueue transaction when WATCH is aborted by concurrent changes
+enqueue_transaction_retries = 3

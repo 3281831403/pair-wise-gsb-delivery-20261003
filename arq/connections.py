@@ -3,6 +3,7 @@ import functools
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import Enum
 from operator import attrgetter
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union, cast
 from urllib.parse import parse_qs, urlparse
@@ -13,11 +14,43 @@ from redis.asyncio.retry import Retry
 from redis.asyncio.sentinel import Sentinel
 from redis.exceptions import RedisError, WatchError
 
-from .constants import default_queue_name, expires_extra_ms, job_key_prefix, result_key_prefix
+from .constants import (
+    default_queue_name,
+    enqueue_transaction_retries,
+    expires_extra_ms,
+    job_key_prefix,
+    result_key_prefix,
+)
 from .jobs import Deserializer, Job, JobDef, JobResult, Serializer, deserialize_job, serialize_job
 from .utils import timestamp_ms, to_ms, to_unix_ms
 
 logger = logging.getLogger('arq.connections')
+
+
+class EnqueueStatus(str, Enum):
+    """
+    Outcome of a single :func:`arq.connections.ArqRedis.enqueue_job_intent` call.
+    """
+
+    #: the job was written to the queue by this call
+    enqueued = 'enqueued'
+    #: a job with the same ID already exists, nothing was written
+    already_exists = 'already_exists'
+    #: the transaction was aborted on every attempt, whether the job landed is unknown
+    unknown = 'unknown'
+
+
+@dataclass
+class EnqueueResult:
+    """
+    Result of :func:`arq.connections.ArqRedis.enqueue_job_intent`.
+    """
+
+    #: ID of the job, checked against redis before any write was attempted
+    job_id: str
+    #: final score in the queue sorted set, unix milliseconds the job is scheduled for
+    score: int
+    status: EnqueueStatus
 
 
 @dataclass
@@ -141,7 +174,63 @@ class ArqRedis(BaseRedis):
             defaults to 24 hours plus deferring time, if any
         :param _job_try: useful when re-enqueueing jobs within a job
         :param kwargs: any keyword arguments to pass to the function
-        :return: :class:`arq.jobs.Job` instance or ``None`` if a job with this ID already exists
+        :return: :class:`arq.jobs.Job` instance or ``None`` if a job with this ID already exists,
+            or the enqueue transaction could not be confirmed after retrying
+            (use :func:`enqueue_job_intent` to distinguish the two)
+        """
+        result = await self.enqueue_job_intent(
+            function,
+            *args,
+            _job_id=_job_id,
+            _queue_name=_queue_name,
+            _defer_until=_defer_until,
+            _defer_by=_defer_by,
+            _expires=_expires,
+            _job_try=_job_try,
+            **kwargs,
+        )
+        if result.status is not EnqueueStatus.enqueued:
+            return None
+        return Job(
+            result.job_id,
+            redis=self,
+            _queue_name=_queue_name or self.default_queue_name,
+            _deserializer=self.job_deserializer,
+        )
+
+    async def enqueue_job_intent(
+        self,
+        function: str,
+        *args: Any,
+        _job_id: Optional[str] = None,
+        _queue_name: Optional[str] = None,
+        _defer_until: Optional[datetime] = None,
+        _defer_by: Union[None, int, float, timedelta] = None,
+        _expires: Union[None, int, float, timedelta] = None,
+        _job_try: Optional[int] = None,
+        **kwargs: Any,
+    ) -> EnqueueResult:
+        """
+        Enqueue a job, retrying the transaction a limited number of times when it is aborted
+        by concurrent changes to the watched job key (e.g. a cleanup of the same key).
+
+        The job intent (job ID, queue score, expiry and serialized payload) is generated once,
+        up front, so a retried enqueue keeps the originally planned schedule and arguments.
+        The job is only written after confirming that no job with the same ID exists.
+
+        :param function: Name of the function to call
+        :param args: args to pass to the function
+        :param _job_id: ID of the job, can be used to enforce job uniqueness
+        :param _queue_name: queue of the job, can be used to create job in different queue
+        :param _defer_until: datetime at which to run the job
+        :param _defer_by: duration to wait before running the job
+        :param _expires: do not start or retry a job after this duration;
+            defaults to 24 hours plus deferring time, if any
+        :param _job_try: useful when re-enqueueing jobs within a job
+        :param kwargs: any keyword arguments to pass to the function
+        :return: :class:`arq.connections.EnqueueResult` with the checked job ID, the final
+            queue score and an :class:`arq.connections.EnqueueStatus` telling whether the job
+            was written, already existed or its fate is unknown
         """
         if _queue_name is None:
             _queue_name = self.default_queue_name
@@ -153,32 +242,41 @@ class ArqRedis(BaseRedis):
         defer_by_ms = to_ms(_defer_by)
         expires_ms = to_ms(_expires)
 
-        async with self.pipeline(transaction=True) as pipe:
-            await pipe.watch(job_key)
-            if await pipe.exists(job_key, result_key_prefix + job_id):
-                await pipe.reset()
-                return None
+        # the intent is generated once, before any transaction attempt, so retries below
+        # reuse exactly these values even if the local clock has moved on in between
+        enqueue_time_ms = timestamp_ms()
+        if _defer_until is not None:
+            score = to_unix_ms(_defer_until)
+        elif defer_by_ms:
+            score = enqueue_time_ms + defer_by_ms
+        else:
+            score = enqueue_time_ms
 
-            enqueue_time_ms = timestamp_ms()
-            if _defer_until is not None:
-                score = to_unix_ms(_defer_until)
-            elif defer_by_ms:
-                score = enqueue_time_ms + defer_by_ms
-            else:
-                score = enqueue_time_ms
+        expires_ms = expires_ms or score - enqueue_time_ms + self.expires_extra_ms
 
-            expires_ms = expires_ms or score - enqueue_time_ms + self.expires_extra_ms
+        job = serialize_job(function, args, kwargs, _job_try, enqueue_time_ms, serializer=self.job_serializer)
 
-            job = serialize_job(function, args, kwargs, _job_try, enqueue_time_ms, serializer=self.job_serializer)
-            pipe.multi()
-            pipe.psetex(job_key, expires_ms, job)
-            pipe.zadd(_queue_name, {job_id: score})
-            try:
-                await pipe.execute()
-            except WatchError:
-                # job got enqueued since we checked 'job_exists'
-                return None
-        return Job(job_id, redis=self, _queue_name=_queue_name, _deserializer=self.job_deserializer)
+        status = EnqueueStatus.unknown
+        for _ in range(enqueue_transaction_retries):
+            async with self.pipeline(transaction=True) as pipe:
+                await pipe.watch(job_key)
+                if await pipe.exists(job_key, result_key_prefix + job_id):
+                    await pipe.reset()
+                    status = EnqueueStatus.already_exists
+                    break
+
+                pipe.multi()
+                pipe.psetex(job_key, expires_ms, job)
+                pipe.zadd(_queue_name, {job_id: score})
+                try:
+                    await pipe.execute()
+                except WatchError:
+                    # the transaction was aborted, e.g. by a concurrent cleanup of the watched
+                    # key; retry, re-checking first that no job with this ID has landed
+                    continue
+                status = EnqueueStatus.enqueued
+                break
+        return EnqueueResult(job_id=job_id, score=score, status=status)
 
     async def _get_job_result(self, key: bytes) -> JobResult:
         job_id = key[len(result_key_prefix) :].decode()
