@@ -7,6 +7,7 @@ module Capistrano
       def_delegators :env,
                      :configure_backend, :fetch, :set, :set_if_empty, :delete,
                      :ask, :role, :server, :primary, :validate, :append,
+                     :preview,
                      :remove, :dry_run?, :install_plugin, :any?, :is_question?,
                      :configure_scm, :scm_plugin_installed?
 

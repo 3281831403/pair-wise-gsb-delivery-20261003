@@ -68,9 +68,10 @@ module Capistrano
       # works as expected.
       #
       def assert_valid_later(key, callable)
+        validator = self
         validation_callback = proc do
-          value = callable.call
-          assert_valid_now(key, value)
+          value = validator.send(:evaluate_wrapped, key, callable)
+          validator.send(:assert_valid_now, key, value)
           value
         end
 
@@ -94,6 +95,19 @@ module Capistrano
         return if value.nil? || block.nil?
         raise Capistrano::ValidationError,
               "Value and block both passed to Configuration#set"
+      end
+
+      # Evaluates the user-supplied callable. While a preview is resolving this
+      # same key, run it inside the preview so any fetch the block performs is
+      # served by the preview (and recorded as a dependency). In a normal
+      # deploy there is no active preview, so the callable runs unchanged.
+      def evaluate_wrapped(key, callable)
+        preview = Configuration::Preview.current
+        if preview && preview.resolving?(key)
+          preview.evaluate(callable)
+        else
+          callable.call
+        end
       end
 
       class ValidatedQuestion < Question

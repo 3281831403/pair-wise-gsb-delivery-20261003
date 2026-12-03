@@ -1,4 +1,5 @@
 require_relative "configuration/filter"
+require_relative "configuration/preview"
 require_relative "configuration/question"
 require_relative "configuration/plugin_installer"
 require_relative "configuration/server"
@@ -21,7 +22,8 @@ module Capistrano
     extend Forwardable
     attr_reader :variables
     def_delegators :variables,
-                   :set, :fetch, :fetch_for, :delete, :keys, :validate
+                   :set, :fetch, :fetch_for, :delete, :keys, :validate,
+                   :preview
 
     def initialize(values={})
       @variables = ValidatedVariables.new(Variables.new(values))

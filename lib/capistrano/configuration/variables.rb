@@ -23,6 +23,7 @@ module Capistrano
         @trusted_keys = []
         @fetched_keys = []
         @locations = {}
+        @callables = {}
         @values = values
         @trusted = true
       end
@@ -37,7 +38,7 @@ module Capistrano
       def set(key, value=nil, &block)
         @trusted_keys << key if trusted? && !@trusted_keys.include?(key)
         remember_location(key)
-        values[key] = block || value
+        assign(key, block || value)
         trace_set(key)
         values[key]
       end
@@ -60,7 +61,34 @@ module Capistrano
         block ? values.fetch(key, &block) : values.fetch(key, default)
       end
 
+      # Internal use only. Returns the value as it was originally assigned to
+      # `key` before any lazy evaluation. A block (or other zero-arity
+      # callable) is returned untouched, allowing a Preview to evaluate its own
+      # copy without forcing or replacing this configuration's memoized value.
+      # Keys that were assigned plain values behave exactly like `fetch_for`.
+      def original_value_for(key, default=nil, &block)
+        return callables[key] if callables.key?(key)
+        fetch_for(key, default, &block)
+      end
+
+      # Internal use only. Hook used by Preview to evaluate a deferred block.
+      # Running the block in the preview's context keeps every nested fetch
+      # inside the same preview.
+      def evaluate_in_preview(callable)
+        Configuration::Preview.current.evaluate(callable)
+      end
+
+      # Builds an isolated Preview that can read the same configuration using
+      # simulated inputs. The preview caches its own results and never mutates
+      # this object, so the real deploy stage still evaluates its blocks
+      # independently and the read-only default / used-key bookkeeping here is
+      # unaffected. Multiple previews can coexist.
+      def preview(overrides={})
+        Preview.new(self, overrides)
+      end
+
       def delete(key)
+        callables.delete(key)
         values.delete(key)
       end
 
@@ -90,7 +118,16 @@ module Capistrano
 
       private
 
-      attr_reader :locations, :values, :fetched_keys
+      attr_reader :locations, :values, :fetched_keys, :callables
+
+      def assign(key, value)
+        if callable_without_parameters?(value)
+          callables[key] = value
+        else
+          callables.delete(key)
+        end
+        values[key] = value
+      end
 
       def trusted?
         @trusted
