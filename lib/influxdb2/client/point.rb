@@ -47,7 +47,17 @@ module InfluxDB2
       @time = time
       @precision = precision
     end
-    attr_reader :precision
+    attr_reader :name, :tags, :fields, :time, :precision
+
+    # Creates a copy of the point with +tags+ used instead of the original tag set.
+    # The original point is not modified, so callers can derive the effective tags
+    # (for example the client default tags) without mutating the caller's data.
+    #
+    # @param [Hash] tags the tag set used by the returned point
+    # @return [Point] a new point sharing the name, fields, time and precision
+    def with_tags(tags)
+      Point.new(name: @name, tags: tags, fields: @fields, time: @time, precision: @precision)
+    end
 
     # Create DataPoint instance from specified data.
     #

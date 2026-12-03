@@ -175,7 +175,7 @@ module InfluxDB2
       _check('bucket', bucket_param)
       _check('org', org_param)
 
-      _add_default_tags(data)
+      data = _add_default_tags(data)
 
       payload = _generate_payload(data, bucket: bucket_param, org: org_param, precision: precision_param)
       return nil if payload.nil?
@@ -260,25 +260,44 @@ module InfluxDB2
       end
     end
 
+    # Returns the data enriched with the client default tags without mutating
+    # the caller's objects. Tags explicitly set on a point or a hash keep their
+    # value and take precedence over the defaults. Raw line-protocol strings and
+    # inputs that are not understood keep the previous behaviour and are returned
+    # unchanged.
     def _add_default_tags(data)
       default_tags = @point_settings.default_tags
+      return data if default_tags.empty?
 
-      default_tags.each do |key, expression|
-        value = PointSettings.get_value(expression)
-        _add_default_tag(data, key, value)
+      if data.is_a?(Point)
+        _point_with_default_tags(data, default_tags)
+      elsif data.is_a?(Hash)
+        _hash_with_default_tags(data, default_tags)
+      elsif data.respond_to?(:map)
+        data.map { |item| _add_default_tags(item) }
+      else
+        data
       end
     end
 
-    def _add_default_tag(data, key, value)
-      if data.is_a?(Point)
-        data.add_tag(key, value)
-      elsif data.is_a?(Hash)
-        data[:tags][key] = value
-      elsif data.respond_to? :map
-        data.map do |item|
-          _add_default_tag(item, key, value)
-        end.reject(&:nil?)
+    def _point_with_default_tags(point, default_tags)
+      tags = point.tags.dup
+      existing_keys = tags.each_key.map { |key| key.to_s }
+      default_tags.each do |key, expression|
+        tags[key] = PointSettings.get_value(expression) unless existing_keys.include?(key.to_s)
       end
+      point.with_tags(tags)
+    end
+
+    def _hash_with_default_tags(hash, default_tags)
+      result = hash.dup
+      tags = (hash[:tags] || {}).dup
+      existing_keys = tags.each_key.map { |key| key.to_s }
+      default_tags.each do |key, expression|
+        tags[key] = PointSettings.get_value(expression) unless existing_keys.include?(key.to_s)
+      end
+      result[:tags] = tags
+      result
     end
 
     def _generate_payload(data, precision: nil, bucket: nil, org: nil)

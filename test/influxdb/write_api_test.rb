@@ -405,4 +405,110 @@ class WriteApiDefaultTagsTest < MiniTest::Test
     assert_equal '503', error.code
     assert_equal 'Service Unavailable', error.message
   end
+
+  def test_default_tags_do_not_mutate_point
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    point = InfluxDB2::Point.new(name: 'h2o')
+                           .add_tag('node', 'x')
+                           .add_field('level', 2)
+
+    @write_api.write(data: point)
+
+    assert_equal({ 'node' => 'x' }, point.tags)
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1,
+                     body: 'h2o,customer=California\ Miner,data_center=LA,id=132-987-655,node=x level=2i')
+  end
+
+  def test_default_tags_do_not_mutate_hash
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    hash = { name: 'h2o', tags: { node: 'x' }, fields: { level: 2 } }
+
+    @write_api.write(data: hash)
+
+    assert_equal({ node: 'x' }, hash[:tags])
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1,
+                     body: 'h2o,customer=California\ Miner,data_center=LA,id=132-987-655,node=x level=2i')
+  end
+
+  def test_explicit_tag_takes_precedence_over_default
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    settings = InfluxDB2::PointSettings.new(default_tags: { 'id' => 'default-id', 'lane' => 'blue' })
+    write_api = @client.create_write_api(write_options: InfluxDB2::SYNCHRONOUS, point_settings: settings)
+
+    point = InfluxDB2::Point.new(name: 'h2o').add_tag('id', 'explicit-id').add_field('level', 2)
+    write_api.write(data: point)
+
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: 'h2o,id=explicit-id,lane=blue level=2i')
+    assert_equal({ 'id' => 'explicit-id' }, point.tags)
+  end
+
+  def test_shared_point_isolated_between_clients_with_different_defaults
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    point = InfluxDB2::Point.new(name: 'h2o').add_tag('node', 'x').add_field('level', 2)
+
+    client_a = @client.create_write_api(
+      write_options: InfluxDB2::SYNCHRONOUS,
+      point_settings: InfluxDB2::PointSettings.new(default_tags: { 'lane' => 'blue' }))
+    client_b = @client.create_write_api(
+      write_options: InfluxDB2::SYNCHRONOUS,
+      point_settings: InfluxDB2::PointSettings.new(default_tags: { 'lane' => 'green' }))
+
+    client_a.write(data: point)
+    client_b.write(data: point)
+
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: 'h2o,id=132-987-655,lane=blue,node=x level=2i')
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: 'h2o,id=132-987-655,lane=green,node=x level=2i')
+    assert_equal({ 'node' => 'x' }, point.tags)
+  end
+
+  def test_default_tags_apply_to_nested_collections
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    point = InfluxDB2::Point.new(name: 'p').add_field('level', 2)
+    hash = { name: 'h', fields: { level: 3 } }
+
+    @write_api.write(data: ['h2o,location=west value=33i 15', [point, hash], nil, ''])
+
+    expected = 'h2o,location=west value=33i 15'\
+               "\np,customer=California\\ Miner,data_center=LA,id=132-987-655 level=2i"\
+               "\nh,customer=California\\ Miner,data_center=LA,id=132-987-655 level=3i"
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: expected)
+    assert_equal({}, point.tags)
+    refute(hash.key?(:tags))
+  end
+
+  def test_dynamic_default_tag_is_evaluated_per_write
+    stub_request(:any, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns')
+      .to_return(status: 204)
+
+    ENV['dynamic_lane'] = 'blue'
+    settings = InfluxDB2::PointSettings.new(default_tags: { 'lane' => '${env.dynamic_lane}' })
+    write_api = @client.create_write_api(write_options: InfluxDB2::SYNCHRONOUS, point_settings: settings)
+
+    write_api.write(data: InfluxDB2::Point.new(name: 'h2o').add_field('level', 2))
+    ENV['dynamic_lane'] = 'green'
+    write_api.write(data: InfluxDB2::Point.new(name: 'h2o').add_field('level', 2))
+
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: 'h2o,id=132-987-655,lane=blue level=2i')
+    assert_requested(:post, 'http://localhost:8086/api/v2/write?bucket=my-bucket&org=my-org&precision=ns',
+                     times: 1, body: 'h2o,id=132-987-655,lane=green level=2i')
+  ensure
+    ENV.delete('dynamic_lane')
+  end
 end
