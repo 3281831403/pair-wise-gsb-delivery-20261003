@@ -146,6 +146,94 @@ describe Sidekiq::Metrics do
     end
   end
 
+  describe "flush retries" do
+    it "retries only unconfirmed segments in their original window" do
+      state = {data: Hash.new(0), commands: [], fail_fine: false}
+      conn = Object.new
+      conn.define_singleton_method(:pipelined) { |&block| block.call(self) }
+      conn.define_singleton_method(:bitfield) do |key, *|
+        state[:commands] << [:bitfield, key]
+        state[:data][key] += 1
+      end
+      conn.define_singleton_method(:expire) { |key, _ttl| state[:commands] << [:expire, key] }
+      conn.define_singleton_method(:hincrby) do |bucket, field, value|
+        state[:commands] << [:hincrby, bucket, field]
+        raise IOError, "fine bucket failed" if state[:fail_fine] && bucket.end_with?("22:03")
+        state[:data][bucket] += value if field.end_with?("|p")
+      end
+
+      smet = Sidekiq::Metrics::ExecutionTracker.new(@config)
+      smet.define_singleton_method(:redis) { |&block| block.call(conn) }
+
+      t1 = Time.utc(2022, 7, 22, 22, 3)
+      t2 = t1 + 60
+      smet.track("critical", "Work") {}
+      state[:fail_fine] = true
+      assert_raises(IOError) { smet.flush(t1) }
+
+      assert_equal 1, state[:data]["j|220722|22:0"]
+      assert_equal 0, state[:data]["j|220722|22:03"]
+
+      smet.track("critical", "Work") {}
+      state[:fail_fine] = false
+      smet.flush(t2)
+
+      assert_equal 2, state[:data]["j|220722|22:0"]
+      assert_equal 1, state[:data]["j|220722|22:03"]
+      assert_equal 1, state[:data]["j|220722|22:04"]
+      assert_equal 1, state[:commands].count { |cmd| cmd == [:bitfield, "h|Work-22-22:3"] }
+      assert_equal 1, state[:commands].count { |cmd| cmd == [:bitfield, "h|Work-22-22:4"] }
+      assert_empty smet.instance_variable_get(:@pending)
+    end
+
+    it "deduplicates a segment which committed before the reply was lost" do
+      state = {data: Hash.new(0), marks: Hash.new { |h, k| h[k] = {} }, lose_reply: true}
+      conn = Object.new
+      conn.define_singleton_method(:pipelined) { |&block| block.call(self) }
+      conn.define_singleton_method(:bitfield) { |key, *| state[:data][key] += 1 }
+      conn.define_singleton_method(:expire) { |*| }
+      conn.define_singleton_method(:hincrby) do |bucket, field, value|
+        state[:data][bucket] += value.to_i if field.end_with?("|p")
+      end
+      conn.define_singleton_method(:del) { |key| state[:marks].delete(key) }
+      conn.define_singleton_method(:script) { |_cmd, _body| "dedup-sha" }
+      conn.define_singleton_method(:evalsha) do |_sha, keys, argv|
+        key = keys.first
+        segment = argv[0]
+        next 0 if state[:marks][key][segment]
+
+        index = 2
+        while index < argv.length
+          argc = argv[index + 1].to_i
+          public_send(argv[index], *argv[(index + 2), argc])
+          index += argc + 2
+        end
+        state[:marks][key][segment] = true
+        if state[:lose_reply] && segment == "2"
+          state[:lose_reply] = false
+          raise IOError, "reply lost"
+        end
+        1
+      end
+
+      smet = Sidekiq::Metrics::ExecutionTracker.new(@config)
+      smet.define_singleton_method(:redis) { |&block| block.call(conn) }
+
+      t1 = Time.utc(2022, 7, 22, 22, 3)
+      t2 = t1 + 60
+      smet.track("critical", "Work") {}
+      assert_raises(IOError) { smet.flush(t1) }
+      smet.track("critical", "Work") {}
+      smet.flush(t2)
+
+      assert_equal 2, state[:data]["j|220722|22:0"]
+      assert_equal 1, state[:data]["j|220722|22:03"]
+      assert_equal 1, state[:data]["j|220722|22:04"]
+      assert_empty state[:marks]
+      assert_empty smet.instance_variable_get(:@pending)
+    end
+  end
+
   describe "querying" do
     it "handles empty metrics" do
       q = Sidekiq::Metrics::Query.new(now: fixed_time)

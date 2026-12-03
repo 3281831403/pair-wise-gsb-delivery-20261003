@@ -90,18 +90,28 @@ module Sidekiq
         conn.bitfield_ro(key, *FETCH)
       end
 
-      def persist(conn, now = Time.now)
-        buckets, @buckets = @buckets, []
+      # Build the commands needed to persist this histogram without changing
+      # the in-memory buckets. Callers which need to confirm the write before
+      # dropping them (the execution tracker) use this form.
+      def redis_commands(now = Time.now)
         window = now.utc.strftime("%-d-%-H:%-M")
         key = "h|#{@klass}-#{window}"
         cmd = [key, "OVERFLOW", "SAT"]
-        buckets.each_with_index do |counter, idx|
+        @buckets.each_with_index do |counter, idx|
           val = counter.value
           cmd << "INCRBY" << "u16" << "##{idx}" << val.to_s if val > 0
         end
 
-        conn.bitfield(*cmd) if cmd.size > 3
-        conn.expire(key, HISTOGRAM_TTL)
+        commands = []
+        commands << [:bitfield, cmd] if cmd.size > 3
+        commands << [:expire, [key, HISTOGRAM_TTL]]
+        [key, commands]
+      end
+
+      def persist(conn, now = Time.now)
+        key, commands = redis_commands(now)
+        commands.each { |name, args| conn.public_send(name, *args) }
+        @buckets = []
         key
       end
     end
