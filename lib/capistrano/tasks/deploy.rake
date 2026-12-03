@@ -1,3 +1,5 @@
+require "capistrano/rollback_plan"
+
 namespace :deploy do
   task :starting do
     invoke "deploy:print_config_variables" if fetch(:print_config_variables, false)
@@ -217,23 +219,27 @@ namespace :deploy do
   end
 
   task :rollback_release_path do
-    on release_roles(:all) do
-      releases = capture(:ls, "-xt", releases_path).split
-      if releases.count < 2
-        error t(:cannot_rollback)
+    # First gather what actually exists on every target host, including the
+    # currently published release. A single release valid across all hosts is
+    # decided before any host switches; on failure nothing is written to the
+    # shared settings and no host performs the switch.
+    manifests = collect_release_manifests
+
+    begin
+      plan = resolve_rollback_plan(manifests)
+    rescue Capistrano::RollbackPlan::NoPlanError => plan_error
+      messages = rollback_plan_error_messages(plan_error)
+      on release_roles(:all) do
+        messages.each { |message| error message }
         exit 1
       end
+      next
+    end
 
-      rollback_release = ENV["ROLLBACK_RELEASE"]
-      index = rollback_release.nil? ? 1 : releases.index(rollback_release)
-      if index.nil?
-        error t(:cannot_found_rollback_release, release: rollback_release)
-        exit 1
+    on release_roles(:all) do |host|
+      if plan.hosts_already_current.include?(host.to_s)
+        info t(:rollback_already_current, host: host.to_s, release: plan.target)
       end
-
-      last_release = releases[index]
-      set_release_path(last_release)
-      set(:rollback_timestamp, last_release)
     end
   end
 

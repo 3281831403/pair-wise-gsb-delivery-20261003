@@ -1,5 +1,6 @@
 require "capistrano/dsl/task_enhancements"
 require "capistrano/dsl/paths"
+require "capistrano/dsl/rollback"
 require "capistrano/dsl/stages"
 require "capistrano/dsl/env"
 require "capistrano/configuration/filter"
@@ -9,6 +10,7 @@ module Capistrano
     include TaskEnhancements
     include Env
     include Paths
+    include Rollback
     include Stages
 
     def invoke(task_name, *args)
