@@ -1020,6 +1020,8 @@ The nursery API
 
    .. automethod:: start(async_fn, *args, name = None)
 
+   .. automethod:: start_many(async_fns, *args, name = None)
+
    .. automethod:: start_soon(async_fn, *args, name = None)
 
 .. attribute:: TASK_STATUS_IGNORED

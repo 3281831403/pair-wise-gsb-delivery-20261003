@@ -68,6 +68,7 @@ if TYPE_CHECKING:
         Awaitable,
         Callable,
         Generator,
+        Iterable,
         Iterator,
         Sequence,
     )
@@ -1070,6 +1071,116 @@ class _TaskStatus(TaskStatus[StatusT]):
         self._old_nursery._check_nursery_closed()
 
 
+# This code needs to be read alongside the code from Nursery.start_many to
+# make sense. Unlike _TaskStatus, none of the children are reparented until
+# *every* child has called started(), so the tasks keep running underneath the
+# temporary nursery for the whole duration of the start_many() call.
+@attrs.define(eq=False, repr=False, slots=False)
+class _GroupTaskStatus(TaskStatus[StatusT]):
+    _group: "_GroupStartState[object]"
+    _value: StatusT | type[_NoStatus] = _NoStatus
+
+    def __repr__(self) -> str:
+        return f"<Group task status object at {id(self):#x}>"
+
+    @overload
+    def started(self: _GroupTaskStatus[None]) -> None: ...
+
+    @overload
+    def started(self, value: StatusT) -> None: ...
+
+    def started(self, value: StatusT | None = None) -> None:
+        if self._value is not _NoStatus:
+            raise RuntimeError("called 'started' twice on the same task status")
+        self._value = cast("StatusT", value)  # If None, StatusT == None
+        self._group._mark_ready(self)
+
+
+class _GroupStartState:
+    # Coordinates the child tasks spawned by a single Nursery.start_many()
+    # call. The children all run inside the same temporary nursery, and are
+    # only moved into the caller's nursery once every member has reported
+    # readiness. If any member fails early, the temporary nursery is torn
+    # down instead, which cancels exactly this group and leaves the rest of
+    # the caller's nursery untouched.
+    def __init__(
+        self,
+        old_nursery: Nursery,
+        new_nursery: Nursery,
+        expected: int,
+    ) -> None:
+        self._old_nursery = old_nursery
+        self._new_nursery = new_nursery
+        self._expected = expected
+        self._statuses: list[_GroupTaskStatus[StatusT]] = []
+        self._ready_count = 0
+        self._delivered = False
+
+    def make_status(self) -> _GroupTaskStatus[StatusT]:
+        status: _GroupTaskStatus[StatusT] = _GroupTaskStatus(group=self)
+        self._statuses.append(status)
+        return status
+
+    def _mark_ready(self, status: _GroupTaskStatus[StatusT]) -> None:
+        # If the temporary nursery is cancelled (the start_many() call itself
+        # was cancelled, or a sibling failed), then the group is never going
+        # to be delivered; mirror _TaskStatus.started() and do nothing, the
+        # child will be wound down by the nursery teardown.
+        assert self._old_nursery._cancel_status is not None
+        if self._old_nursery._cancel_status.effectively_cancelled:
+            return
+        assert not self._new_nursery._closed
+        self._ready_count += 1
+        if self._ready_count == self._expected:
+            self._deliver()
+
+    def _recorded_exit(self, status: _GroupTaskStatus[StatusT]) -> bool:
+        # Bookkeeping for a member task that has finished. Returns True if the
+        # member had reported readiness (or the group was already being torn
+        # down), so its exit needs no special handling. A False result means a
+        # member returned normally without ever reporting readiness, while the
+        # group was still viable; the caller turns that into an explicit error
+        # rather than letting start_many() wait forever.
+        return status._value is not _NoStatus or self._delivered
+
+    def _deliver(self) -> None:
+        # Called once, when the last member reports ready. Move everything
+        # underneath the temporary nursery over to the caller's nursery in a
+        # single step, so the whole group becomes visible together.
+        assert not self._delivered
+        self._delivered = True
+
+        old_nursery = self._old_nursery
+        new_nursery = self._new_nursery
+
+        tasks = old_nursery._children
+        old_nursery._children = set()
+        for task in tasks:
+            task._parent_nursery = new_nursery
+            task._eventual_parent_nursery = None
+            new_nursery._children.add(task)
+
+        # Move the whole cancel-status subtree, including any cancel scopes
+        # or nested nurseries that the children created while initializing.
+        # Break everything off from the old nursery before attaching it to
+        # the new one, in case reparenting triggers an abort_fn that cancels
+        # the old nursery.
+        cancel_status_children = old_nursery._cancel_status.children
+        cancel_status_tasks = set(old_nursery._cancel_status.tasks)
+        cancel_status_tasks.discard(old_nursery._parent_task)
+        for cancel_status in cancel_status_children:
+            cancel_status.parent = None
+        for task in cancel_status_tasks:
+            task._activate_cancel_status(None)
+        for cancel_status in cancel_status_children:
+            cancel_status.parent = new_nursery._cancel_status
+        for task in cancel_status_tasks:
+            task._activate_cancel_status(new_nursery._cancel_status)
+
+        assert not old_nursery._children
+        old_nursery._check_nursery_closed()
+
+
 @attrs.define(slots=False)
 class NurseryManager:
     """Nursery context manager.
@@ -1470,6 +1581,128 @@ class Nursery(metaclass=NoPublicConstructor):
             if task_status._value is _NoStatus:
                 raise RuntimeError("child exited without calling task_status.started()")
             return task_status._value
+        finally:
+            self._pending_starts -= 1
+            self._check_nursery_closed()
+
+    async def start_many(
+        self,
+        async_fns: Iterable[Callable[..., Awaitable[Any]]],
+        *args: object,
+        name: object = None,
+    ) -> list[Any]:
+        r"""Creates and initializes a group of interdependent child tasks.
+
+        Like :meth:`start`, but starts several tasks at once and blocks until
+        *every* one of them has called
+        :meth:`task_status.started() <TaskStatus.started>`. None of the
+        children are moved into this nursery until the whole group is ready,
+        so code waiting on this call will not start sending traffic at a
+        partially initialized group.
+
+        Each item in ``async_fns`` must accept a ``task_status`` keyword
+        argument, exactly like with :meth:`start`, and is spawned as
+        ``async_fn(*args, task_status=...)``. When every member has reported
+        readiness, :meth:`start_many` returns a list holding the values passed
+        to each :meth:`~TaskStatus.started` call, in the same order as
+        ``async_fns``.
+
+        The whole group runs underneath a temporary nursery until it is ready,
+        so failure is contained:
+
+        * If any child raises before calling
+          :meth:`~TaskStatus.started` (or exits without calling it), then the
+          temporary nursery is cancelled. This cancels only the other members
+          of *this* group -- including ones that already called
+          :meth:`~TaskStatus.started` -- while unrelated tasks already living
+          in this nursery keep running. The original exception then propagates
+          out of :meth:`start_many`.
+        * If :meth:`start_many` itself is cancelled before the group is ready,
+          the temporary nursery is cancelled and every member is wound down;
+          members that have not reached a checkpoint yet never get a chance to
+          block on a group that will never become ready.
+
+        Once the group has been delivered, all of its tasks are ordinary
+          children of this nursery: they are kept alive until the nursery
+          closes, and if one later fails it is handled exactly like any other
+          nursery child.
+
+        Raises:
+            RuntimeError: If this nursery is no longer open, or a child exits
+                without calling
+                :meth:`task_status.started() <TaskStatus.started>`.
+        """
+        fns = list(async_fns)
+        if self._closed:
+            raise RuntimeError("Nursery is closed to new arrivals")
+        try:
+            self._pending_starts += 1
+            # As in start(), a strict temporary nursery lets us unwrap any
+            # exception group so pre-started() failures surface directly
+            # without an extra wrapping layer. See #2611.
+            try:
+                async with open_nursery(strict_exception_groups=True) as old_nursery:
+                    group: _GroupStartState[object] = _GroupStartState(
+                        old_nursery,
+                        self,
+                        len(fns),
+                    )
+                    for async_fn in fns:
+                        task_status = group.make_status()
+
+                        async def group_member(
+                            fn: Callable[..., Awaitable[Any]],
+                            member_args: tuple[object, ...],
+                            member_status: _GroupTaskStatus[object],
+                        ) -> None:
+                            try:
+                                await fn(*member_args, task_status=member_status)
+                            finally:
+                                ready_or_torn_down = group._recorded_exit(
+                                    member_status,
+                                )
+                            if not ready_or_torn_down:
+                                # Returned normally without ever reporting
+                                # ready, while the group was still viable: fail
+                                # explicitly instead of waiting forever.
+                                raise RuntimeError(
+                                    "child exited without calling "
+                                    "task_status.started()",
+                                )
+
+                        thunk = functools.partial(
+                            group_member,
+                            async_fn,
+                            args,
+                            task_status,
+                        )
+                        task = GLOBAL_RUN_CONTEXT.runner.spawn_impl(
+                            thunk,
+                            (),
+                            old_nursery,
+                            name,
+                        )
+                        task._eventual_parent_nursery = self
+                    # Wait until either every member calls started() (the whole
+                    # group gets reparented inside _GroupStartState) or the
+                    # temporary nursery is torn down by an error/cancellation.
+            except BaseExceptionGroup as exc_group:
+                # Cancelled exceptions are how the temporary nursery's own
+                # cancel scope reports the winding-down of the group; drop them
+                # so cancellation propagates naturally instead of being wrapped
+                # into a group. Whatever remains is real initialization
+                # failure(s) from the members.
+                _, remaining = exc_group.split(Cancelled)
+                if remaining is None:
+                    raise
+                real_errors = list(remaining.exceptions)
+                if len(real_errors) == 1:
+                    # Match start(): surface a single pre-started() error
+                    # directly, without an extra ExceptionGroup layer.
+                    raise_saving_context(real_errors[0])
+                raise
+
+            return [status._value for status in group._statuses]
         finally:
             self._pending_starts -= 1
             self._check_nursery_closed()

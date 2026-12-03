@@ -1,0 +1,1 @@
+`Nursery.start_many` now starts a group of interdependent tasks together, blocking until every member has called `task_status.started()` and only then moving the whole group into the nursery. If any member fails to initialize, only that group is cancelled and unwound while unrelated tasks in the nursery keep running.

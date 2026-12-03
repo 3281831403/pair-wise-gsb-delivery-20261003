@@ -24,8 +24,9 @@ import pytest
 import sniffio
 
 from ... import _core
+from ..._sync import Event
 from ..._threads import to_thread_run_sync
-from ..._timeouts import fail_after, sleep
+from ..._timeouts import fail_after, move_on_after, sleep
 from ...testing import (
     Sequencer,
     assert_checkpoints,
@@ -2933,6 +2934,266 @@ async def test_start_exception_preserves_cause_and_context() -> None:
     ):
         async with _core.open_nursery() as nursery:
             await nursery.start(task)
+
+
+async def test_nursery_start_many_happy_path(autojump_clock: _core.MockClock) -> None:
+    async def sleep_then_start(
+        seconds: float,
+        *,
+        task_status: _core.TaskStatus[float] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await sleep(seconds)
+        task_status.started(seconds)
+        await sleep_forever()
+
+    async with _core.open_nursery() as nursery:
+        assert len(nursery.child_tasks) == 0
+        t0 = _core.current_time()
+        values = await nursery.start_many(
+            [
+                functools.partial(sleep_then_start, 1),
+                functools.partial(sleep_then_start, 2),
+            ],
+        )
+        # The call only returns once the slowest member is ready, and gives
+        # back each started() value in input order.
+        assert _core.current_time() - t0 == 2
+        assert values == [1, 2]
+        assert len(nursery.child_tasks) == 2
+        nursery.cancel_scope.cancel()
+
+
+async def test_nursery_start_many_empty() -> None:
+    async with _core.open_nursery() as nursery:
+        assert await nursery.start_many([]) == []
+        assert len(nursery.child_tasks) == 0
+
+
+async def test_nursery_start_many_failure_cancels_only_group() -> None:
+    # History task H keeps running; A starts, B fails to initialize. Only the
+    # new group (including the already-started A) is wound down, and the
+    # caller sees B's error.
+    history_ready = Event()
+    a_cancelled = Event()
+
+    async def history() -> None:
+        history_ready.set()
+        await sleep_forever()
+
+    async def member_a(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started()
+        try:
+            await sleep_forever()
+        except _core.Cancelled:
+            a_cancelled.set()
+            raise
+
+    class BInitFailed(Exception):
+        pass
+
+    async def member_b(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await _core.checkpoint()
+        raise BInitFailed("boom")
+
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(history)
+        await history_ready.wait()
+
+        with pytest.raises(BInitFailed, match="boom"):
+            await nursery.start_many([member_a, member_b])
+
+        # A finished its own cleanup and is gone; H is untouched.
+        await a_cancelled.wait()
+        assert len(nursery.child_tasks) == 1
+        nursery.cancel_scope.cancel()
+
+
+async def test_nursery_start_many_retry_after_failure() -> None:
+    async def worker(
+        ident: str,
+        *,
+        task_status: _core.TaskStatus[str] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started(ident)
+        await sleep_forever()
+
+    async def flaky(
+        attempts: list[bool],
+        *,
+        task_status: _core.TaskStatus[str] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        if attempts:
+            attempts.pop()
+            raise KeyError("not yet")
+        task_status.started("b")
+        await sleep_forever()
+
+    async with _core.open_nursery() as nursery:
+        attempts = [True]
+        with pytest.raises(KeyError):
+            await nursery.start_many(
+                [
+                    functools.partial(worker, "a"),
+                    functools.partial(flaky, attempts),
+                ],
+            )
+        assert len(nursery.child_tasks) == 0
+
+        # Retry succeeds: the whole group is delivered and start_many returns.
+        values = await nursery.start_many(
+            [
+                functools.partial(worker, "a"),
+                functools.partial(flaky, attempts),
+            ],
+        )
+        assert values == ["a", "b"]
+        assert len(nursery.child_tasks) == 2
+        nursery.cancel_scope.cancel()
+
+
+async def test_nursery_start_many_cancelled_before_ready() -> None:
+    reached_started = Event()
+
+    async def slow_member(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await sleep(10)
+        task_status.started()
+        reached_started.set()
+        await sleep_forever()
+
+    async def scenario() -> None:
+        async with _core.open_nursery() as nursery:
+            await nursery.start_many([slow_member, slow_member])
+
+    with _core.CancelScope() as scope:
+        scope.cancel()
+        with pytest.raises(_core.Cancelled):
+            await scenario()
+    assert not reached_started.is_set()
+
+    # Deadline-driven cancellation must also not leak any tasks.
+    with move_on_after(0.1):
+        async with _core.open_nursery() as nursery:
+            await nursery.start_many([slow_member, slow_member])
+    assert not reached_started.is_set()
+    assert len(nursery.child_tasks) == 0
+
+
+async def test_nursery_start_many_post_delivery_failure() -> None:
+    # Once delivered, a member failing later is handled like any other nursery
+    # child (an exception group out of the nursery), not via start_many.
+    async def quiet_member(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started()
+        await sleep_forever()
+
+    async def failing_member(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started()
+        await _core.checkpoint()
+        raise ValueError("late failure")
+
+    with pytest.RaisesGroup(pytest.RaisesExc(ValueError, match="late failure")):
+        async with _core.open_nursery() as nursery:
+            values = await nursery.start_many([quiet_member, failing_member])
+            assert values == [None, None]
+
+
+async def test_nursery_start_many_child_exits_without_started() -> None:
+    async def good(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started()
+        await sleep_forever()
+
+    async def exits_early(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await _core.checkpoint()
+
+    async with _core.open_nursery() as nursery:
+        with pytest.raises(RuntimeError, match="exited without calling"):
+            await nursery.start_many([good, exits_early])
+        assert len(nursery.child_tasks) == 0
+
+
+async def test_nursery_start_many_closed_nursery() -> None:
+    async with _core.open_nursery() as nursery:
+        pass
+    with pytest.raises(RuntimeError, match="closed to new arrivals"):
+        await nursery.start_many([])
+
+
+async def test_nursery_start_many_multiple_initialization_errors() -> None:
+    async def fail_value_error(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await wait_all_tasks_blocked()
+        raise ValueError("first")
+
+    async def fail_key_error(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        await wait_all_tasks_blocked()
+        raise KeyError("second")
+
+    async with _core.open_nursery() as nursery:
+        with pytest.RaisesGroup(ValueError, KeyError):
+            await nursery.start_many([fail_value_error, fail_key_error])
+        assert len(nursery.child_tasks) == 0
+
+
+async def test_nursery_start_many_passes_shared_args() -> None:
+    seen: list[int] = []
+
+    async def member(
+        label: int,
+        *,
+        task_status: _core.TaskStatus[int] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        seen.append(label)
+        task_status.started(label)
+        await sleep_forever()
+
+    async with _core.open_nursery() as nursery:
+        values = await nursery.start_many(
+            [functools.partial(member, 1), functools.partial(member, 2)],
+        )
+        assert values == [1, 2]
+        assert sorted(seen) == [1, 2]
+        nursery.cancel_scope.cancel()
+
+
+async def test_nursery_start_many_double_started_rejected() -> None:
+    async def double_caller(
+        *,
+        task_status: _core.TaskStatus[None] = _core.TASK_STATUS_IGNORED,
+    ) -> None:
+        task_status.started()
+        with pytest.raises(RuntimeError, match="called 'started' twice"):
+            task_status.started()
+        await sleep_forever()
+
+    async with _core.open_nursery() as nursery:
+        await nursery.start_many([double_caller, double_caller])
+        assert len(nursery.child_tasks) == 2
+        nursery.cancel_scope.cancel()
 
 
 async def test_internal_error_old_nursery_multiple_tasks() -> None:
