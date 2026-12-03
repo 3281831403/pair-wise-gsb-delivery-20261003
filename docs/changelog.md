@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+- Add `installer.build_installation_plan`, a preflight entry point that
+  resolves every wheel member (including generated entry-point scripts) to its
+  destination and checks the resulting index for collisions before anything is
+  created.
+- Detect wheel-internal destination collisions (e.g. when `purelib` and
+  `platlib` point at the same directory) and raise
+  `installer.exceptions.WheelInternalCollision`, reporting both source members
+  and their shared landing point. Such collisions are always rejected, even
+  when `overwrite_existing` is enabled; that option only covers files already
+  present on disk.
+- Add `case_sensitive` to `SchemeDictionaryDestination`, so destination path
+  collision checks follow the target filesystem's explicit case convention
+  instead of the machine running the installer.
+- `install` now installs from the pre-validated plan, so file placement is
+  decided once during preflight and reused for the writes.
+
 ## v1.1.0 (Oct 12, 2026)
 - Add early return when there are no optimization levels to compile bytecode for (#341)
 - Avoid building a `pathlib.Path` object for each record entry (#342)

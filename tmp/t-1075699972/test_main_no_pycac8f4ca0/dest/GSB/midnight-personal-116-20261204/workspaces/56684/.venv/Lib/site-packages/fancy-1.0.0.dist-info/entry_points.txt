@@ -1,0 +1,5 @@
+[console_scripts]
+fancy = fancy:main
+
+[gui_scripts]
+fancy-gui = fancy:main

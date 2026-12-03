@@ -1,0 +1,6 @@
+#!/my/python
+import sys
+from my_module import my_function
+if __name__ == "__main__":
+    sys.argv[0] = sys.argv[0].removesuffix(".exe")
+    sys.exit(my_function())

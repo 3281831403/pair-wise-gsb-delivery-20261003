@@ -1,14 +1,19 @@
 import hashlib
 import textwrap
 from io import BytesIO
+from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from installer import install
+from installer._core import build_installation_plan
+from installer.destinations import SchemeDictionaryDestination
 from installer.exceptions import InvalidWheelSource
+from installer.exceptions import WheelInternalCollision
 from installer.records import RecordEntry
 from installer.sources import WheelSource
+from installer.utils import SCHEME_NAMES
 
 
 # --------------------------------------------------------------------------------------
@@ -987,3 +992,109 @@ class TestInstall:
         assert sub_good_path in record_paths
         assert top_pycache_path not in record_paths
         assert sub_pycache_path not in record_paths
+
+
+def _make_colliding_wheel():
+    # A package-root member (purelib, since Root-Is-Purelib is true) and a
+    # .data/platlib member that both resolve to "a.py" inside their scheme.
+    return FakeWheelSource(
+        distribution="fancy",
+        version="1.0.0",
+        regular_files={
+            "a.py": b"# root member, goes through the purelib scheme\n",
+            "fancy-1.0.0.data/platlib/a.py": b"# platlib scheme member\n",
+        },
+        dist_info_files={
+            "WHEEL": b"""\
+                Wheel-Version: 1.0
+                Generator: magic (1.0.0)
+                Root-Is-Purelib: true
+                Tag: py3-none-any
+            """,
+            "METADATA": b"""\
+                Metadata-Version: 2.1
+                Name: fancy
+                Version: 1.0.0
+            """,
+        },
+    )
+
+
+def _scheme_dict(root, *, shared_platlib=False):
+    paths = {scheme: str(root / scheme) for scheme in SCHEME_NAMES}
+    if shared_platlib:
+        paths["platlib"] = paths["purelib"]
+    for path in set(paths.values()):
+        Path(path).mkdir(parents=True, exist_ok=True)
+    return paths
+
+
+class TestPreflightInstallation:
+    def test_collision_reports_origins_and_target_and_writes_nothing(
+        self, tmp_path
+    ):
+        scheme_dict = _scheme_dict(tmp_path, shared_platlib=True)
+        destination = SchemeDictionaryDestination(
+            scheme_dict, "/my/python", "posix"
+        )
+        source = _make_colliding_wheel()
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            build_installation_plan(source, destination, {})
+
+        collision = ctx.value.collisions[0]
+        assert collision[0] == "a.py"
+        assert collision[1] == "fancy-1.0.0.data/platlib/a.py"
+        assert collision[2].replace("\\", "/").endswith("purelib/a.py")
+
+        # The shared landing point must remain completely untouched.
+        purelib = Path(scheme_dict["purelib"])
+        assert list(purelib.rglob("*")) == []
+
+    def test_install_raises_before_creating_anything(self, tmp_path):
+        scheme_dict = _scheme_dict(tmp_path, shared_platlib=True)
+        destination = SchemeDictionaryDestination(
+            scheme_dict, "/my/python", "posix"
+        )
+        source = _make_colliding_wheel()
+
+        with pytest.raises(WheelInternalCollision):
+            install(source, destination, {})
+
+        for root in scheme_dict.values():
+            assert list(Path(root).rglob("*")) == []
+
+    def test_distinct_targets_install_wheel_completely(self, tmp_path):
+        scheme_dict = _scheme_dict(tmp_path, shared_platlib=False)
+        destination = SchemeDictionaryDestination(
+            scheme_dict, "/my/python", "posix"
+        )
+        source = _make_colliding_wheel()
+
+        install(source, destination, {})
+
+        purelib_a = Path(scheme_dict["purelib"]) / "a.py"
+        platlib_a = Path(scheme_dict["platlib"]) / "a.py"
+        assert purelib_a.is_file()
+        assert platlib_a.is_file()
+        assert purelib_a.read_bytes() == b"# root member, goes through the purelib scheme\n"
+        assert platlib_a.read_bytes() == b"# platlib scheme member\n"
+
+        # The RECORD is still produced for a successful install.
+        assert (
+            Path(scheme_dict["purelib"]) / "fancy-1.0.0.dist-info" / "RECORD"
+        ).is_file()
+
+    def test_plan_is_the_source_of_truth_for_writes(self, tmp_path):
+        scheme_dict = _scheme_dict(tmp_path, shared_platlib=False)
+        destination = SchemeDictionaryDestination(
+            scheme_dict, "/my/python", "posix"
+        )
+        source = _make_colliding_wheel()
+
+        plan = build_installation_plan(source, destination, {})
+        destinations = sorted(
+            (entry.scheme, entry.destination_path) for entry in plan.files
+        )
+        assert ("platlib", "a.py") in destinations
+        assert ("purelib", "a.py") in destinations

@@ -36,3 +36,25 @@ implementations to be more powerful and flexible.
 Most of these tasks can either be delegated to utilities provided in this
 library (eg: script generation), or to the Python standard library (eg:
 generating `.pyc` files).
+
+## Preflight and wheel-internal collisions
+
+`installer.build_installation_plan` performs the install as a dry run: it
+applies the wheel's scheme rules, asks the destination where every member and
+generated entry-point script would land, and builds a single index of those
+concrete locations. The returned plan is the only mapping used while writing,
+so placement is never recomputed after the check.
+
+Two distinct wheel members resolving to the same location are a *wheel-internal
+collision*. They are reported up front (via
+`installer.exceptions.WheelInternalCollision`, naming both source members and
+the shared target) before any directory or file is created. This is independent
+of the destination's `overwrite_existing` option: that option only governs
+files already present on disk before the install, never two members of the same
+wheel. Identical contents do not change this -- preflight never inspects bytes
+to merge entries, so the mapping stays deterministic.
+
+Whether paths that differ only in letter case collide is controlled by the
+destination's case convention rather than the machine running the installer.
+A case-insensitive deployment target treats `A.py` and `a.py` as one location
+even though they look different in the archive.

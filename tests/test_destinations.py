@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from installer._core import FilePlan, ScriptPlan
 from installer.destinations import SchemeDictionaryDestination, WheelDestination
+from installer.exceptions import WheelInternalCollision
 from installer.records import RecordEntry
 from installer.scripts import Script
 from installer.utils import SCHEME_NAMES
@@ -197,3 +199,311 @@ class TestSchemeDictionaryDestination:
     def test_blocking_path_traversal(self, destination):
         with pytest.raises(ValueError):
             destination._path_with_destdir("purelib", "subdir/../../outside.txt")
+
+
+class TestPreflightCollisions:
+    @pytest.fixture()
+    def shared_scheme_dict(self, tmp_path):
+        # purelib and platlib deliberately point at the same directory.
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        return {
+            "purelib": str(shared),
+            "platlib": str(shared),
+            "headers": str(tmp_path / "headers"),
+            "scripts": str(tmp_path / "scripts"),
+            "data": str(tmp_path / "data"),
+        }
+
+    def _destination(self, scheme_dict, **kwargs):
+        kwargs.setdefault("interpreter", "/my/python")
+        kwargs.setdefault("script_kind", "posix")
+        return SchemeDictionaryDestination(scheme_dict, **kwargs)
+
+    def test_reports_two_origins_and_shared_target(self, shared_scheme_dict):
+        destination = self._destination(shared_scheme_dict)
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan(
+                "fancy-1.0.0.data/platlib/a.py",
+                "platlib",
+                "a.py",
+                False,
+            ),
+        )
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+
+        collision = ctx.value.collisions[0]
+        assert collision[0] == "a.py"
+        assert collision[1] == "fancy-1.0.0.data/platlib/a.py"
+        assert collision[2].endswith("a.py")
+
+        # Nothing is created during preflight.
+        assert list(Path(shared_scheme_dict["purelib"]).rglob("*")) == []
+
+    def test_preflight_creates_no_files_or_directories(self, shared_scheme_dict):
+        destination = self._destination(shared_scheme_dict)
+        files = (
+            FilePlan("pkg/mod.py", "purelib", "pkg/mod.py", False),
+            FilePlan(
+                "fancy-1.0.0.data/platlib/pkg/mod.py",
+                "platlib",
+                "pkg/mod.py",
+                False,
+            ),
+        )
+
+        with pytest.raises(WheelInternalCollision):
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+
+        for root in shared_scheme_dict.values():
+            assert list(Path(root).rglob("*")) == []
+
+    def test_distinct_targets_pass_preflight(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict)
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan(
+                "fancy-1.0.0.data/platlib/a.py",
+                "platlib",
+                "a.py",
+                False,
+            ),
+        )
+
+        # Same relative name, different scheme roots -> no collision.
+        destination.preflight(
+            root_scheme="purelib",
+            record_file_path="fancy-1.0.0.dist-info/RECORD",
+            scripts=(),
+            files=files,
+            additional_metadata={},
+        )
+
+    def test_collision_independent_of_overwrite_existing(self, shared_scheme_dict):
+        destination = self._destination(
+            shared_scheme_dict, overwrite_existing=True
+        )
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan(
+                "fancy-1.0.0.data/platlib/a.py",
+                "platlib",
+                "a.py",
+                False,
+            ),
+        )
+
+        with pytest.raises(WheelInternalCollision):
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+
+    def test_identical_contents_still_collide(self, shared_scheme_dict):
+        destination = self._destination(shared_scheme_dict)
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan(
+                "fancy-1.0.0.data/platlib/a.py",
+                "platlib",
+                "a.py",
+                False,
+            ),
+        )
+
+        # Preflight never inspects bytes, so identical content does not dedupe.
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+        assert len(ctx.value.collisions) == 1
+
+    def test_case_insensitive_target_folds_case(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict, case_sensitive=False)
+        files = (
+            FilePlan("pkg/a.py", "purelib", "pkg/a.py", False),
+            FilePlan("pkg/A.py", "purelib", "pkg/A.py", False),
+        )
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+        origins = {ctx.value.collisions[0][0], ctx.value.collisions[0][1]}
+        assert origins == {"pkg/a.py", "pkg/A.py"}
+
+    def test_case_sensitive_target_keeps_distinct_names(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict, case_sensitive=True)
+        files = (
+            FilePlan("pkg/a.py", "purelib", "pkg/a.py", False),
+            FilePlan("pkg/A.py", "purelib", "pkg/A.py", False),
+        )
+
+        # No exception: the target's explicit convention distinguishes them.
+        destination.preflight(
+            root_scheme="purelib",
+            record_file_path="fancy-1.0.0.dist-info/RECORD",
+            scripts=(),
+            files=files,
+            additional_metadata={},
+        )
+
+    def test_generated_script_shares_index_with_files(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict)
+        files = (
+            FilePlan(
+                "fancy-1.0.0.data/scripts/mytool",
+                "scripts",
+                "mytool",
+                True,
+            ),
+        )
+        scripts = (
+            ScriptPlan(
+                source_path="entry_points.txt:console:mytool",
+                name="mytool",
+                module="fancy",
+                attr="main",
+                section="console",
+            ),
+        )
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="fancy-1.0.0.dist-info/RECORD",
+                scripts=scripts,
+                files=files,
+                additional_metadata={},
+            )
+        collision = ctx.value.collisions[0]
+        assert collision[0] == "fancy-1.0.0.data/scripts/mytool"
+        assert collision[1] == "entry_points.txt:console:mytool"
+
+    def test_default_case_sensitivity_matches_platform(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict)
+        import os
+
+        assert destination._is_case_sensitive() == (os.name != "nt")
+
+    def test_collects_every_collision_in_one_report(self, tmp_path):
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        scheme_dict = {
+            "purelib": str(shared),
+            "platlib": str(shared),
+            "headers": str(tmp_path / "headers"),
+            "scripts": str(tmp_path / "scripts"),
+            "data": str(tmp_path / "data"),
+        }
+        destination = self._destination(scheme_dict)
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan("d.data/platlib/a.py", "platlib", "a.py", False),
+            FilePlan("b.py", "purelib", "b.py", False),
+            FilePlan("d.data/platlib/b.py", "platlib", "b.py", False),
+        )
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="d-1.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+        assert len(ctx.value.collisions) == 2
+
+    def test_additional_metadata_participates_in_index(self, tmp_path):
+        scheme_dict = {scheme: str(tmp_path / scheme) for scheme in SCHEME_NAMES}
+        for path in scheme_dict.values():
+            Path(path).mkdir()
+        destination = self._destination(scheme_dict)
+        files = (
+            FilePlan(
+                "d-1.0.dist-info/INSTALLER",
+                "purelib",
+                "d-1.0.dist-info/INSTALLER",
+                False,
+            ),
+        )
+
+        with pytest.raises(WheelInternalCollision):
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="d-1.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={"INSTALLER": b"tool"},
+            )
+
+    def test_destdir_staging_paths_are_indexed(self, tmp_path):
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        lib = tmp_path / "root" / "lib"
+        lib.mkdir(parents=True)
+        scheme_dict = {
+            "purelib": str(lib),
+            "platlib": str(lib),  # same physical lib, staged under destdir
+            "headers": str(tmp_path / "headers"),
+            "scripts": str(tmp_path / "scripts"),
+            "data": str(tmp_path / "data"),
+        }
+        destination = self._destination(scheme_dict, destdir=str(staging))
+        files = (
+            FilePlan("a.py", "purelib", "a.py", False),
+            FilePlan("d.data/platlib/a.py", "platlib", "a.py", False),
+        )
+
+        with pytest.raises(WheelInternalCollision) as ctx:
+            destination.preflight(
+                root_scheme="purelib",
+                record_file_path="d-1.0.dist-info/RECORD",
+                scripts=(),
+                files=files,
+                additional_metadata={},
+            )
+        assert staging.name in ctx.value.collisions[0][2] or str(
+            staging
+        ) in ctx.value.collisions[0][2]

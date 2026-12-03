@@ -1,0 +1,10 @@
+Metadata-Version: 2.1
+Name: fancy
+Version: 1.0.0
+Summary: A fancy package
+Author: Agendaless Consulting
+Author-email: nobody@example.com
+License: MIT
+Keywords: fancy amazing
+Platform: UNKNOWN
+Classifier: Intended Audience :: Developers
