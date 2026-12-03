@@ -2,6 +2,7 @@
 
 require "sqlite3/constants"
 require "sqlite3/errors"
+require "sqlite3/batch"
 require "sqlite3/pragmas"
 require "sqlite3/statement"
 require "sqlite3/value"
@@ -292,9 +293,14 @@ module SQLite3
     #
     # This always returns the result of the last statement.
     #
+    # Pass +statement_bind_vars:+ to execute the batch with a separate bind
+    # parameter set for each statement; see #execute_batch_with_params.
+    #
     # See also #execute_batch2 for additional ways of
     # executing statements.
-    def execute_batch(sql, bind_vars = [])
+    def execute_batch(sql, bind_vars = [], statement_bind_vars: nil)
+      return execute_batch_with_params(sql, statement_bind_vars) unless statement_bind_vars.nil?
+
       sql = sql.strip
       result = nil
       until sql.empty?
@@ -313,6 +319,130 @@ module SQLite3
 
       result
     end
+
+    # Executes a batch of SQL statements, binding a separate set of parameters
+    # to each statement.
+    #
+    # +statement_bind_vars+ contains one entry for each SQL statement. An entry
+    # may be an Array, a Hash of named parameters, or +nil+ for a statement
+    # with no parameters. Entries are bound in the same way as
+    # Database#execute.
+    #
+    # SQLite's own parser determines each statement boundary. Statements are
+    # prepared and executed one at a time, so a later statement may depend on
+    # schema changes made by an earlier statement, and a statement may contain
+    # semicolons inside a trigger body. A semicolon inside a bound String is
+    # never treated as a statement boundary.
+    #
+    # The batch runs in a savepoint. On success it releases the savepoint, and
+    # when the batch opened its own transaction this commits the batch. When
+    # the caller already has a transaction open, the batch does not commit or
+    # roll back that transaction; it only releases its own savepoint. On
+    # failure the batch rolls back to its savepoint and raises BatchError,
+    # leaving the caller's transaction open.
+    #
+    # Returns a BatchResult containing a BatchStatementResult for every
+    # statement. BatchError exposes +statement_index+ (zero-based),
+    # +statement_number+ (one-based), and +parameter_index+ (one-based) for
+    # the failure.
+    #
+    #   result = db.execute_batch_with_params(sql, [
+    #     ["first"],
+    #     {"name" => "A;B"},
+    #     {"name" => "third"}
+    #   ])
+    #
+    # See also #execute_batch for the legacy global bind parameter behavior.
+    def execute_batch_with_params(sql, statement_bind_vars = [])
+      bind_vars = statement_bind_vars.nil? ? [] : statement_bind_vars
+      unless bind_vars.respond_to?(:to_ary)
+        raise ArgumentError, "statement_bind_vars must be an Array"
+      end
+      bind_vars = bind_vars.to_ary
+
+      results = []
+      outer_transaction = transaction_active?
+      savepoint_time = Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)
+      savepoint = "sqlite3_ruby_batch_#{object_id}_#{savepoint_time}"
+
+      execute "savepoint #{savepoint}"
+
+      begin
+        remaining_sql = sql.strip
+        statement_index = 0
+
+        until remaining_sql.empty?
+          statement = nil
+          statement_sql = nil
+          provided_bind_vars = nil
+          begin
+            statement = SQLite3::Statement.new(self, remaining_sql)
+            statement_sql = statement.sql
+            remaining_sql = statement.remainder.strip
+            next if statement.closed?
+
+            provided_bind_vars = bind_vars[statement_index]
+            validate_batch_bind_params!(statement, provided_bind_vars, statement_index, results)
+            statement.bind_params(provided_bind_vars) unless provided_bind_vars.nil? || provided_bind_vars == []
+
+            first_result = statement.step
+            rows = first_result.nil? ? [] : [first_result]
+            until statement.done?
+              row = statement.step
+              rows << row unless row.nil?
+            end
+
+            results << BatchStatementResult.new(
+              index: statement_index,
+              sql: statement_sql,
+              bind_params: provided_bind_vars,
+              result: first_result,
+              rows: rows,
+              changes: changes
+            )
+            statement_index += 1
+          rescue BatchError
+            raise
+          rescue => error
+            raise batch_error_for(
+              error,
+              statement_index,
+              nil,
+              results,
+              sql: statement_sql || remaining_sql,
+              bind_params: provided_bind_vars
+            )
+          ensure
+            statement.close if statement && !statement.closed?
+          end
+        end
+
+        if bind_vars.length > statement_index
+          raise BatchError.new(
+            "batch supplied #{bind_vars.length} bind parameter sets for #{statement_index} statements",
+            statement_index: statement_index,
+            results: results
+          )
+        end
+
+        execute "release savepoint #{savepoint}"
+      rescue Exception => error # rubocop:disable Lint/RescueException
+        rollback_batch_savepoint(savepoint)
+        error = batch_error_for(error, nil, nil, results) unless error.is_a?(BatchError)
+        raise error
+      end
+
+      BatchResult.new(
+        results: results,
+        status: outer_transaction ? :released : :committed
+      )
+    end
+    alias_method :execute_batch_with_binds, :execute_batch_with_params
+    alias_method :execute_batch_with_bindings, :execute_batch_with_params
+    alias_method :execute_batch_with_statement_params, :execute_batch_with_params
+    alias_method :execute_batch_with_statement_bindings, :execute_batch_with_params
+    alias_method :execute_batch_per_statement, :execute_batch_with_params
+    alias_method :execute_batch_params, :execute_batch_with_params
 
     # Executes all SQL statements in the given string. By contrast, the other
     # means of executing queries will only execute the first statement in the
@@ -785,6 +915,247 @@ module SQLite3
       else
         ResultSet.new(self, stmt)
       end
+    end
+
+    private
+
+    def validate_batch_bind_params!(statement, provided_bind_vars, statement_index, results)
+      parameter_count = statement.bind_parameter_count
+      named_indexes, required_indexes = batch_bind_parameter_indexes(statement)
+      required_indexes = (1..parameter_count).to_a if required_indexes.empty?
+
+      if parameter_count.zero?
+        return if provided_bind_vars.nil? || provided_bind_vars == [] || provided_bind_vars == {}
+
+        raise BatchError.new(
+          "statement #{statement_index + 1} has no bind parameters but received bind values",
+          statement_index: statement_index,
+          parameter_index: 1,
+          sql: statement.sql,
+          bind_params: provided_bind_vars,
+          results: results
+        )
+      end
+
+      case provided_bind_vars
+      when nil
+        missing_index = required_indexes.first || 1
+        raise missing_batch_bind_error(statement, statement_index, missing_index, results, bind_params: provided_bind_vars)
+      when Hash
+        missing_name, missing_index = first_missing_named_bind(named_indexes, provided_bind_vars)
+        if missing_index
+          raise missing_batch_bind_error(
+            statement,
+            statement_index,
+            missing_index,
+            results,
+            bind_params: provided_bind_vars,
+            name: missing_name
+          )
+        end
+
+        covered = named_bind_indexes(named_indexes, provided_bind_vars)
+        missing_index = required_indexes.find { |index| !covered.include?(index) }
+        if missing_index
+          raise missing_batch_bind_error(
+            statement,
+            statement_index,
+            missing_index,
+            results,
+            bind_params: provided_bind_vars
+          )
+        end
+      when Array
+        positional_count = provided_bind_vars.flatten.count { |value| !value.is_a?(Hash) }
+        if positional_count > parameter_count
+          raise BatchError.new(
+            "statement #{statement_index + 1} has #{parameter_count} bind parameters but received #{positional_count} positional values",
+            statement_index: statement_index,
+            parameter_index: parameter_count + 1,
+            sql: statement.sql,
+            bind_params: provided_bind_vars,
+            results: results
+          )
+        end
+
+        covered = (1..positional_count).to_a
+        covered.concat(named_bind_indexes(named_indexes, provided_bind_vars))
+        missing_index = required_indexes.find { |index| !covered.include?(index) }
+        if missing_index
+          raise missing_batch_bind_error(
+            statement,
+            statement_index,
+            missing_index,
+            results,
+            bind_params: provided_bind_vars
+          )
+        end
+      else
+        missing_index = required_indexes.find { |index| index != 1 }
+        if missing_index
+          raise missing_batch_bind_error(
+            statement,
+            statement_index,
+            missing_index,
+            results,
+            bind_params: provided_bind_vars
+          )
+        end
+      end
+    end
+
+    def first_missing_named_bind(named_indexes, provided_bind_vars)
+      provided_names = provided_bind_vars.keys.map { |key| normalize_bind_name(key) }
+      named_indexes.each do |name, index|
+        next if provided_names.include?(name)
+
+        return [name, index]
+      end
+      [nil, nil]
+    end
+
+    def named_bind_indexes(named_indexes, provided_bind_vars)
+      provided_names = provided_bind_vars.is_a?(Hash) ? provided_bind_vars.keys.map { |key| normalize_bind_name(key) } : []
+      named_indexes.filter_map do |name, index|
+        index if provided_names.include?(name)
+      end
+    end
+
+    def batch_bind_parameter_indexes(statement)
+      named_indexes = {}
+      required_indexes = []
+      sql = statement.sql
+      index = 0
+      max_index = 0
+
+      while index < sql.length
+        case sql[index]
+        when "'", '"', "`"
+          index = skip_batched_sql_quote(sql, index)
+        when "["
+          closing = sql.index("]", index + 1)
+          index = closing ? closing + 1 : sql.length
+        when "-"
+          if sql[index + 1] == "-"
+            newline = sql.index("\n", index + 2)
+            index = newline ? newline + 1 : sql.length
+          else
+            index += 1
+          end
+        when "/"
+          if sql[index + 1] == "*"
+            closing = sql.index("*/", index + 2)
+            index = closing ? closing + 2 : sql.length
+          else
+            index += 1
+          end
+        when "?"
+          parameter_index, next_index = batch_positional_parameter(sql, index, max_index)
+          required_indexes << parameter_index
+          max_index = [max_index, parameter_index].max
+          index = next_index
+        when ":", "@", "$"
+          name, next_index = batch_named_parameter(sql, index)
+          if name
+            parameter_index = named_indexes[name] ||= max_index + 1
+            required_indexes << parameter_index
+            max_index = [max_index, parameter_index].max
+            index = next_index
+          else
+            index += 1
+          end
+        else
+          index += 1
+        end
+      end
+
+      [named_indexes, required_indexes.uniq.sort]
+    end
+
+    def skip_batched_sql_quote(sql, opening_index)
+      quote = sql[opening_index]
+      index = opening_index + 1
+
+      while index < sql.length
+        if sql[index] == quote
+          if sql[index + 1] == quote
+            index += 2
+          else
+            return index + 1
+          end
+        else
+          index += 1
+        end
+      end
+
+      index
+    end
+
+    def batch_positional_parameter(sql, opening_index, max_index)
+      index = opening_index + 1
+      number_start = index
+      index += 1 while index < sql.length && sql[index].match?(/\d/)
+
+      if index == number_start
+        [max_index + 1, index]
+      else
+        [sql[number_start...index].to_i, index]
+      end
+    end
+
+    def batch_named_parameter(sql, opening_index)
+      index = opening_index + 1
+      name_start = index
+      index += 1 while index < sql.length && sql[index].match?(/[[:alnum:]_$]/)
+
+      if index == name_start
+        [nil, opening_index + 1]
+      else
+        [sql[name_start...index], index]
+      end
+    end
+
+    def normalize_bind_name(key)
+      key.to_s.delete_prefix(":")
+    end
+
+    def missing_batch_bind_error(statement, statement_index, parameter_index, results, bind_params:, name: nil)
+      parameter = if name
+        "bind parameter #{parameter_index} (:#{name})"
+      else
+        "bind parameter #{parameter_index}"
+      end
+      BatchError.new(
+        "statement #{statement_index + 1} is missing #{parameter}",
+        statement_index: statement_index,
+        parameter_index: parameter_index,
+        sql: statement.sql,
+        bind_params: bind_params,
+        results: results
+      )
+    end
+
+    def batch_error_for(error, statement_index, parameter_index, results, sql: nil, bind_params: nil)
+      message = error.message
+      message = "statement #{statement_index + 1}: #{message}" if statement_index
+      message = "#{message} (bind parameter #{parameter_index})" if parameter_index
+
+      BatchError.new(
+        message,
+        statement_index: statement_index,
+        parameter_index: parameter_index,
+        sql: sql,
+        bind_params: bind_params,
+        results: results,
+        original_error: error
+      )
+    end
+
+    def rollback_batch_savepoint(savepoint)
+      execute "rollback to savepoint #{savepoint}"
+      execute "release savepoint #{savepoint}"
+    rescue Exception # rubocop:disable Lint/RescueException
+      nil
     end
   end
 end

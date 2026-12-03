@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add `Database#execute_batch_with_params`, which binds a separate parameter set to each statement, reports per-statement results, and runs the batch in a savepoint so a failure rolls back only the batch's work. `BatchError` identifies the failing statement and bind parameter. `Database#execute_batch` retains its existing global bind parameter behavior.
 - Experimental Ractor support. On Ruby 3.4 and later, when SQLite is compiled thread-safe, the extension declares itself Ractor-safe, and each Ractor can open and use its own connections. `SQLite3.ractor_safe?` reports whether the extension made the declaration. See [RACTOR.md](RACTOR.md) for the limits on sharing connections between Ractors and on fork safety. We welcome bug reports, but we recommend caution before using Ractor support in production applications. #749 @rubys @sandlerr @tenderlove @flavorjones
 
 ### Changed
