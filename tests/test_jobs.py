@@ -1,4 +1,5 @@
 import asyncio
+import json
 import pickle
 
 import pytest
@@ -12,7 +13,9 @@ from arq.jobs import (
     Job,
     JobResult,
     JobStatus,
+    PayloadSerializationError,
     ResultNotFound,
+    SerializationError,
     deserialize_job_raw,
     serialize_result,
 )
@@ -131,8 +134,40 @@ async def test_cant_unpickle_at_all():
 
     r1 = serialize_result('foobar', (1,), {}, 1, 123, True, Foobar(), 123, 123, 'testing', 'test-queue', 'job_1')
     assert isinstance(r1, bytes)
+    # the job ran successfully; the success flag is preserved and the encoding problem is recorded
+    info = deserialize_result(r1)
+    assert info.success is True
+    assert info.result is None
+    assert info.payload_serialization_error is not None
+    assert 'successfully' in info.payload_serialization_error
     r2 = serialize_result('foobar', (Foobar(),), {}, 1, 123, True, Foobar(), 123, 123, 'testing', 'test-queue', 'job_1')
     assert r2 is None
+
+
+async def test_serialize_result_payload_error_keeps_failure():
+    class Foobar:
+        def __getstate__(self):
+            raise TypeError("this doesn't pickle")
+
+    # a genuine execution failure stays a failure even when the exception cannot be encoded
+    r = serialize_result('foobar', (), {}, 1, 123, False, Foobar(), 123, 123, 'testing', 'test-queue', 'job_1')
+    info = deserialize_result(r)
+    assert info.success is False
+    assert info.result is None
+    assert info.payload_serialization_error is not None
+    assert 'job failed' in info.payload_serialization_error
+
+
+async def test_serialize_result_no_diagnostic_on_success():
+    r = serialize_result('foobar', (), {}, 1, 123, True, {'a': 1}, 123, 123, 'testing', 'test-queue', 'job_1')
+    info = deserialize_result(r)
+    assert info.success is True
+    assert info.result == {'a': 1}
+    assert info.payload_serialization_error is None
+
+
+async def test_payload_serialization_error_is_serialization_error():
+    assert issubclass(PayloadSerializationError, SerializationError)
 
 
 async def test_custom_serializer():
@@ -222,3 +257,99 @@ async def test_result_pole_delay_dep(arq_redis: ArqRedis):
         DeprecationWarning, match='"pole_delay" is deprecated, use the correct spelling "poll_delay" instead'
     ):
         assert await j.result(pole_delay=0) == 42
+
+
+class _MemoryPipeline:
+    def __init__(self, store: dict[str, bytes]):
+        self.store = store
+        self.ops: list[tuple] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def get(self, key: str):
+        self.ops.append(('get', key))
+
+    def zscore(self, key: str, member: str):
+        self.ops.append(('zscore', key, member))
+
+    async def execute(self):
+        return [self.store.get(key) if op == 'get' else None for op, key, *_ in self.ops]
+
+
+class _MemoryRedis:
+    """Minimal in-memory redis supporting only the calls used by ``Job.result``/``result_info``."""
+
+    def __init__(self):
+        self.store: dict[str, bytes] = {}
+
+    def pipeline(self, transaction: bool = True):
+        return _MemoryPipeline(self.store)
+
+    async def get(self, key: str):
+        return self.store.get(key)
+
+    async def set(self, key: str, value: bytes):
+        self.store[key] = value
+
+
+class _NotJson:
+    pass
+
+
+def _json_serializer(data) -> bytes:
+    return json.dumps(data).encode()
+
+
+def _json_deserializer(raw: bytes):
+    return json.loads(raw.decode())
+
+
+async def test_payload_not_encoded_uses_receipt_with_in_memory_json():
+    # the job succeeded but returned an object the configured (JSON, dependency-free) encoder rejects
+    raw = serialize_result(
+        'foobar', (), {}, 1, 123, True, _NotJson(), 123, 123, 'testing', 'test-queue', 'job_1',
+        serializer=_json_serializer,
+    )
+    info = deserialize_result(raw, deserializer=_json_deserializer)
+    assert info.success is True
+    assert info.result is None
+    assert info.payload_serialization_error is not None
+    assert 'successfully' in info.payload_serialization_error
+
+    redis_ = _MemoryRedis()
+    await redis_.set(result_key_prefix + 'job_1', raw)
+    job = Job('job_1', redis_, _deserializer=_json_deserializer)
+
+    # specific error, but still catchable through the historical base class
+    with pytest.raises(PayloadSerializationError, match='successfully'):
+        await job.result(poll_delay=0)
+    with pytest.raises(SerializationError):
+        await job.result(poll_delay=0)
+
+    # the receipt is readable and clearly separates execution success from payload availability
+    receipt = await job.result_info()
+    assert receipt.success is True
+    assert receipt.result is None
+    assert receipt.payload_serialization_error is not None
+
+
+async def test_failed_job_distinct_from_encoding_receipt_in_memory_json():
+    raw = serialize_result(
+        'foobar', (), {}, 1, 123, False, TypeError('boom'), 123, 123, 'testing', 'test-queue', 'job_2',
+        serializer=_json_serializer,
+    )
+    info = deserialize_result(raw, deserializer=_json_deserializer)
+    # genuine execution failure is never relabelled as a success with a missing payload
+    assert info.success is False
+    assert info.payload_serialization_error is not None
+    assert 'job failed' in info.payload_serialization_error
+
+    redis_ = _MemoryRedis()
+    await redis_.set(result_key_prefix + 'job_2', raw)
+    job = Job('job_2', redis_, _deserializer=_json_deserializer)
+    with pytest.raises(PayloadSerializationError, match='job failed'):
+        await job.result(poll_delay=0)

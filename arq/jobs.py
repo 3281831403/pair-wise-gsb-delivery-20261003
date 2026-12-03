@@ -61,6 +61,8 @@ class JobResult(JobDef):
     start_time: datetime
     finish_time: datetime
     queue_name: str
+    #: set when the job ran successfully but its result could not be encoded by the configured serializer
+    payload_serialization_error: Optional[str] = None
 
 
 class Job:
@@ -109,7 +111,9 @@ class Job:
 
             if v:
                 info = deserialize_result(v, deserializer=self._deserializer)
-                if info.success:
+                if info.payload_serialization_error is not None:
+                    raise PayloadSerializationError(info.payload_serialization_error)
+                elif info.success:
                     return info.result
                 elif isinstance(info.result, (Exception, asyncio.CancelledError)):
                     raise info.result
@@ -204,6 +208,15 @@ class SerializationError(RuntimeError):
     pass
 
 
+class PayloadSerializationError(SerializationError):
+    """
+    Raised by :meth:`Job.result` when the job executed successfully but its result could not be
+    encoded by the configured serializer, so the actual payload is unavailable.
+
+    Subclasses :class:`SerializationError` so code catching the historical error keeps working.
+    """
+
+
 class DeserializationError(SerializationError):
     pass
 
@@ -262,13 +275,50 @@ def serialize_result(
     except Exception:
         logger.warning('error serializing result of %s', ref, exc_info=True)
 
-    # use string in case serialization fails again
-    data.update(r='unable to serialize result', s=False)
+    # The job itself ran; only the result payload could not be encoded. Keep the real success
+    # flag and record a diagnostic instead of overwriting the business data with a placeholder.
+    data = {
+        't': job_try,
+        'f': function,
+        'a': (),
+        'k': {},
+        'et': enqueue_time_ms,
+        's': success,
+        'r': None,
+        'st': start_ms,
+        'ft': finished_ms,
+        'q': queue_name,
+        'id': job_id,
+        'pse': payload_serialization_error_message(success, result),
+    }
     try:
         return serializer(data)
     except Exception:
-        logger.critical('error serializing result of %s even after replacing result', ref, exc_info=True)
+        logger.critical('error serializing result of %s even after replacing the payload', ref, exc_info=True)
     return None
+
+
+def payload_serialization_error_message(success: bool, result: Any) -> str:
+    result_repr = truncate_result_repr(result)
+    if success:
+        return (
+            'job executed successfully but the result could not be serialized; '
+            f'the original result is unavailable (result was {result_repr})'
+        )
+    return (
+        'job failed and the raised exception could not be serialized; '
+        f'the original exception is unavailable (exception was {result_repr})'
+    )
+
+
+def truncate_result_repr(result: Any, max_length: int = 200) -> str:
+    try:
+        text = repr(result)
+    except Exception as e:
+        text = f'<unrepresentable {type(result).__name__}: {e!r}>'
+    if len(text) > max_length:
+        return text[: max_length - 3] + '...'
+    return text
 
 
 def deserialize_job(r: bytes, *, deserializer: Optional[Deserializer] = None) -> JobDef:
@@ -319,6 +369,7 @@ def deserialize_result(r: bytes, *, deserializer: Optional[Deserializer] = None)
             finish_time=ms_to_datetime(d['ft']),
             queue_name=d.get('q', '<unknown>'),
             job_id=d.get('id', '<unknown>'),
+            payload_serialization_error=d.get('pse'),
         )
     except Exception as e:
         raise DeserializationError('unable to deserialize job result') from e

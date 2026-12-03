@@ -3,6 +3,15 @@
 History
 -------
 
+Unreleased
+..........
+
+* Separate job execution success from result payload serialization: a job that runs but returns a
+  value the configured serializer cannot encode keeps ``success=True`` and stores a diagnostic in
+  ``JobResult.payload_serialization_error`` instead of overwriting the result and flipping the
+  success flag. ``Job.result`` raises the new ``PayloadSerializationError`` (a subclass of
+  ``SerializationError``), while genuine failures keep ``success=False`` and their original meaning.
+
 v0.28.0 (2026-04-16)
 ....................
 

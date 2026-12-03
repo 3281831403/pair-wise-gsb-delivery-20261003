@@ -151,6 +151,26 @@ You can access job information, status and job results using the :class:`arq.job
 
 .. literalinclude:: examples/job_results.py
 
+Results that cannot be serialized
+.................................
+
+A job can execute successfully yet return a value that the configured serializer cannot encode
+(for example a local object when using a JSON or MsgPack serializer). In that case arq keeps the
+execution outcome separate from the payload problem: the stored record keeps ``success=True`` and
+:attr:`arq.jobs.JobResult.payload_serialization_error` holds a human readable diagnostic, while the
+unavailable result is not replaced by a placeholder string.
+
+Calling :meth:`arq.jobs.Job.result` then raises :class:`arq.jobs.PayloadSerializationError`, which
+subclasses :class:`arq.jobs.SerializationError` so code catching the historical exception keeps
+working. Use :meth:`arq.jobs.Job.result_info` to inspect the receipt without raising: ``success``
+still reflects whether the job ran, while ``payload_serialization_error`` being set means the
+payload itself could not be stored. A job that genuinely raises an exception is still recorded with
+``success=False`` and is never confused with an encoding problem.
+
+If even the simplified receipt cannot be encoded, no result key is written (``serialize_result``
+returns ``None``); the job is not re-run automatically, and the encoding/storage layer can be
+retried instead.
+
 Retrying jobs and cancellation
 ..............................
 

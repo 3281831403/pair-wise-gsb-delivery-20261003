@@ -13,7 +13,7 @@ from dirty_equals import IsInt, IsNow
 
 from arq.connections import ArqRedis, RedisSettings
 from arq.constants import default_queue_name
-from arq.jobs import Job, JobDef, SerializationError
+from arq.jobs import Job, JobDef, PayloadSerializationError, SerializationError
 from arq.utils import timestamp_ms
 from arq.worker import Retry, Worker, func
 
@@ -237,8 +237,12 @@ async def test_cant_pickle_result(arq_redis: ArqRedis, worker):
     j1 = await arq_redis.enqueue_job('foobar')
     w: Worker = worker(functions=[func(foobar, name='foobar')])
     await w.main()
-    with pytest.raises(SerializationError, match='unable to serialize result'):
+    with pytest.raises(PayloadSerializationError, match='successfully but the result could not be serialized'):
         await j1.result(poll_delay=0)
+    info = await j1.result_info()
+    assert info.success is True
+    assert info.result is None
+    assert info.payload_serialization_error is not None
 
 
 async def test_get_jobs(arq_redis: ArqRedis):
