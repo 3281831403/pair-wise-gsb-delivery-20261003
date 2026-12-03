@@ -121,6 +121,53 @@ Reading Attributes and Methods
    Readonly :class:`int` property.
 
 
+Flow Control
+------------
+
+.. class:: StreamReaderPauseReason
+   :canonical: aiohttp.streams.StreamReaderPauseReason
+
+   Flags describing the backlog conditions holding a reader paused:
+   ``BYTES`` and ``CHUNKS``. The flag value is ``NONE`` when reads are not
+   paused.
+
+.. method:: StreamReader.get_read_buffer_limits()
+
+   Return the ``(low_water, high_water)`` byte limits for this reader.
+
+.. method:: StreamReader.get_read_chunk_limits()
+
+   Return the ``(low_water_chunks, high_water_chunks)`` limits for this
+   reader's pending HTTP chunk boundaries.
+
+.. method:: StreamReader.set_read_buffer_limits(low_water, high_water=None)
+
+   Set the byte watermarks for this reader. When *high_water* is omitted it is
+   twice *low_water*. Other readers are unaffected.
+
+.. method:: StreamReader.set_read_chunk_limits(low_water_chunks, high_water_chunks=None)
+
+   Set the HTTP chunk-boundary watermarks for this reader. When
+   *high_water_chunks* is omitted it is twice *low_water_chunks*. Other
+   readers are unaffected.
+
+.. method:: StreamReader.set_read_flow_limits(*, low_water=None, high_water=None, low_water_chunks=None, high_water_chunks=None)
+
+   Adjust either or both sets of watermarks for this reader. Reads resume only
+   after both the buffered bytes and pending HTTP chunk boundaries are below
+   their low-water marks.
+
+.. attribute:: StreamReader.read_pause_reason
+
+   The :class:`StreamReaderPauseReason` flags describing which backlog
+   condition is currently holding reads paused. Readonly.
+
+.. attribute:: StreamReader.reading_paused
+
+   Whether this reader currently owns a flow-control pause. Readonly
+   :class:`bool`.
+
+
 Asynchronous Iteration Support
 ------------------------------
 

@@ -1,5 +1,6 @@
 import asyncio
 import collections
+import enum
 import sys
 import warnings
 from collections.abc import Awaitable, Callable, Coroutine
@@ -20,11 +21,20 @@ from .log import internal_logger
 __all__ = (
     "EMPTY_PAYLOAD",
     "EofStream",
+    "StreamReaderPauseReason",
     "StreamReader",
     "DataQueue",
 )
 
 _T = TypeVar("_T")
+
+
+class StreamReaderPauseReason(enum.IntFlag):
+    """Why a :class:`StreamReader` paused transport reads."""
+
+    NONE = 0
+    BYTES = enum.auto()
+    CHUNKS = enum.auto()
 
 
 class EofStream(Exception):
@@ -88,6 +98,9 @@ class StreamReader:
         "_high_water",
         "_low_water_chunks",
         "_high_water_chunks",
+        "_read_paused",
+        "_pause_reason",
+        "_resume_attempted",
         "_loop",
         "_size",
         "_cursor",
@@ -113,6 +126,8 @@ class StreamReader:
         *,
         timer: BaseTimerContext | None = None,
         loop: asyncio.AbstractEventLoop,
+        low_water_chunks: int | None = None,
+        high_water_chunks: int | None = None,
     ) -> None:
         self._protocol = protocol
         self._low_water = limit
@@ -120,8 +135,17 @@ class StreamReader:
         # Use max(4, ...) because there's always at least 1 chunk split remaining
         # (the current position), so we need low_water >= 2 to allow resume.
         # limit // 16 gets us a reasonable value of 16k with default 256KiB limit.
-        self._high_water_chunks = max(4, limit // 16)
-        self._low_water_chunks = self._high_water_chunks // 2
+        self._high_water_chunks = (
+            max(4, limit // 16) if high_water_chunks is None else high_water_chunks
+        )
+        self._low_water_chunks = (
+            self._high_water_chunks // 2
+            if low_water_chunks is None
+            else low_water_chunks
+        )
+        self._read_paused = False
+        self._pause_reason = StreamReaderPauseReason.NONE
+        self._resume_attempted = False
         self._loop = loop
         self._size = 0
         self._cursor = 0
@@ -178,11 +202,122 @@ class StreamReader:
     def get_read_buffer_limits(self) -> tuple[int, int]:
         return (self._low_water, self._high_water)
 
+    def get_read_chunk_limits(self) -> tuple[int, int]:
+        return (self._low_water_chunks, self._high_water_chunks)
+
     def set_read_chunk_size(self, n: int) -> None:
         """Raise buffer limits to match the consumer's chunk size."""
         if n > self._low_water:
             self._low_water = n
             self._high_water = n * 2
+
+    def set_read_buffer_limits(
+        self, low_water: int, high_water: int | None = None
+    ) -> None:
+        """Set this reader's byte watermarks without changing other readers."""
+        self._low_water = low_water
+        self._high_water = low_water * 2 if high_water is None else high_water
+
+    def set_read_chunk_limits(
+        self, low_water_chunks: int, high_water_chunks: int | None = None
+    ) -> None:
+        """Set this reader's HTTP chunk-boundary watermarks."""
+        self._low_water_chunks = low_water_chunks
+        self._high_water_chunks = (
+            low_water_chunks * 2
+            if high_water_chunks is None
+            else high_water_chunks
+        )
+
+    def set_read_flow_limits(
+        self,
+        *,
+        low_water: int | None = None,
+        high_water: int | None = None,
+        low_water_chunks: int | None = None,
+        high_water_chunks: int | None = None,
+    ) -> None:
+        """Adjust this reader's byte and chunk-boundary watermarks together."""
+        if low_water is not None:
+            self._low_water = low_water
+        if high_water is not None:
+            self._high_water = high_water
+        if low_water_chunks is not None:
+            self._low_water_chunks = low_water_chunks
+        if high_water_chunks is not None:
+            self._high_water_chunks = high_water_chunks
+
+    @property
+    def reading_paused(self) -> bool:
+        """Whether this reader currently holds a flow-control pause."""
+        return self._read_paused
+
+    @property
+    def read_pause_reason(self) -> StreamReaderPauseReason:
+        """The backlog conditions that are currently keeping reads paused."""
+        return self._pause_reason
+
+    @property
+    def pause_reason(self) -> StreamReaderPauseReason:
+        return self._pause_reason
+
+    def _protocol_reading_paused(self) -> bool:
+        return getattr(self._protocol, "_reading_paused", False) is True
+
+    def _pause_reading(self, reason: StreamReaderPauseReason) -> None:
+        self._pause_reason |= reason
+        if self._read_paused:
+            return
+        self._read_paused = True
+        self._resume_attempted = False
+        if not self._protocol_reading_paused():
+            self._protocol.pause_reading()
+
+    def _maybe_resume_reading(self) -> None:
+        """Release a reader-owned pause once both backlogs are below low water."""
+        chunk_splits = self._http_chunk_splits
+        byte_pressure = self._size >= self._low_water
+        chunk_pressure = (
+            chunk_splits is not None
+            and len(chunk_splits) >= self._low_water_chunks
+        )
+
+        if self._read_paused:
+            reason = StreamReaderPauseReason.NONE
+            if byte_pressure:
+                reason |= StreamReaderPauseReason.BYTES
+            if chunk_pressure:
+                reason |= StreamReaderPauseReason.CHUNKS
+            if reason:
+                self._pause_reason = reason
+                return
+
+            self._read_paused = False
+            self._pause_reason = StreamReaderPauseReason.NONE
+            self._resume_attempted = True
+            self._protocol.resume_reading()
+            return
+
+        if byte_pressure or chunk_pressure:
+            return
+
+        # Legacy compatibility: low water also asks the parser to continue
+        # synchronously decompressing data. Release a protocol pause that
+        # predates this reader as well, once per refill.
+        if not self._resume_attempted:
+            self._resume_attempted = True
+            self._protocol.resume_reading()
+
+    def _release_read_pause(self, *, resume_parser: bool = True) -> None:
+        protocol_paused = self._protocol_reading_paused()
+        if not self._read_paused and not protocol_paused:
+            return
+        if self._resume_attempted and not self._read_paused:
+            return
+        self._read_paused = False
+        self._pause_reason = StreamReaderPauseReason.NONE
+        self._resume_attempted = True
+        self._protocol.resume_reading(resume_parser=resume_parser)
 
     def exception(self) -> type[BaseException] | BaseException | None:
         return self._exception
@@ -194,6 +329,7 @@ class StreamReader:
     ) -> None:
         self._exception = exc
         self._eof_callbacks.clear()
+        self._release_read_pause(resume_parser=False)
 
         waiter = self._waiter
         if waiter is not None:
@@ -228,7 +364,7 @@ class StreamReader:
             set_result(waiter, None)
 
         # At EOF the parser is done, there won't be unprocessed data.
-        self._protocol.resume_reading(resume_parser=False)
+        self._release_read_pause(resume_parser=False)
 
         for cb in self._eof_callbacks:
             try:
@@ -289,6 +425,7 @@ class StreamReader:
             return False
 
         data_len = len(data)
+        self._resume_attempted = False
         self._size += data_len
         self._buffer.append(data)
         self.total_bytes += data_len
@@ -299,7 +436,7 @@ class StreamReader:
             set_result(waiter, None)
 
         if self._size > self._high_water:
-            self._protocol.pause_reading()
+            self._pause_reading(StreamReaderPauseReason.BYTES)
         return False
 
     def begin_http_chunk_receiving(self) -> None:
@@ -333,12 +470,13 @@ class StreamReader:
             return
 
         self._http_chunk_splits.append(self.total_bytes)
+        self._resume_attempted = False
 
         # If we get too many small chunks before self._high_water is reached, then any
         # .read() call becomes computationally expensive, and could block the event loop
         # for too long, hence an additional self._high_water_chunks here.
         if len(self._http_chunk_splits) > self._high_water_chunks:
-            self._protocol.pause_reading()
+            self._pause_reading(StreamReaderPauseReason.CHUNKS)
 
         # wake up readchunk when end of http chunk received
         waiter = self._waiter
@@ -490,6 +628,7 @@ class StreamReader:
 
             while self._http_chunk_splits:
                 pos = self._http_chunk_splits.popleft()
+                self._maybe_resume_reading()
                 if pos == self._cursor:
                     return (b"", True)
                 if pos > self._cursor:
@@ -576,11 +715,7 @@ class StreamReader:
         while chunk_splits and chunk_splits[0] < self._cursor:
             chunk_splits.popleft()
 
-        if self._size < self._low_water and (
-            self._http_chunk_splits is None
-            or len(self._http_chunk_splits) < self._low_water_chunks
-        ):
-            self._protocol.resume_reading()
+        self._maybe_resume_reading()
         return data
 
     def _read_nowait(self, n: int) -> bytes:
@@ -612,6 +747,13 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
 
     def __init__(self) -> None:
         self._read_eof_chunk = False
+        self._low_water = DEFAULT_CHUNK_SIZE
+        self._high_water = DEFAULT_CHUNK_SIZE * 2
+        self._high_water_chunks = max(4, DEFAULT_CHUNK_SIZE // 16)
+        self._low_water_chunks = self._high_water_chunks // 2
+        self._read_paused = False
+        self._pause_reason = StreamReaderPauseReason.NONE
+        self._resume_attempted = True
         self.total_bytes = 0
 
     # Shadow the inherited slot with a property so the EMPTY_PAYLOAD singleton
@@ -662,6 +804,26 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
         return False
 
     def set_read_chunk_size(self, n: int) -> None:
+        return
+
+    def set_read_buffer_limits(
+        self, low_water: int, high_water: int | None = None
+    ) -> None:
+        return
+
+    def set_read_chunk_limits(
+        self, low_water_chunks: int, high_water_chunks: int | None = None
+    ) -> None:
+        return
+
+    def set_read_flow_limits(
+        self,
+        *,
+        low_water: int | None = None,
+        high_water: int | None = None,
+        low_water_chunks: int | None = None,
+        high_water_chunks: int | None = None,
+    ) -> None:
         return
 
     async def readline(self, *, max_line_length: int | None = None) -> bytes:

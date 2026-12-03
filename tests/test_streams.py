@@ -1813,6 +1813,165 @@ async def test_stream_reader_pause_on_high_water_chunks(
     protocol.pause_reading.assert_called()
 
 
+async def test_stream_reader_pause_on_high_water_chunks_is_idempotent(
+    protocol: mock.Mock,
+) -> None:
+    """A reader owns one pause even if more chunk boundaries accumulate."""
+    loop = asyncio.get_running_loop()
+    stream = streams.StreamReader(protocol, limit=16, loop=loop)
+    stream.set_read_chunk_limits(2, 2)
+
+    protocol.pause_reading.side_effect = lambda: setattr(
+        protocol, "_reading_paused", True
+    )
+
+    stream.begin_http_chunk_receiving()
+    for char in b"ABCD":
+        stream.feed_data(bytes([char]))
+        stream.end_http_chunk_receiving()
+
+    protocol.pause_reading.assert_called_once()
+    assert stream.reading_paused
+    assert stream.read_pause_reason is streams.StreamReaderPauseReason.CHUNKS
+
+    stream.feed_data(b"x" * 40)
+    assert (
+        stream.read_pause_reason
+        == streams.StreamReaderPauseReason.BYTES
+        | streams.StreamReaderPauseReason.CHUNKS
+    )
+    protocol.pause_reading.assert_called_once()
+
+
+async def test_stream_reader_resume_requires_both_watermarks_low(
+    protocol: mock.Mock,
+) -> None:
+    """Chunked reads only release a pause after both backlogs are low."""
+    loop = asyncio.get_running_loop()
+    stream = streams.StreamReader(protocol, limit=16, loop=loop)
+    stream.set_read_chunk_limits(1, 2)
+
+    events: list[str] = []
+
+    def pause_reading() -> None:
+        protocol._reading_paused = True
+        events.append("paused")
+
+    def resume_reading(**kwargs: object) -> None:
+        protocol._reading_paused = False
+        events.append("resumed")
+
+    protocol.pause_reading.side_effect = pause_reading
+    protocol.resume_reading.side_effect = resume_reading
+
+    stream.begin_http_chunk_receiving()
+    for char in b"ABCDE":
+        stream.feed_data(bytes([char]))
+        stream.end_http_chunk_receiving()
+
+    assert events == ["paused"]
+    assert await stream.read(2) == b"AB"
+    assert events == ["paused"]
+    assert stream.reading_paused
+
+    assert await stream.readchunk() == (b"", True)
+    assert events == ["paused"]
+    assert await stream.readchunk() == (b"C", True)
+    assert events == ["paused"]
+    assert await stream.readchunk() == (b"D", True)
+    assert events == ["paused"]
+    assert await stream.readchunk() == (b"E", True)
+
+    assert events == ["paused", "resumed"]
+    assert not stream.reading_paused
+    assert stream.read_pause_reason is streams.StreamReaderPauseReason.NONE
+
+
+async def test_stream_reader_resume_requires_bytes_low(
+    protocol: mock.Mock,
+) -> None:
+    """Few chunk boundaries do not bypass the byte watermark."""
+    loop = asyncio.get_running_loop()
+    stream = streams.StreamReader(protocol, limit=16, loop=loop)
+    stream.set_read_flow_limits(
+        low_water=10, high_water=20, low_water_chunks=2, high_water_chunks=4
+    )
+
+    events: list[str] = []
+
+    def pause_reading() -> None:
+        protocol._reading_paused = True
+        events.append("paused")
+
+    def resume_reading(**kwargs: object) -> None:
+        protocol._reading_paused = False
+        events.append("resumed")
+
+    protocol.pause_reading.side_effect = pause_reading
+    protocol.resume_reading.side_effect = resume_reading
+
+    stream.begin_http_chunk_receiving()
+    stream.feed_data(b"x" * 30)
+    stream.end_http_chunk_receiving()
+
+    assert events == ["paused"]
+    assert stream.read_pause_reason is streams.StreamReaderPauseReason.BYTES
+    assert await stream.read(10) == b"x" * 10
+    assert events == ["paused"]
+    assert await stream.read(10) == b"x" * 10
+    assert events == ["paused"]
+    assert await stream.read(10) == b"x" * 10
+    assert events == ["paused", "resumed"]
+    assert not stream.reading_paused
+
+
+async def test_stream_reader_flow_limits_are_per_instance(
+    protocol: mock.Mock,
+) -> None:
+    loop = asyncio.get_running_loop()
+    first = streams.StreamReader(protocol, limit=16, loop=loop)
+    second = streams.StreamReader(protocol, limit=16, loop=loop)
+
+    first.set_read_flow_limits(
+        low_water=3, high_water=6, low_water_chunks=2, high_water_chunks=3
+    )
+
+    assert first.get_read_buffer_limits() == (3, 6)
+    assert first.get_read_chunk_limits() == (2, 3)
+    assert second.get_read_buffer_limits() == (16, 32)
+    assert second.get_read_chunk_limits() != (2, 3)
+
+
+async def test_stream_reader_set_exception_releases_pause(
+    protocol: mock.Mock,
+) -> None:
+    loop = asyncio.get_running_loop()
+    stream = streams.StreamReader(protocol, limit=16, loop=loop)
+    stream.set_read_chunk_limits(2, 2)
+
+    protocol.pause_reading.side_effect = lambda: setattr(
+        protocol, "_reading_paused", True
+    )
+    protocol.resume_reading.side_effect = lambda **kwargs: setattr(
+        protocol, "_reading_paused", False
+    )
+
+    stream.begin_http_chunk_receiving()
+    for char in b"ABC":
+        stream.feed_data(bytes([char]))
+        stream.end_http_chunk_receiving()
+
+    assert stream.reading_paused
+    stream.set_exception(RuntimeError("closed"))
+
+    assert not stream.reading_paused
+    assert stream.read_pause_reason is streams.StreamReaderPauseReason.NONE
+    protocol.resume_reading.assert_called_once()
+
+    stream.set_exception(RuntimeError("closed again"))
+    protocol.resume_reading.assert_called_once()
+
+
 async def test_stream_reader_resume_on_low_water_chunks(
     protocol: mock.Mock,
 ) -> None:
