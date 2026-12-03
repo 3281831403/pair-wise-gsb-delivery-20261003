@@ -4,6 +4,7 @@
 
 ### Added
 
+- `SQLite3::Statement#bind_template`, `#execute_with_template` and `#execute_with_template!` let an application fix a template of bind parameter values on a long-lived prepared statement and then execute it with per-call overrides. A parameter that is not given in a call falls back to the template value (or NULL when the template has none), never to a value left over from an earlier call, and overrides never leak into later calls. `SQLite3::Statement#bind_parameter_index` returns the 1-based index of a named bind parameter.
 - Experimental Ractor support. On Ruby 3.4 and later, when SQLite is compiled thread-safe, the extension declares itself Ractor-safe, and each Ractor can open and use its own connections. `SQLite3.ractor_safe?` reports whether the extension made the declaration. See [RACTOR.md](RACTOR.md) for the limits on sharing connections between Ractors and on fork safety. We welcome bug reports, but we recommend caution before using Ractor support in production applications. #749 @rubys @sandlerr @tenderlove @flavorjones
 
 ### Changed

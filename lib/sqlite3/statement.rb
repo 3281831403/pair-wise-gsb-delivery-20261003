@@ -140,6 +140,93 @@ module SQLite3
       block ? each(&block) : to_a
     end
 
+    # Sets a template of bind parameter values for use with
+    # #execute_with_template. Accepts the same argument forms as
+    # #bind_params (positional values and/or hashes keyed by parameter name
+    # or 1-based index).
+    #
+    # Unlike #bind_params, the template is not bound to the statement
+    # immediately. Instead, the values are stored and applied on each call to
+    # #execute_with_template, so temporary overrides given to one call never
+    # leak into the next. The template itself is unaffected by #reset!,
+    # #clear_bindings!, or any execution, and stays in effect until it is
+    # replaced by another call to #bind_template or removed with
+    # #clear_bind_template!.
+    #
+    # All keys are validated when the template is set: an unknown parameter
+    # name or an out-of-range position raises SQLite3::Exception. If the same
+    # underlying parameter is given both by name and by position, the values
+    # must be equal (==); equal values are accepted, conflicting values raise
+    # ArgumentError.
+    #
+    # Example:
+    #
+    #   stmt = db.prepare( "select :a, :b" )
+    #   stmt.bind_template( a: 3 )
+    #   stmt.execute_with_template!( a: 4, b: nil ) # => [[4, nil]]
+    #   stmt.execute_with_template!( b: 7 )         # => [[3, 7]]
+    #
+    # See also #execute_with_template, #clear_bind_template!.
+    def bind_template(*bind_vars)
+      @bind_template = resolve_bind_vars(bind_vars).freeze
+      self
+    end
+
+    # Removes the bind parameter template previously set with #bind_template.
+    def clear_bind_template!
+      @bind_template = nil
+      self
+    end
+
+    # Execute the statement with the template set by #bind_template plus any
+    # per-call overrides. This is a separate entry point from #execute: it
+    # never reuses values left bound by earlier executions, so a parameter
+    # that is not given in this call falls back to the template value (or
+    # NULL when the template has no value for it), never to a value from a
+    # previous call. Overrides given here apply only to this call; the
+    # template itself is left intact for the next call. Pass +nil+ for a
+    # parameter to bind NULL for this call only.
+    #
+    # Overrides are validated before the statement is touched: an unknown
+    # parameter name or an out-of-range position raises SQLite3::Exception
+    # and the statement is left unexecuted. If the same underlying parameter
+    # is given both by name and by position, the values must be equal (==);
+    # equal values are accepted, conflicting values raise ArgumentError.
+    #
+    # Example:
+    #
+    #   stmt = db.prepare( "select :a, :b" )
+    #   stmt.bind_template( a: 3 )
+    #   stmt.execute_with_template( a: 4, b: nil ).to_a # => [[4, nil]]
+    #   stmt.execute_with_template( b: 7 ).to_a         # => [[3, 7]]
+    #
+    # See also #bind_template, #execute.
+    def execute_with_template(*bind_vars)
+      overrides = resolve_bind_vars(bind_vars)
+
+      reset! if active? || done?
+      clear_bindings!
+      @bind_template&.each { |index, value| bind_param(index, value) }
+      overrides.each { |index, value| bind_param(index, value) }
+
+      results = @connection.build_result_set self
+
+      step if column_count == 0
+
+      yield results if block_given?
+      results
+    end
+
+    # Execute the statement like #execute_with_template. If no block was
+    # given, this returns an array of rows returned by executing the
+    # statement. Otherwise, each row will be yielded to the block.
+    #
+    # See also #execute_with_template, #execute!.
+    def execute_with_template!(*bind_vars, &block)
+      execute_with_template(*bind_vars)
+      block ? each(&block) : to_a
+    end
+
     # Returns true if the statement is currently active, meaning it has an
     # open result set.
     def active?
@@ -209,6 +296,43 @@ module SQLite3
     end
 
     private
+
+    # Normalizes the argument forms accepted by #bind_params into a Hash of
+    # 1-based parameter index => value, validating that every key refers to
+    # an actual parameter of this statement. Used by #bind_template and
+    # #execute_with_template.
+    def resolve_bind_vars(bind_vars) # :nodoc:
+      resolved = {}
+      position = 1
+      bind_vars.flatten.each do |var|
+        if Hash === var
+          var.each do |key, value|
+            index = Integer === key ? key : bind_parameter_index(key)
+            if index.nil? || index < 1 || index > bind_parameter_count
+              raise SQLite3::Exception, "no such bind parameter: #{key.inspect}"
+            end
+            check_template_value(resolved, index, value)
+          end
+        else
+          if position > bind_parameter_count
+            raise SQLite3::Exception, "no such bind parameter: #{position}"
+          end
+          check_template_value(resolved, position, var)
+          position += 1
+        end
+      end
+      resolved
+    end
+
+    def check_template_value(resolved, index, value) # :nodoc:
+      if resolved.key?(index)
+        unless resolved[index] == value
+          raise ArgumentError, "conflicting values for bind parameter #{index}"
+        end
+      else
+        resolved[index] = value
+      end
+    end
 
     # A convenience method for obtaining the metadata about the query. Note
     # that this will actually execute the SQL, which means it can be a

@@ -540,6 +540,40 @@ bind_parameter_count(VALUE self)
     return INT2NUM(sqlite3_bind_parameter_count(ctx->st));
 }
 
+/* call-seq: stmt.bind_parameter_index(name) -> Integer or nil
+ *
+ * Return the 1-based index of the named bind parameter, or nil if the
+ * statement has no parameter with that name. The name may be given with or
+ * without a leading ":" prefix, and may be a String or a Symbol.
+ */
+static VALUE
+bind_parameter_index(VALUE self, VALUE key)
+{
+    sqlite3StmtRubyPtr ctx;
+    int index;
+
+    TypedData_Get_Struct(self, sqlite3StmtRuby, &statement_type, ctx);
+
+    REQUIRE_LIVE_DB(ctx);
+    REQUIRE_OPEN_STMT(ctx);
+
+    switch (TYPE(key)) {
+        case T_SYMBOL:
+            key = rb_funcall(key, rb_intern("to_s"), 0);
+        case T_STRING:
+            if (RSTRING_PTR(key)[0] != ':') { key = rb_str_plus(rb_str_new2(":"), key); }
+            break;
+        default:
+            rb_raise(rb_eTypeError, "bind parameter name must be a String or Symbol");
+    }
+
+    index = sqlite3_bind_parameter_index(ctx->st, StringValuePtr(key));
+
+    if (index == 0) { return Qnil; }
+
+    return INT2NUM(index);
+}
+
 /** call-seq: stmt.named_params
  *
  * Return the list of named parameters in the statement.
@@ -802,6 +836,7 @@ init_sqlite3_statement(void)
     rb_define_method(cSqlite3Statement, "column_name", column_name, 1);
     rb_define_method(cSqlite3Statement, "column_decltype", column_decltype, 1);
     rb_define_method(cSqlite3Statement, "bind_parameter_count", bind_parameter_count, 0);
+    rb_define_method(cSqlite3Statement, "bind_parameter_index", bind_parameter_index, 1);
     rb_define_method(cSqlite3Statement, "named_params", named_params, 0);
     rb_define_method(cSqlite3Statement, "sql", get_sql, 0);
     rb_define_method(cSqlite3Statement, "expanded_sql", get_expanded_sql, 0);
