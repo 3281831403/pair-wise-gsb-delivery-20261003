@@ -30,6 +30,7 @@ __lazy_modules__ = {
 import argparse
 import contextlib
 import contextvars
+import copy
 import hashlib
 import json
 import os
@@ -43,9 +44,11 @@ import traceback
 import warnings
 import zipfile
 
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import PurePosixPath
-from typing import NoReturn, TextIO, TypedDict
+from types import MappingProxyType
+from typing import NamedTuple, NoReturn, TextIO, TypedDict
 
 import pyproject_hooks
 
@@ -57,7 +60,12 @@ import build.env as _env
 
 from build import ProjectBuilder, _ctx
 from build._compat.tarfile import tarfile
-from build._exceptions import BuildBackendException, BuildException, FailedProcessError
+from build._exceptions import (
+    BuildBackendException,
+    BuildException,
+    ConfigSettingsMergeError,
+    FailedProcessError,
+)
 from build._util import format_unmet_dependencies
 from build.env import DefaultIsolatedEnv
 
@@ -65,7 +73,7 @@ from build.env import DefaultIsolatedEnv
 TYPE_CHECKING = False
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator
 
     from build._types import ConfigSettings, Distribution, JSONValue, StrPath, SubprocessRunner
 
@@ -80,6 +88,8 @@ class _CliArgs:
     metadata: bool
     config_settings: list[str] | None
     config_json: str | None
+    layered_config: bool
+    config_merge_policies: list[str] | None
     installer: _env.Installer
     no_isolation: bool
     dependency_constraints_txt: str | None
@@ -619,8 +629,7 @@ def main_parser() -> argparse.ArgumentParser:
         'to this path. Cannot be used together with ``--metadata``',
         metavar='PATH',
     )
-    config_exclusive_group = build_group.add_mutually_exclusive_group()
-    config_exclusive_group.add_argument(
+    build_group.add_argument(
         '--config-setting',
         '-C',
         dest='config_settings',
@@ -632,12 +641,33 @@ def main_parser() -> argparse.ArgumentParser:
         'write ``KEY=`` instead for compatibility',
         metavar='KEY=[VALUE]',
     )
-    config_exclusive_group.add_argument(
+    build_group.add_argument(
         '--config-json',
         help='settings to pass to the backend as a JSON object. '
         'This is an alternative to ``--config-setting`` that allows complex nested structures. '
-        'Cannot be used together with ``--config-setting``',
+        'Cannot be used together with ``--config-setting`` unless ``--layered-config`` is passed, '
+        'which merges the JSON object as the baseline layer with the CLI settings as the highest-priority layer',
         metavar='JSON_STRING',
+    )
+    build_group.add_argument(
+        '--layered-config',
+        dest='layered_config',
+        action='store_true',
+        default=False,
+        help='enable the layered configuration plan when combining ``--config-json`` (shared baseline) '
+        'with ``--config-setting`` (per-target CLI settings). List values for the same key are appended '
+        'in layer and command-line order by default; plain single values are overridden by the higher-priority '
+        'layer. Use ``--config-merge-policy`` to declare append or replace per repeatable key. Without this flag '
+        '``--config-json`` and ``--config-setting`` keep their original mutually exclusive behavior',
+    )
+    build_group.add_argument(
+        '--config-merge-policy',
+        dest='config_merge_policies',
+        action='append',
+        metavar='KEY=append|replace',
+        help='merge policy for a key in a layered configuration plan. ``append`` concatenates the lower-layer '
+        'list with the higher-layer values (the default when both layers provide lists); ``replace`` lets the '
+        'higher-priority value win even when the baseline is a list. May be passed multiple times',
     )
 
     install_group = parser.add_argument_group('installation options')
@@ -698,6 +728,222 @@ def _parse_config_settings(raw_config_settings: list[str]) -> dict[str, str | li
     return config_settings
 
 
+CONFIG_MERGE_APPEND = 'append'
+CONFIG_MERGE_REPLACE = 'replace'
+_CONFIG_MERGE_POLICIES: frozenset[str] = frozenset({CONFIG_MERGE_APPEND, CONFIG_MERGE_REPLACE})
+
+_CONFIG_LAYER_JSON = 'config-json'
+_CONFIG_LAYER_CLI = 'config-setting'
+
+
+class _ConfigLayer(NamedTuple):
+    """One ordered source layer of backend config settings (lowest priority first)."""
+
+    source: str
+    settings: Mapping[str, JSONValue]
+
+
+class ConfigPlan:
+    """
+    A resolved layered configuration snapshot.
+
+    The merged mapping is built from deep copies of every source layer, so mutating
+    the decoded JSON object or the caller's layer mappings after the plan is built
+    cannot change this plan. The same snapshot is passed to the dependency query
+    and to the backend build call for one invocation.
+    """
+
+    def __init__(
+        self,
+        settings: Mapping[str, JSONValue],
+        *,
+        layers: Sequence[_ConfigLayer],
+        policies: Mapping[str, str] | None = None,
+    ) -> None:
+        self._settings: dict[str, JSONValue] = copy.deepcopy(dict(settings))
+        self.layers: tuple[_ConfigLayer, ...] = tuple(layers)
+        self.policies: dict[str, str] = dict(policies or {})
+
+    @property
+    def settings(self) -> Mapping[str, JSONValue]:
+        """The merged settings with a read-only outer mapping."""
+        return MappingProxyType(self._settings)
+
+    def as_dict(self) -> dict[str, JSONValue]:
+        """Return an independent plain-dict copy of the merged settings."""
+        return copy.deepcopy(self._settings)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, ConfigPlan):
+            return self._settings == other._settings
+        if isinstance(other, Mapping):
+            return self._settings == dict(other)
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        sources = [layer.source for layer in self.layers]
+        return f'ConfigPlan({self._settings!r}, layers={sources!r})'
+
+
+def _parse_config_merge_policies(raw: Sequence[str] | Mapping[str, str] | None) -> dict[str, str]:
+    """Parse ``KEY=append|replace`` policy declarations into a key-to-policy mapping."""
+    if raw is None:
+        return {}
+    if isinstance(raw, Mapping):
+        policies = dict(raw)
+    else:
+        policies = {}
+        for item in raw:
+            key, separator, policy = item.partition('=')
+            if not separator or not key or policy not in _CONFIG_MERGE_POLICIES:
+                msg = (
+                    f'Invalid config merge policy {item!r}: expected KEY={CONFIG_MERGE_APPEND} or '
+                    f'KEY={CONFIG_MERGE_REPLACE} (for example "--config-merge-policy=list={CONFIG_MERGE_APPEND}")'
+                )
+                raise ConfigSettingsMergeError(msg, key=key or item)
+            policies[key] = policy
+    for key, policy in policies.items():
+        if policy not in _CONFIG_MERGE_POLICIES:
+            msg = (
+                f'Invalid merge policy for config setting {key!r}: {policy!r}; '
+                f'expected {CONFIG_MERGE_APPEND!r} or {CONFIG_MERGE_REPLACE!r}'
+            )
+            raise ConfigSettingsMergeError(msg, key=key)
+    return policies
+
+
+def _build_config_layers(
+    config_json: str | Mapping[str, JSONValue] | None,
+    config_settings: Sequence[str] | Mapping[str, JSONValue] | None,
+    merge_policies: Sequence[str] | Mapping[str, str] | None = None,
+) -> tuple[list[_ConfigLayer], dict[str, str]]:
+    """Build the ordered low-to-high priority layers from the JSON baseline and CLI args."""
+    layers: list[_ConfigLayer] = []
+
+    if config_json:
+        if isinstance(config_json, str):
+            try:
+                json_settings = json.loads(config_json)
+            except json.JSONDecodeError as exc:
+                raise ConfigSettingsMergeError(f'Invalid JSON in --config-json: {exc}') from exc
+            if not isinstance(json_settings, dict):
+                msg = '--config-json must contain a JSON object (dict), not a list or primitive value'
+                raise ConfigSettingsMergeError(msg)
+        elif isinstance(config_json, Mapping):
+            json_settings = dict(config_json)
+        else:
+            msg = '--config-json must be a JSON object string or a mapping'
+            raise ConfigSettingsMergeError(msg)
+        layers.append(_ConfigLayer(_CONFIG_LAYER_JSON, json_settings))
+
+    if config_settings:
+        if isinstance(config_settings, Mapping):
+            cli_settings: Mapping[str, JSONValue] = dict(config_settings)
+        else:
+            cli_settings = _parse_config_settings(list(config_settings))
+        layers.append(_ConfigLayer(_CONFIG_LAYER_CLI, cli_settings))
+
+    return layers, _parse_config_merge_policies(merge_policies)
+
+
+def _value_shape_description(value: JSONValue) -> str:
+    if value is None:
+        return 'null'
+    if isinstance(value, list):
+        return f'a list of {len(value)} item(s)'
+    if isinstance(value, dict):
+        return f'an object with {len(value)} key(s)'
+    return f'a {type(value).__name__} scalar'
+
+
+def _merge_config_value(
+    key: str,
+    current: JSONValue,
+    incoming: JSONValue,
+    *,
+    current_layer: str,
+    incoming_layer: str,
+    policy: str | None,
+) -> JSONValue:
+    """Merge one key between two layers according to its policy."""
+    if policy == CONFIG_MERGE_REPLACE:
+        return copy.deepcopy(incoming)
+
+    current_is_list = isinstance(current, list)
+    incoming_is_list = isinstance(incoming, list)
+
+    if policy == CONFIG_MERGE_APPEND:
+        current_items = current if current_is_list else [current]
+        incoming_items = incoming if incoming_is_list else [incoming]
+        return [*copy.deepcopy(current_items), *copy.deepcopy(incoming_items)]
+
+    if current_is_list and incoming_is_list:
+        # Repeatable settings accumulate in layer order and, within a layer,
+        # in command-line occurrence order (c before d).
+        return [*copy.deepcopy(current), *copy.deepcopy(incoming)]
+
+    if current_is_list != incoming_is_list:
+        msg = (
+            f'Config setting {key!r} has incompatible shapes across layers: layer {current_layer!r} provides '
+            f'{_value_shape_description(current)} {current!r} but layer {incoming_layer!r} provides '
+            f'{_value_shape_description(incoming)} {incoming!r}. The layered plan cannot tell whether the list '
+            f'should be extended or replaced; declare "--config-merge-policy={key}={CONFIG_MERGE_APPEND}" to '
+            f'combine repeatable values or "--config-merge-policy={key}={CONFIG_MERGE_REPLACE}" to let layer '
+            f'{incoming_layer!r} win'
+        )
+        raise ConfigSettingsMergeError(msg, key=key, layers=(current_layer, incoming_layer))
+
+    # Ordinary single values follow priority: the higher-priority layer wins.
+    return copy.deepcopy(incoming)
+
+
+def _merge_config_layers(
+    layers: Sequence[_ConfigLayer],
+    policies: Mapping[str, str] | None = None,
+) -> dict[str, JSONValue]:
+    """Merge ordered layers into one independent snapshot dict."""
+    resolved_policies = policies or {}
+    merged: dict[str, JSONValue] = {}
+    winning_layer: dict[str, str] = {}
+
+    for layer in layers:
+        for key, incoming in layer.settings.items():
+            if key not in merged:
+                merged[key] = copy.deepcopy(incoming)
+                winning_layer[key] = layer.source
+                continue
+            merged[key] = _merge_config_value(
+                key,
+                merged[key],
+                incoming,
+                current_layer=winning_layer[key],
+                incoming_layer=layer.source,
+                policy=resolved_policies.get(key),
+            )
+            winning_layer[key] = layer.source
+
+    return merged
+
+
+def build_config_plan(
+    *,
+    config_json: str | Mapping[str, JSONValue] | None = None,
+    config_settings: Sequence[str] | Mapping[str, JSONValue] | None = None,
+    merge_policies: Sequence[str] | Mapping[str, str] | None = None,
+) -> ConfigPlan:
+    """
+    Build the explicit layered configuration plan for one invocation.
+
+    ``config_json`` is the shared JSON backend-config baseline (typed JSON values
+    are preserved, including ``null``); ``config_settings`` is the per-target CLI
+    layer (raw ``KEY=VALUE`` arguments or an already-parsed mapping). The returned
+    :class:`ConfigPlan` is a deep-copied snapshot that both the dependency query and
+    the build should use.
+    """
+    layers, policies = _build_config_layers(config_json, config_settings, merge_policies)
+    return ConfigPlan(_merge_config_layers(layers, policies), layers=layers, policies=policies)
+
+
 def main(cli_args: Sequence[str], prog: str | None = None) -> None:
     """
     Parse the CLI arguments and invoke the build process.
@@ -712,6 +958,12 @@ def main(cli_args: Sequence[str], prog: str | None = None) -> None:
 
     if args.env_dir is not None and args.no_isolation:
         parser.error('--env-dir: not allowed with --no-isolation')
+
+    if args.config_json is not None and args.config_settings and not args.layered_config:
+        parser.error(
+            'argument --config-json: not allowed with argument -C/--config-setting; '
+            'pass --layered-config to merge the JSON baseline with the CLI settings as a layered plan'
+        )
 
     _setup_cli(verbosity=args.verbosity)
 
@@ -797,17 +1049,34 @@ def _describe_artifact(path: str, name: str) -> _ArtifactReport:
 
 
 def _resolve_config_settings(args: _CliArgs) -> Mapping[str, JSONValue]:
-    if args.config_json:
+    config_json = getattr(args, 'config_json', None)
+    config_settings = getattr(args, 'config_settings', None)
+    merge_policies = getattr(args, 'config_merge_policies', None)
+    layered_enabled = bool(getattr(args, 'layered_config', False))
+
+    has_json = bool(config_json)
+    has_cli = bool(config_settings)
+
+    if not has_json and not has_cli:
+        return {}
+
+    # A single source keeps the original resolution stage unchanged. A combined
+    # invocation is the explicit layered plan (the CLI requires --layered-config
+    # to reach this path; direct callers supply both layers themselves).
+    if not has_json or not has_cli or layered_enabled:
         try:
-            config_settings = json.loads(args.config_json)
-        except json.JSONDecodeError as e:
-            _error(f'Invalid JSON in --config-json: {e}')
-        if not isinstance(config_settings, dict):
-            _error('--config-json must contain a JSON object (dict), not a list or primitive value')
-        return config_settings
-    if args.config_settings:
-        return _parse_config_settings(args.config_settings)
-    return {}
+            layers, policies = _build_config_layers(config_json, config_settings, merge_policies)
+        except ConfigSettingsMergeError as exc:
+            _error(str(exc))
+        if len(layers) == 1 and not policies:
+            return layers[0].settings
+        return _merge_config_layers(layers, policies)
+
+    try:
+        layers, policies = _build_config_layers(config_json, config_settings, merge_policies)
+        return _merge_config_layers(layers, policies)
+    except ConfigSettingsMergeError as exc:
+        _error(str(exc))
 
 
 def _select_build(

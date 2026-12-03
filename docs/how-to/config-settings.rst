@@ -204,7 +204,41 @@ This is particularly useful in CI/CD scripts where configuration can be generate
 
 .. note::
 
-    ``--config-setting`` and ``--config-json`` cannot be used together.
+    ``--config-setting`` and ``--config-json`` cannot be used together unless ``--layered-config`` is
+    passed; see :ref:`layered-config-settings`.
+
+.. _layered-config-settings:
+
+********************************
+ Layered configuration plans
+********************************
+
+A shared JSON configuration can act as the baseline for several release lines, while per-target
+``--config-setting`` flags add the settings that differ for one invocation. Pass ``--layered-config`` to
+merge the JSON object (the lower-priority baseline layer) with the CLI settings (the highest-priority
+layer) into one snapshot that is used for both the build dependency query and the actual build.
+
+Repeated CLI keys are collected into lists in command-line order. When the same key is a list in both
+layers the lists are concatenated in layer and occurrence order: a baseline ``["a", "b"]`` together with
+``-Clist=c -Clist=d`` resolves to ``["a", "b", "c", "d"]``. Ordinary single values are overridden by the
+higher-priority layer. JSON values keep their native types -- an explicit ``null`` is preserved and stays
+distinguishable from a key that was never provided -- and the backend still validates the resulting format.
+
+Use ``--config-merge-policy KEY=append|replace`` to declare how a repeatable key is merged:
+
+.. code-block:: console
+
+    $ python -m build --layered-config \
+        --config-json='{"list": ["a", "b"], "optional": null}' \
+        -Clist=c -Clist=d \
+        --config-merge-policy=list=append
+
+``append`` concatenates the lower-layer list with the higher-layer values (the default when both layers
+provide lists); ``replace`` lets the higher-priority value win even when the baseline is a list. A list
+versus scalar shape conflict without a matching policy raises an error naming the setting key and the
+conflicting layers. The plan is built from deep copies, so mutating the baseline after the plan is created
+does not affect that run. Single ``--config-json`` or ``--config-setting`` invocations without
+``--layered-config`` keep their original behavior.
 
 ***************
  Common Issues

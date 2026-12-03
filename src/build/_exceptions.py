@@ -42,6 +42,21 @@ class BuildSystemTableValidationError(BuildException):
         return f'Failed to validate `build-system` in pyproject.toml: {self.args[0]}'
 
 
+class ConfigSettingsMergeError(BuildException):
+    """
+    Exception raised when config settings from multiple layered sources cannot be
+    merged under the declared (or default) merge policy.
+
+    The message identifies the conflicting setting key and the layers involved so
+    that the source of the incompatible value can be located.
+    """
+
+    def __init__(self, message: str, *, key: str | None = None, layers: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.key: str | None = key
+        self.layers: tuple[str, ...] = layers
+
+
 class FailedProcessError(Exception):
     """
     Exception raised when a setup or preparation operation fails.

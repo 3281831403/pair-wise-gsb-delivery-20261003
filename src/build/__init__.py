@@ -17,6 +17,7 @@ from ._exceptions import (
     BuildBackendException,
     BuildException,
     BuildSystemTableValidationError,
+    ConfigSettingsMergeError,
     FailedProcessError,
     TypoWarning,
 )
@@ -32,6 +33,7 @@ __all__ = [
     'BuildBackendException',
     'BuildException',
     'BuildSystemTableValidationError',
+    'ConfigSettingsMergeError',
     'ConfigSettingsType',
     'DistributionType',
     'FailedProcessError',
