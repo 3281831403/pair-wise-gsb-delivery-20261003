@@ -184,6 +184,25 @@ module Sidekiq
       result.is_a?(Enumerator::Lazy) ? result.force : result
     end
 
+    ##
+    # Publish payloads that were already normalized, run through the client
+    # middleware and assigned stable JIDs -- for example the bounded segments
+    # prepared by {Sidekiq::TransactionalBulk::Batch} for a transaction-bound
+    # bulk push.
+    #
+    # Unlike {#push_bulk}, this never re-runs the middleware pipeline and never
+    # allocates new JIDs, so a commit-time segment retry resends exactly the
+    # identities and content that were prepared inside the transaction.
+    #
+    # @param payloads [Array<Hash>] prepared job payloads
+    # @return [Array<String>] the JIDs of the published payloads
+    def push_prepared(payloads)
+      payloads = Array(payloads).compact
+      return [] if payloads.empty?
+      raw_push(payloads)
+      payloads.map { |payload| payload["jid"] }
+    end
+
     # Allows sharding of jobs across any number of Redis instances.  All jobs
     # defined within the block will use the given Redis connection pool.
     #
