@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Support nested reports: each reporter keeps an independent scope and filters,
+  while only the outermost reporter manages process wide GC and allocation
+  tracing. The outermost stop restores the GC state that existed before
+  profiling, and an inner report no longer clears the allocation table or
+  disrupts an outer report when it stops or raises.
+
 ## 1.1.0 - 17-09-2024
 
 - Remove EOL Rubies: < 3.1 are no longer supported (use an earlier version of the gem if needed)

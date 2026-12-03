@@ -78,6 +78,34 @@ report.pretty_print
 **NOTE:**  `.start`/`.stop` can only be run once per report, and `.stop` will
 be the only time you can retrieve the report using this API.
 
+### Nested reports
+
+Reports can be nested, for example to profile a whole background operation
+while taking a separate report for one of its sub phases. Each reporter keeps
+its own scope and its own `trace`/`allow_files`/`ignore_files` filters:
+
+```ruby
+outer = MemoryProfiler.report(trace: [MarkerA, MarkerB, MarkerC]) do
+  MarkerA.new
+
+  inner = MemoryProfiler.report(trace: MarkerB) do
+    MarkerB.new
+  end
+  inner.total_allocated # only objects from this inner scope
+
+  MarkerC.new
+end
+outer.total_allocated # objects from the whole outer scope, including B
+```
+
+Allocation tracing and GC are process wide, so only the outermost reporter
+toggles them. An inner report's `.stop` leaves the outer report's tracing
+intact and never clears the shared allocation table. When the outermost
+report finishes, GC is restored to the state it had before profiling started
+(for example, profiling code that runs with GC disabled leaves GC disabled).
+If an inner report raises, the outer code can rescue the exception and keep
+profiling without losing its observations.
+
 ## Options
 
 ### `report`

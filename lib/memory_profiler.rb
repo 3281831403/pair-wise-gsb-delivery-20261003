@@ -17,15 +17,10 @@ module MemoryProfiler
   end
 
   def self.start(opts = {})
-    unless Reporter.current_reporter
-      Reporter.current_reporter = Reporter.new(opts)
-      Reporter.current_reporter.start
-    end
+    Reporter.new(opts).tap(&:start)
   end
 
   def self.stop
-    Reporter.current_reporter.stop if Reporter.current_reporter
-  ensure
-    Reporter.current_reporter = nil
+    Reporter.current_reporter&.stop
   end
 end

@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class Foo; end
+class NestedMarkerA; end
+class NestedMarkerB; end
+class NestedMarkerC; end
 class BasicObjectSubclass < BasicObject ; end
 class NilReportingClass
   def class

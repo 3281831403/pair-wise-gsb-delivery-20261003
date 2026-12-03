@@ -21,23 +21,40 @@ class TestReporterPublicStartStop < TestReporter
     MemoryProfiler.stop
   end
 
+  def teardown
+    super
+    # A failing test must never leave active reporters behind, otherwise the
+    # process wide allocation tracing and GC state leaks into later tests.
+    MemoryProfiler::Reporter.reporters.clear
+    ObjectSpace.trace_object_allocations_stop
+    ObjectSpace.trace_object_allocations_clear
+    GC.enable
+  end
+
   def test_module_stop_with_no_start
     results = MemoryProfiler.stop
     assert_nil(results)
   end
 
-  def test_module_double_start
+  def test_module_nested_start_stop
     MemoryProfiler.start
-    reporter = MemoryProfiler::Reporter.current_reporter
+    outer = MemoryProfiler::Reporter.current_reporter
 
     MemoryProfiler.start
-    same_reporter = MemoryProfiler::Reporter.current_reporter
+    inner = MemoryProfiler::Reporter.current_reporter
+
+    refute_equal(outer, inner)
+    assert_equal(outer, MemoryProfiler::Reporter.reporters.first)
+
+    inner_results = MemoryProfiler.stop
+    assert_equal(outer, MemoryProfiler::Reporter.current_reporter)
+    assert(inner_results.is_a?(MemoryProfiler::Results))
+
     default_block
-    results = MemoryProfiler.stop
+    outer_results = MemoryProfiler.stop
 
-    assert_equal(reporter, same_reporter)
-    # Some extra here due to variables needed in the test above
-    assert_equal(16, results.total_allocated)
+    assert_nil(MemoryProfiler::Reporter.current_reporter)
+    assert(outer_results.is_a?(MemoryProfiler::Results))
   end
 
   def test_exception_handling

@@ -10,7 +10,28 @@ module MemoryProfiler
   #   end
   class Reporter
     class << self
-      attr_accessor :current_reporter
+      # Stack of active reporters. The first reporter owns the process wide
+      # GC and ObjectSpace allocation tracing state; nested reporters share
+      # that state while keeping independent scopes and filters.
+      def reporters
+        @reporters ||= []
+      end
+
+      def current_reporter
+        reporters.last
+      end
+
+      def push_reporter(reporter)
+        reporters << reporter
+      end
+
+      def pop_reporter(reporter)
+        if reporters.last == reporter
+          reporters.pop
+        else
+          reporters.delete(reporter)
+        end
+      end
     end
 
     attr_reader :top, :trace, :generation, :report_results
@@ -34,20 +55,33 @@ module MemoryProfiler
     end
 
     def start
-      3.times { GC.start }
-      GC.start
-      GC.disable
-
+      Reporter.push_reporter(self)
       @generation = GC.count
+      capture_existing_objects
+
+      if outermost?
+        3.times { GC.start }
+        GC.start
+
+        # GC.disable returns true when GC was already disabled, so remember
+        # the original state and restore it when the outermost reporter stops.
+        @gc_was_disabled = GC.disable
+      end
+
+      # Allocation tracing is reference counted in Ruby, so a nested
+      # reporter's stop leaves the outer reporter's tracing active.
       ObjectSpace.trace_object_allocations_start
     end
 
     def stop
+      return unless @generation
+
       ObjectSpace.trace_object_allocations_stop
       allocated = object_list(generation)
       retained = StatHash.new.compare_by_identity
 
-      GC.enable
+      GC.enable if outermost? && !@gc_was_disabled
+
       # for whatever reason doing GC in a block is more effective at
       # freeing objects.
       # full_mark: true, immediate_mark: true, immediate_sweep: true are already default
@@ -59,14 +93,24 @@ module MemoryProfiler
       #          lookups. It is likely that a new Object would reuse an object_id from a GC'd object.
 
       ObjectSpace.each_object do |obj|
-        next unless ObjectSpace.allocation_generation(obj) == generation
+        # Objects created before tracing was enabled have no allocation data.
+        next unless ObjectSpace.allocation_generation(obj)
+        # Allocation tracing is process wide. Scope is defined by the snapshot
+        # of pre-existing objects in #object_list; here we keep objects that
+        # survived and were observed as allocations for this reporter.
         found = allocated[obj.__id__]
         retained[obj.__id__] = found if found
       end
-      ObjectSpace.trace_object_allocations_clear
+      # Clear only once every reporter has stopped, otherwise an inner
+      # reporter would erase the allocation data the outer one still needs.
+      ObjectSpace.trace_object_allocations_clear if outermost?
 
       @report_results = Results.new
       @report_results.register_results(allocated, retained, top)
+      @report_results
+    ensure
+      @generation = nil
+      Reporter.pop_reporter(self)
     end
 
     # Collects object allocation and memory of ruby code inside of passed block.
@@ -75,8 +119,7 @@ module MemoryProfiler
       begin
         yield
       rescue Exception
-        ObjectSpace.trace_object_allocations_stop
-        GC.enable
+        cleanup_on_exception
         raise
       else
         stop
@@ -84,6 +127,37 @@ module MemoryProfiler
     end
 
     private
+
+    def outermost?
+      Reporter.reporters.first == self
+    end
+
+    # Records every object already alive when this reporter starts. Allocation
+    # tracing is process wide, so a nested reporter must exclude objects that
+    # an outer reporter (or the application) created before its scope began.
+    def capture_existing_objects
+      @existing_ids = {}
+      loop do
+        new_objects = 0
+        ObjectSpace.each_object do |obj|
+          id = obj.__id__
+          unless @existing_ids[id]
+            @existing_ids[id] = true
+            new_objects += 1
+          end
+        end
+        break if new_objects.zero?
+      end
+    end
+
+    def cleanup_on_exception
+      ObjectSpace.trace_object_allocations_stop
+      GC.enable if outermost? && !@gc_was_disabled
+      ObjectSpace.trace_object_allocations_clear if outermost?
+    ensure
+      @generation = nil
+      Reporter.pop_reporter(self)
+    end
 
     # Iterates through objects in memory of a given generation.
     # Stores results along with meta data of objects collected.
@@ -93,7 +167,9 @@ module MemoryProfiler
       result = StatHash.new.compare_by_identity
 
       ObjectSpace.each_object do |obj|
-        next unless ObjectSpace.allocation_generation(obj) == generation
+        # Objects created before tracing was enabled have no allocation data.
+        next unless ObjectSpace.allocation_generation(obj)
+        next if @existing_ids && @existing_ids[obj.__id__]
 
         file = ObjectSpace.allocation_sourcefile(obj) || "(no name)"
         next if @ignore_files && @ignore_files =~ file
