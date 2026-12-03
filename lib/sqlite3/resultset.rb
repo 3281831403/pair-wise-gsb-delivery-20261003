@@ -70,8 +70,11 @@ module SQLite3
     end
 
     # Closes the statement that spawned this result set.
-    # <em>Use with caution!</em> Closing a result set will automatically
-    # close any other result sets that were spawned from the same statement.
+    #
+    # A result set created from an independent prepared statement, such as one
+    # started by Statement#execute_parallel or by Statement#execute while another
+    # result set was active, owns only that statement. Closing it does not close
+    # the result sets that use other statements.
     def close
       @stmt.close
     end

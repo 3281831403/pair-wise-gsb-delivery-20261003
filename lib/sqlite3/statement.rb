@@ -33,6 +33,7 @@ module SQLite3
       @connection = db
       @columns = nil
       @types = nil
+      @active_result = nil
       @remainder = prepare db, sql
     end
 
@@ -107,15 +108,61 @@ module SQLite3
     #   end
     #
     # See also #bind_params, #execute!, #clear_bindings!.
-    def execute(*bind_vars)
+    def execute(*bind_vars, &block)
+      if active_result?
+        return execute_parallel(*bind_vars, &block)
+      end
+
       reset! if active? || done?
 
       bind_params(*bind_vars) unless bind_vars.empty?
       results = @connection.build_result_set self
 
       step if column_count == 0
+      @active_result = results
 
-      yield results if block_given?
+      yield results if block
+      results
+    end
+
+    # Execute the statement on an independent SQLite virtual machine.
+    #
+    # Unlike #execute, this never resets or rebinds the statement's own virtual
+    # machine. Each call prepares a separate statement, so a result set can
+    # remain open and keep its own bindings and cursor position while another
+    # result set from the same SQL is read. The result sets can be advanced
+    # independently and are not materialized up front.
+    #
+    # #execute uses this automatically when it would otherwise have to reset a
+    # statement that still has an active result set. Ordinary calls that only
+    # use one result set at a time continue to use the already-prepared
+    # statement without an additional prepare.
+    #
+    # The returned ResultSet owns the independent statement. Closing it closes
+    # only that result set, and the values bound by this call do not change the
+    # bindings of the statement or other active result sets.
+    def execute_parallel(*bind_vars)
+      statement = Statement.new(@connection, sql)
+
+      begin
+        statement.bind_params(*bind_vars) unless bind_vars.empty?
+        results = @connection.build_result_set statement
+
+        statement.step if statement.column_count == 0
+      rescue Exception # rubocop:disable Lint/RescueException
+        statement.close unless statement.closed?
+        raise
+      end
+
+      if block_given?
+        begin
+          yield results
+        rescue Exception # rubocop:disable Lint/RescueException
+          results.close unless results.closed?
+          raise
+        end
+      end
+
       results
     end
 
@@ -136,8 +183,11 @@ module SQLite3
     #
     # See also #bind_params, #execute.
     def execute!(*bind_vars, &block)
-      execute(*bind_vars)
-      block ? each(&block) : to_a
+      result = execute(*bind_vars)
+      return result.to_a unless block
+
+      result.each(&block)
+      self
     end
 
     # Returns true if the statement is currently active, meaning it has an
@@ -209,6 +259,10 @@ module SQLite3
     end
 
     private
+
+    def active_result?
+      @active_result && !@active_result.closed? && !@active_result.eof?
+    end
 
     # A convenience method for obtaining the metadata about the query. Note
     # that this will actually execute the SQL, which means it can be a

@@ -4,6 +4,11 @@
 
 ### Added
 
+- `Statement#execute` can now keep multiple result sets from the same SQL active at once. When a second
+  result set is started before the first has been consumed, it gets its own prepared statement,
+  bindings, and cursor position, so the result sets can be read independently and closed without
+  affecting each other. `Statement#execute_parallel` exposes this behavior explicitly. Calls that
+  only use one result set at a time continue to reuse the existing prepared statement.
 - Experimental Ractor support. On Ruby 3.4 and later, when SQLite is compiled thread-safe, the extension declares itself Ractor-safe, and each Ractor can open and use its own connections. `SQLite3.ractor_safe?` reports whether the extension made the declaration. See [RACTOR.md](RACTOR.md) for the limits on sharing connections between Ractors and on fork safety. We welcome bug reports, but we recommend caution before using Ractor support in production applications. #749 @rubys @sandlerr @tenderlove @flavorjones
 
 ### Changed
