@@ -6,6 +6,7 @@ require "sqlite3/pragmas"
 require "sqlite3/statement"
 require "sqlite3/value"
 require "sqlite3/fork_safety"
+require "sqlite3/transaction"
 
 module SQLite3
   # == Overview
@@ -618,40 +619,97 @@ module SQLite3
     end
 
     # Begins a new transaction. Note that nested transactions are not allowed
-    # by SQLite, so attempting to nest a transaction will result in a runtime
-    # exception.
+    # by SQLite, so attempting to nest a transaction raises at the +:begin+
+    # stage; the wrapper does not roll back a transaction it did not start.
     #
     # The +mode+ parameter may be either <tt>:deferred</tt>,
     # <tt>:immediate</tt>, or <tt>:exclusive</tt>.
     # If `nil` is specified, the default transaction mode, which was
     # passed to #initialize, is used.
     #
-    # If a block is given, the database instance is yielded to it, and the
-    # transaction is committed when the block terminates. If the block
-    # raises an exception, a rollback will be performed instead. Note that if
-    # a block is given, #commit and #rollback should never be called
-    # explicitly or you'll get an error when the block terminates.
+    # Without a block, the manual +BEGIN+ is issued and this method returns
+    # +true+; the caller keeps the original manual interface and must end the
+    # transaction explicitly with #commit or #rollback.
     #
-    # If a block is not given, it is the caller's responsibility to end the
-    # transaction explicitly, either by calling #commit, or by calling
-    # #rollback.
-    def transaction(mode = nil)
+    # With a block, the database instance is yielded and the transaction is
+    # committed when the block returns. If the block raises, the transaction is
+    # rolled back and the original error is re-raised. If #commit raises (for
+    # example a +DEFERRABLE INITIALLY DEFERRED+ constraint checked only at
+    # commit time), the wrapper reads the connection's transaction state via
+    # the native autocommit flag instead of issuing SQL: when the transaction is
+    # still open it rolls it back, and when the failing commit already ended
+    # the transaction it skips the redundant rollback so a second error cannot
+    # mask the original failure. The original error is always re-raised. If the
+    # cleanup rollback itself fails, the primary failure stays the raised
+    # error and the attached +error.transaction_outcome+ marks the connection
+    # for discard (see SQLite3::Transaction::Outcome).
+    #
+    # For a structured report that separates the failure stage, the cleanup
+    # result, and the connection reuse decision, use #transaction_with_result.
+    #
+    # Note that if a block is given, #commit and #rollback should never be
+    # called explicitly inside the block or you'll get an error when the block
+    # terminates.
+    def transaction(mode = nil, &block)
       mode = @default_transaction_mode if mode.nil?
-      execute "begin #{mode} transaction"
 
-      if block_given?
-        abort = false
-        begin
-          yield self
-        rescue
-          abort = true
-          raise
-        ensure
-          abort and rollback or commit
-        end
-      else
-        true
+      unless block_given?
+        execute "begin #{mode} transaction"
+        return true
       end
+
+      outcome = transaction_with_result(mode) { yield self }
+      return outcome.value if outcome.committed?
+
+      outcome.attach_to(outcome.error)
+      raise outcome.error
+    end
+
+    # Runs the block as one transaction using the same manual +BEGIN+,
+    # #commit, and #rollback calls as the block-free form of #transaction, and
+    # returns a SQLite3::Transaction::Outcome instead of raising for
+    # transaction lifecycle failures.
+    #
+    # The report keeps the three concerns separate:
+    # * SQLite3::Transaction::Outcome#stage is +:begin+, +:work+, or
+    #   +:commit+ (+nil+ on success), identifying which step of the original
+    #   request failed.
+    # * SQLite3::Transaction::Outcome#cleanup and
+    #   SQLite3::Transaction::Outcome#cleanup_error describe the cleanup result.
+    # * SQLite3::Transaction::Outcome#discard_connection? is the fixed pool
+    #   convention: evict the connection when it is +true+.
+    #   SQLite3::Transaction::Outcome#reusable? means the connection is known to
+    #   be back in autocommit and may be reused.
+    #
+    # If +BEGIN+ does not acquire the transaction because an outer transaction
+    # is already active on the connection, the wrapper leaves that outer work
+    # untouched and reports disposition
+    # +SQLite3::Transaction::DISPOSITION_OUTER+.
+    #
+    # The success path runs only +BEGIN+, the block's SQL, and +COMMIT+; no
+    # state-check SQL or other extra statement is executed.
+    def transaction_with_result(mode = nil)
+      mode = @default_transaction_mode if mode.nil?
+
+      begin
+        transaction(mode)
+      rescue => begin_error
+        return begin_failure_outcome(begin_error)
+      end
+
+      begin
+        value = yield self
+      rescue => work_error
+        return failure_outcome(stage: Transaction::STAGE_WORK, error: work_error)
+      end
+
+      begin
+        commit
+      rescue => commit_error
+        return failure_outcome(stage: Transaction::STAGE_COMMIT, error: commit_error)
+      end
+
+      Transaction::Outcome.committed(value)
     end
 
     # Commits the current transaction. If there is no current transaction,
@@ -785,6 +843,101 @@ module SQLite3
       else
         ResultSet.new(self, stmt)
       end
+    end
+
+    private
+
+    # Reads SQLite's autocommit flag through the native API
+    # (+sqlite3_get_autocommit+). This is an in-process state check rather than
+    # a SQL statement, so it neither runs a query nor takes a lock.
+    #
+    # @return [Array(Symbol, Exception, nil)] one of +:active+, +:inactive+,
+    #   or +:unknown+ together with the probe error when the state cannot be
+    #   read.
+    def probe_transaction_state
+      [transaction_active? ? :active : :inactive, nil]
+    rescue StandardError => error
+      [:unknown, error]
+    end
+
+    # Builds the outcome for a +BEGIN+ failure. Since the wrapper never acquired
+    # the transaction, an active transaction belongs to an outer caller and is
+    # left untouched.
+    def begin_failure_outcome(error)
+      state, probe_error = probe_transaction_state
+
+      case state
+      when :active
+        Transaction::Outcome.failed(
+          stage: Transaction::STAGE_BEGIN,
+          error: error,
+          cleanup: Transaction::CLEANUP_LEFT_TO_OUTER,
+          owned_transaction: false,
+          transaction_active: true,
+          disposition: Transaction::DISPOSITION_OUTER
+        )
+      when :inactive
+        Transaction::Outcome.failed(
+          stage: Transaction::STAGE_BEGIN,
+          error: error,
+          cleanup: Transaction::CLEANUP_NOT_REQUIRED,
+          owned_transaction: false,
+          transaction_active: false,
+          disposition: Transaction::DISPOSITION_REUSE
+        )
+      else
+        Transaction::Outcome.failed(
+          stage: Transaction::STAGE_BEGIN,
+          error: error,
+          cleanup: Transaction::CLEANUP_STATE_UNKNOWN,
+          cleanup_error: probe_error,
+          owned_transaction: false,
+          transaction_active: nil,
+          disposition: Transaction::DISPOSITION_DISCARD
+        )
+      end
+    end
+
+    # Classifies a failure from the block body or +COMMIT+ and performs
+    # ownership-aware cleanup. The primary error is always retained on the
+    # outcome; a rollback failure is recorded separately and marks the
+    # connection for discard.
+    def failure_outcome(stage:, error:)
+      state, = probe_transaction_state
+
+      if state == :inactive
+        return Transaction::Outcome.failed(
+          stage: stage,
+          error: error,
+          cleanup: Transaction::CLEANUP_NOT_REQUIRED,
+          owned_transaction: true,
+          transaction_active: false,
+          disposition: Transaction::DISPOSITION_REUSE
+        )
+      end
+
+      begin
+        rollback
+      rescue StandardError => rollback_error
+        return Transaction::Outcome.failed(
+          stage: stage,
+          error: error,
+          cleanup: Transaction::CLEANUP_ROLLBACK_FAILED,
+          cleanup_error: rollback_error,
+          owned_transaction: true,
+          transaction_active: state == :active,
+          disposition: Transaction::DISPOSITION_DISCARD
+        )
+      end
+
+      Transaction::Outcome.failed(
+        stage: stage,
+        error: error,
+        cleanup: Transaction::CLEANUP_ROLLED_BACK,
+        owned_transaction: true,
+        transaction_active: false,
+        disposition: Transaction::DISPOSITION_REUSE
+      )
     end
   end
 end
