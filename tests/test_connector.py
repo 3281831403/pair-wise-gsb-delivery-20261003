@@ -1547,6 +1547,162 @@ async def test_tcp_connector_dns_throttle_requests_cancelled_when_close(
         await conn.close()
 
 
+class _GateResolver(AbstractResolver):
+    def __init__(
+        self,
+        outcomes: list[str],
+        errors: list[BaseException | None] | None = None,
+    ) -> None:
+        self.outcomes = outcomes
+        self.errors = errors or [None] * len(outcomes)
+        self.calls: list[tuple[str, int]] = []
+        self.started = [asyncio.Event() for _ in outcomes]
+        self.gates = [asyncio.Event() for _ in outcomes]
+
+    async def resolve(
+        self,
+        host: str,
+        port: int = 0,
+        family: socket.AddressFamily = socket.AF_INET,
+    ) -> list[ResolveResult]:
+        index = len(self.calls)
+        self.calls.append((host, port))
+        self.started[index].set()
+        await self.gates[index].wait()
+        error = self.errors[index]
+        if error is not None:
+            raise error
+        return [
+            {
+                "hostname": host,
+                "host": self.outcomes[index],
+                "port": port,
+                "family": family,
+                "proto": 0,
+                "flags": socket.AI_NUMERICHOST,
+            }
+        ]
+
+    async def close(self) -> None:
+        pass
+
+
+async def test_tcp_connector_clear_dns_cache_refreshes_inflight_resolution() -> None:
+    resolver = _GateResolver(["OLD", "NEW"])
+    conn = aiohttp.TCPConnector(resolver=resolver)
+
+    a = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[0].wait()
+    conn.clear_dns_cache("localhost", 80)
+
+    b = asyncio.create_task(conn._resolve_host("localhost", 80))
+    c = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[1].wait()
+    await asyncio.sleep(0)
+
+    resolver.gates[1].set()
+    result_b, result_c = await asyncio.gather(b, c)
+    assert result_b[0]["host"] == "NEW"
+    assert result_c[0]["host"] == "NEW"
+
+    resolver.gates[0].set()
+    assert (await a)[0]["host"] == "OLD"
+
+    cached = await conn._resolve_host("localhost", 80)
+    assert cached[0]["host"] == "NEW"
+    assert resolver.calls == [("localhost", 80), ("localhost", 80)]
+
+    await conn.close()
+
+
+async def test_tcp_connector_clear_dns_cache_cancel_keeps_old_waiters() -> None:
+    resolver = _GateResolver(["OLD", "NEW"])
+    conn = aiohttp.TCPConnector(resolver=resolver)
+
+    a = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[0].wait()
+    a_peer = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await asyncio.sleep(0)
+
+    conn.clear_dns_cache("localhost", 80)
+    b = asyncio.create_task(conn._resolve_host("localhost", 80))
+    c = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[1].wait()
+    await asyncio.sleep(0)
+
+    a.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await a
+
+    resolver.gates[1].set()
+    result_b, result_c = await asyncio.gather(b, c)
+    assert result_b[0]["host"] == "NEW"
+    assert result_c[0]["host"] == "NEW"
+
+    resolver.gates[0].set()
+    assert (await a_peer)[0]["host"] == "OLD"
+
+    cached = await conn._resolve_host("localhost", 80)
+    assert cached[0]["host"] == "NEW"
+    assert resolver.calls == [("localhost", 80), ("localhost", 80)]
+
+    await conn.close()
+
+
+async def test_tcp_connector_dns_refresh_failure_keeps_new_group() -> None:
+    resolver = _GateResolver(["OLD", "NEW"], [OSError("old failure"), None])
+    conn = aiohttp.TCPConnector(resolver=resolver)
+
+    a = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[0].wait()
+    conn.clear_dns_cache("localhost", 80)
+
+    b = asyncio.create_task(conn._resolve_host("localhost", 80))
+    c = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[1].wait()
+    await asyncio.sleep(0)
+
+    resolver.gates[0].set()
+    with pytest.raises(OSError, match="old failure"):
+        await a
+
+    resolver.gates[1].set()
+    result_b, result_c = await asyncio.gather(b, c)
+    assert result_b[0]["host"] == "NEW"
+    assert result_c[0]["host"] == "NEW"
+
+    cached = await conn._resolve_host("localhost", 80)
+    assert cached[0]["host"] == "NEW"
+    assert resolver.calls == [("localhost", 80), ("localhost", 80)]
+
+    await conn.close()
+
+
+async def test_tcp_connector_clear_dns_cache_keeps_other_host_group() -> None:
+    resolver = _GateResolver(["OLD", "OTHER"])
+    conn = aiohttp.TCPConnector(resolver=resolver)
+
+    a = asyncio.create_task(conn._resolve_host("localhost", 80))
+    await resolver.started[0].wait()
+    other = asyncio.create_task(conn._resolve_host("otherhost", 80))
+    await resolver.started[1].wait()
+
+    conn.clear_dns_cache("localhost", 80)
+    other_peer = asyncio.create_task(conn._resolve_host("otherhost", 80))
+    await asyncio.sleep(0)
+
+    resolver.gates[1].set()
+    result_other, result_peer = await asyncio.gather(other, other_peer)
+    assert result_other[0]["host"] == "OTHER"
+    assert result_peer[0]["host"] == "OTHER"
+
+    resolver.gates[0].set()
+    assert (await a)[0]["host"] == "OLD"
+    assert resolver.calls == [("localhost", 80), ("otherhost", 80)]
+
+    await conn.close()
+
+
 @pytest.fixture
 def dns_response_error() -> Callable[[], Awaitable[NoReturn]]:
     async def coro() -> NoReturn:

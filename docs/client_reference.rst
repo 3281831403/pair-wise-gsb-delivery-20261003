@@ -1405,6 +1405,11 @@ is controlled by *force_close* constructor's parameter).
       Remove specific entry if both *host* and *port* are specified,
       clear all cache otherwise.
 
+      Lookups already in progress keep their existing result.  Lookups
+      started after the call do not join an in-flight lookup started
+      before it, and a stale in-flight result is not written back to the
+      cleared cache.
+
 
 .. class:: UnixConnector(path, *, conn_timeout=None, \
                          keepalive_timeout=30, limit=100, \

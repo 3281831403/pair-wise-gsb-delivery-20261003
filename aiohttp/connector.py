@@ -912,6 +912,18 @@ class _DNSCacheTable:
         return self._timestamps[key] + self._ttl < monotonic()
 
 
+_DNSCacheGeneration = tuple[int, int]
+
+
+class _DNSThrottleGroup(set[asyncio.Future[None]]):
+    """Waiters sharing one DNS resolution for a single cache generation."""
+
+    def __init__(self, generation: _DNSCacheGeneration) -> None:
+        super().__init__()
+        self.generation = generation
+        self.result: list[ResolveResult] | None = None
+
+
 def _make_ssl_context(verified: bool) -> SSLContext:
     """Create SSL context.
 
@@ -1047,9 +1059,11 @@ class TCPConnector(BaseConnector):
         self._cached_hosts = _DNSCacheTable(
             ttl=ttl_dns_cache, max_size=dns_cache_max_size
         )
-        self._throttle_dns_futures: dict[tuple[str, int], set[asyncio.Future[None]]] = (
-            {}
-        )
+        self._dns_cache_epoch = 0
+        self._dns_cache_generations: dict[tuple[str, int], int] = {}
+        self._throttle_dns_futures: dict[
+            tuple[str, int], set[asyncio.Future[None]]
+        ] = {}
         self._family = family
         self._local_addr_infos = aiohappyeyeballs.addr_to_addr_infos(local_addr)
         self._happy_eyeballs_delay = happy_eyeballs_delay
@@ -1108,11 +1122,20 @@ class TCPConnector(BaseConnector):
     def clear_dns_cache(self, host: str | None = None, port: int | None = None) -> None:
         """Remove specified host/port or clear all dns local cache."""
         if host is not None and port is not None:
-            self._cached_hosts.remove((host, port))
+            key = (host, port)
+            self._cached_hosts.remove(key)
+            self._dns_cache_generations[key] = (
+                self._dns_cache_generations.get(key, 0) + 1
+            )
         elif host is not None or port is not None:
             raise ValueError("either both host and port or none of them are allowed")
         else:
             self._cached_hosts.clear()
+            self._dns_cache_epoch += 1
+            self._dns_cache_generations.clear()
+
+    def _dns_cache_generation(self, key: tuple[str, int]) -> _DNSCacheGeneration:
+        return self._dns_cache_epoch, self._dns_cache_generations.get(key, 0)
 
     async def _resolve_host(
         self, host: str, port: int, traces: Sequence["Trace"] | None = None
@@ -1161,16 +1184,22 @@ class TCPConnector(BaseConnector):
                     await trace.send_dns_cache_hit(host)
             return result
 
-        futures: set[asyncio.Future[None]]
+        generation = self._dns_cache_generation(key)
         #
         # If multiple connectors are resolving the same host, we wait
         # for the first one to resolve and then use the result for all of them.
         # We use a throttle to ensure that we only resolve the host once
         # and then use the result for all the waiters.
         #
-        if key in self._throttle_dns_futures:
+        current_futures = self._throttle_dns_futures.get(key)
+        if (
+            isinstance(current_futures, _DNSThrottleGroup)
+            and current_futures.generation != generation
+        ):
+            current_futures = None
+        if current_futures is not None:
             # get futures early, before any await (#4014)
-            futures = self._throttle_dns_futures[key]
+            futures = current_futures
             future: asyncio.Future[None] = self._loop.create_future()
             futures.add(future)
             if traces:
@@ -1180,16 +1209,21 @@ class TCPConnector(BaseConnector):
                 await future
             finally:
                 futures.discard(future)
+            if isinstance(futures, _DNSThrottleGroup) and futures.result is not None:
+                return futures.result
             return self._cached_hosts.next_addrs(key)
 
         # update dict early, before any await (#4014)
-        self._throttle_dns_futures[key] = futures = set()
+        futures = _DNSThrottleGroup(generation)
+        self._throttle_dns_futures[key] = futures
         # In this case we need to create a task to ensure that we can shield
         # the task from cancellation as cancelling this lookup should not cancel
         # the underlying lookup or else the cancel event will get broadcast to
         # all the waiters across all connections.
         #
-        coro = self._resolve_host_with_throttle(key, host, port, futures, traces)
+        coro = self._resolve_host_with_throttle(
+            key, host, port, futures, traces, generation
+        )
         if sys.version_info >= (3, 14):
             # Try to send immediately to avoid having to schedule the task.
             loop = asyncio.get_running_loop()
@@ -1226,12 +1260,14 @@ class TCPConnector(BaseConnector):
         port: int,
         futures: set[asyncio.Future[None]],
         traces: Sequence["Trace"] | None,
+        generation: _DNSCacheGeneration,
     ) -> list[ResolveResult]:
         """Resolve host and set result for all waiters.
 
         This method must be run in a task and shielded from cancellation
         to avoid cancelling the underlying lookup.
         """
+        result: list[ResolveResult] = []
         try:
             if traces:
                 for trace in traces:
@@ -1245,7 +1281,13 @@ class TCPConnector(BaseConnector):
                 for trace in traces:
                     await trace.send_dns_resolvehost_end(host)
 
-            self._cached_hosts.add(key, addrs)
+            if generation == self._dns_cache_generation(key):
+                self._cached_hosts.add(key, addrs)
+                result = self._cached_hosts.next_addrs(key)
+            else:
+                result = addrs
+            if isinstance(futures, _DNSThrottleGroup):
+                futures.result = result
             for fut in futures:
                 set_result(fut, None)
         except BaseException as e:
@@ -1256,9 +1298,10 @@ class TCPConnector(BaseConnector):
                 set_exception(fut, e)
             raise
         finally:
-            self._throttle_dns_futures.pop(key)
+            if self._throttle_dns_futures.get(key) is futures:
+                del self._throttle_dns_futures[key]
 
-        return self._cached_hosts.next_addrs(key)
+        return result
 
     async def _create_connection(
         self, req: ClientRequest, traces: list["Trace"], timeout: "ClientTimeout"
