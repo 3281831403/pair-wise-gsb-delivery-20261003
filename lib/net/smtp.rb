@@ -245,6 +245,10 @@ module Net
       @address = address
       @port = (port || SMTP.default_port)
       @esmtp = true
+      # The handshake actually negotiated on the current connection.
+      # This is distinct from @esmtp, which only holds the user's
+      # preference and must not be changed by an automatic fallback.
+      @esmtp_allowed = false
       @capabilities = nil
       @socket = nil
       @started = false
@@ -279,13 +283,29 @@ module Net
     # Set whether to use ESMTP or not.  This should be done before
     # calling #start.  Note that if #start is called in ESMTP mode,
     # and the connection fails due to a ProtocolError, the SMTP
-    # object will automatically switch to plain SMTP mode and
-    # retry (but not vice versa).
+    # object will automatically fall back to plain SMTP and retry
+    # (but not vice versa) for that connection only.  This setting is
+    # left untouched by the fallback, so the next connection retries
+    # EHLO again; see #esmtp_allowed? for the result of the actual
+    # negotiation.
     #
     attr_accessor :esmtp
 
     # +true+ if the SMTP object uses ESMTP (which it does by default).
     alias esmtp? esmtp
+
+    # +true+ if the current connection negotiated ESMTP successfully.
+    #
+    # This reflects the handshake actually used by the open session,
+    # not the #esmtp preference: when EHLO is rejected and the client
+    # falls back to HELO, this returns +false+ while #esmtp? keeps the
+    # configured value.  It is reset for every connection, so a
+    # previous fallback never carries over to a new connection.
+    # You cannot get a valid value before opening or after closing the
+    # SMTP session.
+    def esmtp_allowed?
+      @esmtp_allowed
+    end
 
     # true if server advertises STARTTLS.
     # You cannot get valid value before opening SMTP session.
@@ -688,6 +708,10 @@ module Net
         # authentication failed, cancel connection.
         s.close if s
         @socket = nil
+        # A failed start must not keep the capabilities or the
+        # negotiated handshake of a previous successful connection.
+        @esmtp_allowed = false
+        @capabilities = nil
       end
     end
 
@@ -714,15 +738,21 @@ module Net
     end
 
     def do_helo(helo_domain)
-      res = @esmtp ? ehlo(helo_domain) : helo(helo_domain)
-      @capabilities = res.capabilities
-    rescue SMTPError
-      if @esmtp
-        @esmtp = false
-        @error_occurred = false
-        retry
+      @esmtp_allowed = @esmtp
+      if @esmtp_allowed
+        begin
+          res = ehlo(helo_domain)
+        rescue SMTPError
+          # Automatic fallback is scoped to this connection: the
+          # configured @esmtp preference is intentionally preserved.
+          @esmtp_allowed = false
+          @error_occurred = false
+          res = helo(helo_domain)
+        end
+      else
+        res = helo(helo_domain)
       end
-      raise
+      @capabilities = res.capabilities
     end
 
     def do_finish
@@ -730,6 +760,8 @@ module Net
     ensure
       @started = false
       @error_occurred = false
+      @esmtp_allowed = false
+      @capabilities = nil
       @socket.close if @socket
       @socket = nil
     end

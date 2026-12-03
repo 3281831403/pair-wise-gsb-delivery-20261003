@@ -620,10 +620,199 @@ module Net
       assert_equal "MAIL FROM:<rené@example.com> SMTPUTF8\r\n", server.commands.last
     end
 
+    def test_esmtp_preference_is_kept_when_falling_back_to_helo
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "502 5.5.1 Error: command not recognized\r\n",
+        "250 servername\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.start
+
+      assert_equal ["EHLO localhost", "HELO localhost"], socket.commands
+      assert_equal true, smtp.esmtp?
+      assert_equal false, smtp.esmtp_allowed?
+      assert_equal({}, smtp.capabilities)
+      assert_equal false, smtp.capable?('PIPELINING')
+    ensure
+      smtp&.finish
+    end
+
+    def test_fallback_does_not_carry_over_to_the_next_connection
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "502 5.5.1 Error: command not recognized\r\n",
+        "250 servername\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.start
+      assert_equal false, smtp.esmtp_allowed?
+      smtp.finish
+
+      # A new proxy accepts EHLO and advertises PIPELINING.
+      socket.advance([
+        "220 ready\r\n",
+        "250-servername\r\n",
+        "250-PIPELINING\r\n",
+        "250 8BITMIME\r\n",
+        "221 bye\r\n",
+      ])
+      smtp.start
+      assert_equal ["EHLO localhost"], socket.commands
+      assert_equal true, smtp.esmtp?
+      assert_equal true, smtp.esmtp_allowed?
+      assert_equal({"PIPELINING" => [], "8BITMIME" => []}, smtp.capabilities)
+      assert_equal true, smtp.capable?('PIPELINING')
+    ensure
+      smtp&.finish
+    end
+
+    def test_explicit_helo_never_sends_ehlo
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "250 servername\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.esmtp = false
+
+      smtp.start
+      assert_equal ["HELO localhost"], socket.commands
+      assert_equal false, smtp.esmtp?
+      assert_equal false, smtp.esmtp_allowed?
+      smtp.finish
+
+      socket.advance([
+        "220 ready\r\n",
+        "250 servername\r\n",
+        "221 bye\r\n",
+      ])
+      smtp.start
+      assert_equal ["HELO localhost"], socket.commands
+      assert_not_include socket.commands, "EHLO localhost"
+    ensure
+      smtp&.finish
+    end
+
+    def test_finish_clears_negotiation_state_and_capabilities
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "250-servername\r\n",
+        "250 PIPELINING\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.start
+      assert smtp.esmtp_allowed?
+      assert smtp.capable?('PIPELINING')
+
+      smtp.finish
+      assert_equal true, smtp.esmtp?
+      assert_equal false, smtp.esmtp_allowed?
+      assert_nil smtp.capabilities
+      assert_nil smtp.capable?('PIPELINING')
+    end
+
+    def test_failed_start_does_not_keep_previous_capabilities
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "250-servername\r\n",
+        "250 PIPELINING\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.start
+      assert smtp.capable?('PIPELINING')
+      smtp.finish
+
+      socket.advance(["220 ready\r\n"])
+      assert_raise(EOFError) { smtp.start }
+      assert_equal false, smtp.started?
+      assert_nil smtp.capabilities
+      assert_nil smtp.capable?('PIPELINING')
+      assert_equal false, smtp.esmtp_allowed?
+      assert_equal true, smtp.esmtp?
+    end
+
+    def test_changing_esmtp_preference_keeps_the_open_connection
+      socket = ScriptedSocket.new([
+        "220 ready\r\n",
+        "250-servername\r\n",
+        "250 PIPELINING\r\n",
+        "221 bye\r\n",
+      ])
+      smtp = scripted_smtp(socket)
+      smtp.start
+
+      smtp.esmtp = false
+      assert_equal false, smtp.esmtp?
+      assert_equal true, smtp.esmtp_allowed?
+      assert_equal true, smtp.capable?('PIPELINING')
+    ensure
+      smtp&.finish
+    end
+
+    def test_smtp_error_keeps_a_reconstructible_response
+      response = Net::SMTP::Response.parse("502 5.5.1 Error: command not recognized\n")
+      error = response.exception_class.new(response)
+
+      assert_kind_of Net::SMTPSyntaxError, error
+      assert_equal "502", error.response.status
+      assert_equal "502 5.5.1 Error: command not recognized\n", error.message
+    end
+
+    def scripted_smtp(socket)
+      smtp = Net::SMTP.new('localhost', 25)
+      smtp.define_singleton_method(:tcp_socket) { |*, **| socket }
+      smtp.define_singleton_method(:new_internet_message_io) { |io| io }
+      smtp
+    end
+
     def fake_server_start(**kw)
       server = FakeServer.new
       server.start(**kw)
       server.port
+    end
+  end
+
+  # In-process socket double: feeds scripted replies and records commands,
+  # so no real SMTP server has to be started.
+  class ScriptedSocket
+    def initialize(replies)
+      @round = -1
+      @scripts = []
+      advance(replies)
+    end
+
+    attr_reader :commands
+
+    def advance(replies)
+      @round += 1
+      @scripts[@round] = replies
+      @replies = replies.map(&:dup)
+      @commands = []
+    end
+
+    def writeline(line)
+      @commands << line
+    end
+
+    def readline
+      raise EOFError, 'no more scripted replies' if @replies.empty?
+      @replies.shift.sub(/\r?\n\z/, '')
+    end
+
+    def read_timeout=(_); end
+    def sync=(_); end
+    def flush; end
+    def close; end
+    def closed?
+      false
+    end
+    def io
+      self
     end
   end
 
