@@ -2,6 +2,19 @@
 Changelog
 =========
 
+Next release
+------------
+
+* Add an optional, read-only diagnostic entry point
+  (`referencing.Registry.diagnostic_resolver`,
+  `referencing.Resolver.to_diagnostic` and
+  `referencing.DiagnosticResolver`) which records each reference text, the
+  resource it belonged to and the JSON pointer walked within subresources.
+  Diagnostic resolution never raises; it returns a
+  `referencing.ResolutionTrace` preserving the concrete failure reason
+  (a missing or unretrievable resource, a missing anchor, or a JSON pointer
+  to nowhere) while leaving ordinary resolution exception types unchanged.
+
 v0.37.0
 -------
 

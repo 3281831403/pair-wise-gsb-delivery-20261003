@@ -6,6 +6,7 @@ deduplication
 dereferenced
 deserialized
 deserializing
+diagnostics
 discoverability
 docstrings
 filesystem

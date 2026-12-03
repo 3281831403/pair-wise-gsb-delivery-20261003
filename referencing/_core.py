@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from enum import Enum
-from typing import Any, ClassVar, Generic, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol
 from urllib.parse import unquote, urldefrag, urljoin
 
 from attrs import evolve, field
@@ -19,6 +19,10 @@ from referencing.typing import URI, Anchor as AnchorType, D, Mapping, Retrieve
 
 EMPTY_UNCRAWLED: HashTrieSet[URI] = HashTrieSet()
 EMPTY_PREVIOUS_RESOLVERS: List[URI] = List()
+
+
+if TYPE_CHECKING:
+    from referencing.diagnostics import DiagnosticResolver
 
 
 class _Unset(Enum):
@@ -251,7 +255,12 @@ class Resource(Generic[D]):
         """
         return self._specification.anchors_in(self.contents)
 
-    def pointer(self, pointer: str, resolver: Resolver[D]) -> Resolved[D]:
+    def pointer(
+        self,
+        pointer: str,
+        resolver: Resolver[D],
+        on_segment: Callable[[int | str, Resolver[D]], None] | None = None,
+    ) -> Resolved[D]:
         """
         Resolve the given JSON pointer.
 
@@ -287,6 +296,8 @@ class Resource(Generic[D]):
             )
             if resolver is not last:
                 segments = []
+            if on_segment is not None:
+                on_segment(segment, resolver)
         return Resolved(contents=contents, resolver=resolver)  # type: ignore[reportUnknownArgumentType]
 
 
@@ -583,6 +594,23 @@ class Registry(Mapping[URI, Resource[D]]):
         """
         return Resolver(base_uri=base_uri, registry=self)
 
+    def diagnostic_resolver(
+        self,
+        base_uri: URI = "",
+    ) -> DiagnosticResolver[D]:
+        """
+        Return a `DiagnosticResolver` which records each resolution step.
+
+        Unlike `resolver`, references are resolved through an optional,
+        read-only diagnostic entry point which never raises; it returns a
+        `~referencing.diagnostics.ResolutionTrace` preserving every reference
+        text, the resource it belonged to and the JSON pointer walked within
+        subresources, along with the concrete failure reason if any.
+        """
+        from referencing.diagnostics import DiagnosticResolver
+
+        return DiagnosticResolver(base_uri=base_uri, registry=self)
+
     def resolver_with_root(self, resource: Resource[D]) -> Resolver[D]:
         """
         Return a `Resolver` with a specific root resource.
@@ -705,6 +733,22 @@ class Resolver(Generic[D]):
         if id is None:
             return self
         return evolve(self, base_uri=urljoin(self._base_uri, id))
+
+    def to_diagnostic(self) -> DiagnosticResolver[D]:
+        """
+        Return a `DiagnosticResolver` starting at this resolver's base URI.
+
+        The returned resolver follows the same resolution logic as
+        :meth:`lookup` but records each hop in a
+        `~referencing.diagnostics.ResolutionTrace` rather than raising,
+        keeping the ordinary exception behavior of :meth:`lookup` untouched.
+        """
+        from referencing.diagnostics import DiagnosticResolver
+
+        return DiagnosticResolver(
+            base_uri=self._base_uri,
+            registry=self._registry,
+        )
 
     def dynamic_scope(self) -> Iterable[tuple[URI, Registry[D]]]:
         """
