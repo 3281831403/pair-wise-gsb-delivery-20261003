@@ -113,6 +113,53 @@ Reading Attributes and Methods
                                when the end of the returned chunk corresponds
                                to the end of a HTTP chunk.
 
+.. method:: StreamReader.peek(n)
+      :async:
+
+   Inspect up to *n* bytes without advancing the read position.
+
+   The inspected bytes stay buffered and are not reported as consumed: HTTP
+   chunk boundaries, flow control and the byte counters are left untouched.
+   This opens a bounded, non-destructive window that must eventually be
+   released with :meth:`StreamReader.confirm_peek` or
+   :meth:`StreamReader.cancel_peek`. Re-issuing ``peek()`` while a window is
+   open simply re-views the same buffered bytes.
+
+   The coroutine only blocks when the buffer is empty, reusing the stream's
+   single-waiter rule, so starting another read while a ``peek()`` is waiting
+   raises :exc:`RuntimeError`. Data already buffered, including a final block
+   delivered together with EOF, is returned immediately even when it is
+   shorter than *n*.
+
+   :param int n: maximum number of bytes to inspect, must be positive.
+
+   :return bytes: the inspected bytes, possibly fewer than *n* at EOF.
+
+.. method:: StreamReader.confirm_peek(n=-1)
+
+   Commit some or all bytes of the open :meth:`StreamReader.peek` window.
+
+   The inspected bytes are consumed through the regular read path, so flow
+   control, the read cursor and HTTP chunk accounting reflect the bytes that
+   are genuinely gone. With the default ``n = -1`` the whole window is
+   committed; a smaller positive *n* commits only that prefix and keeps the
+   remainder of the window open.
+
+   Raises :exc:`RuntimeError` if no window is open or another coroutine is
+   waiting for data, and :exc:`ValueError` if *n* is outside the window.
+
+   :param int n: how many inspected bytes to consume, ``-1`` for the whole
+                 window.
+
+   :return bytes: the consumed bytes.
+
+.. method:: StreamReader.cancel_peek()
+
+   Release the open :meth:`StreamReader.peek` window without consuming bytes.
+
+   Because peeking never mutates the buffer, every inspected byte stays
+   available for the next reader and no flow-control resume is triggered.
+
 
 .. attribute:: StreamReader.total_raw_bytes
 

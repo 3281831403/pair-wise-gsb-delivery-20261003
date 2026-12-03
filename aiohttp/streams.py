@@ -102,6 +102,7 @@ class StreamReader:
         "_eof_callbacks",
         "_eof_counter",
         "_on_chunk_received",
+        "_peek_size",
         "total_bytes",
         "total_compressed_bytes",
     )
@@ -138,6 +139,10 @@ class StreamReader:
         self._on_chunk_received: (
             Callable[[bytes], Coroutine[None, None, None]] | None
         ) = None
+        # Size of the non-destructive peek window currently open, or 0 when
+        # no peek is in progress. Peeked bytes stay in the buffer and are only
+        # counted as consumed by confirm_peek().
+        self._peek_size = 0
         self.total_bytes = 0
         self.total_compressed_bytes: int | None = None
 
@@ -281,6 +286,9 @@ class StreamReader:
         self._cursor -= len(data)
         self._buffer.appendleft(data)
         self._eof_counter = 0
+        # The push-back changes what a previously opened window would cover,
+        # so any pending peek must be re-established explicitly.
+        self._peek_size = 0
 
     def feed_data(self, data: bytes) -> bool:
         assert not self._eof, "feed_data after feed_eof"
@@ -552,6 +560,106 @@ class StreamReader:
             asyncio.create_task(cb(chunk))  # type: ignore[unused-awaitable]
         return chunk
 
+    def _peek_nowait(self, n: int) -> bytes:
+        """Return up to n buffered bytes without consuming them.
+
+        The buffer, cursor and HTTP chunk splits are left untouched, so the
+        view can be discarded or re-taken any number of times.
+        """
+        remaining = n
+        blocks: list[bytes] = []
+        offset = self._buffer_offset
+        for chunk in self._buffer:
+            view = chunk[offset:]
+            offset = 0
+            if len(view) >= remaining:
+                blocks.append(view[:remaining])
+                remaining = 0
+                break
+            blocks.append(view)
+            remaining -= len(view)
+        return b"".join(blocks)
+
+    async def peek(self, n: int) -> bytes:
+        """Inspect up to n bytes without advancing the read position.
+
+        Opens a bounded, non-destructive view over the next bytes. The bytes
+        stay buffered and are not reported as consumed until the caller
+        commits them with :meth:`confirm_peek`; :meth:`cancel_peek` releases
+        the view instead. HTTP chunk boundaries, flow control and the byte
+        counters are all unaffected while a window is open.
+
+        Blocks only when the buffer is empty, using the same single-waiter
+        machinery as the other read coroutines. Data already buffered (or a
+        final block delivered alongside EOF) is returned immediately even
+        when it is shorter than n.
+
+        :param int n: maximum number of bytes to inspect.
+
+        :return bytes: the inspected bytes, possibly fewer than n at EOF.
+        """
+        if self._exception is not None:
+            raise self._exception
+
+        if n <= 0:
+            raise ValueError("peek size must be a positive integer")
+
+        # Only block on an empty buffer; any buffered data, including a final
+        # block already delivered with EOF, is a legal partial view.
+        while not self._buffer and not self._eof:
+            await self._wait("peek")
+
+        data = self._peek_nowait(n)
+        self._peek_size = len(data)
+        return data
+
+    def confirm_peek(self, n: int = -1) -> bytes:
+        """Commit some or all bytes of the open peek window as consumed.
+
+        Drains the inspected bytes through the regular consumption path, so
+        flow control, the read cursor and HTTP chunk accounting reflect the
+        bytes that are genuinely gone. With the default ``n = -1`` the whole
+        window is committed.
+
+        :param int n: how many inspected bytes to consume, up to the window
+            size; ``-1`` commits the entire window.
+
+        :return bytes: the consumed bytes.
+        """
+        if self._exception is not None:
+            raise self._exception
+
+        if self._waiter and not self._waiter.done():
+            raise RuntimeError(
+                "Called while some coroutine is waiting for incoming data."
+            )
+
+        window = self._peek_size
+        if not window:
+            raise RuntimeError("confirm_peek() called without an open peek window")
+
+        if n < 0:
+            n = window
+        elif n == 0 or n > window:
+            raise ValueError(
+                "confirm_peek() size must be within the open peek window"
+            )
+
+        self._timer.assert_timeout()
+        data = self._read_nowait(n)
+        # _read_nowait() clears the window; shrink it to whatever was not
+        # committed so a partial confirm stays usable.
+        self._peek_size = window - len(data)
+        return data
+
+    def cancel_peek(self) -> None:
+        """Release the open peek window without consuming any bytes.
+
+        Peeking never mutates the buffer, so this only clears the window and
+        leaves every byte available for the next reader.
+        """
+        self._peek_size = 0
+
     def _read_nowait_chunk(self, n: int) -> bytes:
         first_buffer = self._buffer[0]
         offset = self._buffer_offset
@@ -570,6 +678,9 @@ class StreamReader:
         data_len = len(data)
         self._size -= data_len
         self._cursor += data_len
+        # A real consumption invalidates an outstanding peek window; the
+        # caller is expected to confirm or cancel it before reading again.
+        self._peek_size = 0
 
         chunk_splits = self._http_chunk_splits
         # Prevent memory leak: drop useless chunk splits
@@ -684,6 +795,17 @@ class EmptyStreamReader(StreamReader):  # lgtm [py/missing-call-to-init]
 
     async def readexactly(self, n: int) -> bytes:
         raise asyncio.IncompleteReadError(b"", n)
+
+    async def peek(self, n: int) -> bytes:
+        if n <= 0:
+            raise ValueError("peek size must be a positive integer")
+        return b""
+
+    def confirm_peek(self, n: int = -1) -> bytes:
+        raise RuntimeError("confirm_peek() called without an open peek window")
+
+    def cancel_peek(self) -> None:
+        return
 
     def read_nowait(self, n: int = -1) -> bytes:
         return b""

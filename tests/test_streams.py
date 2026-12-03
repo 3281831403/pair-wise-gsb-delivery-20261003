@@ -1137,6 +1137,266 @@ class TestStreamReader:
         assert stream.at_eof()
 
 
+class TestStreamReaderPeek:
+    """Cover the bounded, non-destructive peek/confirm/cancel window."""
+
+    def _make_one(self, limit: int = DEFAULT_CHUNK_SIZE) -> streams.StreamReader:
+        loop = asyncio.get_running_loop()
+        return streams.StreamReader(
+            mock.Mock(_reading_paused=False), limit, loop=loop
+        )
+
+    async def test_peek_is_non_destructive_and_bounded(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        assert await stream.peek(4) == b"ABCD"
+        # Re-taking the same window, even with another size, is idempotent.
+        assert await stream.peek(4) == b"ABCD"
+        assert await stream.peek(2) == b"AB"
+        assert stream._cursor == 0
+        assert stream._size == 6
+
+        stream.cancel_peek()
+        assert await stream.read() == b"ABCDEF"
+
+    async def test_peek_then_cancel_keeps_http_chunks_intact(self) -> None:
+        # The motivating scenario: inspect a label across two HTTP chunks,
+        # then discard the view and read the original chunks back.
+        stream = self._make_one()
+        stream.begin_http_chunk_receiving()
+        stream.feed_data(b"ABC")
+        stream.end_http_chunk_receiving()
+        stream.begin_http_chunk_receiving()
+        stream.feed_data(b"DEF")
+        stream.end_http_chunk_receiving()
+        stream.feed_eof()
+
+        assert await stream.peek(4) == b"ABCD"
+        stream.cancel_peek()
+
+        assert await stream.readchunk() == (b"ABC", True)
+        assert await stream.readchunk() == (b"DEF", True)
+        assert await stream.readchunk() == (b"", False)
+
+    async def test_peek_and_confirm_preserve_chunk_splits(self) -> None:
+        stream = self._make_one()
+        stream.begin_http_chunk_receiving()
+        stream.feed_data(b"ABC")
+        stream.end_http_chunk_receiving()
+        stream.begin_http_chunk_receiving()
+        stream.feed_data(b"DEF")
+        stream.end_http_chunk_receiving()
+        stream.feed_eof()
+
+        splits_before = list(stream._http_chunk_splits)
+        await stream.peek(5)  # the window crosses the boundary at offset 3
+        assert list(stream._http_chunk_splits) == splits_before
+        stream.cancel_peek()
+        assert list(stream._http_chunk_splits) == splits_before
+
+        # Confirming a prefix keeps the not-yet-reached boundary intact.
+        await stream.peek(2)
+        stream.confirm_peek()
+        assert stream._cursor == 2
+        assert 3 in stream._http_chunk_splits
+        assert await stream.readchunk() == (b"C", True)
+        assert await stream.readchunk() == (b"DEF", True)
+
+    async def test_confirm_peek_consumes_window(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        assert await stream.peek(4) == b"ABCD"
+        assert stream.confirm_peek() == b"ABCD"
+        assert stream._cursor == 4
+        assert stream._size == 2
+        assert stream._peek_size == 0
+        assert await stream.read(2) == b"EF"
+
+    async def test_confirm_peek_partial_keeps_remainder(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        await stream.peek(4)
+        assert stream.confirm_peek(2) == b"AB"
+        assert stream._peek_size == 2
+        assert stream.confirm_peek() == b"CD"
+        assert stream._peek_size == 0
+        assert await stream.read() == b"EF"
+
+    async def test_peek_returns_partial_view_at_eof(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"XYZ")
+        stream.feed_eof()
+
+        # Fewer bytes than requested but already buffered: return at once.
+        assert await stream.peek(10) == b"XYZ"
+        stream.cancel_peek()
+        assert await stream.readchunk() == (b"XYZ", False)
+
+    async def test_peek_waits_then_sees_final_block_on_eof(self) -> None:
+        loop = asyncio.get_running_loop()
+        stream = self._make_one()
+
+        async def deliver() -> None:
+            await asyncio.sleep(0.05)
+            stream.feed_data(b"XYZ")
+            stream.feed_eof()
+
+        task = loop.create_task(deliver())
+        # The view is open with no data yet; EOF must surface the final block.
+        assert await stream.peek(10) == b"XYZ"
+        stream.cancel_peek()
+        assert await stream.readchunk() == (b"XYZ", False)
+        await task
+
+    async def test_peek_empty_at_eof(self) -> None:
+        stream = self._make_one()
+        stream.feed_eof()
+        assert await stream.peek(5) == b""
+
+    async def test_peek_uses_single_waiter_path(self) -> None:
+        loop = asyncio.get_running_loop()
+        stream = self._make_one()
+        task = loop.create_task(stream.peek(3))
+        await asyncio.sleep(0.05)
+        assert stream._waiter is not None
+
+        # The ordinary single-waiter rule still applies while data is awaited.
+        with pytest.raises(RuntimeError):
+            await stream.peek(1)
+
+        stream.feed_data(b"ABC")
+        assert await task == b"ABC"
+
+    async def test_cancel_does_not_resume_reading_across_low_water(self) -> None:
+        # limit=4 -> low water 4, high water 8.
+        stream = self._make_one(limit=4)
+        stream.feed_data(b"x" * 10)
+        assert stream._protocol.pause_reading.called  # type: ignore[attr-defined]
+        stream._protocol.reset_mock()
+        stream._protocol._reading_paused = True
+
+        await stream.peek(6)  # logically past the low water, but not consumed
+        stream.cancel_peek()
+        assert not stream._protocol.resume_reading.called  # type: ignore[attr-defined]
+        assert stream._size == 10
+
+    async def test_confirm_resumes_reading_for_real_consumption(self) -> None:
+        stream = self._make_one(limit=4)
+        stream.feed_data(b"x" * 10)
+        stream._protocol._reading_paused = True
+
+        await stream.peek(8)
+        stream.confirm_peek()
+        assert stream._protocol.resume_reading.called  # type: ignore[attr-defined]
+        assert stream._size == 2
+
+    async def test_repeek_does_not_retrigger_eof_or_counters(self) -> None:
+        stream = self._make_one()
+        on_eof = mock.Mock()
+        stream.on_eof(on_eof)
+        stream.feed_data(b"ABC")
+        stream.feed_data(b"DEF")
+        stream.feed_eof()
+        assert on_eof.call_count == 1
+
+        total_bytes = stream.total_bytes
+        total_raw = stream.total_raw_bytes
+        await stream.peek(4)
+        await stream.peek(4)
+        await stream.peek(2)
+        stream.cancel_peek()
+
+        assert on_eof.call_count == 1
+        assert stream.total_bytes == total_bytes
+        assert stream.total_raw_bytes == total_raw
+
+    async def test_peek_does_not_touch_compressed_counter(self) -> None:
+        stream = self._make_one()
+        stream.total_compressed_bytes = 7
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        await stream.peek(4)
+        await stream.peek(4)
+        stream.cancel_peek()
+        assert stream.total_compressed_bytes == 7
+        assert stream.total_raw_bytes == 7
+
+    async def test_peek_does_not_fire_chunk_hook(self) -> None:
+        stream = self._make_one()
+        seen: list[bytes] = []
+
+        async def hook(chunk: bytes) -> None:
+            seen.append(chunk)
+
+        stream._on_chunk_received = hook
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        await stream.peek(4)
+        stream.cancel_peek()
+        assert seen == []
+        assert await stream.read() == b"ABCDEF"
+        assert seen == [b"ABCDEF"]
+
+    async def test_destructive_read_invalidates_open_window(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        await stream.peek(4)
+        assert await stream.read(2) == b"AB"
+        assert stream._peek_size == 0
+        with pytest.raises(RuntimeError):
+            stream.confirm_peek()
+
+    async def test_confirm_peek_without_window_raises(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABC")
+        stream.feed_eof()
+        with pytest.raises(RuntimeError):
+            stream.confirm_peek()
+
+    async def test_confirm_peek_rejects_out_of_range_size(self) -> None:
+        stream = self._make_one()
+        stream.feed_data(b"ABCDEF")
+        stream.feed_eof()
+
+        await stream.peek(4)
+        for bad in (0, 5):
+            with pytest.raises(ValueError):
+                stream.confirm_peek(bad)
+
+    async def test_peek_rejects_non_positive_size(self) -> None:
+        stream = self._make_one()
+        for bad in (0, -1):
+            with pytest.raises(ValueError):
+                await stream.peek(bad)
+
+    async def test_peek_propagates_exception(self) -> None:
+        stream = self._make_one()
+        stream.set_exception(ValueError("boom"))
+        with pytest.raises(ValueError, match="boom"):
+            await stream.peek(1)
+        with pytest.raises(ValueError, match="boom"):
+            stream.confirm_peek()
+
+    async def test_empty_payload_peek_api(self) -> None:
+        empty = streams.EMPTY_PAYLOAD
+        assert await empty.peek(3) == b""
+        empty.cancel_peek()
+        with pytest.raises(RuntimeError):
+            empty.confirm_peek()
+        with pytest.raises(ValueError):
+            await empty.peek(0)
+
+
 class TestStreamReaderChunkHook:
     """Cover the _on_chunk_received hook used to fan out chunks to client tracing."""
 

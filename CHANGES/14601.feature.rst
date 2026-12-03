@@ -1,0 +1,4 @@
+Added ``StreamReader.peek()``, ``StreamReader.confirm_peek()`` and
+``StreamReader.cancel_peek()`` to inspect a bounded window of buffered bytes
+without consuming them, replacing the need for the deprecated
+``unread_data()`` push-back -- by :user:`qiao`.
