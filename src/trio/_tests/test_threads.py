@@ -16,6 +16,7 @@ from typing import (
 
 import pytest
 import sniffio
+from outcome import Error as OutcomeError
 
 from .. import (
     CancelScope,
@@ -24,17 +25,20 @@ from .. import (
     _core,
     fail_after,
     move_on_after,
+    open_memory_channel,
     sleep,
     sleep_forever,
 )
 from .._core._tests.test_ki import ki_self
 from .._core._tests.tutil import gc_collect_harder, slow
 from .._threads import (
+    ThreadResult,
     active_thread_count,
     current_default_thread_limiter,
     from_thread_check_cancelled,
     from_thread_run,
     from_thread_run_sync,
+    start_thread_run_sync,
     to_thread_run_sync,
     wait_all_threads_completed,
 )
@@ -394,6 +398,195 @@ async def test_run_in_worker_thread_cancellation() -> None:
         scope.cancel()
         await child(q, False)
     assert scope.cancelled_caught
+
+
+async def test_thread_result_token_handoff() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    limiter = CapacityLimiter(1)
+    release_count = 0
+
+    class CountingLimiter:
+        async def acquire_on_behalf_of(self, borrower: object) -> None:
+            await limiter.acquire_on_behalf_of(borrower)
+
+        def release_on_behalf_of(self, borrower: object) -> None:
+            nonlocal release_count
+            release_count += 1
+            limiter.release_on_behalf_of(borrower)
+
+    counting_limiter = CountingLimiter()
+    result_token = ThreadResult()
+    task_exited = Event()
+    waiter_scope = CancelScope()
+
+    def compute() -> str:
+        started.set()
+        assert release.wait(5)
+        return "done"
+
+    async def first_waiter() -> None:
+        with waiter_scope:
+            try:
+                await to_thread_run_sync(
+                    compute,
+                    limiter=counting_limiter,  # type: ignore[arg-type]
+                    abandon_on_cancel=True,
+                    result_token=result_token,
+                )
+            finally:
+                task_exited.set()
+
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(first_waiter)
+        await wait_all_tasks_blocked()
+        assert started.wait(5)
+        waiter_scope.cancel()
+        await task_exited.wait()
+
+        assert result_token.wait_cancelled
+        assert not result_token.thread_exited
+        assert not result_token.result_ready
+        assert limiter.borrowed_tokens == 1
+        assert active_thread_count() == 1
+
+        release.set()
+        assert await result_token.wait() == "done"
+
+    assert result_token.thread_exited
+    assert result_token.result_ready
+    assert result_token.settled
+    assert result_token.limiter_released
+    assert limiter.borrowed_tokens == 0
+    assert release_count == 1
+    assert active_thread_count() == 0
+
+
+async def test_run_in_worker_thread_abandoned_result_handoff() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    limiter = CapacityLimiter(1)
+    send_channel, receive_channel = open_memory_channel[str](1)
+    waiter_scope = CancelScope()
+
+    def compute() -> str:
+        started.set()
+        assert release.wait(5)
+        return "done"
+
+    async def waiter() -> None:
+        with waiter_scope:
+            try:
+                await to_thread_run_sync(
+                    compute,
+                    limiter=limiter,
+                    abandon_on_cancel=True,
+                )
+            finally:
+                send_channel.close()
+
+    async with _core.open_nursery() as nursery:
+        nursery.start_soon(waiter)
+        await wait_all_tasks_blocked()
+        assert started.wait(5)
+        waiter_scope.cancel()
+        release.set()
+        await wait_all_threads_completed()
+
+    assert limiter.borrowed_tokens == 0
+    assert receive_channel.receive_nowait() == "done"
+
+
+async def test_thread_result_token_worker_error() -> None:
+    result_token = await start_thread_run_sync(
+        lambda: (_ for _ in ()).throw(ValueError("worker failed")),
+    )
+
+    with pytest.raises(ValueError, match=r"^worker failed$"):
+        assert await result_token.wait()
+
+    worker_outcome = result_token.outcome
+    assert isinstance(worker_outcome, OutcomeError)
+    assert isinstance(worker_outcome.error, ValueError)
+    assert result_token.thread_exited
+    assert result_token.result_ready
+    assert result_token.settled
+    assert result_token.limiter_released
+    with pytest.raises(ValueError, match=r"^worker failed$"):
+        result_token.wait_nowait()
+
+
+async def test_thread_result_token_normal_return() -> None:
+    result_token = ThreadResult()
+    assert (
+        await to_thread_run_sync(
+            lambda: "done",
+            result_token=result_token,
+        )
+        == "done"
+    )
+    assert await result_token.wait() == "done"
+    assert result_token.wait_nowait() == "done"
+    assert result_token.thread_exited
+    assert result_token.settled
+    assert result_token.limiter_released
+
+
+async def test_thread_result_token_wait_cancelled() -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def compute() -> str:
+        started.set()
+        assert release.wait(5)
+        return "done"
+
+    result_token = await start_thread_run_sync(compute)
+    assert started.wait(5)
+    try:
+        with _core.CancelScope() as scope:
+            scope.cancel()
+            await result_token.wait()
+    except _core.Cancelled:
+        pass
+    assert scope.cancelled_caught
+    assert result_token.wait_cancelled
+    assert not result_token.result_ready
+
+    release.set()
+    assert await result_token.wait() == "done"
+
+
+def test_thread_result_token_after_run_finished() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    limiter = CapacityLimiter(1)
+    result_token = ThreadResult()
+
+    def compute() -> str:
+        started.set()
+        assert release.wait(5)
+        return "done"
+
+    async def main() -> None:
+        nonlocal result_token
+        result_token = await start_thread_run_sync(compute, limiter=limiter)
+        assert started.wait(5)
+
+    assert _core.run(main) is None
+    release.set()
+    while not result_token.thread_exited:
+        time.sleep(0.01)
+    while not result_token.settled:
+        time.sleep(0.01)
+
+    assert result_token.run_finished
+    assert not result_token.limiter_released
+    assert isinstance(result_token.release_error, _core.RunFinishedError)
+    assert limiter.borrowed_tokens == 1
+
+    assert result_token.wait_nowait() == "done"
+    assert _core.run(result_token.wait) == "done"
 
 
 # Make sure that if trio.run exits, and then the thread finishes, then that's

@@ -376,6 +376,11 @@ class MemoryReceiveChannel(ReceiveChannel[ReceiveType], metaclass=NoPublicConstr
         if self._state.data:
             return self._state.data.popleft()
         if not self._state.open_send_channels:
+            from ._threads import _pop_orphaned_result_nowait
+
+            orphaned = _pop_orphaned_result_nowait()
+            if orphaned is not None:
+                return orphaned.unwrap()  # type: ignore[no-any-return]
             raise trio.EndOfChannel
         raise trio.WouldBlock
 

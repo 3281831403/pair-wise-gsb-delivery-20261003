@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import inspect
 import queue as stdlib_queue
 import threading
+import weakref
 from itertools import count
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar, cast
 
 import attrs
 import outcome
@@ -24,10 +24,10 @@ from ._core import (
     start_thread_soon,
 )
 from ._sync import CapacityLimiter, Event
-from ._util import coroutine_or_error
+from ._util import coroutine_or_error, final
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator
+    from collections.abc import Awaitable, Callable
 
     from typing_extensions import TypeVarTuple, Unpack
 
@@ -66,8 +66,7 @@ class _ActiveThreadCount:
 _active_threads_local: RunVar[_ActiveThreadCount] = RunVar("active_threads")
 
 
-@contextlib.contextmanager
-def _track_active_thread() -> Generator[None, None, None]:
+def _begin_active_thread() -> None:
     try:
         active_threads_local = _active_threads_local.get()
     except LookupError:
@@ -75,13 +74,14 @@ def _track_active_thread() -> Generator[None, None, None]:
         _active_threads_local.set(active_threads_local)
 
     active_threads_local.count += 1
-    try:
-        yield
-    finally:
-        active_threads_local.count -= 1
-        if active_threads_local.count == 0:
-            active_threads_local.event.set()
-            active_threads_local.event = Event()
+
+
+def _end_active_thread() -> None:
+    active_threads_local = _active_threads_local.get()
+    active_threads_local.count -= 1
+    if active_threads_local.count == 0:
+        active_threads_local.event.set()
+        active_threads_local.event = Event()
 
 
 async def wait_all_threads_completed() -> None:
@@ -146,6 +146,231 @@ def current_default_thread_limiter() -> CapacityLimiter:
 @attrs.frozen(eq=False, slots=False)
 class ThreadPlaceholder:
     name: str
+
+
+def _copy_outcome(result: outcome.Outcome[RetT]) -> outcome.Outcome[RetT]:
+    if isinstance(result, outcome.Value):
+        return outcome.Value(cast("RetT", result.value))
+    if isinstance(result, outcome.Error):
+        return outcome.Error(result.error)
+    raise TypeError(f"unknown Outcome type {type(result)!r}")
+
+
+_orphaned_results: weakref.WeakKeyDictionary[
+    TrioToken,
+    list[outcome.Outcome[object]],
+] = weakref.WeakKeyDictionary()
+_orphaned_results_lock = threading.Lock()
+
+
+def _record_orphaned_result(
+    token: TrioToken,
+    result: outcome.Outcome[object],
+) -> None:
+    with _orphaned_results_lock:
+        _orphaned_results.setdefault(token, []).append(result)
+
+
+def _pop_orphaned_result_nowait() -> outcome.Outcome[object] | None:
+    token = trio.lowlevel.current_trio_token()
+    with _orphaned_results_lock:
+        results = _orphaned_results.get(token)
+        if not results:
+            return None
+        result = results.pop(0)
+        if not results:
+            del _orphaned_results[token]
+        return result
+
+
+@final
+class ThreadResult(Generic[RetT]):
+    """A credential for the eventual result of a worker thread.
+
+    Create a `ThreadResult` before calling :func:`trio.to_thread.run_sync`
+    with ``result_token=...``, or use :func:`trio.to_thread.start_sync` to
+    start a thread and receive one immediately. The credential remains valid
+    after the task that originally waited for the thread has been cancelled,
+    so another task can wait for or inspect the final result.
+
+    A credential can only be associated with one thread. It records the raw
+    worker outcome separately from capacity-limiter release, so a failure
+    raised by the worker remains available even if releasing the limiter
+    fails or the original Trio run finishes before the release callback runs.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._bound = False
+        self._thread_exited = False
+        self._outcome: outcome.Outcome[RetT] | None = None
+        self._final_outcome: outcome.Outcome[RetT] | None = None
+        self._wait_cancelled = False
+        self._limiter_released = False
+        self._release_error: BaseException | None = None
+        self._settled = False
+        self._run_finished = False
+        self._lot = trio.lowlevel.ParkingLot()
+
+    def _bind(self) -> None:
+        with self._lock:
+            if self._bound:
+                raise RuntimeError(
+                    "this ThreadResult is already associated with a worker thread",
+                )
+            self._bound = True
+
+    def _store_result_from_thread(
+        self,
+        result: outcome.Outcome[RetT],
+    ) -> None:
+        with self._lock:
+            assert self._outcome is None
+            self._thread_exited = True
+            self._outcome = result
+
+    def _finish_from_trio(
+        self,
+        final_outcome: outcome.Outcome[RetT],
+        *,
+        limiter_released: bool,
+        release_error: BaseException | None,
+    ) -> None:
+        with self._lock:
+            assert not self._settled
+            self._final_outcome = final_outcome
+            self._limiter_released = limiter_released
+            self._release_error = release_error
+            self._settled = True
+        self._lot.unpark()
+
+    def _finish_after_run_finished(self, exc: trio.RunFinishedError) -> None:
+        with self._lock:
+            if self._settled:
+                return
+            self._run_finished = True
+            self._release_error = exc
+            self._settled = True
+
+    def _finish_before_start(
+        self,
+        final_outcome: outcome.Outcome[RetT],
+        *,
+        limiter_released: bool,
+        release_error: BaseException | None,
+    ) -> None:
+        with self._lock:
+            assert not self._settled
+            if self._outcome is None:
+                self._outcome = final_outcome
+            self._final_outcome = final_outcome
+            self._limiter_released = limiter_released
+            self._release_error = release_error
+            self._settled = True
+        self._lot.unpark()
+
+    def _note_wait_cancelled(self) -> None:
+        with self._lock:
+            self._wait_cancelled = True
+
+    @property
+    def thread_exited(self) -> bool:
+        """Whether the worker function has returned or raised."""
+        with self._lock:
+            return self._thread_exited
+
+    @property
+    def result_ready(self) -> bool:
+        """Whether the worker result is available to be read."""
+        with self._lock:
+            return self._outcome is not None or self._final_outcome is not None
+
+    @property
+    def wait_cancelled(self) -> bool:
+        """Whether a waiter stopped waiting before the worker completed.
+
+        This says nothing about whether the worker itself was cancelled;
+        synchronous worker functions are not cancelled by Trio.
+        """
+        with self._lock:
+            return self._wait_cancelled
+
+    @property
+    def limiter_released(self) -> bool:
+        """Whether the capacity-limiter token has actually been released."""
+        with self._lock:
+            return self._limiter_released
+
+    @property
+    def settled(self) -> bool:
+        """Whether no further result-delivery transitions can occur.
+
+        This can be true while ``limiter_released`` is false if the Trio run
+        finished before the limiter-release callback could run.
+        """
+        with self._lock:
+            return self._settled
+
+    @property
+    def run_finished(self) -> bool:
+        """Whether the original Trio run finished before result delivery."""
+        with self._lock:
+            return self._run_finished
+
+    @property
+    def outcome(self) -> outcome.Outcome[RetT] | None:
+        """The raw worker outcome, if the worker has exited."""
+        with self._lock:
+            result = self._outcome or self._final_outcome
+            return None if result is None else _copy_outcome(result)
+
+    @property
+    def release_error(self) -> BaseException | None:
+        """The exception raised while releasing the limiter, if any."""
+        with self._lock:
+            return self._release_error
+
+    def wait_nowait(self) -> RetT:
+        """Read the worker result without blocking.
+
+        Raises `trio.WouldBlock` if the worker has not exited yet. This can
+        return a value before the limiter token has been released.
+        """
+        with self._lock:
+            result = self._final_outcome or self._outcome
+            if result is None:
+                raise trio.WouldBlock
+            result = _copy_outcome(result)
+        return result.unwrap()
+
+    async def wait(self) -> RetT:
+        """Wait for the worker result and for limiter release to settle.
+
+        Cancelling this wait does not cancel the worker or discard its
+        result. A later call to :meth:`wait` or :meth:`wait_nowait` can still
+        read it.
+        """
+        if not self._bound:
+            raise RuntimeError(
+                "this ThreadResult is not associated with a worker thread",
+            )
+
+        try:
+            await trio.lowlevel.checkpoint_if_cancelled()
+            while True:
+                with self._lock:
+                    if self._settled:
+                        result = self._final_outcome or self._outcome
+                        if result is None:
+                            raise trio.RunFinishedError(
+                                "the worker result was lost before Trio shut down",
+                            )
+                        result = _copy_outcome(result)
+                        return result.unwrap()
+                await self._lot.park()
+        except trio.Cancelled:
+            self._note_wait_cancelled()
+            raise
 
 
 # Types for the to_thread_run_sync message loop
@@ -253,6 +478,126 @@ class RunSync(Generic[RetT]):  # type: ignore[explicit-any]
         token.run_sync_soon(self.run_sync)
 
 
+def _start_thread(
+    sync_fn: Callable[..., RetT],
+    args: tuple[object, ...],
+    *,
+    thread_name: str,
+    abandon_bool: bool,
+    limiter: CapacityLimiter,
+    placeholder: ThreadPlaceholder,
+    current_trio_token: TrioToken,
+    task_register: list[trio.lowlevel.Task | None],
+    cancel_register: list[RaiseCancelT | None],
+    result_token: ThreadResult[RetT],
+    record_orphan: bool,
+) -> None:
+    orphan_recorded = False
+
+    def report_back_in_trio_thread_fn(result: outcome.Outcome[RetT]) -> None:
+        nonlocal orphan_recorded
+        release_success = False
+
+        def do_release_then_return_result() -> RetT:
+            # release_on_behalf_of is an arbitrary user-defined method, so it
+            # might raise an error. If it does, we want that error to
+            # replace the regular return value, and if the regular return was
+            # already an exception then we want them to chain.
+            nonlocal release_success
+            try:
+                return result.unwrap()
+            finally:
+                limiter.release_on_behalf_of(placeholder)
+                release_success = True
+
+        final_result = outcome.capture(do_release_then_return_result)
+        release_error = (
+            None
+            if release_success
+            else final_result.error
+            if isinstance(final_result, outcome.Error)
+            else None
+        )
+        try:
+            result_token._finish_from_trio(
+                final_result,
+                limiter_released=release_success,
+                release_error=release_error,
+            )
+        finally:
+            _end_active_thread()
+        if record_orphan and task_register[0] is None and not orphan_recorded:
+            _record_orphaned_result(current_trio_token, _copy_outcome(result))
+            orphan_recorded = True
+        if task_register[0] is not None:
+            trio.lowlevel.reschedule(task_register[0], outcome.Value(final_result))
+
+    def worker_fn() -> RetT:
+        PARENT_TASK_DATA.token = current_trio_token
+        PARENT_TASK_DATA.abandon_on_cancel = abandon_bool
+        PARENT_TASK_DATA.cancel_register = cancel_register
+        PARENT_TASK_DATA.task_register = task_register
+        try:
+            ret = context.run(sync_fn, *args)
+
+            if inspect.iscoroutine(ret):
+                # Manually close coroutine to avoid RuntimeWarnings
+                ret.close()
+                raise TypeError(
+                    "Trio expected a sync function, but {!r} appears to be "
+                    "asynchronous".format(getattr(sync_fn, "__qualname__", sync_fn)),
+                )
+
+            return ret
+        finally:
+            del PARENT_TASK_DATA.token
+            del PARENT_TASK_DATA.abandon_on_cancel
+            del PARENT_TASK_DATA.cancel_register
+            del PARENT_TASK_DATA.task_register
+
+    context = contextvars.copy_context()
+    # Trio doesn't use current_async_library_cvar, but if someone
+    # else set it, it would now shine through since
+    # sniffio.thread_local isn't set in the new thread. Make sure
+    # the new thread sees that it's not running in async context.
+    context.run(current_async_library_cvar.set, None)
+
+    def deliver_worker_fn_result(result: outcome.Outcome[RetT]) -> None:
+        nonlocal orphan_recorded
+        result_token._store_result_from_thread(result)
+        if record_orphan and task_register[0] is None:
+            _record_orphaned_result(current_trio_token, _copy_outcome(result))
+            orphan_recorded = True
+        try:
+            current_trio_token.run_sync_soon(report_back_in_trio_thread_fn, result)
+        except trio.RunFinishedError as exc:
+            result_token._finish_after_run_finished(exc)
+
+    _begin_active_thread()
+    try:
+        start_thread_soon(worker_fn, deliver_worker_fn_result, thread_name)
+    except BaseException as exc:
+        try:
+            try:
+                limiter.release_on_behalf_of(placeholder)
+            except BaseException as release_exc:
+                result_token._finish_before_start(
+                    outcome.Error(release_exc),
+                    limiter_released=False,
+                    release_error=release_exc,
+                )
+                raise
+            else:
+                result_token._finish_before_start(
+                    outcome.Error(exc),
+                    limiter_released=True,
+                    release_error=None,
+                )
+                raise
+        finally:
+            _end_active_thread()
+
+
 @enable_ki_protection
 async def to_thread_run_sync(
     sync_fn: Callable[[Unpack[Ts]], RetT],
@@ -260,6 +605,7 @@ async def to_thread_run_sync(
     thread_name: str | None = None,
     abandon_on_cancel: bool = False,
     limiter: CapacityLimiter | None = None,
+    result_token: ThreadResult[RetT] | None = None,
 ) -> RetT:
     """Convert a blocking operation into an async operation using a thread.
 
@@ -299,6 +645,11 @@ async def to_thread_run_sync(
 
           If None (the default), uses the default `~trio.CapacityLimiter`, as
           returned by :func:`current_default_thread_limiter`.
+      result_token (ThreadResult or None): An optional result credential
+          created before this call. If the caller is cancelled with
+          ``abandon_on_cancel=True``, the worker's eventual value or exception
+          is stored in this token and can be read by another task. If None, a
+          normal call keeps the existing fire-and-forget cancellation behavior.
 
     **Cancellation handling**: Cancellation is a tricky issue here, because
     neither Python nor the operating systems it runs on provide any general
@@ -313,17 +664,37 @@ async def to_thread_run_sync(
 
     * If ``abandon_on_cancel=True``, then this function immediately raises
       `~trio.Cancelled`. In this case **the thread keeps running in
-      background** – we just abandon it to do whatever it's going to do, and
-      silently discard any return value or errors that it raises. Only use
-      this if you know that the operation is safe and side-effect free. (For
-      example: :func:`trio.socket.getaddrinfo` uses a thread with
-      ``abandon_on_cancel=True``, because it doesn't really affect anything if a
-      stray hostname lookup keeps running in the background.)
+      background** – we just abandon it to do whatever it's going to do. If a
+      ``result_token`` was supplied then its return value or exception remains
+      available through that token; otherwise the result is discarded. Only
+      use this if you know that the operation is safe and side-effect free.
+      (For example: :func:`trio.socket.getaddrinfo` uses a thread with
+      ``abandon_on_cancel=True``, because it doesn't really affect anything if
+      a stray hostname lookup keeps running in the background.)
 
       The ``limiter`` is only released after the thread has *actually*
       finished – which in the case of cancellation may be some time after this
       function has returned. If :func:`trio.run` finishes before the thread
       does, then the limiter release method will never be called at all.
+
+      To keep the abandoned thread's result, create a result credential first
+      and pass it to this function::
+
+          result = trio.to_thread.ThreadResult()
+          try:
+              await trio.to_thread.run_sync(
+                  sync_fn,
+                  abandon_on_cancel=True,
+                  result_token=result,
+              )
+          except trio.Cancelled:
+              pass
+
+          # Later, from another task in the same run:
+          value = await result.wait()
+
+      Alternatively, :func:`trio.to_thread.start_sync` returns a
+      `ThreadResult` without waiting for the worker at all.
 
     .. warning::
 
@@ -350,6 +721,9 @@ async def to_thread_run_sync(
     abandon_bool = bool(abandon_on_cancel)
     if limiter is None:
         limiter = current_default_thread_limiter()
+    owns_result_token = result_token is None
+    if result_token is None:
+        result_token = ThreadResult()
 
     # Holds a reference to the task that's blocked in this function waiting
     # for the result – or None if this function was cancelled and we should
@@ -361,101 +735,123 @@ async def to_thread_run_sync(
     name = f"trio.to_thread.run_sync-{next(_thread_counter)}"
     placeholder = ThreadPlaceholder(name)
 
-    # This function gets scheduled into the Trio run loop to deliver the
-    # thread's result.
-    def report_back_in_trio_thread_fn(result: outcome.Outcome[RetT]) -> None:
-        def do_release_then_return_result() -> RetT:
-            # release_on_behalf_of is an arbitrary user-defined method, so it
-            # might raise an error. If it does, we want that error to
-            # replace the regular return value, and if the regular return was
-            # already an exception then we want them to chain.
-            try:
-                return result.unwrap()
-            finally:
-                limiter.release_on_behalf_of(placeholder)
-
-        result = outcome.capture(do_release_then_return_result)
-        if task_register[0] is not None:
-            trio.lowlevel.reschedule(task_register[0], outcome.Value(result))
-
     current_trio_token = trio.lowlevel.current_trio_token()
 
     if thread_name is None:
         thread_name = f"{getattr(sync_fn, '__name__', None)} from {trio.lowlevel.current_task().name}"
 
-    def worker_fn() -> RetT:
-        PARENT_TASK_DATA.token = current_trio_token
-        PARENT_TASK_DATA.abandon_on_cancel = abandon_bool
-        PARENT_TASK_DATA.cancel_register = cancel_register
-        PARENT_TASK_DATA.task_register = task_register
-        try:
-            ret = context.run(sync_fn, *args)
+    await limiter.acquire_on_behalf_of(placeholder)
+    try:
+        result_token._bind()
+    except BaseException:
+        limiter.release_on_behalf_of(placeholder)
+        raise
+    _start_thread(
+        sync_fn,
+        args,
+        thread_name=thread_name,
+        abandon_bool=abandon_bool,
+        limiter=limiter,
+        placeholder=placeholder,
+        current_trio_token=current_trio_token,
+        task_register=task_register,
+        cancel_register=cancel_register,
+        result_token=result_token,
+        record_orphan=owns_result_token and abandon_bool,
+    )
 
-            if inspect.iscoroutine(ret):
-                # Manually close coroutine to avoid RuntimeWarnings
-                ret.close()
-                raise TypeError(
-                    "Trio expected a sync function, but {!r} appears to be "
-                    "asynchronous".format(getattr(sync_fn, "__qualname__", sync_fn)),
-                )
+    def abort(raise_cancel: RaiseCancelT) -> trio.lowlevel.Abort:
+        # fill so from_thread_check_cancelled can raise
+        # 'raise_cancel' will immediately delete its reason object, so we make
+        # a copy in each thread
+        cancel_register[0] = raise_cancel
+        if abandon_bool:
+            # empty so report_back_in_trio_thread_fn cannot reschedule
+            task_register[0] = None
+            result_token._note_wait_cancelled()
+            return trio.lowlevel.Abort.SUCCEEDED
+        else:
+            return trio.lowlevel.Abort.FAILED
 
-            return ret
-        finally:
-            del PARENT_TASK_DATA.token
-            del PARENT_TASK_DATA.abandon_on_cancel
-            del PARENT_TASK_DATA.cancel_register
-            del PARENT_TASK_DATA.task_register
+    while True:
+        # wait_task_rescheduled return value cannot be typed
+        msg_from_thread: outcome.Outcome[RetT] | Run[object] | RunSync[object] = (
+            await trio.lowlevel.wait_task_rescheduled(abort)
+        )
+        if isinstance(msg_from_thread, outcome.Outcome):
+            return msg_from_thread.unwrap()
+        elif isinstance(msg_from_thread, Run):
+            await msg_from_thread.run()
+        elif isinstance(msg_from_thread, RunSync):
+            msg_from_thread.run_sync()
+        else:  # pragma: no cover, internal debugging guard TODO: use assert_never
+            raise TypeError(
+                f"trio.to_thread.run_sync received unrecognized thread message {msg_from_thread!r}.",
+            )
+        del msg_from_thread
 
-    context = contextvars.copy_context()
-    # Trio doesn't use current_async_library_cvar, but if someone
-    # else set it, it would now shine through since
-    # sniffio.thread_local isn't set in the new thread. Make sure
-    # the new thread sees that it's not running in async context.
-    context.run(current_async_library_cvar.set, None)
 
-    def deliver_worker_fn_result(result: outcome.Outcome[RetT]) -> None:
-        # If the entire run finished, the task we're trying to contact is
-        # certainly long gone -- it must have been cancelled and abandoned
-        # us. Just ignore the error in this case.
-        with contextlib.suppress(trio.RunFinishedError):
-            current_trio_token.run_sync_soon(report_back_in_trio_thread_fn, result)
+@enable_ki_protection
+async def start_thread_run_sync(
+    sync_fn: Callable[[Unpack[Ts]], RetT],
+    *args: Unpack[Ts],
+    thread_name: str | None = None,
+    limiter: CapacityLimiter | None = None,
+) -> ThreadResult[RetT]:
+    """Start a blocking operation in a worker thread without waiting for it.
+
+    This is the non-blocking counterpart of :func:`trio.to_thread.run_sync`.
+    It acquires a limiter token, starts the worker, and immediately returns a
+    `ThreadResult` credential. The token remains borrowed until the worker has
+    actually exited, even if the returned credential is dropped or its waiter
+    is cancelled.
+
+    The worker is detached from the calling task. Calls to `trio.from_thread`
+    made by the worker use a system task rather than trying to re-enter the
+    calling task, so they remain valid after the caller moves on.
+
+    Args:
+      sync_fn: An arbitrary synchronous callable.
+      *args: Positional arguments to pass to ``sync_fn``.
+      thread_name (str): Optional string to set the name of the thread.
+      limiter (None, or CapacityLimiter-like object): The limiter used to
+          reserve capacity for the worker. If None, the default thread limiter
+          is used.
+
+    Returns:
+      A `ThreadResult` that can be awaited with ``await result.wait()`` or
+      inspected with its state properties.
+    """
+    await trio.lowlevel.checkpoint_if_cancelled()
+    if limiter is None:
+        limiter = current_default_thread_limiter()
+
+    task_register: list[trio.lowlevel.Task | None] = [None]
+    cancel_register: list[RaiseCancelT | None] = [None]
+    name = f"trio.to_thread.start_sync-{next(_thread_counter)}"
+    placeholder = ThreadPlaceholder(name)
+    current_trio_token = trio.lowlevel.current_trio_token()
+
+    if thread_name is None:
+        thread_name = f"{getattr(sync_fn, '__name__', None)} from {trio.lowlevel.current_task().name}"
 
     await limiter.acquire_on_behalf_of(placeholder)
-    with _track_active_thread():
-        try:
-            start_thread_soon(worker_fn, deliver_worker_fn_result, thread_name)
-        except:
-            limiter.release_on_behalf_of(placeholder)
-            raise
-
-        def abort(raise_cancel: RaiseCancelT) -> trio.lowlevel.Abort:
-            # fill so from_thread_check_cancelled can raise
-            # 'raise_cancel' will immediately delete its reason object, so we make
-            # a copy in each thread
-            cancel_register[0] = raise_cancel
-            if abandon_bool:
-                # empty so report_back_in_trio_thread_fn cannot reschedule
-                task_register[0] = None
-                return trio.lowlevel.Abort.SUCCEEDED
-            else:
-                return trio.lowlevel.Abort.FAILED
-
-        while True:
-            # wait_task_rescheduled return value cannot be typed
-            msg_from_thread: outcome.Outcome[RetT] | Run[object] | RunSync[object] = (
-                await trio.lowlevel.wait_task_rescheduled(abort)
-            )
-            if isinstance(msg_from_thread, outcome.Outcome):
-                return msg_from_thread.unwrap()
-            elif isinstance(msg_from_thread, Run):
-                await msg_from_thread.run()
-            elif isinstance(msg_from_thread, RunSync):
-                msg_from_thread.run_sync()
-            else:  # pragma: no cover, internal debugging guard TODO: use assert_never
-                raise TypeError(
-                    f"trio.to_thread.run_sync received unrecognized thread message {msg_from_thread!r}.",
-                )
-            del msg_from_thread
+    result_token: ThreadResult[RetT] = ThreadResult()
+    result_token._bind()
+    _start_thread(
+        sync_fn,
+        args,
+        thread_name=thread_name,
+        abandon_bool=True,
+        limiter=limiter,
+        placeholder=placeholder,
+        current_trio_token=current_trio_token,
+        task_register=task_register,
+        cancel_register=cancel_register,
+        result_token=result_token,
+        record_orphan=False,
+    )
+    return result_token
 
 
 def from_thread_check_cancelled() -> None:
