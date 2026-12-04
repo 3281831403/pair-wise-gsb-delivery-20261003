@@ -4,7 +4,15 @@
 
 from importlib.metadata import version
 
-from .leakybucket import AsyncLimiter
+from .leakybucket import (
+    AsyncLimiter,
+    ImpossibleCapacityError,
+    ReconfigurationError,
+)
 
 __version__ = version("aiolimiter")
-__all__ = ["AsyncLimiter"]
+__all__ = [
+    "AsyncLimiter",
+    "ImpossibleCapacityError",
+    "ReconfigurationError",
+]

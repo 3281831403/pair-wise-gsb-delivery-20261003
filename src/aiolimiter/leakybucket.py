@@ -5,12 +5,13 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import sys
 import warnings
 from contextlib import AbstractAsyncContextManager
 from functools import partial
-from heapq import heappop, heappush
+from heapq import heapify, heappop, heappush
 from itertools import count
 from types import TracebackType
 
@@ -36,6 +37,34 @@ else:  # pragma: no cover
     )
 
 
+class ReconfigurationError(ValueError):
+    """Raised when a limiter cannot be switched to the requested settings.
+
+    The limiter, its current ledger and any scheduled timer are left
+    untouched when this exception is raised.
+    """
+
+
+class ImpossibleCapacityError(ReconfigurationError):
+    """Raised on a waiting request that can never fit a reconfigured limit.
+
+    A task blocked on :meth:`AsyncLimiter.acquire` receives this exception
+    when its requested amount exceeds the limiter's new maximum capacity,
+    so waiting can never result in a successful acquisition.
+
+    :ivar amount: the capacity amount the waiting task requested.
+    :ivar max_rate: the limiter's new maximum capacity.
+    """
+
+    def __init__(self, amount: float, max_rate: float) -> None:
+        super().__init__(
+            f"Requested amount {amount} exceeds the reconfigured maximum "
+            f"capacity {max_rate} and can never be granted"
+        )
+        self.amount = amount
+        self.max_rate = max_rate
+
+
 class AsyncLimiter(AbstractAsyncContextManager[None]):
     """A leaky bucket rate limiter.
 
@@ -54,6 +83,9 @@ class AsyncLimiter(AbstractAsyncContextManager[None]):
        limit the rate. Note that up to `max_rate` acquisitions are allowed
        within this time period in a burst.
 
+    Use :meth:`reconfigure` to switch a live limiter to different rate
+    settings without disturbing tasks already waiting for capacity.
+
     """
 
     __slots__ = (
@@ -65,11 +97,14 @@ class AsyncLimiter(AbstractAsyncContextManager[None]):
         "_waiters",
         "_waker_handle",
         "max_rate",
+        "reconfigured",
         "time_period",
     )
 
     max_rate: float  #: The configured `max_rate` value for this limiter.
     time_period: float  #: The configured `time_period` value for this limiter.
+    reconfigured: bool
+    #: `True` once :meth:`reconfigure` has successfully applied new settings.
 
     def __init__(self, max_rate: float, time_period: float = 60) -> None:
         self.max_rate = max_rate
@@ -84,6 +119,60 @@ class AsyncLimiter(AbstractAsyncContextManager[None]):
         self._waiters: list[tuple[float, int, asyncio.Future[None]]] = []
         # counter used to order waiting tasks
         self._next_count = partial(next, count())
+        # set to True by a successful reconfigure() call
+        self.reconfigured = False
+
+    def reconfigure(self, max_rate: float, time_period: float = 60) -> bool:
+        """Switch this limiter to new rate settings in place.
+
+        The bucket ledger is settled under the *old* rate up to the current
+        moment before the new settings take effect, so capacity used before
+        the switch keeps being accounted for at the old rate and the
+        outstanding balance carries over unchanged.
+
+        Tasks already waiting are not restarted. A waiting request whose
+        amount exceeds the new maximum capacity can never succeed and is
+        terminated with :class:`ImpossibleCapacityError`; requests that were
+        cancelled while queued are removed. The remaining requests are
+        rescheduled at the new leak rate.
+
+        :param max_rate: the new maximum capacity, replacing :attr:`max_rate`.
+        :param time_period: the new time period in seconds, replacing
+           :attr:`time_period`.
+        :return: `True` when the new settings have been applied.
+        :raises ReconfigurationError: if either argument is not a finite
+           number greater than zero. The limiter then keeps running under
+           the previous settings unchanged.
+        """
+        if (
+            not isinstance(max_rate, (int, float))
+            or not isinstance(time_period, (int, float))
+            or not math.isfinite(max_rate)
+            or not math.isfinite(time_period)
+            or max_rate <= 0
+            or time_period <= 0
+        ):
+            raise ReconfigurationError(
+                "max_rate and time_period must be finite numbers greater "
+                "than zero"
+            )
+
+        bound = hasattr(self, "_event_loop")
+
+        # settle the ledger at the old rate before swapping the settings, so
+        # a second call at the same instant has zero time left to leak
+        if bound:
+            self._leak()
+        self.max_rate = max_rate
+        self.time_period = time_period
+        self._rate_per_sec = max_rate / time_period
+        self.reconfigured = True
+
+        if bound:
+            self._prune_waiters()
+            # cancel the old timer and schedule at most one at the new rate
+            self._wake_next()
+        return True
 
     @property
     def _loop(self) -> asyncio.AbstractEventLoop:
@@ -181,6 +270,21 @@ class AsyncLimiter(AbstractAsyncContextManager[None]):
 
         wake_next_at = self._last_check + (1 / self._rate_per_sec * needed)
         self._waker_handle = self._loop.call_at(wake_next_at, self._wake_next)
+
+    def _prune_waiters(self) -> None:
+        """Drop cancelled waiters and reject requests over the new capacity."""
+        remaining: list[tuple[float, int, asyncio.Future[None]]] = []
+        for amount, order, fut in self._waiters:
+            if fut.done():
+                # the waiting task was cancelled while queued
+                continue
+            if amount > self.max_rate:
+                # this request can never be granted under the new limit
+                fut.set_exception(ImpossibleCapacityError(amount, self.max_rate))
+                continue
+            remaining.append((amount, order, fut))
+        heapify(remaining)
+        self._waiters = remaining
 
     def __repr__(self) -> str:  # pragma: no cover
         args = f"max_rate={self.max_rate!r}, time_period={self.time_period!r}"

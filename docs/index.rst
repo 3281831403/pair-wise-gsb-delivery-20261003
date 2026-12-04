@@ -124,6 +124,30 @@ to the minimum time between acquisitions::
     3: Drip!  4.54
     4: Drip!  6.05
 
+Reconfiguring a limiter
+-----------------------
+
+Rate settings can be changed on an existing limiter with
+:meth:`AsyncLimiter.reconfigure`, without recreating the object or
+restarting tasks already waiting for capacity::
+
+    limiter.reconfigure(max_rate=6, time_period=3)
+
+The outstanding bucket balance is first settled at the *old* leak rate up
+to the moment of the switch, and is then carried over unchanged, so
+capacity consumed before the switch keeps being accounted for at the old
+rate. Waiting tasks are not restarted. A request whose amount exceeds the
+new maximum capacity can never be granted and is terminated with
+:class:`aiolimiter.ImpossibleCapacityError`, while cancelled requests are
+removed; every other request is rescheduled at the new leak rate, using at
+most one internal timer.
+
+If the new settings are invalid, :class:`aiolimiter.ReconfigurationError`
+is raised and the limiter, its current ledger, its waiting tasks and its
+scheduled timer all keep running under the previous settings. The
+:attr:`AsyncLimiter.reconfigured` attribute indicates whether a
+reconfiguration has ever been applied successfully.
+
 API
 ===
 
