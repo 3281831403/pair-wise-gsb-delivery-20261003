@@ -599,6 +599,182 @@ class TaskCancelledError(Exception):
     """Exception type for cancelled orchestration tasks."""
 
 
+@dataclass(frozen=True)
+class CancellationRequest:
+    """A single stop intent registered with a :class:`CancellableTask`.
+
+    A task registers at most one request. Repeated ``cancel`` calls reuse the
+    same request instead of registering the same stop intent a second time.
+    """
+
+    sequence: int
+    """One-based monotonic ordinal of the registered intent."""
+
+
+class CancellationProgress:
+    """Observable lifecycle record for a :class:`CancellableTask` cancellation.
+
+    The three facts the orchestration layer needs are readable independently
+    and without catching ``cancel``'s exception:
+
+    * the issued intent — :attr:`requested` and :attr:`request`;
+    * the synchronous cleanup failure — :attr:`cleanup_error` and
+      :attr:`cleanup_failed`;
+    * the final boundary — :attr:`finished` and :attr:`terminal_outcome`, which
+      is ``"cancelled"`` when cancellation settles the task or ``"completed"``
+      / ``"failed"`` when a worker response wins before cancellation takes
+      effect.
+
+    Listeners added with :meth:`add_listener` are invoked after every
+    transition in subscription order, so an observer can verify the exact
+    ordering of intent registration, cleanup failure and final settlement.
+    """
+
+    def __init__(self) -> None:
+        self._request: CancellationRequest | None = None
+        self._cleanup_started = False
+        self._cleanup_succeeded = False
+        self._cleanup_error: Exception | None = None
+        self._terminal_outcome: str | None = None
+        self._terminal_value: Any = None
+        self._terminal_error: BaseException | None = None
+        self._sequence = 0
+        self._listeners: list[Callable[[CancellationProgress], None]] = []
+
+    @property
+    def requested(self) -> bool:
+        """True once the stop intent has been registered."""
+        return self._request is not None
+
+    @property
+    def request(self) -> CancellationRequest | None:
+        """The registered stop intent, or ``None`` before the first cancel."""
+        return self._request
+
+    @property
+    def cancel_requested(self) -> bool:
+        """Alias for :attr:`requested`."""
+        return self.requested
+
+    @property
+    def intent(self) -> CancellationRequest | None:
+        """Alias for :attr:`request`."""
+        return self._request
+
+    @property
+    def cleanup_started(self) -> bool:
+        """True once the cancel handler (synchronous cleanup) was invoked."""
+        return self._cleanup_started
+
+    @property
+    def cleanup_succeeded(self) -> bool:
+        """True if the cancel handler returned without raising."""
+        return self._cleanup_succeeded
+
+    @property
+    def cleanup_error(self) -> Exception | None:
+        """The exception raised by the cleanup handler, preserved for readers."""
+        return self._cleanup_error
+
+    @property
+    def cleanup_failed(self) -> bool:
+        """True if the synchronous cleanup step raised."""
+        return self._cleanup_error is not None
+
+    @property
+    def finished(self) -> bool:
+        """True once the owning task has reached its final settlement."""
+        return self._terminal_outcome is not None
+
+    @property
+    def is_finished(self) -> bool:
+        """Alias for :attr:`finished`."""
+        return self.finished
+
+    @property
+    def settled(self) -> bool:
+        """Alias for :attr:`finished`."""
+        return self.finished
+
+    @property
+    def terminal_outcome(self) -> str | None:
+        """How the task finally settled: ``cancelled``, ``completed`` or ``failed``."""
+        return self._terminal_outcome
+
+    @property
+    def terminal_value(self) -> Any:
+        """The result carried by the final settlement, when it completed."""
+        return self._terminal_value
+
+    @property
+    def terminal_error(self) -> BaseException | None:
+        """The error carried by the final settlement, when the task failed."""
+        return self._terminal_error
+
+    def add_listener(
+            self, listener: Callable[[CancellationProgress], None]) -> None:
+        """Register an observer invoked after each progress transition."""
+        self._listeners.append(listener)
+
+    def remove_listener(
+            self, listener: Callable[[CancellationProgress], None]) -> None:
+        """Remove a previously registered observer (no error if absent)."""
+        try:
+            self._listeners.remove(listener)
+        except ValueError:
+            pass
+
+    def snapshot(self) -> dict[str, Any]:
+        """Return a plain view of the currently observable cancellation facts."""
+        return {
+            "requested": self.requested,
+            "request_sequence": self._request.sequence if self._request else None,
+            "cleanup_started": self._cleanup_started,
+            "cleanup_succeeded": self._cleanup_succeeded,
+            "cleanup_failed": self.cleanup_failed,
+            "cleanup_error": repr(self._cleanup_error) if self._cleanup_error else None,
+            "finished": self.finished,
+            "terminal_outcome": self._terminal_outcome,
+        }
+
+    def _register_request(self) -> CancellationRequest:
+        if self._request is None:
+            self._sequence += 1
+            self._request = CancellationRequest(sequence=self._sequence)
+            self._emit()
+        return self._request
+
+    def _record_cleanup_started(self) -> None:
+        self._cleanup_started = True
+
+    def _record_cleanup_succeeded(self) -> None:
+        self._cleanup_succeeded = True
+        self._emit()
+
+    def _record_cleanup_error(self, error: Exception) -> None:
+        self._cleanup_error = error
+        self._emit()
+
+    def _mark_terminal(
+            self,
+            outcome: str,
+            *,
+            value: Any = None,
+            error: BaseException | None = None) -> None:
+        # The task's own completion guard is the primary single-settlement
+        # boundary; this guard keeps the progress record idempotent as well.
+        if self._terminal_outcome is not None:
+            return
+        self._terminal_outcome = outcome
+        self._terminal_value = value
+        self._terminal_error = error
+        self._emit()
+
+    def _emit(self) -> None:
+        for listener in tuple(self._listeners):
+            listener(self)
+
+
 class Task(ABC, Generic[T]):
     """Abstract base class for asynchronous tasks in a durable orchestration."""
     _result: T
@@ -774,18 +950,57 @@ class CancellableTask(CompletableTask[T]):
 
     def __init__(self, expected_type: type | None = None) -> None:
         super().__init__(expected_type)
+        # Terminal marker: set only when cancellation is the task's final
+        # settlement. The broader "a cancel was requested" state lives on the
+        # progress record and backs the public ``is_cancelled`` property.
         self._is_cancelled = False
         self._cancel_handler: Callable[[], None] | None = None
+        self._cancellation_progress = CancellationProgress()
+
+    @property
+    def cancellation_progress(self) -> CancellationProgress:
+        """Observable cancellation progress: intent, cleanup error and end."""
+        return self._cancellation_progress
+
+    @property
+    def cancel_progress(self) -> CancellationProgress:
+        """Alias for :attr:`cancellation_progress`."""
+        return self._cancellation_progress
 
     @property
     def is_cancelled(self) -> bool:
-        """Returns True if the task was cancelled, False otherwise."""
-        return self._is_cancelled
+        """Whether a cancellation has been issued for this task.
+
+        This becomes ``True`` as soon as :meth:`cancel` registers the stop
+        intent, before the cleanup handler runs, so a cleanup failure cannot
+        hide the fact that cancellation was requested. Use
+        ``cancellation_progress.terminal_outcome == "cancelled"`` (or the
+        :meth:`get_result` contract, which raises ``TaskCancelledError`` only
+        for that terminal outcome) to distinguish a requested cancellation
+        from a task that finally settled as cancelled.
+        """
+        return self._cancellation_progress.requested or self._is_cancelled
 
     def get_result(self) -> T:
         if self._is_cancelled:
             raise TaskCancelledError('The task was cancelled.')
         return super().get_result()
+
+    def complete(self, result: T) -> None:
+        # A worker response can settle a task whose cancellation never
+        # finalized (for example because cleanup raised after registering the
+        # intent). CompletableTask rejects a second terminal settlement; record
+        # the winning outcome on the progress so the late result's destination
+        # is observable.
+        super().complete(result)
+        self._cancellation_progress._mark_terminal("completed", value=result)
+
+    def fail(
+            self,
+            message: str,
+            details: Exception | pb.TaskFailureDetails) -> None:
+        super().fail(message, details)
+        self._cancellation_progress._mark_terminal("failed", error=self._exception)
 
     def set_cancel_handler(self, cancel_handler: Callable[[], None]) -> None:
         self._cancel_handler = cancel_handler
@@ -793,19 +1008,56 @@ class CancellableTask(CompletableTask[T]):
     def cancel(self) -> bool:
         """Attempts to cancel this task.
 
+        The stop intent is registered exactly once, via
+        :attr:`cancellation_progress`, before the configured handler runs as
+        the synchronous cleanup. If that handler registers stage state and
+        then raises, the intent and the cleanup error stay readable on the
+        progress object and the error is re-raised; the task remains pending
+        so a worker result that arrives before cancellation finally takes
+        effect still settles it through the original success/failure path.
+
         Returns
         -------
         bool
-            True if cancellation was applied, False if the task had already completed.
+            True when the task was settled as cancelled, False when the task
+            had already completed and cancellation was rejected.
+
+        Raises
+        ------
+        Exception
+            Any exception raised by the cancel/cleanup handler is propagated
+            unchanged after being recorded in the cancellation progress.
         """
         if self._is_complete:
             return False
 
-        if self._cancel_handler is not None:
-            self._cancel_handler()
+        progress = self._cancellation_progress
 
+        if progress.requested:
+            # The single stop intent was already registered by an earlier
+            # cancel attempt. Repeat calls must not register the same intent
+            # again or re-run the handler; replay the preserved cleanup failure
+            # so callers keep observing the original error.
+            if progress.cleanup_error is not None:
+                raise progress.cleanup_error
+        else:
+            progress._register_request()
+
+        handler = self._cancel_handler
+        if handler is not None and not progress.cleanup_started:
+            progress._record_cleanup_started()
+            try:
+                handler()
+            except Exception as error:
+                progress._record_cleanup_error(error)
+                raise
+            progress._record_cleanup_succeeded()
+
+        # Cleanup finished without error (or no handler was configured):
+        # cancellation is now the task's final decision.
         self._is_cancelled = True
         self._is_complete = True
+        progress._mark_terminal("cancelled")
         self._notify_parent()
         return True
 
