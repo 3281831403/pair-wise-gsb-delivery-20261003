@@ -1392,6 +1392,8 @@ class Table(Expr, FixedTextJupyterMixin):
         *,
         by: Sequence[ir.Value] | None = (),
         having: Sequence[ir.BooleanValue] | None = (),
+        grouping_sets: Sequence[Sequence[Any]] | None = None,
+        grouping_flags: bool | str | Mapping[str, str] | Sequence[str] = True,
         **kwargs: ir.Value,
     ) -> Table:
         """Aggregate a table with a given set of reductions grouping by `by`.
@@ -1411,6 +1413,36 @@ class Table(Expr, FixedTextJupyterMixin):
             ::: {.callout-warning}
             ## Expressions like `x is None` return `bool` and **will not** generate a SQL comparison to `NULL`
             :::
+        grouping_sets
+            Explicit multiple grouping sets to compute in a single
+            aggregation, for example ``[["region"], []]`` to get per-region
+            subtotals together with the grand total.  Each inner sequence is
+            one set of grouping keys (column names, expressions or deferred
+            references); the empty set ``[]`` is the grand total.  Sets that
+            contain the same dimensions in a different order are
+            deduplicated, while the declaration order of the distinct sets
+            is preserved.
+
+            When this is provided the declaration is lowered to a portable
+            ``UNION ALL`` plan of ordinary per-set aggregations projected
+            onto one shared schema, with one grouping flag column per
+            dimension (named ``<dimension>_grouping`` by default).  The flag
+            follows ``GROUPING`` semantics: ``0`` when the dimension
+            participates in the row's set and ``1`` when it is absent.  A
+            real group whose key is itself ``NULL`` therefore keeps flag
+            ``0`` and remains distinguishable from a grand-total row whose
+            key slot is synthetically ``NULL`` with flag ``1``.  Backends
+            without native ``GROUPING SETS`` (SQLite included) execute the
+            same plan, and empty-input aggregation semantics are unchanged.
+            When omitted, the ordinary single-group aggregation and its
+            alias behavior are preserved exactly.
+        grouping_flags
+            Controls the grouping flag columns appended for each dimension.
+            ``True`` (the default) appends one ``<dimension>_grouping``
+            int64 flag per dimension; ``False`` appends none; a string names
+            the single flag when there is exactly one dimension; a mapping
+            maps dimension names to explicit flag column names; a sequence
+            gives one flag name per dimension in canonical order.
         kwargs
             Named aggregate expressions
 
@@ -1464,6 +1496,17 @@ class Table(Expr, FixedTextJupyterMixin):
         groups = self.bind(by)
         metrics = self.bind(metrics, **kwargs)
         having = tuple(self.bind(having))
+
+        if grouping_sets is not None:
+            from ibis.expr.types.grouping_sets import build_grouping_sets_plan
+
+            return build_grouping_sets_plan(
+                self,
+                metrics,
+                having,
+                grouping_sets,
+                grouping_flags,
+            )
 
         groups = unwrap_aliases(groups)
         metrics = unwrap_aliases(metrics)

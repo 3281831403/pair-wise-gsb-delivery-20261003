@@ -30,7 +30,7 @@ from ibis.common.typing import VarTuple  # noqa: TC001
 from ibis.expr.rewrites import rewrite_window_input
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 @public
@@ -57,12 +57,34 @@ class GroupedTable(Concrete):
         else:
             return GroupedArray(field, self)
 
-    def aggregate(self, *metrics, **kwds) -> ir.Table:
-        """Compute aggregates over a group by."""
+    def aggregate(
+        self,
+        *metrics,
+        grouping_sets: Sequence[Sequence[object]] | None = None,
+        grouping_flags: bool | str | Mapping[str, str] | Sequence[str] = True,
+        **kwds,
+    ) -> ir.Table:
+        """Compute aggregates over a group by.
+
+        Pass ``grouping_sets`` (a sequence of grouping-key sequences, e.g.
+        ``[["region"], []]``) to compute several grouping sets in one call,
+        including the grand total via the empty set.  See
+        :meth:`ibis.expr.types.relations.Table.aggregate` for the full
+        semantics, the ``grouping_flags`` options and the portable
+        ``UNION ALL`` lowering.  When ``grouping_sets`` is omitted the
+        ordinary single grouping defined by this ``GroupedTable`` is used
+        with its existing behavior.
+        """
         metrics = self.table.to_expr().bind(*metrics, **kwds)
-        return self.table.to_expr().aggregate(
-            metrics, by=self.groupings, having=self.havings
-        )
+        table = self.table.to_expr()
+        if grouping_sets is not None:
+            return table.aggregate(
+                metrics,
+                having=self.havings,
+                grouping_sets=grouping_sets,
+                grouping_flags=grouping_flags,
+            )
+        return table.aggregate(metrics, by=self.groupings, having=self.havings)
 
     agg = aggregate
 
