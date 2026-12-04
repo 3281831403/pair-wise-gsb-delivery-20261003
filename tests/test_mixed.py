@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -22,6 +23,168 @@ class TestMixedMode:
         with pytest.raises(RuntimeError, match="is bound to a different event loop"):
             q._get_loop()
         loop.close()
+
+    def test_handoff_between_two_event_loops(self):
+        # A persistent synchronous producer keeps using the same queue while
+        # the async side is rebuilt on a brand new event loop.
+        _q = janus.Queue()
+        q = _q.async_q
+
+        loop_a = asyncio.new_event_loop()
+        loop_b = asyncio.new_event_loop()
+        try:
+            async def wait_then_stop_on_a():
+                # A real blocking wait on an empty queue, resumed by an item.
+                item = await q.get()
+                q.task_done()
+                return item
+
+            async def put_and_handoff():
+                getter = asyncio.create_task(wait_then_stop_on_a())
+                await asyncio.sleep(0.01)
+                # Synchronous side wakes the waiter scheduled on loop A.
+                _q.sync_q.put_nowait("from-a")
+                assert await getter == "from-a"
+                assert _q._pending == deque()
+
+            loop_a.run_until_complete(put_and_handoff())
+
+            # Loop A is gone; notifications it scheduled must not resurrect.
+            loop_a.close()
+
+            async def handoff_then_blocking_get_on_b():
+                # Explicit handoff to the currently running (new) loop.
+                _q.handoff()
+                assert _q._loop is asyncio.get_running_loop()
+                getter = asyncio.create_task(q.get())
+                await asyncio.sleep(0.01)
+                # The get() is genuinely parked on loop B now.
+                assert _q._async_not_empty_waiting == 1
+                # The synchronous producer writes through the handoff gap.
+                _q.sync_q.put_nowait("from-b")
+                return await getter
+
+            assert (
+                loop_b.run_until_complete(handoff_then_blocking_get_on_b())
+                == "from-b"
+            )
+
+            # The buffered item survives and the accounting is not lost.
+            assert _q.sync_q.qsize() == 0
+            assert _q.sync_q.unfinished_tasks == 1
+            assert q.unfinished_tasks == 1
+            q.task_done()
+            assert _q.sync_q.unfinished_tasks == 0
+        finally:
+            if not loop_a.is_closed():
+                loop_a.close()
+            if not loop_b.is_closed():
+                loop_b.close()
+
+    def test_handoff_keeps_buffered_items(self):
+        _q = janus.Queue()
+        q = _q.async_q
+
+        loop_a = asyncio.new_event_loop()
+        loop_b = asyncio.new_event_loop()
+        try:
+            # Bind to loop A through an async call, then stop the loop.
+            async def bind():
+                _q.sync_q.put_nowait("buffered")
+                await q.get()
+                q.task_done()
+
+            loop_a.run_until_complete(bind())
+            loop_a.close()
+
+            # An item already submitted by the sync side must not be dropped.
+            _q.sync_q.put_nowait("kept")
+            assert _q.sync_q.unfinished_tasks == 1
+
+            async def rebind_and_get():
+                _q.handoff()
+                assert _q._loop is asyncio.get_running_loop()
+                return await q.get()
+
+            assert loop_b.run_until_complete(rebind_and_get()) == "kept"
+            assert _q.sync_q.unfinished_tasks == 1
+            q.task_done()
+            assert _q.sync_q.unfinished_tasks == 0
+        finally:
+            if not loop_a.is_closed():
+                loop_a.close()
+            if not loop_b.is_closed():
+                loop_b.close()
+
+    def test_handoff_rejects_pending_waiters(self):
+        _q = janus.Queue()
+        q = _q.async_q
+
+        loop_a = asyncio.new_event_loop()
+        loop_b = asyncio.new_event_loop()
+        try:
+            async def park_getter():
+                getter = asyncio.create_task(q.get())
+                await asyncio.sleep(0.01)
+                assert _q._async_not_empty_waiting == 1
+                return getter
+
+            getter = loop_a.run_until_complete(park_getter())
+
+            async def handoff_blocked():
+                # A waiter parked on the old loop cannot be migrated.
+                with pytest.raises(RuntimeError, match="still waiting"):
+                    _q.handoff()
+
+            loop_b.run_until_complete(handoff_blocked())
+
+            # Once the old-loop waiter is settled, the handoff is legal.
+            async def cancel_getter():
+                getter.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await getter
+                assert _q._async_not_empty_waiting == 0
+
+            loop_a.run_until_complete(cancel_getter())
+            loop_a.close()
+
+            async def handoff_clean():
+                _q.handoff()
+                assert _q._loop is asyncio.get_running_loop()
+
+            loop_b.run_until_complete(handoff_clean())
+        finally:
+            if not loop_a.is_closed():
+                loop_a.close()
+            if not loop_b.is_closed():
+                loop_b.close()
+
+    def test_handoff_rejects_pending_notifications(self):
+        _q = janus.Queue()
+
+        loop_a = asyncio.new_event_loop()
+        loop_b = asyncio.new_event_loop()
+        try:
+            async def bind_a():
+                _q.async_q.put_nowait(1)
+
+            loop_a.run_until_complete(bind_a())
+            loop_a.close()
+
+            # Emulate a notification scheduled by the old loop that was never
+            # settled; it must be refused rather than silently migrated.
+            _q._pending.append(object())
+
+            async def handoff_b():
+                with pytest.raises(RuntimeError, match="still pending"):
+                    _q.handoff()
+
+            loop_b.run_until_complete(handoff_b())
+        finally:
+            if not loop_a.is_closed():
+                loop_a.close()
+            if not loop_b.is_closed():
+                loop_b.close()
 
     @pytest.mark.asyncio
     async def test_maxsize(self):

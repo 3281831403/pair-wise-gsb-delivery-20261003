@@ -1,0 +1,1 @@
+Added ``Queue.handoff()`` to explicitly transfer a queue instance to the currently running event loop, preserving buffered items and the ``unfinished_tasks`` count while rejecting any pending old-loop waiters or scheduled notifications instead of silently migrating them.

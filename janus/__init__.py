@@ -117,6 +117,17 @@ class Queue(Generic[T]):
         self._sync_tasks_done = threading.Condition(self._sync_mutex)
         self._sync_tasks_done_waiting = 0
 
+        self._init_async_primitives()
+
+        self._pending: deque[asyncio.Future[None]] = deque()
+
+        self._sync_queue = _SyncQueueProxy(self)
+        self._async_queue = _AsyncQueueProxy(self)
+
+    def _init_async_primitives(self) -> None:
+        # Every asyncio synchronization primitive is bound to the event loop
+        # that first uses it, so they are recreated together whenever the
+        # queue is handed over to another loop.
         self._async_mutex = asyncio.Lock()
         self._async_not_empty = asyncio.Condition(self._async_mutex)
         self._async_not_empty_waiting = 0
@@ -125,10 +136,46 @@ class Queue(Generic[T]):
         self._async_tasks_done = asyncio.Condition(self._async_mutex)
         self._async_tasks_done_waiting = 0
 
-        self._pending: deque[asyncio.Future[None]] = deque()
+    def handoff(self) -> None:
+        """Hand the queue over to the currently running event loop.
 
-        self._sync_queue = _SyncQueueProxy(self)
-        self._async_queue = _AsyncQueueProxy(self)
+        A queue is normally bound to the event loop of its first async API
+        call and rejects every other loop. This performs an explicit handoff
+        so that the same queue instance can keep serving a freshly created
+        event loop, for example when a long-lived synchronous producer outlives
+        a rebuilt async consumer loop.
+
+        The buffered items and the ``unfinished_tasks`` count are preserved,
+        so the synchronous side never has to drop work it already submitted.
+
+        Pending async waiters and already scheduled notifications belong to the
+        old loop and cannot be migrated: they must be settled (resumed and
+        drained) before the handoff, otherwise :class:`RuntimeError` is raised.
+        Merely clearing the stored loop reference is not a valid handoff; the
+        loop-bound async primitives are rebuilt and the new loop is bound
+        explicitly. After the handoff every new wait uses the new loop, while
+        notifications scheduled by the old loop never come back to life.
+        """
+        loop = asyncio.get_running_loop()
+        with self._sync_mutex:
+            if self._loop is loop:
+                return
+            if self._pending:
+                raise RuntimeError(
+                    "Cannot hand off the queue while notifications scheduled "
+                    "by the old event loop are still pending; settle them first"
+                )
+            if (
+                self._async_not_empty_waiting
+                or self._async_not_full_waiting
+                or self._async_tasks_done_waiting
+            ):
+                raise RuntimeError(
+                    "Cannot hand off the queue while async tasks are still "
+                    "waiting on the old event loop; settle them first"
+                )
+            self._init_async_primitives()
+            self._loop = loop
 
     def _get_loop(self) -> asyncio.AbstractEventLoop:
         # Warning!
