@@ -514,6 +514,82 @@ def unwrap_aliases(values: Iterator[ir.Value]) -> Mapping[str, ir.Value]:
     return result
 
 
+class _SchemaMergeError(com.RelationError, com.IbisTypeError):
+    """Raised when by-name union schemas cannot be merged."""
+
+
+def _merge_by_name_schema(
+    tables: tuple[Table, ...],
+    *,
+    schema: IntoSchema | None = None,
+    columns: Sequence[str] | None = None,
+) -> sch.Schema:
+    if schema is not None and columns is not None:
+        raise TypeError("Cannot specify both `schema` and `columns`")
+
+    if schema is not None:
+        merged = sch.schema(schema)
+        for table in tables:
+            for name, target in merged.items():
+                if name not in table.schema():
+                    if not target.nullable:
+                        raise _SchemaMergeError(
+                            f"Cannot merge column {name!r}: it is missing from "
+                            f"a source, but the output schema declares it as "
+                            f"non-nullable {target!r}"
+                        )
+                    continue
+
+                source = table.schema()[name]
+                if source == target:
+                    continue
+
+                try:
+                    dt.cast(source, target)
+                except com.IbisTypeError as exc:
+                    raise _SchemaMergeError(
+                        f"Cannot merge column {name!r}: {source!r} cannot be "
+                        f"implicitly cast to {target!r}"
+                    ) from exc
+        return merged
+
+    if columns is not None:
+        names = tuple(columns)
+    else:
+        names = tuple(dict.fromkeys(name for table in tables for name in table.schema()))
+
+    fields = {}
+    for name in names:
+        dtypes = [table.schema()[name] for table in tables if name in table.schema()]
+        if not dtypes:
+            fields[name] = dt.null
+            continue
+
+        try:
+            dtype = dt.highest_precedence(dtypes)
+        except com.IbisTypeError as exc:
+            raise _SchemaMergeError(f"Cannot merge column {name!r}: {exc}") from exc
+
+        if len(dtypes) < len(tables):
+            dtype = dtype.copy(nullable=True)
+        fields[name] = dtype
+
+    return sch.Schema(fields)
+
+
+def _project_by_name(table: Table, schema: sch.Schema) -> Table:
+    values = {}
+    for name, dtype in schema.items():
+        if name in table.schema():
+            value = ops.Field(table.op(), name)
+            if value.dtype != dtype:
+                value = ops.Cast(value, dtype)
+        else:
+            value = ops.Literal(None, dtype)
+        values[name] = value
+    return ops.Project(table.op(), values).to_expr()
+
+
 @public
 class Table(Expr, FixedTextJupyterMixin):
     """An immutable and lazy dataframe.
@@ -2053,7 +2129,14 @@ class Table(Expr, FixedTextJupyterMixin):
         return node.to_expr()
 
     def _assemble_set_op(
-        self, opcls: type[Set], table: Table, *rest: Table, distinct: bool
+        self,
+        opcls: type[Set],
+        table: Table,
+        *rest: Table,
+        distinct: bool,
+        by_name: bool = False,
+        schema: IntoSchema | None = None,
+        columns: Sequence[str] | None = None,
     ) -> Table:
         """Assemble a set operation expression.
 
@@ -2064,9 +2147,19 @@ class Table(Expr, FixedTextJupyterMixin):
         """
         queue = deque()
 
-        queue.append(self)
-        queue.append(table)
-        queue.extend(rest)
+        tables = (self, table, *rest)
+        if by_name or schema is not None or columns is not None:
+            merged = _merge_by_name_schema(tables, schema=schema, columns=columns)
+            tables = tuple(
+                (
+                    table
+                    if table.schema() == merged
+                    else _project_by_name(table, merged)
+                )
+                for table in tables
+            )
+
+        queue.extend(tables)
 
         while len(queue) > 1:
             left = queue.popleft()
@@ -2077,10 +2170,19 @@ class Table(Expr, FixedTextJupyterMixin):
         assert not queue, "items left in queue"
         return result.to_expr()
 
-    def union(self, table: Table, /, *rest: Table, distinct: bool = False) -> Table:
+    def union(
+        self,
+        table: Table,
+        /,
+        *rest: Table,
+        distinct: bool = False,
+        by_name: bool = False,
+        schema: IntoSchema | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> Table:
         """Compute the multiset (or set) union of multiple table expressions.
 
-        The input tables must have identical schemas.
+        The input tables must have identical schemas unless `by_name=True`.
 
         Parameters
         ----------
@@ -2090,6 +2192,17 @@ class Table(Expr, FixedTextJupyterMixin):
             Additional table expressions
         distinct
             Use multiset union (False) or set union (True). See examples.
+        by_name
+            Align columns by name instead of requiring identical schemas.
+
+            Columns are ordered by first appearance across the input tables
+            unless `schema` or `columns` is given.
+        schema
+            An explicit output schema contract. Columns missing from any input
+            are filled with typed `NULL` values.
+        columns
+            An explicit column order contract. Columns missing from any input
+            are filled with typed `NULL` values.
 
         Returns
         -------
@@ -2162,7 +2275,55 @@ class Table(Expr, FixedTextJupyterMixin):
         │     2 │
         └───────┘
         """
-        return self._assemble_set_op(ops.Union, table, *rest, distinct=distinct)
+        return self._assemble_set_op(
+            ops.Union,
+            table,
+            *rest,
+            distinct=distinct,
+            by_name=by_name,
+            schema=schema,
+            columns=columns,
+        )
+
+    def union_by_name(
+        self,
+        table: Table,
+        /,
+        *rest: Table,
+        distinct: bool = False,
+        schema: IntoSchema | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> Table:
+        """Compute the union of table expressions, aligning columns by name.
+
+        This is a convenience wrapper for `union(..., by_name=True)`.
+
+        Parameters
+        ----------
+        table
+            A table expression
+        *rest
+            Additional table expressions
+        distinct
+            Use multiset union (False) or set union (True).
+        schema
+            An explicit output schema contract.
+        columns
+            An explicit column order contract.
+
+        Returns
+        -------
+        Table
+            A new table containing the union of all input tables.
+        """
+        return self.union(
+            table,
+            *rest,
+            distinct=distinct,
+            by_name=True,
+            schema=schema,
+            columns=columns,
+        )
 
     def intersect(self, table: Table, /, *rest: Table, distinct: bool = True) -> Table:
         """Compute the set (or multiset) intersection of multiple table expressions.

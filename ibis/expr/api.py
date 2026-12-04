@@ -131,6 +131,7 @@ __all__ = (
     "trailing_range_window",
     "trailing_window",
     "union",
+    "union_by_name",
     "uuid",
     "watermark",
     "window",
@@ -2055,10 +2056,18 @@ def trailing_range_window(preceding, order_by, group_by=None):
     )
 
 
-def union(table: ir.Table, /, *rest: ir.Table, distinct: bool = False) -> ir.Table:
+def union(
+    table: ir.Table,
+    /,
+    *rest: ir.Table,
+    distinct: bool = False,
+    by_name: bool = False,
+    schema: IntoSchema | None = None,
+    columns: Sequence[str] | None = None,
+) -> ir.Table:
     """Compute the multiset (or set) union of multiple table expressions.
 
-    The input tables must have identical schemas.
+    The input tables must have identical schemas unless `by_name=True`.
 
     Parameters
     ----------
@@ -2068,6 +2077,17 @@ def union(table: ir.Table, /, *rest: ir.Table, distinct: bool = False) -> ir.Tab
         Additional table expressions
     distinct
         Use multiset union (False) or set union (True). See examples.
+    by_name
+        Align columns by name instead of requiring identical schemas.
+
+        Columns are ordered by first appearance across the input tables
+        unless `schema` or `columns` is given.
+    schema
+        An explicit output schema contract. Columns missing from any input
+        are filled with typed `NULL` values.
+    columns
+        An explicit column order contract. Columns missing from any input
+        are filled with typed `NULL` values.
 
     Returns
     -------
@@ -2136,7 +2156,55 @@ def union(table: ir.Table, /, *rest: ir.Table, distinct: bool = False) -> ir.Tab
     │     2 │
     └───────┘
     """
-    return table.union(*rest, distinct=distinct) if rest else table
+    if rest:
+        return table.union(
+            *rest,
+            distinct=distinct,
+            by_name=by_name,
+            schema=schema,
+            columns=columns,
+        )
+    return table
+
+
+def union_by_name(
+    table: ir.Table,
+    /,
+    *rest: ir.Table,
+    distinct: bool = False,
+    schema: IntoSchema | None = None,
+    columns: Sequence[str] | None = None,
+) -> ir.Table:
+    """Compute the union of multiple table expressions, aligning columns by name.
+
+    This is a convenience wrapper for `union(..., by_name=True)`.
+
+    Parameters
+    ----------
+    table
+        A table expression
+    *rest
+        Additional table expressions
+    distinct
+        Use multiset union (False) or set union (True).
+    schema
+        An explicit output schema contract.
+    columns
+        An explicit column order contract.
+
+    Returns
+    -------
+    Table
+        A new table containing the union of all input tables.
+    """
+    return union(
+        table,
+        *rest,
+        distinct=distinct,
+        by_name=True,
+        schema=schema,
+        columns=columns,
+    )
 
 
 def intersect(table: ir.Table, /, *rest: ir.Table, distinct: bool = True) -> ir.Table:

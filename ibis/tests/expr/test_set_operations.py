@@ -3,7 +3,9 @@ from __future__ import annotations
 import pytest
 
 import ibis
-from ibis.common.exceptions import RelationError
+import ibis.expr.datatypes as dt
+import ibis.expr.operations as ops
+from ibis.common.exceptions import IbisTypeError, RelationError
 
 
 class A:
@@ -63,3 +65,60 @@ def test_operation_supports_schemas_with_different_field_order(method):
 
     reprojected = c.select(["a", "b", "c"])
     assert u2.right == reprojected.op()
+
+
+def test_union_by_name_aligns_missing_columns():
+    old = ibis.table({"id": "int64", "reading": "float64"}, name="old")
+    new = ibis.table(
+        {"id": "int64", "reading": "float64", "unit": "string"}, name="new"
+    )
+
+    result = old.union(new, by_name=True)
+
+    assert result.schema() == ibis.schema(
+        {"id": "int64", "reading": "float64", "unit": "string"}
+    )
+    assert result.op().left.values["unit"] == ops.Literal(None, dt.string)
+    assert result.op().right == new.op()
+
+
+def test_union_by_name_respects_column_contract():
+    old = ibis.table({"id": "int64", "reading": "float64"}, name="old")
+    new = ibis.table({"readings": "int32", "id": "int32"}, name="new")
+
+    result = old.union(new, by_name=True, columns=["id", "reading", "readings"])
+
+    assert result.columns == ("id", "reading", "readings")
+    assert result.schema() == ibis.schema(
+        {"id": "int64", "reading": "float64", "readings": "int32"}
+    )
+
+
+def test_union_by_name_schema_contract():
+    old = ibis.table({"id": "int64", "reading": "float64"}, name="old")
+    new = ibis.table({"id": "int32", "reading": "float32"}, name="new")
+
+    contract = ibis.schema({"unit": "string", "id": "int64", "reading": "float64"})
+    result = old.union(new, by_name=True, schema=contract)
+
+    assert result.schema() == contract
+
+
+def test_union_by_name_rejects_incompatible_types():
+    left = ibis.table({"x": "int64"}, name="left")
+    right = ibis.table({"x": "string"}, name="right")
+
+    with pytest.raises(
+        (IbisTypeError, RelationError), match="Cannot merge column 'x'"
+    ):
+        left.union(right, by_name=True)
+
+
+def test_union_without_by_name_requires_exact_schema():
+    old = ibis.table({"id": "int64", "reading": "float64"}, name="old")
+    new = ibis.table(
+        {"id": "int64", "reading": "float64", "unit": "string"}, name="new"
+    )
+
+    with pytest.raises(RelationError, match="Table schemas must be equal"):
+        old.union(new)
