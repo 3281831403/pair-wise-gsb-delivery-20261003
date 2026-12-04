@@ -1,0 +1,5 @@
+{
+  "type": "bugfix",
+  "category": "s3transfer",
+  "description": "Reassemble out-of-order, overlapping download parts for non-seekable streams so each byte is delivered once and in order. Overlapping requests that disagree on shared bytes now raise an error instead of leaving a blocked range or silently overwriting queued data."
+}

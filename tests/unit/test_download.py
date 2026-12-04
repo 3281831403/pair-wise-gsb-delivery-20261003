@@ -38,7 +38,7 @@ from s3transfer.download import (
     IOStreamingWriteTask,
     IOWriteTask,
 )
-from s3transfer.exceptions import RetriesExceededError
+from s3transfer.exceptions import DeferQueueError, RetriesExceededError
 from s3transfer.futures import IN_MEMORY_DOWNLOAD_TAG, BoundedExecutor
 from s3transfer.utils import CallArgs, OSUtils
 from tests import (
@@ -379,6 +379,58 @@ class TestDownloadNonSeekableOutputManager(BaseDownloadOutputManagerTest):
         manager.queue_file_io_task(fileobj=fileobj, data='foo', offset=1)
         io_executor.shutdown()
         self.assertEqual(fileobj.writes, [(0, 'foo'), (3, 'bar')])
+
+    def _get_manager_with_executor(self):
+        io_executor = BoundedExecutor(1000, 1)
+        manager = DownloadNonSeekableOutputManager(
+            self.osutil,
+            self.transfer_coordinator,
+            io_executor=io_executor,
+        )
+        return manager, io_executor
+
+    def test_reassembles_out_of_order_overlapping_parts(self):
+        # Simulate a download to a pipe: parts arrive out of order and
+        # retries can start at a different offset while another part is
+        # still waiting. No object service is involved.
+        manager, io_executor = self._get_manager_with_executor()
+        collector = WriteCollector()
+
+        # Tail first, then earlier overlapping parts, mirroring the
+        # EFGH / CDEF / AB / IJ scenario.
+        manager.queue_file_io_task(collector, b'EFGH', 4)
+        manager.queue_file_io_task(collector, b'CDEF', 2)
+        # Nothing can be delivered until the head at offset 0 arrives.
+        self.assertEqual(collector.writes, [])
+        manager.queue_file_io_task(collector, b'AB', 0)
+        # This retry straddles delivered and unseen bytes; only the unseen
+        # tail IJ must be emitted, never the already-written H.
+        manager.queue_file_io_task(collector, b'HIJ', 7)
+        io_executor.shutdown()
+
+        delivered = b''.join(data for _, data in collector.writes)
+        self.assertEqual(delivered, b'ABCDEFGHIJ')
+        # Each byte reaches the non-seekable target exactly once.
+        self.assertEqual(
+            sorted(data for _, data in collector.writes),
+            [b'AB', b'CDEFGH', b'IJ'],
+        )
+
+    def test_conflicting_overlapping_parts_raise_before_corrupting_stream(
+        self,
+    ):
+        manager, io_executor = self._get_manager_with_executor()
+        collector = WriteCollector()
+
+        manager.queue_file_io_task(collector, b'EFGH', 4)
+        with self.assertRaises(DeferQueueError):
+            # Different legal data in the shared EF region cannot be
+            # reconciled without rewriting already queued bytes.
+            manager.queue_file_io_task(collector, b'CDef', 2)
+        io_executor.shutdown()
+
+        # Nothing was delivered out of order, and no byte was rewritten.
+        self.assertEqual(collector.writes, [])
 
     def test_get_file_io_write_task(self):
         fileobj = WriteCollector()
@@ -1012,23 +1064,149 @@ class TestDeferQueue(unittest.TestCase):
         self.q.request_writes(offset=2, data='c')
         self.q.request_writes(offset=1, data='b')
 
-        # We're still waiting for offset=0, but if
-        # a duplicate write with the same length comes in
-        # for offset=2/offset=1 it's ignored.
-        # This gives "largest one wins" behavior with ties
-        # broken via "first one wins".
-        self.assertEqual(self.q.request_writes(offset=2, data='X'), [])
-        self.assertEqual(self.q.request_writes(offset=1, data='Y'), [])
+        # We're still waiting for offset=0, but a duplicate write carrying
+        # the exact same bytes for offset=2/offset=1 is ignored in favor of
+        # the first-seen data (first one wins on a tie).
+        self.assertEqual(self.q.request_writes(offset=2, data='c'), [])
+        self.assertEqual(self.q.request_writes(offset=1, data='b'), [])
 
         self.assertEqual(
             self.q.request_writes(offset=0, data='a'),
             [
                 {'offset': 0, 'data': 'a'},
-                # Note we're seeing 'b' 'c', and not 'X', 'Y'.
                 {'offset': 1, 'data': 'b'},
                 {'offset': 2, 'data': 'c'},
             ],
         )
+
+    def test_conflicting_duplicate_writes_raise(self):
+        self.q.request_writes(offset=2, data='c')
+        self.q.request_writes(offset=1, data='b')
+
+        # Overlapping requests that disagree on a shared byte can never be
+        # written to a non-seekable stream without rewriting earlier bytes,
+        # so the conflict is surfaced instead of silently taking the last
+        # version.
+        with self.assertRaises(DeferQueueError) as cm:
+            self.q.request_writes(offset=2, data='X')
+        self.assertEqual(cm.exception.overlap_start, 2)
+        self.assertEqual(cm.exception.overlap_end, 3)
+        with self.assertRaises(DeferQueueError):
+            self.q.request_writes(offset=1, data='Y')
+
+        # The original first-seen bytes are preserved and still deliver.
+        self.assertEqual(
+            self.q.request_writes(offset=0, data='a'),
+            [
+                {'offset': 0, 'data': 'a'},
+                {'offset': 1, 'data': 'b'},
+                {'offset': 2, 'data': 'c'},
+            ],
+        )
+
+    def test_out_of_order_overlapping_blocks_deliver_once(self):
+        # Register the tail first, then blocks that start earlier and
+        # overlap the data already waiting in the queue.
+        self.assertEqual(
+            self.q.request_writes(offset=4, data='EFGH'), []
+        )
+        self.assertEqual(self.q.request_writes(offset=2, data='CDEF'), [])
+        self.assertEqual(
+            self.q.request_writes(offset=0, data='AB'),
+            [
+                {'offset': 0, 'data': 'AB'},
+                # CDEF overlaps the queued EFGH and merges into one
+                # contiguous range; each shared byte survives only once.
+                {'offset': 2, 'data': 'CDEFGH'},
+            ],
+        )
+        # The merge left the watermark at offset 8. A retry that overlaps a
+        # delivered byte and extends into unseen bytes contributes only the
+        # new tail, delivering it in order with every byte written once.
+        self.assertEqual(
+            self.q.request_writes(offset=7, data='HIJ'),
+            [{'offset': 8, 'data': 'IJ'}],
+        )
+        # The whole range 0-10 has now been delivered. A retry that only
+        # covers bytes already written produces nothing and never replays.
+        self.assertEqual(self.q.request_writes(offset=2, data='CDEF'), [])
+        self.assertEqual(self.q.request_writes(offset=4, data='EFGH'), [])
+
+    def test_overlap_tail_unlocks_blocked_range(self):
+        # A block waiting behind a gap must not remain stuck once an
+        # overlapping request fills the gap and carries an unseen tail.
+        self.q.request_writes(offset=6, data='GHIJ')
+        self.q.request_writes(offset=4, data='EF')
+
+        # Bytes 0-3 are still missing, so nothing can drain yet. The retry
+        # begins in the gap (offset 2), overlaps the queued EF/GH region and
+        # carries an unseen tail that reaches into the blocked offset=6
+        # block, merging everything into one contiguous range.
+        self.assertEqual(self.q.request_writes(offset=2, data='CDEFGH'), [])
+
+        writes = self.q.request_writes(offset=0, data='AB')
+        self.assertEqual(
+            writes,
+            [
+                {'offset': 0, 'data': 'AB'},
+                # The retry merged with both queued blocks into one range.
+                {'offset': 2, 'data': 'CDEFGHIJ'},
+            ],
+        )
+
+    def test_partially_seen_overlap_keeps_unseen_tail(self):
+        self.q.request_writes(offset=0, data='AB')
+        # Offset 4 is blocked waiting for bytes 2-3.
+        self.assertEqual(self.q.request_writes(offset=4, data='EF'), [])
+
+        # The retry starts inside delivered territory (offset 1) but its
+        # unseen tail reaches the blocked block through an overlapping CD.
+        writes = self.q.request_writes(offset=1, data='BCDE')
+        self.assertEqual(
+            writes,
+            [
+                # Offset 1 was already written, so only unseen bytes 2-5
+                # are delivered as a single contiguous merged range.
+                {'offset': 2, 'data': 'CDEF'},
+            ],
+        )
+        self.assertEqual(
+            self.q.request_writes(offset=1, data='BCDE'), []
+        )
+
+    def test_overlapping_conflict_reports_base_range(self):
+        self.q.request_writes(offset=4, data='EFGH')
+        self.q.request_writes(offset=2, data='CDEF')
+
+        # Swapping in different but plausible data in the shared EF region
+        # identifies the base range rather than picking the last version.
+        with self.assertRaises(DeferQueueError) as cm:
+            self.q.request_writes(offset=4, data='efgh')
+        self.assertEqual(cm.exception.overlap_start, 4)
+        self.assertEqual(cm.exception.overlap_end, 8)
+        self.assertEqual(cm.exception.offset, 4)
+        self.assertEqual(cm.exception.existing_offset, 2)
+
+    def test_partial_overlap_conflict_reports_exact_range(self):
+        self.q.request_writes(offset=4, data='EFGH')
+
+        # CD is genuinely new, but the overlapping bytes disagree (the
+        # incoming byte at offset 5 is E, while the queued byte is F).
+        with self.assertRaises(DeferQueueError) as cm:
+            self.q.request_writes(offset=2, data='CDEE')
+        self.assertEqual(cm.exception.overlap_start, 4)
+        self.assertEqual(cm.exception.overlap_end, 6)
+
+    def test_conflict_in_delivered_bytes_is_not_rewritten(self):
+        self.assertEqual(
+            self.q.request_writes(offset=0, data='ABCDEFGH'),
+            [{'offset': 0, 'data': 'ABCDEFGH'}],
+        )
+
+        # These bytes were already delivered. Even different retry data
+        # cannot be reconciled or written again, so the request is ignored
+        # rather than raising or corrupting the non-seekable stream.
+        self.assertEqual(self.q.request_writes(offset=2, data='XX'), [])
 
     def test_duplicate_writes_longer_length_update_queue(self):
         self.q.request_writes(offset=1, data='b')

@@ -48,3 +48,6 @@ env3
 
 # Completions Index
 completions.idx
+
+# Local sandbox test scratch directory
+.tmp-tests/

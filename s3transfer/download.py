@@ -18,6 +18,7 @@ from botocore.exceptions import ClientError
 
 from s3transfer.compat import seekable
 from s3transfer.exceptions import (
+    DeferQueueError,
     RetriesExceededError,
     S3DownloadFailedError,
     S3ValidationError,
@@ -1050,6 +1051,16 @@ class DeferQueue:
     You can send data to this queue, and it will defer any IO write requests
     until it has the next contiguous block available (starting at 0).
 
+    Only bytes that are contiguous and have not already been delivered are
+    ever returned, so each byte reaches a non-seekable target exactly once.
+    Incoming requests are allowed to overlap with data that is still queued
+    (for example out-of-order ranged requests or retries that begin at a
+    different offset).  Overlapping requests are reconciled instead of
+    blindly overwriting the queued bytes: the shared bytes must agree, or a
+    ``DeferQueueError`` is raised.  A mismatch can never be safely written to
+    a non-seekable stream because the earlier bytes would have to be rewritten
+    to pick a different version.
+
     """
 
     def __init__(self):
@@ -1069,50 +1080,119 @@ class DeferQueue:
         make two method calls (put(), get()) which acquires a lock
         each method call.
 
+        Each returned write covers bytes that are both contiguous and
+        unseen; a request whose bytes were already delivered produces no
+        writes, and only the unseen tail of a partially seen request is
+        queued.
+
         """
-        if offset + len(data) <= self._next_offset:
-            # This is a request for a write that we've already
-            # seen.  This can happen in the event of a retry
-            # where if we retry at at offset N/2, we'll requeue
-            # offsets 0-N/2 again.
-            return []
         writes = []
+        if not data or offset + len(data) <= self._next_offset:
+            # An empty request unlocks nothing. Otherwise this is a write
+            # we have already fully delivered, which can happen when a
+            # retry re-requests a range starting before the current
+            # position. Such bytes must never be written a second time.
+            return writes
         if offset < self._next_offset:
-            # This is a special case where the write request contains
-            # both seen AND unseen data. This can happen in the case
-            # that we queue part of a chunk due to an incomplete read,
-            # then pop the incomplete data for writing, then we receive the retry
-            # for the incomplete read which contains both the previously-seen
-            # partial chunk followed by the rest of the chunk (unseen).
-            #
-            # In this case, we discard the bytes of the data we've already
-            # queued before, and only queue the unseen bytes.
+            # The request straddles the delivery boundary: discard the
+            # leading bytes that have already been delivered and only keep
+            # the unseen tail, re-based at the current position.
             seen_bytes = self._next_offset - offset
             data = data[seen_bytes:]
             offset = self._next_offset
-        if offset in self._pending_offsets:
-            queued_data = self._pending_offsets[offset]
-            if len(data) <= len(queued_data):
-                # We already have a write request queued with the same offset
-                # with at least as much data that is present in this
-                # request. In this case we should ignore this request
-                # and prefer what's already queued.
-                return []
-            else:
-                # We have a write request queued with the same offset,
-                # but this request contains more data. This can happen
-                # in the case of a retried request due to an incomplete
-                # read, followed by a retry containing the full response
-                # body. In this case, we should overwrite the queued
-                # request with this one since it contains more data.
-                self._pending_offsets[offset] = data
-        else:
-            heapq.heappush(self._writes, offset)
-            self._pending_offsets[offset] = data
-        while self._writes and self._writes[0] == self._next_offset:
+        self._queue_pending(offset, data)
+        return self._drain_contiguous(writes)
+
+    def _queue_pending(self, offset, data):
+        """Store unseen data, reconciling it with any overlapping block.
+
+        Pending blocks are kept mutually exclusive.  Each iteration merges
+        the incoming data with one overlapping block, validating that the
+        shared bytes are identical before combining them, and repeats until
+        no overlap remains.
+
+        """
+        overlapping_offset = self._find_overlapping_offset(offset, data)
+        while overlapping_offset is not None:
+            existing_offset = overlapping_offset
+            existing_data = self._pending_offsets[existing_offset]
+            self._validate_overlap(
+                offset, data, existing_offset, existing_data
+            )
+            offset, data = self._merge(
+                offset, data, existing_offset, existing_data
+            )
+            del self._pending_offsets[existing_offset]
+            overlapping_offset = self._find_overlapping_offset(offset, data)
+        # Merges and same-offset updates can leave stale slots behind in the
+        # heap, so always record the current minimum here. The drain loop
+        # skips any slot whose offset is no longer tracked, which makes the
+        # duplicates harmless while keeping the heap ordered.
+        heapq.heappush(self._writes, offset)
+        self._pending_offsets[offset] = data
+
+    def _find_overlapping_offset(self, offset, data):
+        end = offset + len(data)
+        for pending_offset, pending_data in self._pending_offsets.items():
+            pending_end = pending_offset + len(pending_data)
+            if offset < pending_end and pending_offset < end:
+                return pending_offset
+        return None
+
+    def _validate_overlap(
+        self, offset, data, existing_offset, existing_data
+    ):
+        overlap_start = max(offset, existing_offset)
+        overlap_end = min(
+            offset + len(data),
+            existing_offset + len(existing_data),
+        )
+        incoming_bytes = data[
+            overlap_start - offset : overlap_end - offset
+        ]
+        existing_bytes = existing_data[
+            overlap_start - existing_offset : overlap_end - existing_offset
+        ]
+        if incoming_bytes != existing_bytes:
+            raise DeferQueueError(
+                offset=offset,
+                data=data,
+                existing_offset=existing_offset,
+                existing_data=existing_data,
+            )
+
+    def _merge(self, offset, data, existing_offset, existing_data):
+        # The shared bytes have already been validated as identical, so the
+        # union only needs the earlier block plus the non-overlapping tail
+        # of the longer block; the first-seen content is never rewritten.
+        start = min(offset, existing_offset)
+        if existing_offset <= offset:
+            merged = existing_data
+            existing_end = existing_offset + len(existing_data)
+            if offset + len(data) > existing_end:
+                merged = merged + data[existing_end - offset :]
+            return start, merged
+        merged = data
+        data_end = offset + len(data)
+        if existing_offset + len(existing_data) > data_end:
+            merged = merged + existing_data[data_end - existing_offset :]
+        return start, merged
+
+    def _drain_contiguous(self, writes):
+        while self._writes:
             next_write_offset = heapq.heappop(self._writes)
-            next_write = self._pending_offsets[next_write_offset]
-            writes.append({'offset': next_write_offset, 'data': next_write})
-            del self._pending_offsets[next_write_offset]
+            if next_write_offset not in self._pending_offsets:
+                # A stale heap slot left behind by an overlapping merge.
+                continue
+            if next_write_offset != self._next_offset:
+                # The smallest live block starts beyond the watermark, so
+                # the bytes in between are still missing. Keep this block
+                # queued and stop until they arrive.
+                heapq.heappush(self._writes, next_write_offset)
+                break
+            next_write = self._pending_offsets.pop(next_write_offset)
+            writes.append(
+                {'offset': next_write_offset, 'data': next_write}
+            )
             self._next_offset += len(next_write)
         return writes

@@ -47,3 +47,32 @@ class FatalError(CancelledError):
 
 class S3ValidationError(Exception):
     pass
+
+
+class DeferQueueError(Exception):
+    """Raised when incoming data cannot be reconciled with queued data.
+
+    A non-seekable target can only receive each byte exactly once and in
+    order, so two overlapping write requests are only valid when they agree
+    on every shared byte.  This error is raised when overlapping requests
+    carry different data for the same byte range, which can never be safely
+    written to a non-seekable stream.
+    """
+
+    def __init__(self, offset, data, existing_offset, existing_data):
+        self.offset = offset
+        self.data = data
+        self.existing_offset = existing_offset
+        self.existing_data = existing_data
+        overlap_start = max(offset, existing_offset)
+        overlap_end = min(
+            offset + len(data), existing_offset + len(existing_data)
+        )
+        self.overlap_start = overlap_start
+        self.overlap_end = overlap_end
+        super().__init__(
+            f"Overlapping write requests disagree on bytes "
+            f"{overlap_start}-{overlap_end}: data received at offset "
+            f"{offset} does not match the data already queued at offset "
+            f"{existing_offset}."
+        )
