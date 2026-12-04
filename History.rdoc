@@ -1,4 +1,8 @@
 === Unreleased
+* Allow a streaming search to be stopped early by returning false from the
+  block. The rest of the current page is still read to keep the connection
+  in sync, and any server-side paging state is released with an
+  AbandonRequest; the connection stays open for other operations.
 * Move readme to md in #452
 * Enforce size limit when paged searches are enabled
   When paging is enabled and the requested size exceeds 126, the client now

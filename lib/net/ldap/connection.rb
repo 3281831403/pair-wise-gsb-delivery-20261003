@@ -316,6 +316,13 @@ class Net::LDAP::Connection #:nodoc:
   # Alternate implementation, this yields each search entry to the caller as
   # it are received.
   #
+  # When a block is given, returning +false+ from the block stops the search
+  # early: no further entries are yielded. The rest of the current page is
+  # still read so the connection stays in sync for other operations, and if
+  # the server is holding paging state for this search it is released with
+  # an AbandonRequest for this search's message ID. The connection itself
+  # is left open.
+  #
   # TODO: certain search parameters are hardcoded.
   # TODO: if we mis-parse the server results or the results are wrong, we
   # can block forever. That's because we keep reading results until we get a
@@ -387,6 +394,7 @@ class Net::LDAP::Connection #:nodoc:
     rfc2696_cookie = [126, ""]
     result_pdu = nil
     n_results = 0
+    abandon = false
 
     message_id = next_msgid
 
@@ -450,8 +458,16 @@ class Net::LDAP::Connection #:nodoc:
             # to keep the connection in sync, but don't return them.
             next if size_limit_reached?(size, n_results)
 
+            # Once the caller has stopped the search, keep reading the rest
+            # of the page so the connection stays in sync, but don't count
+            # or deliver any more entries.
+            next if abandon
+
             n_results += 1
-            yield pdu.search_entry if block_given?
+            if block_given?
+              # A block returning false asks to stop the search early.
+              abandon = true if yield(pdu.search_entry) == false
+            end
           when Net::LDAP::PDU::SearchResultReferral
             if refs
               if block_given?
@@ -509,6 +525,20 @@ class Net::LDAP::Connection #:nodoc:
               end
             end
           end
+        end
+
+        if abandon
+          # The caller stopped this search early. When the server sent
+          # another paging cookie it is still holding state for the next
+          # page, so release it with an AbandonRequest carrying this
+          # search's message ID; a search that isn't paged ends with this
+          # result and needs no release. Either way the connection itself
+          # stays usable for other operations.
+          if more_pages
+            request = message_id.to_ber_application(Net::LDAP::PDU::AbandonRequest)
+            write(request, nil, message_id)
+          end
+          break
         end
 
         # Stop once the caller's size limit is reached. When the limit ends on

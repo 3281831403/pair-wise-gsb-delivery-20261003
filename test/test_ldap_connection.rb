@@ -406,6 +406,127 @@ class TestLDAPConnectionSocketReads < Test::Unit::TestCase
     result = conn.search(base: "dc=test", size: size, paged_searches_supported: true) { |entry| results << entry }
     [results, write_count, result]
   end
+
+  # A scripted socket that records every written packet and plays back a
+  # fixed sequence of read responses, so tests can check both what the
+  # connection wrote and the order in which responses were read.
+  class ScriptedSocket
+    attr_reader :writes
+
+    def initialize(responses)
+      @responses = responses
+      @writes = []
+    end
+
+    def write(packet)
+      @writes << packet
+      packet.bytesize
+    end
+
+    def read_ber(*)
+      @responses.shift
+    end
+  end
+
+  def search_entry_message(message_id, dn)
+    ber = Net::BER::BerIdentifiedArray.new([1, [dn, [["uid", ["user"]]]]])
+    ber.ber_identifier = Net::LDAP::PDU::SearchReturnedData
+    [message_id, ber]
+  end
+
+  def abandon_request_packet(message_id)
+    [message_id.to_ber, message_id.to_ber_application(Net::LDAP::PDU::AbandonRequest)].to_ber_sequence
+  end
+
+  def run_scripted_search(responses, args, &block)
+    socket = ScriptedSocket.new(responses)
+    conn = Net::LDAP::Connection.new(socket: socket)
+    result = conn.search({ base: "dc=test" }.merge(args), &block)
+    [conn, socket, result]
+  end
+
+  # Returning false from the block stops the search: only the first entry is
+  # delivered, the rest of the page is read to keep the connection in sync,
+  # and the server's paging state is released with an AbandonRequest for
+  # this search's message ID. Messages for other operations read along the
+  # way stay queued under their own message IDs.
+  def test_search_block_false_abandons_paged_search
+    responses = [
+      search_entry_message(1, "uid=user0"),
+      make_message(2, app_tag: Net::LDAP::PDU::AddResponse),
+      paged_search_result("more"),
+    ]
+    results = []
+    conn, socket, result = run_scripted_search(responses, paged_searches_supported: true) do |entry|
+      results << entry
+      false
+    end
+
+    assert_equal 1, results.size
+    assert result.success?, "A confirmed release returns the page-end result"
+
+    assert_equal 2, socket.writes.size
+    assert_equal abandon_request_packet(1), socket.writes.last,
+                 "Should release the paged search with an AbandonRequest for its message ID"
+
+    other = conn.queued_read(2)
+    assert_equal 2, other.message_id
+    assert_equal Net::LDAP::PDU::AddResponse, other.app_tag
+  end
+
+  # Without paging there is no server-side state to release, so stopping
+  # early sends no AbandonRequest; remaining entries are read but not
+  # delivered.
+  def test_search_block_false_without_paging_sends_no_abandon
+    responses = [
+      search_entry_message(1, "uid=user0"),
+      search_entry_message(1, "uid=user1"),
+      make_message(1),
+    ]
+    results = []
+    _, socket, result = run_scripted_search(responses, paged_searches_supported: false) do |entry|
+      results << entry
+      false
+    end
+
+    assert_equal 1, results.size
+    assert result.success?
+    assert_equal 1, socket.writes.size, "Should not send an AbandonRequest for an unpaged search"
+  end
+
+  # A search that runs to completion naturally never releases anything.
+  def test_search_natural_completion_sends_no_abandon
+    responses = paged_search_page(0, "more") + paged_search_page(1, nil)
+    results = []
+    _, socket, result = run_scripted_search(responses, paged_searches_supported: true) do |entry|
+      results << entry
+    end
+
+    assert_equal 252, results.size
+    assert result.success?
+    assert_equal 2, socket.writes.size
+    assert socket.writes.none? { |packet| packet == abandon_request_packet(1) },
+           "Should not send an AbandonRequest when the search completes naturally"
+  end
+
+  # If the rest of the page can't be read after the caller stops the search,
+  # the release can't be confirmed and the uncertainty is left to the caller.
+  def test_search_block_false_with_incomplete_page_read_raises
+    responses = [search_entry_message(1, "uid=user0")]
+    results = []
+    socket = ScriptedSocket.new(responses)
+    conn = Net::LDAP::Connection.new(socket: socket)
+
+    assert_raise Net::LDAP::ResponseMissingOrInvalidError do
+      conn.search(base: "dc=test", paged_searches_supported: true) do |entry|
+        results << entry
+        false
+      end
+    end
+
+    assert_equal 1, results.size
+    assert_equal 1, socket.writes.size, "Should not send an AbandonRequest before the page end is read"
+  end
 end
 
 class TestLDAPConnectionErrors < Test::Unit::TestCase

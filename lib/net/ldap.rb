@@ -747,6 +747,11 @@ class Net::LDAP
   # search returns 1000 entries, the block will be called 1000 times. If the
   # search returns no entries, the block will not be called.
   #
+  # If the block returns +false+, the search is stopped early and no further
+  # entries are passed to the block. When the server is holding paging state
+  # for the search, it is released with an abandon request; the connection
+  # stays open for other operations.
+  #
   # #search returns either a result-set or a boolean, depending on the value
   # of the <tt>:return_result</tt> argument. The default behavior is to
   # return a result set, which is an Array of objects of class
