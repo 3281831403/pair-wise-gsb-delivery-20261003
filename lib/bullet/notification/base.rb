@@ -3,7 +3,7 @@
 module Bullet
   module Notification
     class Base
-      attr_accessor :notifier, :url
+      attr_accessor :notifier, :url, :request_statistics
       attr_reader :base_class, :associations, :path
 
       def initialize(base_class, association_or_associations, path = nil)
@@ -66,7 +66,24 @@ module Bullet
         hash[:url] = url
         hash[:title] = title
         hash[:body] = body_with_caller
+        add_request_statistics(hash)
         hash
+      end
+
+      def source_statistics
+        request_statistics
+      end
+
+      def sources
+        request_statistics && request_statistics[:sources]
+      end
+
+      def overflow
+        request_statistics && request_statistics[:overflow]
+      end
+
+      def source_counts
+        request_statistics && request_statistics[:source_counts]
       end
 
       def eql?(other)
@@ -86,6 +103,17 @@ module Bullet
       def associations_str
         ".includes(#{@associations.map { |a| a.to_s.to_sym }
 .inspect})"
+      end
+
+      def add_request_statistics(hash)
+        return unless request_statistics
+
+        hash[:statistics] = request_statistics
+        hash[:count] = request_statistics[:count]
+        hash[:request_id] = request_statistics[:request_id]
+        hash[:sources] = request_statistics[:sources]
+        hash[:source_counts] = request_statistics[:source_counts]
+        hash[:overflow] = request_statistics[:overflow]
       end
     end
   end

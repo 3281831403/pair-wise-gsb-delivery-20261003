@@ -40,7 +40,8 @@ module Bullet
                 :stacktrace_includes,
                 :stacktrace_excludes,
                 :skip_html_injection,
-                :footer_position
+                :footer_position,
+                :notification_sample_limit
     attr_reader :safelist
     attr_accessor :add_footer,
                   :orm_patches_applied,
@@ -166,7 +167,9 @@ module Bullet
         Fiber[:bullet_state] = state.slice(:owner)
       end
       Bullet.state[:bullet_start] = true
-      Bullet.state[:bullet_notification_collector] = Bullet::NotificationCollector.new
+      Bullet.state[:bullet_notification_collector] = Bullet::NotificationCollector.new(
+        sample_limit: notification_sample_limit
+      )
 
       Bullet.state[:bullet_object_associations] = Bullet::Registry::Base.new
       Bullet.state[:bullet_call_object_associations] = Bullet::Registry::Base.new
@@ -186,6 +189,7 @@ module Bullet
     end
 
     def end_request
+      Bullet.state[:bullet_notification_collector]&.finalize!
       Bullet.state[:bullet_start] = nil
       Bullet.state[:bullet_notification_collector] = nil
 
@@ -243,6 +247,7 @@ module Bullet
 
     def perform_out_of_channel_notifications(env = {})
       request_uri = build_request_uri(env)
+      notification_collector.url = request_uri if notification_collector
       for_each_active_notifier_with_notification do |notification|
         notification.url = request_uri
         notification.notify_out_of_channel
@@ -269,6 +274,37 @@ module Bullet
         warnings[warning_type] ||= []
         warnings[warning_type] << notification
       end
+    end
+
+    def notification_sample_limit
+      @notification_sample_limit
+    end
+
+    alias notification_samples_limit notification_sample_limit
+    alias notification_source_sample_limit notification_sample_limit
+
+    def notification_samples_limit=(limit)
+      @notification_sample_limit = limit
+    end
+
+    def notification_source_sample_limit=(limit)
+      @notification_sample_limit = limit
+    end
+
+    def notification_report
+      Bullet::NotificationCollector.report
+    end
+
+    alias request_notification_report notification_report
+
+    def notification_statistics
+      notification_collector&.details || []
+    end
+
+    alias notification_source_statistics notification_statistics
+
+    def reset_notification_report
+      Bullet::NotificationCollector.reset_report!
     end
 
     def profile

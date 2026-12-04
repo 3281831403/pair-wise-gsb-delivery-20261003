@@ -3,6 +3,8 @@
 module Bullet
   module Notification
     class NPlusOneQuery < Base
+      attr_reader :callers
+
       def initialize(callers, base_class, associations, path = nil)
         super(base_class, associations, path)
 
