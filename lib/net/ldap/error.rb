@@ -46,4 +46,5 @@ class Net::LDAP
   class FilterTypeUnknownError < Error; end
   class FilterSyntaxInvalidError < Error; end
   class EntryOverflowError < Error; end
+  class SubschemaAmbiguityError < Error; end
 end

@@ -3,6 +3,13 @@
 * Enforce size limit when paged searches are enabled
   When paging is enabled and the requested size exceeds 126, the client now
   correctly stops fetching additional pages once the size limit is reached.
+* Add `Net::LDAP#search_subschema` for multi-source subschema lookups
+  The root DSE may announce several `subschemaSubentry` values. The new
+  method reads every announced source in discovery order, keeps failed reads
+  alongside their operation results instead of dropping the sources that
+  succeeded, and supports strict ambiguity errors, explicit source priority,
+  and retrying only the missing sources. `#search_subschema_entry` keeps its
+  historical single-entry behaviour.
 
 === Net::LDAP 0.21.0
 * Patch bind success by @HarlemSquirrel in #447

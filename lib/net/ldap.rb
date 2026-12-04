@@ -23,6 +23,7 @@ require_relative 'ldap/filter'
 require_relative 'ldap/dataset'
 require_relative 'ldap/password'
 require_relative 'ldap/entry'
+require_relative 'ldap/subschema'
 require_relative 'ldap/instrumentation'
 require_relative 'ldap/connection'
 require_relative 'ldap/version'
@@ -1253,6 +1254,11 @@ class Net::LDAP
   # have the attributes :dn, :objectclasses, and :attributetypes. If there
   # is an error, call #get_operation_result for more information.
   #
+  # A directory may publish several subschema subentries (RFC 4512 allows
+  # +subschemaSubentry+ to be multi-valued). This convenience method keeps
+  # its historical behaviour and reads only the first announced entry; use
+  # #search_subschema to consult every announced source.
+  #
   #  ldap = Net::LDAP.new
   #  ldap.host = "your.ldap.host"
   #  ldap.auth "your-user-dn", "your-psw"
@@ -1272,20 +1278,93 @@ class Net::LDAP
   # search_root_dse.
   #++
   def search_subschema_entry
+    subschema = search_subschema
+
+    available = subschema.sources.find(&:available?)
+    available ? available.entry : Net::LDAP::Entry.new
+  end
+
+  # Discovers every subschema subentry announced by the root DSE and reads
+  # each of them, returning a Net::LDAP::Subschema collection.
+  #
+  # Sources are kept in the order announced by the server. A source that
+  # cannot be read is retained together with its Net::LDAP operation result
+  # instead of discarding the sources that were read successfully, so the
+  # returned collection still carries everything that was available.
+  #
+  #  subschema = ldap.search_subschema
+  #  subschema.source_dns
+  #  # => ["cn=subschemaA,...", "cn=subschemaB,...", "cn=subschemaC,..."]
+  #
+  #  subschema.errors
+  #  # => [["cn=subschemaB,...", #<OpenStruct code=51, ...>]]
+  #
+  #  subschema.attribute_type("displayName")
+  #  # => [["cn=subschemaA,...", definition_a],
+  #         ["cn=subschemaC,...", definition_c]]
+  #
+  # Same-name definitions that differ between sources stay visible. Callers
+  # either ask for a strict ambiguity error or give an explicit source
+  # priority:
+  #
+  #  subschema.attribute_type("displayName", :strict => true)
+  #  # raises Net::LDAP::SubschemaAmbiguityError
+  #
+  #  dn, definition =
+  #    subschema.attribute_type("displayName",
+  #                             :priority => ["cn=subschemaC,..."])
+  #
+  # Missing sources can be retried without re-reading the ones that already
+  # succeeded. #retry_missing_sources! reports the before/after state of each
+  # retried DN.
+  #
+  #  subschema.retry_missing_sources!
+  #  # => {"cn=subschemaB,..." => {:before=>:missing, :after=>:available}}
+  #--
+  # cf. RFC4512 section 4, particularly graff 4.4. Set :ignore_server_caps,
+  # see the notes in search_root_dse.
+  #++
+  def search_subschema
+    subschema = Net::LDAP::Subschema.new do |subschema_name|
+      fetch_subschema_source(subschema_name)
+    end
+
     rs = search(:ignore_server_caps => true, :base => "",
                 :scope => SearchScope_BaseObject,
                 :attributes => [:subschemaSubentry])
-    return Net::LDAP::Entry.new unless rs and rs.first
+    return subschema unless rs and rs.first
 
-    subschema_name = rs.first.subschemasubentry
-    return Net::LDAP::Entry.new unless subschema_name and subschema_name.first
+    subschema_names = Array(rs.first.subschemasubentry)
 
-    rs = search(:ignore_server_caps => true, :base => subschema_name.first,
+    subschema_names.each do |subschema_name|
+      result = fetch_subschema_source(subschema_name)
+      subschema.add_source(subschema_name, result[:entry], result[:error])
+    end
+
+    subschema
+  end
+
+  # Reads one subschema subentry by DN. The returned hash always carries
+  # +:entry+ and +:error+ keys; a failed or empty result is represented by a
+  # +nil+ entry together with the operation result so callers can record the
+  # read problem without losing the other sources.
+  def fetch_subschema_source(subschema_name)
+    rs = search(:ignore_server_caps => true, :base => subschema_name,
                 :scope => SearchScope_BaseObject,
                 :filter => "objectclass=subschema",
                 :attributes => [:objectclasses, :attributetypes])
-    (rs and rs.first) or Net::LDAP::Entry.new
+    entry = rs && rs.first
+
+    { :entry => entry, :error => entry ? nil : get_operation_result }
+  rescue StandardError => e
+    error = OpenStruct.new
+    error.code = Net::LDAP::ResultCodeOperationsError
+    error.message = e.message
+    error.error_message = e.message
+
+    { :entry => nil, :error => error }
   end
+  private :fetch_subschema_source
 
   #--
   # Convenience method to query server capabilities.
