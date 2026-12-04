@@ -161,6 +161,41 @@ hr.add_node('node2')
 hr.add_node('node4', {'weight': 10})
 ```
 
+### Domain aware replica selection
+
+Read caches often want their replicas spread over different failure
+domains. `get_replicas()` walks the ring once from the same origin as
+`get()`/`range()` (the first eligible node keeps its usual priority) and
+picks each further replica from a different domain. Only when every
+eligible domain has been found may the remaining slots be filled with
+extra nodes of already used domains, and only if the caller permits it.
+
+```python
+from uhashring import HashRing
+
+hr = HashRing(nodes=['node1', 'node2', 'node3', 'node4'])
+
+domains = {'node1': 'rack1', 'node2': 'rack1', 'node3': 'rack2', 'node4': 'rack3'}
+
+# a candidate is eligible unless it is currently down, standby nodes
+# may return True only when called with fallback=True
+def eligible(nodename, conf, fallback=False):
+    return nodename != 'node4'
+
+selection = hr.get_replicas('some-key', 3, domains=domains,
+                            eligible=eligible, allow_fallback=True)
+
+selection.nodes       # selected node conf dicts, in selection order
+selection.domains     # eligible domains found while walking the ring
+selection.complete    # whether 3 replicas could be selected
+selection.shortfall   # None, or why not enough domains were available
+```
+
+The same shortfall explanation is reported to callers that refuse
+fallback (`allow_fallback=False`), so both can agree on the domain
+shortage. An optional `fill_order` sequence of nodenames lets the caller
+control the fallback fill order.
+
 ### Customizable node weight calculation
 
 ```python
@@ -241,6 +276,9 @@ print(hr.get_node('my key hashed by your function'))
     nodes.
 -   **get_points()**: returns a ketama compatible list of (position,
     nodename) tuples.
+-   **get_replicas(key, count, domains, eligible, allow_fallback,
+    fill_order)**: returns a ReplicaSelection of count replicas spread
+    over failure domains, with optional caller permitted fallback fill.
 -   **get_server(key)**: returns a ketama compatible (position,
     nodename) tuple.
 -   **hashi(key)**: returns the hash of the given key (on ketama mode,

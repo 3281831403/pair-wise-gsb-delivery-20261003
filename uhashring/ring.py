@@ -4,6 +4,46 @@ from uhashring.ring_ketama import KetamaRing
 from uhashring.ring_meta import MetaRing
 
 
+class ReplicaSelection:
+    """Result of a domain aware replica selection.
+
+    Returned by HashRing.get_replicas().
+
+    Attributes:
+        nodes: selected node configuration dicts, in selection order.
+        domains: distinct eligible failure domains found while walking
+            the ring, in encounter order.
+        requested: number of replicas originally asked for.
+        shortfall: None when enough eligible domains were found, else a
+            human readable explanation of the shortage. The explanation
+            only reflects the domain shortage, so a caller that allowed
+            fallback filling and a caller that refused it share the same
+            text for the same ring state.
+    """
+
+    def __init__(self, nodes, domains, requested, shortfall):
+        self.nodes = nodes
+        self.domains = domains
+        self.requested = requested
+        self.shortfall = shortfall
+
+    @property
+    def complete(self):
+        """Whether the requested number of replicas was selected."""
+        return len(self.nodes) >= self.requested
+
+    def __len__(self):
+        return len(self.nodes)
+
+    def __iter__(self):
+        return iter(self.nodes)
+
+    def __repr__(self):
+        return "ReplicaSelection(nodes={!r}, domains={!r}, requested={!r}, shortfall={!r})".format(
+            [node["nodename"] for node in self.nodes], self.domains, self.requested, self.shortfall
+        )
+
+
 class HashRing:
     """Implement a consistent hashing ring."""
 
@@ -229,6 +269,113 @@ class HashRing:
     def get_points(self):
         """Returns a ketama compatible list of (position, nodename) tuples."""
         return [(k, self.runtime._ring[k]) for k in self.runtime._keys]
+
+    def get_replicas(
+        self, key, count, domains=None, eligible=None, allow_fallback=False, fill_order=None
+    ):
+        """Select `count` replicas for `key`, spread over failure domains.
+
+        The ring is walked once from the same origin as get()/range() and
+        the first eligible node met keeps its usual priority. Each further
+        replica is taken from a different failure domain whenever possible.
+        Only when every eligible domain has been found may the remaining
+        slots be filled with extra nodes of already used domains, and only
+        if the caller permits it.
+
+        :param key: the key to look for.
+        :param count: number of replicas to select.
+        :param domains: failure domain of each node, either a dict of
+            nodename to domain or a callable(nodename, conf). Defaults to
+            one domain per node.
+        :param eligible: callable(nodename, conf, fallback=False) telling
+            whether a candidate may serve right now. It is evaluated at
+            most once per candidate and per phase, so business state
+            changes during a selection never restart the ring traversal.
+            Standby nodes that should only serve combined reads can return
+            True only when called with fallback=True.
+        :param allow_fallback: permit filling the remaining slots with
+            extra nodes of already used domains once all eligible domains
+            have been found.
+        :param fill_order: optional sequence of nodenames giving the
+            caller preferred fallback fill order, unlisted nodes follow
+            in ring order.
+        """
+        if count < 1:
+            raise ValueError("count should be a positive integer, got {}".format(count))
+
+        if domains is None:
+            domain_of = lambda nodename, conf: nodename
+        elif hasattr(domains, "__call__"):
+            domain_of = domains
+        else:
+            domain_of = lambda nodename, conf: domains.get(nodename, nodename)
+
+        # Snapshot the distinct nodes in ring order from the key's origin
+        # before running any caller provided callback: duplicate vnodes,
+        # standby nodes and business state changes observed while
+        # selecting can never re-enter the ring traversal.
+        candidates = []
+        seen = set()
+        if self.runtime._ring:
+            keys = self.runtime._keys
+            ring = self.runtime._ring
+            nodes = self.runtime._nodes
+            pos = self._get_pos(key)
+            for i in range(len(keys)):
+                nodename = ring[keys[(pos + i) % len(keys)]]
+                if nodename in seen:
+                    continue
+                seen.add(nodename)
+                candidates.append((nodename, nodes[nodename]))
+
+        eligibility = {}
+
+        def is_eligible(nodename, conf, fallback):
+            if eligible is None:
+                return True
+            verdict = eligibility.get((nodename, fallback))
+            if verdict is None:
+                verdict = bool(eligible(nodename, conf, fallback=fallback))
+                eligibility[(nodename, fallback)] = verdict
+            return verdict
+
+        selected = []
+        selected_names = set()
+        found_domains = []
+        seen_domains = set()
+        for nodename, conf in candidates:
+            if not is_eligible(nodename, conf, fallback=False):
+                continue
+            domain = domain_of(nodename, conf)
+            if domain in seen_domains:
+                continue
+            seen_domains.add(domain)
+            found_domains.append(domain)
+            if len(selected) < count:
+                selected.append(conf)
+                selected_names.add(nodename)
+
+        shortfall = None
+        if len(found_domains) < count:
+            shortfall = (
+                "requested {} replicas but only {} eligible failure "
+                "domain(s) available: {}".format(count, len(found_domains), found_domains)
+            )
+
+        if allow_fallback and len(selected) < count:
+            remaining = [(n, c) for n, c in candidates if n not in selected_names]
+            if fill_order is not None:
+                rank = {name: rank for rank, name in enumerate(fill_order)}
+                remaining.sort(key=lambda candidate: rank.get(candidate[0], len(rank)))
+            for nodename, conf in remaining:
+                if not is_eligible(nodename, conf, fallback=True):
+                    continue
+                selected.append(conf)
+                selected_names.add(nodename)
+                if len(selected) == count:
+                    break
+
+        return ReplicaSelection(selected, found_domains, count, shortfall)
 
     def get_server(self, key):
         """Returns a ketama compatible (position, nodename) tuple.

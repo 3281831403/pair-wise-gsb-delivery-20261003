@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## unreleased
+* feature: add HashRing.get_replicas() for failure domain aware replica
+  selection with caller controlled fallback fill
+
 ## version 2.5
 * security: pypi trusted publisher
 * codeql: add workflow and dependabot
