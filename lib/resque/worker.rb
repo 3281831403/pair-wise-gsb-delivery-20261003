@@ -161,6 +161,10 @@ module Resque
       self.run_at_exit_hooks = ENV['RUN_AT_EXIT_HOOKS']
 
       self.queues = queues
+
+      @queue_strategy = (ENV['RESQUE_QUEUE_STRATEGY'] || :strict).to_s
+      @queue_weights = Resque::QueueSelector.load_weights(ENV['RESQUE_QUEUE_WEIGHTS'])
+      @queue_selector = nil
     end
 
     # Daemonizes the worker if ENV['BACKGROUND'] is set and writes
@@ -222,6 +226,34 @@ module Resque
         File.fnmatch?(pattern, queue) &&
           @skip_queues.none? { |skip_pattern| File.fnmatch?(skip_pattern, queue) }
       end.sort
+    end
+
+    # Strategy used to order queue probes:
+    # +:strict+ (default, also +:priority+) keeps the historical high-to-low
+    # priority behavior, while +:weighted_round_robin+ (also +:fair+ / +:wrr+)
+    # shares polling opportunities according to #queue_weights.
+    attr_reader :queue_strategy
+
+    # Hash of queue names or glob patterns to positive numeric weights.
+    # Queues without an entry default to weight 1. Only meaningful for the
+    # weighted round-robin strategy.
+    attr_reader :queue_weights
+
+    # Reconfigures queue scheduling at runtime. Switching to or staying on the
+    # fair strategy preserves existing per-queue claim cursors for queues that
+    # remain members of the expanded queue list; cursors of queues that left
+    # the configuration expire. Strict mode is stateless.
+    def configure_queue_scheduling(strategy: @queue_strategy, weights: @queue_weights)
+      @queue_strategy = strategy.to_s
+      @queue_weights = weights
+      build_queue_selector
+      self
+    end
+
+    # Exposed so the reservation step can be stubbed in tests without a live
+    # Redis connection. Returns a Resque::Job or nil.
+    def reserve_job(queue)
+      Resque.reserve(queue)
     end
 
     # This is the main workhorse method. Called on a Worker instance,
@@ -357,15 +389,16 @@ module Resque
     # Attempts to grab a job off one of the provided queues. Returns
     # nil if no job can be found.
     def reserve
-      queues.each do |queue|
+      candidates = queues
+      queue_selector.reconcile(candidates)
+      queue_selector.select(candidates) do |queue|
         log_with_severity :debug, "Checking #{queue}"
-        if job = Resque.reserve(queue)
+        job = reserve_job(queue)
+        if job
           log_with_severity :debug, "Found job on #{queue}"
-          return job
+          job
         end
       end
-
-      nil
     rescue Exception => e
       log_with_severity :error, "Error reserving job: #{e.inspect}"
       log_with_severity :error, e.backtrace.join("\n")
@@ -949,6 +982,27 @@ module Resque
     end
 
     private
+
+    def queue_selector
+      @queue_selector ||= build_queue_selector
+    end
+
+    # Constructs the selector and, when reloading into a fair selector,
+    # migrates claim cursors from the previous fair selector instead of
+    # restarting fairness from zero. State lives in a queue-name keyed hash,
+    # never in a polling array index, so globs changing membership cannot
+    # shift another queue's cursor.
+    def build_queue_selector
+      previous = @queue_selector
+      @queue_selector = Resque::QueueSelector.build(@queue_strategy, @queue_weights)
+
+      if previous.is_a?(Resque::QueueSelector::WeightedRoundRobin) &&
+         @queue_selector.is_a?(Resque::QueueSelector::WeightedRoundRobin)
+        @queue_selector.migrate(previous, queues)
+      end
+
+      @queue_selector
+    end
 
     def perform_with_fork(job, &block)
       run_hook :before_fork, job

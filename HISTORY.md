@@ -1,3 +1,15 @@
+## Unreleased
+
+### Added
+
+* Configurable weighted round-robin queue scheduling (`RESQUE_QUEUE_STRATEGY=fair` /
+  `Resque::Worker#configure_queue_scheduling`) alongside the default strict priority
+  behavior. Weights are set with `RESQUE_QUEUE_WEIGHTS` as a JSON object of queue names
+  or glob patterns. Empty reads never consume quota or fabricate a job, fairness cursors
+  are keyed by queue name so glob membership changes do not reset other queues, duplicate
+  glob matches count once, negated queues stay excluded, and config reloads migrate
+  surviving cursors while expiring removed ones.
+
 ## 3.2.0
 
 ### Security

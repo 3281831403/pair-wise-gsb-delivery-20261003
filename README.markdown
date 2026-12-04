@@ -244,6 +244,52 @@ Note that the order in which negated queues are specified does not
 matter, so `QUEUE=*,!file_*` and `QUEUE=!file_*,*` will have the same
 effect.
 
+#### Fair Queue Scheduling (Weighted Round-Robin)
+
+By default a worker keeps strict priority: on every poll it probes the
+queues in queue-list order (named queues first, glob expansions after)
+and always takes from the first queue that has a job. A permanently busy
+high-priority queue can therefore starve every queue behind it.
+
+When a group of workers should share work fairly instead, enable the
+weighted round-robin strategy and give each queue a weight:
+
+    $ QUEUE='*' RESQUE_QUEUE_STRATEGY=fair \
+      RESQUE_QUEUE_WEIGHTS='{"fast":2,"slow":1}' rake resque:work
+
+With weights `fast: 2, slow: 1` and both queues continuously available,
+the worker claims jobs in a 2:1 ratio. A queue that is probed but empty
+does not consume any quota, so an occasional queue such as `slow` is not
+penalized while it has no data; when a job arrives it is still served
+within one weight window. Reading an empty queue never fabricates a job.
+
+Accepted strategy names are `strict` (default, also `priority`) and
+`fair` (also `weighted_round_robin` / `wrr`). Weights may be exact queue
+names or glob patterns; any queue without an entry defaults to weight 1,
+and weights must be positive numbers. The same settings are available in
+Ruby:
+
+    worker = Resque::Worker.new("fast", "slow")
+    worker.configure_queue_scheduling(
+      strategy: :fair,
+      weights: { "fast" => 2, "slow" => 1 }
+    )
+
+Fairness state is keyed by queue name, not by the position in a polled
+array, so it is safe with dynamic globs:
+
+* A queue matched by several globs is probed and counted once per round.
+* A queue joining a glob starts with a fresh cursor and does not reset the
+  cursors of the existing queues.
+* A queue leaving a glob (or excluded by a negation) has its cursor
+  expired; returning later restarts it from zero.
+* Reloading configuration through `#configure_queue_scheduling` migrates
+  the surviving cursors to the new weights and expires the removed ones.
+
+The cursor is in-memory worker state; restarting a process starts fairness
+from zero. Strict priority workers are stateless and behave exactly as
+before.
+
 #### Process IDs (PIDs)
 
 There are scenarios where it's helpful to record the PID of a resque
