@@ -4,6 +4,7 @@ require "thor"
 
 # stdlib
 require "cgi"
+require "strscan"
 require "time"
 require "uri"
 

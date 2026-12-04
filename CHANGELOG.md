@@ -1,3 +1,8 @@
+## 0.7.3 (unreleased)
+
+- Fixed rewriting index definitions when the source table name contains spaces or the index predicate contains the words `ON`/`USING`
+- Raises an error naming the offending index definition instead of generating invalid SQL when it cannot be rewritten
+
 ## 0.7.2 (2026-01-05)
 
 - Added support for Ruby 4.0

@@ -192,7 +192,106 @@ module PgSlice
     end
 
     def make_index_def(index_def, table)
-      index_def.sub(/ ON \S+ USING /, " ON #{quote_table(table)} USING ").sub(/ INDEX .+ ON /, " INDEX ON ") + ";"
+      index_def = index_def.delete_suffix(";")
+      make_index_def_fast(index_def, table) || make_index_def_robust(index_def, table)
+    end
+
+    # Fast path for the common shape emitted by pg_get_indexdef:
+    # CREATE [UNIQUE] INDEX [name] ON <relation> USING ...
+    # A relation token without whitespace is unambiguous; anything more complex
+    # (quoted names with spaces, predicates containing the words ON/USING) falls
+    # through to the grammar-aware path.
+    def make_index_def_fast(index_def, table)
+      match = /\A(CREATE (?:UNIQUE )?INDEX )(?:(\S+) )?ON (\S+) USING (.*)\z/m.match(index_def)
+      return unless match
+      return if match[3].include?(" ")
+
+      rebuilt = "#{match[1]}ON #{quote_table(table)} USING #{match[4]}"
+      "#{rebuilt};"
+    end
+
+    # Grammar-aware rewrite that understands quoted identifiers, string
+    # literals and parenthesised expressions. The target relation is changed
+    # explicitly, while the key expression, INCLUDE list and WHERE predicate are
+    # preserved byte for byte. The source index name is dropped so Postgres
+    # assigns a fresh, non-conflicting name (the original unnamed intent).
+    def make_index_def_robust(index_def, table)
+      tokens = scan_index_def(index_def)
+      create_token = tokens[0]
+      index_token = tokens.find { |token| keyword?(token, "INDEX") }
+      abort_index_def(index_def, table) unless create_token && keyword?(create_token, "CREATE") && index_token
+
+      on_token = tokens.find { |token| keyword?(token, "ON") }
+      abort_index_def(index_def, table) unless on_token
+
+      # relation is the one or two (schema.table) tokens immediately after ON,
+      # followed by USING (or ON for an expression-only index)
+      first_rel = tokens[on_token[:index] + 1]
+      second_rel = tokens[on_token[:index] + 2]
+      if second_rel && second_rel[:type] == :punct && second_rel[:value] == "."
+        relation_tokens = [first_rel, second_rel, tokens[on_token[:index] + 3]]
+        following = tokens[on_token[:index] + 4]
+      else
+        relation_tokens = [first_rel]
+        following = second_rel
+      end
+      abort_index_def(index_def, table) unless valid_relation_tokens?(relation_tokens) && following && (keyword?(following, "USING") || keyword?(following, "ON"))
+
+      relation_start = relation_tokens.first[:start]
+      relation_end = relation_tokens.last[:end]
+      rebuilt = index_def.dup
+      rebuilt[relation_start...relation_end] = quote_table(table)
+      # everything between INDEX and ON is the source index name,
+      # which is intentionally dropped so Postgres assigns a fresh name
+      if on_token[:index] > index_token[:index] + 1
+        # span "<space><name><space>" and leave a single space behind
+        name_start = index_token[:end]
+        name_end = on_token[:start] - 1
+        rebuilt[name_start...name_end] = ""
+      end
+      "#{rebuilt};"
+    end
+
+    def keyword?(token, expected)
+      token && token[:type] == :word && token[:value].upcase == expected
+    end
+
+    def valid_relation_tokens?(tokens)
+      tokens.all? do |token|
+        token && (token[:type] == :ident || token[:type] == :word || (token[:type] == :punct && token[:value] == "."))
+      end
+    end
+
+    # Splits an index definition into words, quoted identifiers, string
+    # literals and punctuation, tracking original offsets so surrounding text
+    # (expressions, INCLUDE and WHERE) can be kept untouched.
+    def scan_index_def(index_def)
+      tokens = []
+      scanner = StringScanner.new(index_def)
+      until scanner.eos?
+        start = scanner.pos
+        if scanner.scan(/\s+/)
+          next
+        elsif (value = scanner.scan(/"(?:""|[^"])*"/))
+          type = :ident
+        elsif (value = scanner.scan(/'(?:''|[^'])*'/))
+          type = :string
+        elsif (value = scanner.scan(/[A-Za-z_][A-Za-z0-9_]*/))
+          type = :word
+        elsif (value = scanner.scan(/[().,]/))
+          type = :punct
+        elsif (value = scanner.scan(/\S+/))
+          type = :other
+        else
+          break
+        end
+        tokens << { type: type, value: value, start: start, end: scanner.pos, index: tokens.length }
+      end
+      tokens
+    end
+
+    def abort_index_def(index_def, table)
+      abort "Could not rewrite index definition for #{table}: #{index_def}"
     end
 
     def make_fk_def(fk_def, table)
