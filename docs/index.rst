@@ -76,10 +76,52 @@ decreasing the amount of capacity you work with::
    await limit.acquire(10)
    if limit.has_capacity(0.5):
 
-Do be careful with this though; when mixing capacity amounts, small capacity
-requests tend to get run before large blocks of capacity when at or close to the
-maximum rate, because there is a greater likelihood that there is enough free
-capacity for a smaller request before there is space for a larger one.
+When requests of different sizes compete for capacity, the scheduler decides
+the order in which waiting requests are released. The scheduling policy is
+selected with the ``yield_passes`` keyword argument.
+
+Bounded passing (the default)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, ``AsyncLimiter`` uses a bounded-overtaking schedule with
+``yield_passes=1``. The oldest waiting request is treated as the protected
+head of the queue. While that head cannot yet be satisfied, a smaller request
+that can complete with capacity that has leaked out may overtake it, but only
+up to the configured number of passes (one by default) per protected head.
+Once that budget is spent, freed capacity is reserved for the waiting head, so
+another immediately completable small request cannot keep jumping the queue::
+
+    limiter = AsyncLimiter(4, 4)  # yield_passes defaults to 1
+    await limiter.acquire(4)      # fill the bucket
+    # queue a large L requesting 3 and small S1, S2 requesting 1 each:
+    #   t=1: S1 takes the one unit that leaked out (the single allowed pass)
+    #   t=2: another unit leaks, but the pass budget is spent, so S2 waits
+    #   t=4: L has accumulated enough capacity and goes before S2
+    #   t=5: S2 proceeds
+
+Set ``yield_passes=0`` for strict first-in-first-out head protection with no
+overtaking, or a larger non-negative integer to allow a few more occasional
+small passes before the large request is protected. A pass is counted only
+when a request is actually granted and its capacity is deducted; repeated
+scheduler evaluations never count the same pass twice, and a waiting request
+that is cancelled is removed from the queue immediately and the remaining
+waiters are re-evaluated without waiting for the cancelled request's timer.
+
+The :meth:`AsyncLimiter.has_capacity` call only reports the physical bucket
+level; every acquisition still goes through the scheduling rule, so polling
+for capacity cannot bypass the pass budget or the reservation for a large
+waiting request.
+
+Amount-priority scheduling
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Pass ``yield_passes=None`` to select the original scheduling mode, which always
+serves the waiting request with the smallest requested amount first, using
+enqueue order as the tie-breaker. This makes the most of small gaps in capacity
+and maximises throughput for a mixed workload, but when small requests keep
+arriving a continuously waiting large request can be overtaken indefinitely::
+
+    limiter = AsyncLimiter(100, 60, yield_passes=None)  # historical behaviour
 
 Bursting
 --------
