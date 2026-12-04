@@ -174,35 +174,151 @@ def test_shared_retryable_terminal_completion(failed: bool) -> None:
 
 
 @pytest.mark.parametrize("group_count", [1, 2, 20])
-def test_cancel_callback_errors_do_not_block_other_observers(group_count: int) -> None:
+def test_cancel_completes_all_observers(group_count: int) -> None:
     child = task.CancellableTask[str]()
-    broken = [task.when_all([child, child]) for _ in range(group_count)]
-    stranded_parents = [task.when_any([group]) for group in broken]
+    groups = [task.when_all([child, child]) for _ in range(group_count)]
+    parents = [task.when_any([group]) for group in groups]
     race = task.when_any([child])
     healthy = task.when_all([race])
 
-    with pytest.raises(Exception) as raised:
-        child.cancel()
+    child.cancel()
 
-    if group_count == 1:
-        assert isinstance(raised.value, task.TaskCancelledError)
-    else:
-        assert isinstance(raised.value, ExceptionGroup)
-        assert len(raised.value.exceptions) == group_count
-        assert all(isinstance(error, task.TaskCancelledError)
-                   for error in raised.value.exceptions)
-        assert raised.value.__cause__ is raised.value.exceptions[0]
-        details = helpers.failure_details_from_protobuf(helpers.new_failure_details(raised.value))
-        assert details.inner_failure is not None
-        assert details.inner_failure.is_caused_by(task.TaskCancelledError)
-        assert details.inner_failure.message == str(raised.value.__cause__)
     assert child.is_cancelled
     assert not child.cancel()
     assert race.get_result() is child
     assert healthy.get_result() == [child]
-    assert all(group.is_complete for group in broken)
-    assert all(not parent.is_complete for parent in stranded_parents)
+    assert all(group.is_complete and group.is_cancelled and not group.is_failed
+               for group in groups)
+    assert all(parent.is_complete and parent.get_result() is group
+               for group, parent in zip(groups, parents))
+    assert all(
+        [settlement.status for settlement in group.get_settlements()] == [
+            task.TaskStatus.CANCELLED, task.TaskStatus.CANCELLED]
+        and all(settlement.task is child for settlement in group.get_settlements())
+        for group in groups
+    )
     assert not child._parents
+
+
+def test_cancelled_and_successful_children_settle_in_input_order() -> None:
+    cancelled = task.CancellableTask[str]()
+    success = task.CompletableTask[str]()
+    group = task.when_all([cancelled, success])
+    race = task.when_any([group])
+
+    cancelled.cancel()
+    assert not group.is_complete
+    assert not race.is_complete
+
+    success.complete("good")
+
+    assert group.is_complete
+    assert group.is_cancelled
+    assert not group.is_failed
+    assert race.is_complete
+    assert race.get_result() is group
+    settlements = group.get_settlements()
+    assert [settlement.status for settlement in settlements] == [
+        task.TaskStatus.CANCELLED, task.TaskStatus.SUCCEEDED]
+    assert settlements[0].task is cancelled
+    assert isinstance(settlements[0].exception, task.TaskCancelledError)
+    assert settlements[1].task is success
+    assert settlements[1].result == "good"
+    with pytest.raises(task.TaskCancelledError):
+        group.get_result()
+    with pytest.raises(ValueError, match="has not failed"):
+        group.get_exception()
+
+
+def test_duplicate_cancelled_position_settles_once_per_underlying_task() -> None:
+    cancelled = task.CancellableTask[str]()
+    success = task.CompletableTask[str]()
+    group = task.when_all([cancelled, success, cancelled])
+    race = task.when_any([group])
+
+    assert id(group) in cancelled._parents
+    cancelled.cancel()
+    assert group.pending_tasks == 1
+    assert not group.is_complete
+
+    success.complete("good")
+
+    assert group.is_complete
+    assert group.is_cancelled
+    assert group.pending_tasks == 0
+    assert group.get_completed_tasks() == 3
+    assert race.is_complete
+    assert race.get_result() is group
+    assert group.get_tasks() == [cancelled, success, cancelled]
+    settlements = group.get_settlements()
+    assert [settlement.status for settlement in settlements] == [
+        task.TaskStatus.CANCELLED,
+        task.TaskStatus.SUCCEEDED,
+        task.TaskStatus.CANCELLED,
+    ]
+    assert settlements[0].task is settlements[2].task is cancelled
+    assert settlements[1].result == "good"
+    assert not cancelled._parents
+
+
+def test_shared_cancelled_child_notifies_each_group_and_parent() -> None:
+    cancelled = task.CancellableTask[str]()
+    left_child = task.CompletableTask[str]()
+    right_child = task.CompletableTask[str]()
+    left = task.when_all([cancelled, left_child])
+    right = task.when_all([cancelled, right_child])
+    left_parent = task.when_any([left])
+    right_parent = task.when_any([right])
+
+    cancelled.cancel()
+    assert not left.is_complete
+    assert not right.is_complete
+    assert not left_parent.is_complete
+    assert not right_parent.is_complete
+
+    left_child.complete("left")
+    assert left.is_complete and left.is_cancelled
+    assert left_parent.is_complete
+    assert left_parent.get_result() is left
+    assert not right.is_complete
+
+    right_child.complete("right")
+    assert right.is_complete and right.is_cancelled
+    assert right_parent.is_complete
+    assert right_parent.get_result() is right
+    assert not cancelled._parents
+
+
+def test_true_failure_preserves_first_error_and_notifies_parent() -> None:
+    cancelled = task.CancellableTask[str]()
+    failed = task.CompletableTask[str]()
+    success = task.CompletableTask[str]()
+    failure = ValueError("real failure")
+    group = task.when_all([cancelled, failed, success])
+    race = task.when_any([group])
+
+    cancelled.cancel()
+    failed.fail("real failure", failure)
+    assert not group.is_complete
+
+    success.complete("good")
+
+    assert group.is_complete
+    assert group.is_failed
+    assert race.is_complete
+    assert race.get_result() is group
+    assert group.get_exception() is failed.get_exception()
+    settlements = group.get_settlements()
+    assert settlements[0].status is task.TaskStatus.CANCELLED
+    assert settlements[1].status is task.TaskStatus.FAILED
+    assert settlements[1].exception is failed.get_exception()
+    assert settlements[1].exception is not None
+    assert "real failure" in str(settlements[1].exception)
+    assert settlements[2].status is task.TaskStatus.SUCCEEDED
+    assert settlements[2].result == "good"
+    with pytest.raises(task.TaskFailedError) as raised:
+        group.get_result()
+    assert raised.value is group.get_exception()
 
 
 def test_callback_exception_group_preserves_errors_and_tracebacks() -> None:

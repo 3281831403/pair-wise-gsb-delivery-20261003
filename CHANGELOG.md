@@ -13,8 +13,23 @@ ADDED
 synchronous and asynchronous orchestration scheduling, including legacy
 `OrchestrationStatus.CANCELED`. Omission preserves backend defaults; existing
 protobuf policies remain supported. See [ID reuse](docs/features.md#orchestration-id-reuse).
+- Added `TaskStatus` and `TaskSettlement`, plus `WhenAllTask.get_settlements()`,
+for reading each `when_all` input position as succeeded, failed, or cancelled.
 
 FIXED
+
+- `when_all` now settles all children before notifying observers, so canceled
+children no longer prevent a parent `when_any` from completing. Successful
+results, first-failure reads, and shared-task notifications retain their
+existing semantics.
+
+> [!WARNING]
+> **Replay-breaking behavior change:** Orchestrations that observed a
+> `when_all` containing a canceled child previously received a
+> `TaskCancelledError` while processing the final child completion. They now
+> continue normally and must inspect the group's cancellation state or
+> settlements. Existing histories that branched on the old thrown error can
+> replay differently.
 
 - Activity and sub-orchestration `retry_timeout` decisions now use replay-safe
 orchestration time, preventing retries from expiring solely because history is

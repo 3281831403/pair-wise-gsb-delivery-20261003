@@ -138,11 +138,23 @@ the leaf task that triggered it.
 > [core changelog](../CHANGELOG.md) for migration guidance.
 
 A canceled task still raises `TaskCancelledError` when its result is read.
-If collecting `when_all` results throws, that group does not notify its own
-parents; do not catch the error and reuse the group. Other groups observing
-the same child are still notified. A single completion callback error is
-re-raised unchanged; multiple callback errors are collected in one exception
-whose `errors` tuple retains each original exception.
+`when_all` waits for every child before settling. A real child failure makes
+the group failed and `get_exception()` returns the first observed failure.
+Otherwise, if any child was canceled, the group is canceled and `get_result()`
+raises `TaskCancelledError`. An all-successful group still returns results in
+input order.
+
+Use `get_settlements()` for a mixed result. It returns one `TaskSettlement` per
+original input position with a `succeeded`, `failed`, or `cancelled` status,
+the child task, its successful value, or the original failure/cancellation
+exception. Duplicate references keep separate positions but still represent a
+single underlying task.
+
+`when_all` notifies its parents once after every child has settled, including
+when the group is canceled or failed. Other groups observing the same child are
+not blocked by any one observer. A single completion callback error is re-raised
+unchanged; multiple callback errors are collected in one exception whose
+`errors` tuple retains each original exception.
 
 ## Human interaction and durable timers
 

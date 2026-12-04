@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from typing import Any, Generic, TypeAlias, TypeVar, cast, overload
 
 from durabletask.entities import DurableEntity, EntityInstanceId, EntityLock, EntityContext
@@ -599,6 +600,24 @@ class TaskCancelledError(Exception):
     """Exception type for cancelled orchestration tasks."""
 
 
+class TaskStatus(Enum):
+    """Settlement status for a completed task."""
+
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class TaskSettlement(Generic[T]):
+    """A completed task's outcome at one position in a composed result."""
+
+    task: Task[T]
+    status: TaskStatus
+    result: T | None = None
+    exception: TaskFailedError | TaskCancelledError | None = None
+
+
 class Task(ABC, Generic[T]):
     """Abstract base class for asynchronous tasks in a durable orchestration."""
     _result: T
@@ -609,6 +628,7 @@ class Task(ABC, Generic[T]):
         super().__init__()
         self._is_complete = False
         self._exception = None
+        self._is_cancelled = False
         # Dict insertion order preserves subscription order for shared races.
         self._parents = {}
 
@@ -702,10 +722,12 @@ class WhenAllTask(CompositeTask[list[T]]):
         # Initialize state that on_child_completed() reads BEFORE invoking the
         # base constructor: CompositeTask.__init__ calls on_child_completed()
         # for any children that are already complete, so `_pending_exception`
-        # must exist first. The base constructor also initializes
-        # `_completed_tasks`/`_failed_tasks` to 0 and then accounts for
+        # and `_pending_cancelled` must exist first. The base constructor also
+        # initializes `_completed_tasks`/`_failed_tasks` to 0 and then accounts for
         # pre-completed children, so they must not be reset afterwards.
         self._pending_exception: TaskFailedError | None = None
+        self._pending_cancelled = False
+        self._settlements: list[TaskSettlement[T]] = []
         super().__init__(cast(list[Task[Any]], tasks))
 
     @property
@@ -729,19 +751,57 @@ class WhenAllTask(CompositeTask[list[T]]):
                 # `is_complete` is still False, diverging from .NET's
                 # Task.WhenAll (which does not fault until all children finish).
                 self._pending_exception = task.get_exception()
+        elif getattr(task, 'is_cancelled', False):
+            self._pending_cancelled = True
         if self._completed_tasks == len(self._tasks):
             # Only complete once every child task has completed. This matches the
             # semantics of .NET's Task.WhenAll: the composite task waits for all
             # children to finish and, if any failed, surfaces the first failure
             # rather than failing fast on the first error.
+            self._settlements = [self._settle_child(child) for child in self._tasks]
             self._is_complete = True
+            self._is_cancelled = self._pending_cancelled
             if self._pending_exception is not None:
                 self._exception = self._pending_exception
-            else:
+            elif not self._is_cancelled:
                 # The order of the result MUST match the order of the tasks
                 # provided to the constructor.
-                self._result = [child.get_result() for child in self._tasks]
+                self._result = [
+                    cast(T, settlement.result) for settlement in self._settlements
+                ]
             self._notify_parent()
+
+    @staticmethod
+    def _settle_child(task: Task[Any]) -> TaskSettlement[Any]:
+        if task.is_failed:
+            return TaskSettlement(
+                task=task,
+                status=TaskStatus.FAILED,
+                exception=task.get_exception(),
+            )
+        if getattr(task, 'is_cancelled', False):
+            return TaskSettlement(
+                task=task,
+                status=TaskStatus.CANCELLED,
+                exception=TaskCancelledError('The task was cancelled.'),
+            )
+        return TaskSettlement(task=task, status=TaskStatus.SUCCEEDED, result=task.get_result())
+
+    def get_result(self) -> list[T]:
+        if self._is_complete and self._is_cancelled and self._exception is None:
+            raise TaskCancelledError('The task was cancelled.')
+        return super().get_result()
+
+    @property
+    def is_cancelled(self) -> bool:
+        """Returns True if any child was cancelled."""
+        return self._is_cancelled
+
+    def get_settlements(self) -> list[TaskSettlement[T]]:
+        """Returns each child outcome in input order, including duplicate positions."""
+        if not self._is_complete:
+            raise ValueError('The task has not completed.')
+        return list(self._settlements)
 
     def get_completed_tasks(self) -> int:
         return self._completed_tasks
@@ -774,7 +834,6 @@ class CancellableTask(CompletableTask[T]):
 
     def __init__(self, expected_type: type | None = None) -> None:
         super().__init__(expected_type)
-        self._is_cancelled = False
         self._cancel_handler: Callable[[], None] | None = None
 
     @property
