@@ -443,8 +443,9 @@ class BoundedExecutor:
 
         :type tag_semaphores: dict
         :params tag_semaphores: A dictionary where the key is the name of the
-            tag and the value is the semaphore to use when limiting the
-            number of tasks the executor is processing at a time.
+            tag and the value is the additional semaphore to use when
+            limiting the number of tasks with that tag the executor is
+            processing at a time. The global limit still applies.
 
         :type executor_cls: BaseExecutor
         :param underlying_executor_cls: The executor class that
@@ -467,7 +468,7 @@ class BoundedExecutor:
 
         :type tag: s3transfer.futures.TaskTag
         :param tag: An optional tag to associate to the task. This
-            is used to override which semaphore to use.
+            is used to apply an additional limit for that tag.
 
         :type block: boolean
         :param block: True if to wait till it is possible to submit a task.
@@ -476,27 +477,39 @@ class BoundedExecutor:
 
         :returns: The future associated to the submitted task
         """
-        semaphore = self._semaphore
-        # If a tag was provided, use the semaphore associated to that
-        # tag.
+        semaphores = []
+        # Acquire the tag limit before the global limit. This ensures a task
+        # waiting on a full tag does not hold a global slot that another tag
+        # could use.
         if tag:
-            semaphore = self._tag_semaphores[tag]
+            semaphores.append(self._tag_semaphores[tag])
+        semaphores.append(self._semaphore)
 
-        # Call acquire on the semaphore.
-        acquire_token = semaphore.acquire(task.transfer_id, block)
-        # Create a callback to invoke when task is done in order to call
-        # release on the semaphore.
+        acquired = []
+        try:
+            for semaphore in semaphores:
+                acquire_token = semaphore.acquire(task.transfer_id, block)
+                acquired.append((semaphore, acquire_token))
+            # Submit the task to the underlying executor.
+            # Pass the current context to ensure child threads persist the
+            # parent thread's context.
+            future = ExecutorFuture(self._executor.submit(task, get_context()))
+        except BaseException:
+            self._release_semaphores(task.transfer_id, acquired)
+            raise
+
+        # Release each acquired semaphore once the future completes. Calls to
+        # release are intentionally only registered once all quotas have been
+        # acquired and the task has been accepted by the executor.
         release_callback = FunctionContainer(
-            semaphore.release, task.transfer_id, acquire_token
+            self._release_semaphores, task.transfer_id, acquired
         )
-        # Submit the task to the underlying executor.
-        # Pass the current context to ensure child threads persist the
-        # parent thread's context.
-        future = ExecutorFuture(self._executor.submit(task, get_context()))
-        # Add the Semaphore.release() callback to the future such that
-        # it is invoked once the future completes.
         future.add_done_callback(release_callback)
         return future
+
+    def _release_semaphores(self, transfer_id, acquired):
+        for semaphore, acquire_token in reversed(acquired):
+            semaphore.release(transfer_id, acquire_token)
 
     def shutdown(self, wait=True):
         self._executor.shutdown(wait)
@@ -537,6 +550,9 @@ class ExecutorFuture:
 
     def done(self):
         return self._future.done()
+
+    def cancel(self):
+        return self._future.cancel()
 
 
 class BaseExecutor:

@@ -12,9 +12,10 @@
 # language governing permissions and limitations under the License.
 import os
 import sys
+import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from s3transfer.exceptions import (
     CancelledError,
@@ -78,6 +79,37 @@ class ReturnFooTask(Task):
 class SleepTask(Task):
     def _main(self, sleep_time, **kwargs):
         time.sleep(sleep_time)
+
+
+class WaitForReleaseTask(Task):
+    def _main(self, started_event, release_event, **kwargs):
+        started_event.set()
+        release_event.wait(timeout=2)
+
+
+class ObservableTaskSemaphore(TaskSemaphore):
+    def __init__(self, count):
+        super().__init__(count)
+        self.acquire_attempted = threading.Event()
+
+    def acquire(self, tag, blocking=True):
+        self.acquire_attempted.set()
+        return super().acquire(tag, blocking)
+
+
+class ManualExecutor(BaseExecutor):
+    """An executor whose futures are completed explicitly by the test."""
+
+    def __init__(self, max_workers=None):
+        self.futures = []
+
+    def submit(self, fn, *args, **kwargs):
+        future = Future()
+        self.futures.append(future)
+        return future
+
+    def shutdown(self, wait=True):
+        pass
 
 
 class TestTransferFuture(unittest.TestCase):
@@ -541,11 +573,10 @@ class TestBoundedExecutor(unittest.TestCase):
         os.environ.get('USE_SERIAL_EXECUTOR'),
         "Not supported with serial executor tests",
     )
-    def test_would_not_block_when_full_capacity_in_other_semaphore(self):
+    def test_tagged_task_blocks_when_global_capacity_is_full(self):
         first_task = self.get_sleep_task()
 
-        # Now let's create a new task with a tag and so it uses different
-        # semaphore.
+        # Create a task with a tag that has available capacity of its own.
         task_tag = 'other'
         other_task = self.get_sleep_task()
         self.add_semaphore(task_tag, 1)
@@ -553,14 +584,148 @@ class TestBoundedExecutor(unittest.TestCase):
         # Submit the normal first task
         self.executor.submit(first_task)
 
-        # Even though The first task should be sleeping for a substantial
-        # period of time, the submission of the second task should not
-        # raise an error because it should use a different semaphore
-        self.assert_submit_would_not_block(other_task, task_tag)
-
-        # Another submission of the other task though should raise
-        # an exception as the capacity is equal to one for that tag.
+        # The tagged task should still be bounded by the global capacity.
         self.assert_submit_would_block(other_task, task_tag)
+        # The failed submission should not leak the tag's capacity.
+        self.tag_semaphores[task_tag].acquire(task_tag, blocking=False)
+        self.assert_semaphore_would_block(
+            self.tag_semaphores[task_tag], task_tag
+        )
+
+    def test_tagged_task_can_be_submitted_when_both_quotas_have_capacity(self):
+        task_tag = 'other'
+        self.add_semaphore(task_tag, 1)
+        self.executor = BoundedExecutor(2, 2, self.tag_semaphores)
+
+        tagged_task = self.get_sleep_task()
+        self.assert_submit_would_not_block(tagged_task, task_tag)
+        self.executor.shutdown()
+
+    @unittest.skipIf(
+        os.environ.get('USE_SERIAL_EXECUTOR'),
+        "Not supported with serial executor tests",
+    )
+    def test_tagged_task_waits_for_tag_without_consuming_global_slot(self):
+        tag_a = ObservableTaskSemaphore(1)
+        self.tag_semaphores['a'] = tag_a
+        self.tag_semaphores['b'] = TaskSemaphore(1)
+        self.executor = BoundedExecutor(2, 3, self.tag_semaphores)
+
+        a1_started = threading.Event()
+        a1_release = threading.Event()
+        b1_started = threading.Event()
+        b1_release = threading.Event()
+        a2_submitted = threading.Event()
+        a2_futures = []
+
+        a1 = self.get_task(
+            WaitForReleaseTask,
+            main_kwargs={
+                'started_event': a1_started,
+                'release_event': a1_release,
+            },
+        )
+        a2 = self.get_task(ReturnFooTask)
+        b1 = self.get_task(
+            WaitForReleaseTask,
+            main_kwargs={
+                'started_event': b1_started,
+                'release_event': b1_release,
+            },
+        )
+
+        future_a1 = self.executor.submit(a1, tag='a')
+        self.assertTrue(a1_started.wait(timeout=2))
+        tag_a.acquire_attempted.clear()
+
+        def submit_a2():
+            a2_futures.append(self.executor.submit(a2, tag='a'))
+            a2_submitted.set()
+
+        a2_thread = threading.Thread(target=submit_a2)
+        a2_thread.start()
+        try:
+            self.assertTrue(tag_a.acquire_attempted.wait(timeout=2))
+            # A2 is waiting on tag A, so it should not have acquired a
+            # global slot.
+            self.assertFalse(a2_submitted.is_set())
+
+            future_b1 = self.executor.submit(b1, tag='b', block=False)
+            self.assertTrue(b1_started.wait(timeout=2))
+            self.assertFalse(a2_submitted.is_set())
+
+            a1_release.set()
+            # A1 freeing its slot makes room for A2 even though B1 is
+            # still running.
+            self.assertTrue(a2_submitted.wait(timeout=2))
+            self.assertEqual(a2_futures[0].result(), 'foo')
+
+            b1_release.set()
+            self.assertIsNone(future_a1.result())
+            self.assertIsNone(future_b1.result())
+        finally:
+            a1_release.set()
+            b1_release.set()
+            a2_thread.join(timeout=2)
+            self.executor.shutdown()
+
+    def test_submit_rejection_releases_both_quotas(self):
+        task_tag = 'other'
+        self.add_semaphore(task_tag, 1)
+        mocked_executor_cls = mock.Mock(BaseExecutor)
+        mocked_executor_cls.return_value.submit.side_effect = RuntimeError(
+            'rejected'
+        )
+        self.executor = BoundedExecutor(
+            1, 1, self.tag_semaphores, mocked_executor_cls
+        )
+
+        with self.assertRaises(RuntimeError):
+            self.executor.submit(self.get_task(ReturnFooTask), tag=task_tag)
+
+        # Both semaphores should have their original capacity back.
+        self.executor._semaphore.acquire(None, blocking=False)
+        self.tag_semaphores[task_tag].acquire(task_tag, blocking=False)
+
+    def test_cancelled_future_releases_both_quotas(self):
+        task_tag = 'other'
+        self.add_semaphore(task_tag, 1)
+        self.executor = BoundedExecutor(
+            1, 1, self.tag_semaphores, ManualExecutor
+        )
+
+        future = self.executor.submit(
+            self.get_task(ReturnFooTask), tag=task_tag
+        )
+        self.assertTrue(future.cancel())
+
+        # Both semaphores should have their original capacity back.
+        self.executor._semaphore.acquire(None, blocking=False)
+        self.tag_semaphores[task_tag].acquire(task_tag, blocking=False)
+
+    def test_synchronous_completion_does_not_double_release_quotas(self):
+        task_tag = 'other'
+        self.add_semaphore(task_tag, 1)
+        self.executor = BoundedExecutor(
+            1, 1, self.tag_semaphores, NonThreadedExecutor
+        )
+
+        future = self.executor.submit(
+            self.get_task(ReturnFooTask), tag=task_tag
+        )
+        self.assertEqual(future.result(), 'foo')
+
+        # Each quota should have exactly its original capacity available.
+        self.tag_semaphores[task_tag].acquire(task_tag, blocking=False)
+        self.assert_semaphore_would_block(
+            self.tag_semaphores[task_tag], task_tag
+        )
+        self.executor._semaphore.acquire(None, blocking=False)
+        self.assert_semaphore_would_block(self.executor._semaphore, None)
+
+    def assert_semaphore_would_block(self, semaphore, tag):
+        with self.assertRaises(NoResourcesAvailable):
+            semaphore.acquire(tag, blocking=False)
 
     def test_shutdown(self):
         slow_task = self.get_sleep_task()
