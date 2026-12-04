@@ -40,6 +40,39 @@ redis_connection = Redis.new
 namespaced_redis = Redis::Namespace.new(Proc.new { Tenant.current_tenant }, redis: redis_connection)
 ```
 
+Resumable scans
+===============
+
+`scan_each` keeps its original lazy, key-by-key interface, including when a
+`Proc` namespace changes after the enumeration has started. For work that must
+stop between pages, `scan_progress` returns a resumable `Redis::Namespace::Scan`.
+It captures the namespace, match, and other scan options when it is created, and
+exposes the cursor returned by Redis separately from acknowledgement state.
+
+```ruby
+scan = namespaced_redis.scan_progress(match: 'job:*', count: 100)
+page = scan.next_page
+
+# Do not acknowledge until the page has been handed off or persisted.
+page.acknowledge
+
+# A checkpoint replays the first unacknowledged page. It never treats the last
+# yielded key as a cursor.
+checkpoint = scan.checkpoint
+scan = checkpoint.resume
+
+# A checkpoint cannot silently move to another namespace.
+other_namespace.scan_from(checkpoint) # raises Redis::Namespace::ScanNamespaceMismatch
+```
+
+Pages with no matching keys are still advanced using their non-zero cursor.
+The legacy form remains unchanged:
+
+```ruby
+namespaced_redis.scan_each(match: 'job:*') { |key| process(key) }
+enum = namespaced_redis.scan_each(match: 'job:*')
+```
+
 Installation
 ============
 

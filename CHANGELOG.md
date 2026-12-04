@@ -1,5 +1,8 @@
 ## master
 
+- Add resumable, namespace-bound scan progress records while preserving the
+  existing per-key `scan_each` interface.
+
 ## 1.11.0
 
 - CI: Name the test job for clearer output (#219)
