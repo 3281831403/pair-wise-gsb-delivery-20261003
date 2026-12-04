@@ -1924,6 +1924,125 @@ class TestFileUtils < Test::Unit::TestCase
     assert_not_equal(true, FileUtils.compare_stream(StringIO.new("contents\n"), StringIO.new("content")))
   end
 
+  class IncrementalReadStream
+    attr_reader :reads, :bytes
+
+    def initialize(chunks)
+      @chunks = chunks.dup
+      @reads = 0
+      @bytes = 0
+    end
+
+    def read(_maximum, output)
+      @reads += 1
+      chunk = @chunks.shift
+      raise IOError, "fixture read error" if chunk == :error
+      chunk = "" if chunk == :wait
+      output.replace(chunk || "")
+      @bytes += chunk.bytesize if chunk
+      chunk && output
+    end
+  end
+
+  def test_compare_stream_incremental_retains_unpaired_bytes
+    check_singleton :compare_stream_incremental
+
+    left = IncrementalReadStream.new(["ab", :wait, "cdef", nil])
+    right = IncrementalReadStream.new(["abc", "def", nil])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+
+    first = comparison.advance
+    assert_equal(:waiting, first.status)
+    assert_equal([2, 3], first.bytes)
+    assert_equal(2, first.common_prefix)
+
+    second = comparison.advance
+    assert_equal(:equal, second.status)
+    assert_equal([6, 6], second.bytes)
+    assert_equal(6, second.common_prefix)
+    assert_equal(true, comparison.result)
+
+    reads = [left.reads, right.reads]
+    again = comparison.advance
+    assert_equal(second, again)
+    assert_equal(reads, [left.reads, right.reads])
+  end
+
+  def test_compare_stream_incremental_stops_at_first_difference
+    left = IncrementalReadStream.new(["ab", :wait, "cdef"])
+    right = IncrementalReadStream.new(["abc", "xef", :error])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+
+    assert_equal(:waiting, comparison.advance.status)
+    result = comparison.advance
+    assert_equal(:different, result.status)
+    assert_equal(3, result.difference_position)
+    assert_equal([6, 6], result.bytes)
+    assert_equal(false, comparison.result)
+    assert_equal(2, right.reads)
+  end
+
+  def test_compare_stream_incremental_distinguishes_eof_waiting_and_error
+    left = IncrementalReadStream.new([:wait])
+    right = IncrementalReadStream.new([:wait])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+    result = comparison.advance
+    assert_equal(:waiting, result.status)
+    assert_equal(true, result.left_waiting?)
+    assert_equal(true, result.right_waiting?)
+
+    left = IncrementalReadStream.new(["ab", nil])
+    right = IncrementalReadStream.new(["ab", :wait, nil])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+
+    waiting = comparison.advance
+    assert_equal(:waiting, waiting.status)
+    assert_equal(true, waiting.left_eof?)
+    assert_equal(false, waiting.right_eof?)
+    assert_equal(:equal, comparison.advance.status)
+
+    left = IncrementalReadStream.new(["a", :error])
+    right = IncrementalReadStream.new(["a", nil])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+    result = comparison.advance
+    assert_equal(:error, result.status)
+    assert_equal(:left, result.error_side)
+    assert_kind_of(IOError, result.error)
+    assert_equal(1, result.common_prefix)
+  end
+
+  def test_compare_stream_incremental_does_not_drain_one_side
+    left = IncrementalReadStream.new([:wait, :wait, nil])
+    right = IncrementalReadStream.new(["abcd", "efgh", nil])
+    comparison = FileUtils.compare_stream_incremental(left, right, 2)
+
+    comparison.advance
+    assert_equal(4, right.bytes)
+    comparison.advance
+    assert_equal(4, right.bytes)
+    assert_equal(1, right.reads)
+  end
+
+  def test_compare_stream_step_keeps_active_comparison
+    left = IncrementalReadStream.new(["ab", :wait, "cdef", nil])
+    right = IncrementalReadStream.new(["abc", "def", nil])
+
+    result = FileUtils.compare_stream_step(left, right, 2)
+    assert_equal(:waiting, result.status)
+    result = FileUtils.compare_stream_step(left, right, 2)
+    assert_equal(:equal, result.status)
+
+    reads = [left.reads, right.reads]
+    result = FileUtils.compare_stream_step(left, right, 2)
+    assert_equal(reads, [left.reads, right.reads])
+    assert_equal(:equal, result.status)
+
+    other_left = IncrementalReadStream.new(["x", nil])
+    other_right = IncrementalReadStream.new(["y", nil])
+    result = FileUtils.compare_stream_step(other_left, other_right, 2)
+    assert_equal(:different, result.status)
+  end
+
   class Stream
     def initialize(f)
       @f = f

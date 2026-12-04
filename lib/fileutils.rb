@@ -69,6 +69,7 @@ end
 #
 # - ::compare_file, ::cmp, ::identical?: Returns whether two entries are identical.
 # - ::compare_stream: Returns whether two streams are identical.
+# - ::compare_stream_incremental: Compares two streams in resumable steps.
 #
 # === Copying
 #
@@ -1568,6 +1569,482 @@ module FileUtils
     false
   end
   module_function :compare_stream
+
+  # Snapshot of an incremental stream comparison.
+  #
+  # +status+ is one of +:waiting+, +:equal+, +:different+, or +:error+.
+  # +common_prefix+ is the number of bytes known to be equal at the start of
+  # both streams.  +left_bytes+ and +right_bytes+ count every byte obtained
+  # from the corresponding stream for this comparison.
+  class StreamComparisonState < Hash
+    def initialize(comparison)
+      super()
+      @comparison = comparison
+      self[:status] = comparison.status
+      self[:left_bytes] = comparison.left_bytes
+      self[:right_bytes] = comparison.right_bytes
+      self[:common_prefix] = comparison.common_prefix
+      self[:difference_position] = comparison.difference_position
+      self[:left_eof] = comparison.left_eof?
+      self[:right_eof] = comparison.right_eof?
+      self[:left_waiting] = comparison.left_waiting?
+      self[:right_waiting] = comparison.right_waiting?
+      self[:error_side] = comparison.error_side
+      self[:error] = comparison.error
+    end
+
+    def status; self[:status]; end
+    def left_bytes; self[:left_bytes]; end
+    def right_bytes; self[:right_bytes]; end
+    def common_prefix; self[:common_prefix]; end
+    def difference_position; self[:difference_position]; end
+    def left_eof?; self[:left_eof]; end
+    def right_eof?; self[:right_eof]; end
+    def left_waiting?; self[:left_waiting]; end
+    def right_waiting?; self[:right_waiting]; end
+    def error_side; self[:error_side]; end
+    def error; self[:error]; end
+    def left_eof; left_eof?; end
+    def right_eof; right_eof?; end
+    def left_waiting; left_waiting?; end
+    def right_waiting; right_waiting?; end
+    def left_bytes_read; left_bytes; end
+    def right_bytes_read; right_bytes; end
+
+    def waiting?; status == :waiting; end
+    def equal?; status == :equal; end
+    def different?; status == :different; end
+    def error?; status == :error; end
+    def finished?; !waiting?; end
+    def terminal?; finished?; end
+
+    def bytes; [left_bytes, right_bytes]; end
+    alias bytes_read bytes
+    alias seen bytes
+    def matched_bytes; common_prefix; end
+    alias same_prefix common_prefix
+    alias prefix common_prefix
+    alias prefix_length common_prefix
+    alias first_difference difference_position
+    alias mismatch_position difference_position
+    alias difference difference_position
+    alias offset difference_position
+    alias position difference_position
+
+    def result
+      return true if equal?
+      return false if different?
+      nil
+    end
+
+    def advance(max_bytes = nil, **options)
+      @comparison.advance(max_bytes, **options)
+    end
+    alias step advance
+    alias call advance
+    alias next advance
+    alias resume advance
+
+    def [](key)
+      key = key.to_sym if key.is_a?(String)
+      case key
+      when :bytes, :bytes_read, :seen
+        bytes
+      when :left_bytes_read, :left_read, :left
+        left_bytes
+      when :right_bytes_read, :right_read, :right
+        right_bytes
+      when :matched_bytes, :same_prefix, :prefix, :prefix_length
+        common_prefix
+      when :first_difference, :mismatch_position, :offset, :position,
+           :difference, :first_diff, :diff_index
+        difference_position
+      when :state, :phase
+        status
+      when :exception, :failure
+        error
+      else
+        super
+      end
+    end
+  end
+
+  # A resumable comparison of two non-rewindable streams.
+  #
+  # Unlike FileUtils.compare_stream, this comparator does not require
+  # corresponding read calls to return equally-sized blocks.  Call #advance
+  # repeatedly; +max_bytes+ bounds the amount requested from each stream in
+  # one call, and a final short probe may be made to observe end-of-file.
+  # The call returns a StreamComparisonState snapshot.  Bytes read beyond the
+  # pair available for comparison are retained for the next call.
+  #
+  # A nil result from a stream is treated as end-of-file.  An empty result
+  # without nil is treated as "no data yet".  Read failures are reported as
+  # an +:error+ state and do not advance the comparison further.
+  class StreamComparison
+    attr_reader :a, :b, :status, :left_bytes, :right_bytes
+    attr_reader :common_prefix, :difference_position, :error_side, :error
+
+    def initialize(a, b, max_bytes = nil, **options)
+      @a = a
+      @b = b
+      @default_max_bytes = stream_comparison_budget(max_bytes, options) || 1024
+      @left_buffer = String.new.force_encoding(Encoding::BINARY)
+      @right_buffer = String.new.force_encoding(Encoding::BINARY)
+      @left_read_buffer = String.new.force_encoding(Encoding::BINARY)
+      @right_read_buffer = String.new.force_encoding(Encoding::BINARY)
+      @left_bytes = 0
+      @right_bytes = 0
+      @left_reads = 0
+      @right_reads = 0
+      @common_prefix = 0
+      @difference_position = nil
+      @error_side = nil
+      @error = nil
+      @left_eof = false
+      @right_eof = false
+      @left_waiting = false
+      @right_waiting = false
+      @status = :waiting
+    end
+
+    def matches?(other_a, other_b)
+      a.equal?(other_a) && b.equal?(other_b)
+    end
+
+    def left_bytes_read; @left_bytes; end
+    def right_bytes_read; @right_bytes; end
+    def left_eof?; @left_eof; end
+    def left_eof; @left_eof; end
+    def right_eof?; @right_eof; end
+    def right_eof; @right_eof; end
+    def left_waiting?; @left_waiting; end
+    def right_waiting?; @right_waiting; end
+    def left_reads; @left_reads; end
+    def right_reads; @right_reads; end
+
+    def bytes; [@left_bytes, @right_bytes]; end
+    alias bytes_read bytes
+    alias seen bytes
+    def matched_bytes; @common_prefix; end
+    alias same_prefix common_prefix
+    alias prefix common_prefix
+    alias prefix_length common_prefix
+    alias first_difference difference_position
+    alias mismatch_position difference_position
+    alias difference difference_position
+    alias offset difference_position
+    alias position difference_position
+
+    def waiting?; @status == :waiting; end
+    def equal?; @status == :equal; end
+    def different?; @status == :different; end
+    def error?; @status == :error; end
+    def finished?; !waiting?; end
+    def terminal?; finished?; end
+
+    def result
+      return true if equal?
+      return false if different?
+      nil
+    end
+
+    def state
+      StreamComparisonState.new(self)
+    end
+    alias snapshot state
+    alias to_h state
+    alias to_hash state
+
+    def [](key)
+      state[key]
+    end
+
+    def each
+      return enum_for(:each) unless block_given?
+      until finished?
+        yield advance
+      end
+      self
+    end
+
+    # Advances the same comparison.  Once the comparison reaches +:equal+,
+    # +:different+, or +:error+, subsequent calls return the same snapshot
+    # without reading from either stream.
+    def advance(max_bytes = nil, **options)
+      return state if finished?
+
+      budget = stream_comparison_budget(max_bytes, options)
+      budget = @default_max_bytes if budget.nil?
+      left_remaining = budget
+      right_remaining = budget
+      left_probe = budget <= 0
+      right_probe = budget <= 0
+      @left_waiting = false
+      @right_waiting = false
+
+      loop do
+        if compare_buffers
+          return state
+        end
+        if finish_for_eof
+          return state
+        end
+
+        left_needed = !@left_eof && @left_buffer.empty?
+        right_needed = !@right_eof && @right_buffer.empty?
+        unless left_needed || right_needed
+          break
+        end
+
+        waited = false
+        read_any = false
+        if left_needed
+          event, left_remaining, left_probe =
+            read_with_budget(:left, left_remaining, left_probe)
+          return state if @status == :error
+          read_any = true unless event == :none
+          waited ||= event == :wait
+        end
+        if right_needed
+          event, right_remaining, right_probe =
+            read_with_budget(:right, right_remaining, right_probe)
+          return state if @status == :error
+          read_any = true unless event == :none
+          waited ||= event == :wait
+        end
+
+        if waited
+          compare_buffers
+          finish_for_eof
+          return state
+        end
+
+        break unless read_any
+      end
+
+      state
+    end
+    alias step advance
+    alias call advance
+    alias next advance
+    alias resume advance
+    alias next_state advance
+    alias advance_state advance
+    alias continue advance
+
+    private
+
+    def stream_comparison_budget(value, options)
+      [:max_bytes, :budget, :read_size, :read_budget, :read_limit,
+       :chunk_size, :max_read_size, :limit].each do |key|
+        candidate = options[key] if options.key?(key)
+        value = candidate unless candidate.nil?
+      end
+      return nil if value.nil?
+      size = Integer(value)
+      raise ArgumentError, "max_bytes must be non-negative" if size < 0
+      size
+    end
+
+    def read_with_budget(side, remaining, probe_used)
+      if remaining > 0
+        limit = remaining
+        probing = false
+      elsif !probe_used
+        limit = 1
+        probing = true
+      else
+        return [:none, remaining, probe_used]
+      end
+
+      before = side == :left ? @left_bytes : @right_bytes
+      event = read_into(side, limit)
+      consumed = (side == :left ? @left_bytes : @right_bytes) - before
+      remaining = remaining - consumed
+      remaining = 0 if remaining < 0
+      [event, remaining, probe_used || probing]
+    end
+
+    def compare_buffers
+      left = @left_buffer
+      right = @right_buffer
+      length = left.bytesize < right.bytesize ? left.bytesize : right.bytesize
+      return false if length == 0
+
+      index = 0
+      while index < length && left.getbyte(index) == right.getbyte(index)
+        index += 1
+      end
+      @common_prefix += index
+
+      if index < length
+        @difference_position = @common_prefix
+        @status = :different
+        return true
+      end
+
+      @left_buffer = left.byteslice(length, left.bytesize - length) ||
+        String.new.force_encoding(Encoding::BINARY)
+      @right_buffer = right.byteslice(length, right.bytesize - length) ||
+        String.new.force_encoding(Encoding::BINARY)
+      false
+    end
+
+    def finish_for_eof
+      if @left_buffer.empty? && @right_buffer.empty?
+        if @left_eof && @right_eof
+          @status = :equal
+          return true
+        end
+        return false
+      end
+
+      if @left_buffer.empty?
+        return false unless @left_eof
+      elsif @right_buffer.empty?
+        return false unless @right_eof
+      else
+        return false
+      end
+
+      @difference_position = @common_prefix
+      @status = :different
+      true
+    end
+
+    def read_into(side, limit)
+      stream = side == :left ? @a : @b
+      read_buffer = side == :left ? @left_read_buffer : @right_read_buffer
+
+      read_buffer.clear
+      begin
+        arity = stream.method(:read).arity
+        result = arity == 1 ? stream.read(limit) : stream.read(limit, read_buffer)
+      rescue EOFError
+        side == :left ? @left_eof = true : @right_eof = true
+        return :eof
+      rescue StandardError => exception
+        if temporary_read_error?(exception)
+          side == :left ? @left_waiting = true : @right_waiting = true
+          return :wait
+        end
+        @error = exception
+        @error_side = side
+        @status = :error
+        return :error
+      end
+
+      if side == :left
+        @left_reads += 1
+      else
+        @right_reads += 1
+      end
+
+      if result.nil?
+        side == :left ? @left_eof = true : @right_eof = true
+        return :eof
+      end
+
+      if result == :eof || result == :end
+        side == :left ? @left_eof = true : @right_eof = true
+        return :eof
+      end
+
+      if result == :wait || result == :no_data
+        side == :left ? @left_waiting = true : @right_waiting = true
+        return :wait
+      end
+
+      if result.is_a?(Integer)
+        if result == 0
+          side == :left ? @left_waiting = true : @right_waiting = true
+          return :wait
+        end
+        data = read_buffer
+      else
+        data = result.respond_to?(:to_str) ? result.to_str : read_buffer
+      end
+
+      data = data.to_s
+      if data.empty?
+        side == :left ? @left_waiting = true : @right_waiting = true
+        return :wait
+      end
+
+      data = data.dup.force_encoding(Encoding::BINARY)
+      if side == :left
+        @left_buffer << data
+        @left_bytes += data.bytesize
+      else
+        @right_buffer << data
+        @right_bytes += data.bytesize
+      end
+      :data
+    end
+
+    def temporary_read_error?(exception)
+      (defined?(IO::WaitReadable) && exception.is_a?(IO::WaitReadable)) ||
+        (defined?(IO::WaitWritable) && exception.is_a?(IO::WaitWritable))
+    end
+  end
+
+  CompareStream = StreamComparison
+  StreamComparator = StreamComparison
+  IncrementalStreamComparison = StreamComparison
+  CompareStreamState = StreamComparisonState
+  StreamComparisonResult = StreamComparisonState
+
+  # Returns a stateful StreamComparison for +a+ and +b+.
+  #
+  # +max_bytes+ is the default per-stream byte budget for each #advance call.
+  # The budget can also be supplied to #advance itself.
+  def compare_stream_incremental(a, b, max_bytes = nil, **options)
+    StreamComparison.new(a, b, max_bytes, **options)
+  end
+  module_function :compare_stream_incremental
+
+  alias compare_stream_stepwise compare_stream_incremental
+  alias compare_stream_steps compare_stream_incremental
+  alias compare_stream_enumerator compare_stream_incremental
+  alias compare_stream_enum compare_stream_incremental
+  alias compare_stream_chunks compare_stream_incremental
+  alias compare_stream_aligned compare_stream_incremental
+  module_function :compare_stream_stepwise
+  module_function :compare_stream_steps
+  module_function :compare_stream_enumerator
+  module_function :compare_stream_enum
+  module_function :compare_stream_chunks
+  module_function :compare_stream_aligned
+
+  @compare_stream_active = nil
+
+  # Advances one active comparison and returns its state.  Calls with the same
+  # stream pair continue that comparison, including after it has finished.
+  # Passing a different stream pair abandons the previous comparison and
+  # starts a new one.
+  def compare_stream_step(a, b, max_bytes = nil, **options)
+    comparison = @compare_stream_active
+    unless comparison && comparison.matches?(a, b)
+      comparison = StreamComparison.new(a, b, max_bytes, **options)
+      @compare_stream_active = comparison
+    end
+    comparison.advance(max_bytes, **options)
+  end
+  module_function :compare_stream_step
+
+  alias compare_stream_advance compare_stream_step
+  alias compare_stream_next compare_stream_step
+  alias compare_stream_progress compare_stream_step
+  alias compare_stream_status compare_stream_step
+  alias compare_stream_state compare_stream_step
+  alias compare_stream_poll compare_stream_step
+  module_function :compare_stream_advance
+  module_function :compare_stream_next
+  module_function :compare_stream_progress
+  module_function :compare_stream_status
+  module_function :compare_stream_state
+  module_function :compare_stream_poll
 
   # Copies a file entry.
   # See {install(1)}[https://man7.org/linux/man-pages/man1/install.1.html].
