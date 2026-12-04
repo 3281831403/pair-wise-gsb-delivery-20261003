@@ -552,6 +552,7 @@ class TaskHubGrpcWorker:
             resiliency_options: GrpcWorkerResiliencyOptions | None = None,
             concurrency_options: ConcurrencyOptions | None = None,
             maximum_timer_interval: timedelta | None = DEFAULT_MAXIMUM_TIMER_INTERVAL,
+            timer_chunking_mode: task.TimerChunkingMode = task.TimerChunkingMode.RELATIVE_TO_NOW,
             payload_store: PayloadStore | None = None,
             data_converter: DataConverter | None = None,
             exception_properties_provider: ExceptionPropertiesProvider | None = None,
@@ -603,6 +604,7 @@ class TaskHubGrpcWorker:
 
         self._async_worker_manager = _AsyncWorkerManager(self._concurrency_options, self._logger)
         self._maximum_timer_interval = maximum_timer_interval
+        self._timer_chunking_mode = timer_chunking_mode
         self._work_item_filters: WorkItemFilters | None = None
         self._auto_generate_work_item_filters: bool = False
         self._runLoop: Thread | None = None
@@ -621,6 +623,11 @@ class TaskHubGrpcWorker:
     def maximum_timer_interval(self) -> timedelta | None:
         """Get the configured maximum timer interval for long timer chunking."""
         return self._maximum_timer_interval
+
+    @property
+    def timer_chunking_mode(self) -> task.TimerChunkingMode:
+        """Get the configured chunk boundary mode for long timers."""
+        return self._timer_chunking_mode
 
     @property
     def emit_trace_spans(self) -> bool:
@@ -1255,6 +1262,7 @@ class TaskHubGrpcWorker:
                 self._registry, self._logger,
                 persisted_orch_span_id=persisted_orch_span_id,
                 maximum_timer_interval=self.maximum_timer_interval,
+                timer_chunking_mode=self.timer_chunking_mode,
                 data_converter=self._data_converter,
                 exception_properties_provider=self._exception_properties_provider)
             with tracing.suppress_span_emission(not self._emit_trace_spans):
@@ -1632,6 +1640,7 @@ class _RuntimeOrchestrationContext(task.OrchestrationContext):
                  registry: _Registry,
                  data_converter: DataConverter,
                  maximum_timer_interval: timedelta | None = DEFAULT_MAXIMUM_TIMER_INTERVAL,
+                 timer_chunking_mode: task.TimerChunkingMode = task.TimerChunkingMode.RELATIVE_TO_NOW,
                  exception_properties_provider: ExceptionPropertiesProvider | None = None,
                  logger: logging.Logger | None = None,
                  ):
@@ -1666,6 +1675,7 @@ class _RuntimeOrchestrationContext(task.OrchestrationContext):
         self._parent_trace_context: pb.TraceContext | None = None
         self._orchestration_trace_context: pb.TraceContext | None = None
         self._maximum_timer_interval = maximum_timer_interval
+        self._timer_chunking_mode = timer_chunking_mode
         self._data_converter = data_converter
         self._exception_properties_provider = exception_properties_provider
         self._logger = logger
@@ -1891,7 +1901,15 @@ class _RuntimeOrchestrationContext(task.OrchestrationContext):
             and self._maximum_timer_interval > timedelta(0)
             and self.current_utc_datetime + self._maximum_timer_interval < final_fire_at
         ):
-            timer_task = task.TimerTask(final_fire_at, self._maximum_timer_interval)
+            timer_task = task.TimerTask(
+                final_fire_at,
+                self._maximum_timer_interval,
+                chunking_mode=self._timer_chunking_mode,
+            )
+            if self._timer_chunking_mode is task.TimerChunkingMode.FIXED_PLAN:
+                # Anchor fixed-plan boundaries at the original scheduling time
+                # so the first and every later chunk aligns with this plan.
+                timer_task._plan_start = self.current_utc_datetime  # pyright: ignore[reportPrivateUsage]
             next_fire_at = timer_task._get_next_fire_at(self.current_utc_datetime)  # pyright: ignore[reportPrivateUsage]
         else:
             timer_task = task.TimerTask()
@@ -2362,12 +2380,14 @@ class _OrchestrationExecutor:
         data_converter: DataConverter,
         persisted_orch_span_id: str | None = None,
         maximum_timer_interval: timedelta | None = DEFAULT_MAXIMUM_TIMER_INTERVAL,
+        timer_chunking_mode: task.TimerChunkingMode = task.TimerChunkingMode.RELATIVE_TO_NOW,
         exception_properties_provider: ExceptionPropertiesProvider | None = None,
     ):
         self._registry = registry
         self._logger = logger
         self._data_converter = data_converter
         self._maximum_timer_interval = maximum_timer_interval
+        self._timer_chunking_mode = timer_chunking_mode
         self._exception_properties_provider = exception_properties_provider
         self._is_suspended = False
         self._suspended_events: list[pb.HistoryEvent] = []
@@ -2432,6 +2452,7 @@ class _OrchestrationExecutor:
             instance_id,
             self._registry,
             maximum_timer_interval=self._maximum_timer_interval,
+            timer_chunking_mode=self._timer_chunking_mode,
             data_converter=self._data_converter,
             exception_properties_provider=self._exception_properties_provider,
             logger=self._logger,
@@ -2787,7 +2808,19 @@ class _OrchestrationExecutor:
                 # Do not schedule another chunk, retry work, or resume user code.
                 if ctx._is_complete:  # pyright: ignore[reportPrivateUsage]
                     return
-                next_fire_at = timer_task._handle_timer_fired(event.timerFired.fireAt.ToDatetime())  # pyright: ignore[reportPrivateUsage]
+                next_fire_at = timer_task._handle_timer_fired(  # pyright: ignore[reportPrivateUsage]
+                    event.timerFired.fireAt.ToDatetime(),
+                    ctx.current_utc_datetime,
+                )
+                skipped_before = len(timer_task.skipped_fire_ats)
+                newly_skipped = timer_task.skipped_fire_ats[skipped_before:]
+                for skipped_fire_at in newly_skipped:
+                    if not ctx.is_replaying:
+                        self._logger.info(
+                            f"{ctx.instance_id}: Fixed-plan timer (id={timer_id}) skipped an "
+                            f"overdue chunk boundary at {skipped_fire_at.isoformat()} without "
+                            f"scheduling a timer; waiting for {next_fire_at}."
+                        )
                 if next_fire_at is not None:
                     id = ctx.next_sequence_number()
                     new_action = ph.new_create_timer_action(id, next_fire_at)

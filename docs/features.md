@@ -140,6 +140,38 @@ Orchestrations can schedule durable timers using the `create_timer` API. These t
 meaning that they will survive orchestrator restarts and will fire even if the orchestrator is not
 actively in memory. Durable timers can be of any duration, from milliseconds to months.
 
+#### Long timer chunking
+
+Some durability providers cap how far into the future a single timer can be scheduled. The worker
+therefore splits a timer longer than `maximum_timer_interval` into a sequence of shorter chunks and
+re-schedules the next chunk each time the previous one fires. The default `maximum_timer_interval`
+is three days; passing `None` disables chunking for providers (such as the Durable Task Scheduler)
+that support long timers natively.
+
+Where the chunk boundaries land when a `timerFired` notification is processed later than planned is
+controlled by `timer_chunking_mode`:
+
+- `TimerChunkingMode.RELATIVE_TO_NOW` (the default) measures every chunk from the time the previous
+  chunk fired. A delayed notification shifts every later boundary, so the timer can finish later
+  than its original deadline. This preserves the historical behavior.
+- `TimerChunkingMode.FIXED_PLAN` keeps the boundaries computed when the timer was first scheduled.
+  When a notification arrives late, boundaries that are already in the past are acknowledged and
+  skipped in a single step without issuing a timer for each one, and the worker only requests the
+  next boundary still in the future. The final deadline never moves and no timer is ever scheduled
+  in the past. Skipped boundaries are exposed on the waiting task via `TimerTask.skipped_fire_ats`,
+  while `TimerTask.final_fire_at` identifies the deadline the active wait is heading toward.
+
+```python
+from datetime import timedelta
+from durabletask import task, worker
+
+worker = worker.TaskHubGrpcWorker(
+    host_address="localhost:50051",
+    maximum_timer_interval=timedelta(days=3),
+    timer_chunking_mode=task.TimerChunkingMode.FIXED_PLAN,
+)
+```
+
 ### Sub-orchestrations
 
 Orchestrations can start child orchestrations using the `call_sub_orchestrator` API. Child

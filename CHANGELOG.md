@@ -9,6 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ADDED
 
+- Added `TimerChunkingMode` and a `timer_chunking_mode` worker option controlling how long timers
+are split into chunks. The new `TimerChunkingMode.FIXED_PLAN` mode keeps the chunk boundaries
+computed when the timer was first scheduled: when a `timerFired` notification arrives late, overdue
+boundaries are acknowledged and skipped in one step (no per-segment timer requests) and only the
+next future boundary is requested, so the final deadline never moves and no timer is scheduled in
+the past. Skipped boundaries and the active deadline are observable on `TimerTask` via
+`skipped_fire_ats` and `final_fire_at`. The historical re-anchoring behavior remains available as
+`TimerChunkingMode.RELATIVE_TO_NOW`, which is still the default.
 - Added public `OrchestrationIdReusePolicy` with typed deduplication statuses for
 synchronous and asynchronous orchestration scheduling, including legacy
 `OrchestrationStatus.CANCELED`. Omission preserves backend defaults; existing

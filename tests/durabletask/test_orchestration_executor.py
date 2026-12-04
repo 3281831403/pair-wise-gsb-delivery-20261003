@@ -3857,6 +3857,288 @@ def test_entity_call_success_over_old_protocol_round_trips_result(entity_result)
     assert json.loads(complete_action.result.value) == entity_result
 
 
+def _fixed_plan_executor() -> tuple[worker._OrchestrationExecutor, str]:
+    def orchestrator(ctx: task.OrchestrationContext, _):
+        due_time = ctx.current_utc_datetime + timedelta(seconds=25)
+        yield ctx.create_timer(due_time)
+        return "done"
+
+    registry = worker._Registry()
+    name = registry.add_orchestrator(orchestrator)
+    executor = worker._OrchestrationExecutor(
+        registry,
+        TEST_LOGGER,
+        JsonDataConverter(),
+        maximum_timer_interval=timedelta(seconds=10),
+        timer_chunking_mode=task.TimerChunkingMode.FIXED_PLAN,
+    )
+    return executor, name
+
+
+def test_fixed_plan_timer_schedules_first_planned_boundary():
+    """A fixed-plan timer initially requests the first plan boundary."""
+    executor, name = _fixed_plan_executor()
+    start = datetime(2020, 1, 1)
+
+    result = executor.execute(
+        TEST_INSTANCE_ID,
+        [],
+        [
+            helpers.new_orchestrator_started_event(start),
+            helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        ],
+    )
+
+    assert len(result.actions) == 1
+    assert result.actions[0].id == 1
+    assert result.actions[0].HasField("createTimer")
+    assert result.actions[0].createTimer.fireAt.ToDatetime() == start + timedelta(seconds=10)
+
+
+def test_fixed_plan_timer_skips_overdue_boundary_and_waits_on_future_one():
+    """The headline scenario: boundary 20 is already past, so only 25 is
+    requested and no timer is (re)issued for the overdue chunk at 20."""
+    executor, name = _fixed_plan_executor()
+    start = datetime(2020, 1, 1)
+    boundary_10 = start + timedelta(seconds=10)
+    boundary_20 = start + timedelta(seconds=20)
+    final_25 = start + timedelta(seconds=25)
+    late_processing_time = start + timedelta(seconds=21)
+
+    old_events = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+    ]
+    # The orchestration clock is advanced to 21 by the orchestratorStarted
+    # event that precedes the late timerFired for the chunk scheduled at 10.
+    new_events = [
+        helpers.new_orchestrator_started_event(late_processing_time),
+        helpers.new_timer_fired_event(1, boundary_10),
+    ]
+
+    result = executor.execute(TEST_INSTANCE_ID, old_events, new_events)
+
+    assert len(result.actions) == 1
+    action = result.actions[0]
+    assert action.id == 2
+    assert action.HasField("createTimer")
+    # Only the final deadline is requested; nothing is scheduled in the past.
+    assert action.createTimer.fireAt.ToDatetime() == final_25
+    assert action.createTimer.fireAt.ToDatetime() > late_processing_time
+
+    # The overdue boundary 20 was never turned into a createTimer action; the
+    # only request emitted is the future deadline at 25.
+    scheduled_fire_ats = [a.createTimer.fireAt.ToDatetime() for a in result.actions if a.HasField("createTimer")]
+    assert boundary_20 not in scheduled_fire_ats
+    assert scheduled_fire_ats == [final_25]
+
+
+def test_fixed_plan_timer_completes_at_final_deadline():
+    """After waiting on 25, its timerFired completes the orchestration."""
+    executor, name = _fixed_plan_executor()
+    start = datetime(2020, 1, 1)
+    boundary_10 = start + timedelta(seconds=10)
+    final_25 = start + timedelta(seconds=25)
+
+    old_events = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+        helpers.new_orchestrator_started_event(start + timedelta(seconds=21)),
+        helpers.new_timer_fired_event(1, boundary_10),
+        helpers.new_timer_created_event(2, final_25),
+    ]
+    new_events = [
+        helpers.new_orchestrator_started_event(final_25),
+        helpers.new_timer_fired_event(2, final_25),
+    ]
+
+    result = executor.execute(TEST_INSTANCE_ID, old_events, new_events)
+    completion = get_and_validate_complete_orchestration_action_list(1, result.actions)
+    assert completion.orchestrationStatus == pb.ORCHESTRATION_STATUS_COMPLETED
+    assert completion.result.value == '"done"'
+
+
+def test_fixed_plan_replay_with_same_events_schedules_single_wait():
+    """Replaying the already-confirmed late events with the same startup
+    parameters does not produce a second pending wait."""
+    first_executor, name = _fixed_plan_executor()
+    start = datetime(2020, 1, 1)
+    boundary_10 = start + timedelta(seconds=10)
+    final_25 = start + timedelta(seconds=25)
+
+    old_events = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+    ]
+    late_events = [
+        helpers.new_orchestrator_started_event(start + timedelta(seconds=21)),
+        helpers.new_timer_fired_event(1, boundary_10),
+    ]
+
+    # Original processing of the late notification schedules one wait at 25.
+    first = first_executor.execute(TEST_INSTANCE_ID, old_events, late_events)
+    assert [a.createTimer.fireAt.ToDatetime() for a in first.actions] == [final_25]
+
+    # A fresh executor with identical parameters replays the same confirmed
+    # events. The timer at 25 is already part of history, so no additional
+    # createTimer action (a second wait) is emitted.
+    confirmed_history = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+        *late_events,
+        helpers.new_timer_created_event(2, final_25),
+    ]
+    replay_executor, _ = _fixed_plan_executor()
+    replayed = replay_executor.execute(
+        TEST_INSTANCE_ID,
+        confirmed_history,
+        [helpers.new_orchestrator_started_event(start + timedelta(seconds=21))],
+    )
+    timer_actions = [a for a in replayed.actions if a.HasField("createTimer")]
+    assert len(timer_actions) == 0
+
+
+def test_fixed_plan_skips_multiple_overdue_boundaries_at_once():
+    """A very late notification overtakes several boundaries in one step."""
+    def orchestrator(ctx: task.OrchestrationContext, _):
+        yield ctx.create_timer(ctx.current_utc_datetime + timedelta(seconds=45))
+        return "done"
+
+    registry = worker._Registry()
+    name = registry.add_orchestrator(orchestrator)
+    executor = worker._OrchestrationExecutor(
+        registry,
+        TEST_LOGGER,
+        JsonDataConverter(),
+        maximum_timer_interval=timedelta(seconds=10),
+        timer_chunking_mode=task.TimerChunkingMode.FIXED_PLAN,
+    )
+    start = datetime(2020, 1, 1)
+    boundary_10 = start + timedelta(seconds=10)
+
+    old_events = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+    ]
+    new_events = [
+        helpers.new_orchestrator_started_event(start + timedelta(seconds=41)),
+        helpers.new_timer_fired_event(1, boundary_10),
+    ]
+
+    result = executor.execute(TEST_INSTANCE_ID, old_events, new_events)
+    timer_actions = [a for a in result.actions if a.HasField("createTimer")]
+    assert len(timer_actions) == 1
+    # Boundaries 20, 30, 40 are skipped; the only request is the deadline 45.
+    assert timer_actions[0].createTimer.fireAt.ToDatetime() == start + timedelta(seconds=45)
+
+
+def test_relative_to_now_mode_rebases_late_boundary():
+    """The legacy mode keeps measuring chunks from the processing time, so a
+    late notification is measured from the fired chunk rather than the fixed
+    plan, keeping the historical behavior in its own configuration."""
+    def orchestrator(ctx: task.OrchestrationContext, _):
+        yield ctx.create_timer(ctx.current_utc_datetime + timedelta(seconds=25))
+        return "done"
+
+    registry = worker._Registry()
+    name = registry.add_orchestrator(orchestrator)
+    executor = worker._OrchestrationExecutor(
+        registry,
+        TEST_LOGGER,
+        JsonDataConverter(),
+        maximum_timer_interval=timedelta(seconds=10),
+        timer_chunking_mode=task.TimerChunkingMode.RELATIVE_TO_NOW,
+    )
+    start = datetime(2020, 1, 1)
+    boundary_10 = start + timedelta(seconds=10)
+
+    old_events = [
+        helpers.new_orchestrator_started_event(start),
+        helpers.new_execution_started_event(name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_timer_created_event(1, boundary_10),
+    ]
+    new_events = [
+        helpers.new_orchestrator_started_event(start + timedelta(seconds=21)),
+        helpers.new_timer_fired_event(1, boundary_10),
+    ]
+
+    result = executor.execute(TEST_INSTANCE_ID, old_events, new_events)
+    timer_actions = [a for a in result.actions if a.HasField("createTimer")]
+    assert len(timer_actions) == 1
+    # Legacy behavior derives the next chunk from the chunk that just fired
+    # (10 + interval -> 20) and does not treat the planned boundary 20 as an
+    # overdue, skippable segment the way fixed-plan mode does.
+    assert timer_actions[0].createTimer.fireAt.ToDatetime() == start + timedelta(seconds=20)
+
+
+def test_fixed_plan_exact_remaining_interval_stays_on_plan():
+    """When the remaining time equals the interval exactly, the fixed plan
+    still lands on the next planned boundary instead of re-anchoring."""
+    start = datetime(2020, 1, 1)
+    final_25 = start + timedelta(seconds=25)
+    timer_task = task.TimerTask(
+        final_25,
+        timedelta(seconds=10),
+        chunking_mode=task.TimerChunkingMode.FIXED_PLAN,
+    )
+    timer_task._plan_start = start  # pyright: ignore[reportPrivateUsage]
+
+    # Chunk scheduled at 10 fires while the clock is exactly at 15.
+    next_fire_at = timer_task._handle_timer_fired(  # pyright: ignore[reportPrivateUsage]
+        start + timedelta(seconds=10),
+        start + timedelta(seconds=15),
+    )
+    assert next_fire_at == start + timedelta(seconds=20)
+    assert timer_task.skipped_fire_ats == ()
+
+
+def test_duplicate_timer_fired_is_idempotent_for_completed_timer():
+    """A redelivered timerFired for a finished timer does not raise or create
+    another wait."""
+    start = datetime(2020, 1, 1)
+    final_5 = start + timedelta(seconds=5)
+    timer_task = task.TimerTask(final_5, timedelta(seconds=10))
+
+    assert timer_task._handle_timer_fired(final_5, final_5) is None  # pyright: ignore[reportPrivateUsage]
+    assert timer_task.is_complete
+    assert timer_task._handle_timer_fired(final_5, final_5) is None  # pyright: ignore[reportPrivateUsage]
+    assert timer_task.is_complete
+
+
+def test_fixed_plan_timer_records_skipped_boundaries_on_task():
+    """The waiting timer exposes which planned segments were acknowledged and
+    skipped, providing a verifiable history alongside the active wait."""
+    start = datetime(2020, 1, 1)
+    final_45 = start + timedelta(seconds=45)
+    timer_task = task.TimerTask(
+        final_45,
+        timedelta(seconds=10),
+        chunking_mode=task.TimerChunkingMode.FIXED_PLAN,
+    )
+    timer_task._plan_start = start  # pyright: ignore[reportPrivateUsage]
+    assert timer_task.is_chunked
+    assert timer_task.final_fire_at == final_45
+    assert timer_task.skipped_fire_ats == ()
+
+    # First chunk (scheduled at 10) is processed when the clock is already 41.
+    next_fire_at = timer_task._handle_timer_fired(  # pyright: ignore[reportPrivateUsage]
+        start + timedelta(seconds=10),
+        start + timedelta(seconds=41),
+    )
+
+    assert next_fire_at == final_45
+    assert timer_task.skipped_fire_ats == (
+        start + timedelta(seconds=20),
+        start + timedelta(seconds=30),
+        start + timedelta(seconds=40),
+    )
+
+
 def get_and_validate_complete_orchestration_action_list(expected_action_count: int, actions: list[pb.OrchestratorAction]) -> pb.CompleteOrchestrationAction:
     assert len(actions) == expected_action_count
     assert type(actions[-1]) is pb.OrchestratorAction

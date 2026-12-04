@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from typing import Any, Generic, TypeAlias, TypeVar, cast, overload
 
 from durabletask.entities import DurableEntity, EntityInstanceId, EntityLock, EntityContext
@@ -859,31 +860,130 @@ class RetryableTask(CompletableTask[T]):
         return timedelta(seconds=next_delay_f)
 
 
+class TimerChunkingMode(Enum):
+    """Controls how a long timer is split into backend-sized chunks.
+
+    A timer whose duration exceeds the worker's maximum timer interval is
+    broken into a sequence of shorter timers. The mode selects where the
+    boundaries between those chunks are placed when a chunk's
+    ``timerFired`` notification is processed later than originally planned.
+    """
+
+    RELATIVE_TO_NOW = 1
+    """Recompute chunk boundaries from the processing time of each chunk.
+
+    Every chunk is scheduled ``maximum_timer_interval`` after the moment the
+    previous chunk fired. A delayed notification therefore shifts every later
+    boundary, and a timer can take longer than its original duration. This is
+    the historical behavior and remains the default.
+    """
+
+    FIXED_PLAN = 2
+    """Keep the boundaries computed when the timer was first scheduled.
+
+    Chunk boundaries always land on fixed offsets from the original start, up
+    to the final deadline. When a notification arrives late, any boundary that
+    is already in the past is acknowledged and skipped in a single step without
+    issuing a timer for it, and only the next future boundary is requested. The
+    final deadline never moves and no timer is ever scheduled in the past.
+    """
+
+
 class TimerTask(CancellableTask[None]):
     def __init__(self, final_fire_at: datetime | None = None,
-                 maximum_timer_interval: timedelta | None = None):
+                 maximum_timer_interval: timedelta | None = None,
+                 chunking_mode: TimerChunkingMode = TimerChunkingMode.RELATIVE_TO_NOW):
         super().__init__()
         self._final_fire_at = final_fire_at
         self._maximum_timer_interval = maximum_timer_interval
+        self._chunking_mode = chunking_mode
+        # Boundaries that elapsed before their timerFired notification was
+        # processed, recorded for fixed-plan timers so replays and diagnostics
+        # can show which chunks were acknowledged without being scheduled.
+        self._skipped_fire_ats: list[datetime] = []
+        # The anchor from which fixed-plan boundaries are measured. It is set
+        # lazily on the first boundary computation so a chunked timer created
+        # before its orchestration clock is advanced still plans from its
+        # original scheduling time.
+        self._plan_start: datetime | None = None
+
+    @property
+    def is_chunked(self) -> bool:
+        """True when the timer is being tracked as a sequence of chunks."""
+        return self._final_fire_at is not None and self._maximum_timer_interval is not None
+
+    @property
+    def final_fire_at(self) -> datetime | None:
+        """The ultimate deadline the chunked timer is waiting for."""
+        return self._final_fire_at
+
+    @property
+    def skipped_fire_ats(self) -> tuple[datetime, ...]:
+        """Fixed-plan chunk boundaries acknowledged without a timer request."""
+        return tuple(self._skipped_fire_ats)
 
     def set_retryable_parent(self, retryable_task: RetryableTask[Any]) -> None:
         self._retryable_parent = retryable_task
 
-    def _handle_timer_fired(self, current_utc_datetime: datetime) -> datetime | None:
+    def _handle_timer_fired(self, current_utc_datetime: datetime,
+                            processing_utc_datetime: datetime | None = None) -> datetime | None:
+        # A duplicate timerFired for a timer that already reached its final
+        # deadline is a no-op: report completion again without scheduling a new
+        # chunk or raising, so replayed or redelivered history stays idempotent.
+        if self._is_complete:
+            return None
         if (self._final_fire_at is not None
                 and self._maximum_timer_interval is not None
                 and current_utc_datetime < self._final_fire_at):
-            return self._get_next_fire_at(current_utc_datetime)
+            return self._get_next_fire_at(
+                current_utc_datetime,
+                processing_utc_datetime
+                if processing_utc_datetime is not None
+                else current_utc_datetime,
+            )
         super().complete(None)
         return None
 
-    def _get_next_fire_at(self, current_utc_datetime: datetime) -> datetime:
+    def _get_next_fire_at(self, current_utc_datetime: datetime,
+                          processing_utc_datetime: datetime | None = None) -> datetime:
         # _handle_timer_fired guards both attributes before calling this method.
         assert self._final_fire_at is not None
         assert self._maximum_timer_interval is not None
+        if self._chunking_mode is TimerChunkingMode.FIXED_PLAN:
+            return self._get_next_fixed_fire_at(
+                current_utc_datetime,
+                processing_utc_datetime
+                if processing_utc_datetime is not None
+                else current_utc_datetime,
+            )
         if current_utc_datetime + self._maximum_timer_interval < self._final_fire_at:
             return current_utc_datetime + self._maximum_timer_interval
         return self._final_fire_at
+
+    def _get_next_fixed_fire_at(self, fired_at: datetime,
+                                processing_utc_datetime: datetime) -> datetime:
+        assert self._final_fire_at is not None
+        assert self._maximum_timer_interval is not None
+        if self._plan_start is None:
+            self._plan_start = fired_at
+        # Boundaries are fixed offsets from the original schedule rather than
+        # from the current clock, so the final deadline and every earlier
+        # boundary stay where the timer was first planned. Walk the plan one
+        # boundary at a time starting from the chunk that just fired, whose
+        # scheduled fire time the backend reports even when delivered late.
+        next_boundary = fired_at + self._maximum_timer_interval
+        # A late notification can overtake several boundaries at once. Record
+        # each overtaken boundary as skipped, then request only the first
+        # boundary still after the orchestration's processing clock (or the
+        # final deadline). The processing clock is the deterministic
+        # orchestration time, never the host's wall clock.
+        while next_boundary <= processing_utc_datetime and next_boundary < self._final_fire_at:
+            if next_boundary not in self._skipped_fire_ats:
+                self._skipped_fire_ats.append(next_boundary)
+            next_boundary += self._maximum_timer_interval
+        if next_boundary >= self._final_fire_at:
+            return self._final_fire_at
+        return next_boundary
 
 
 class WhenAnyTask(CompositeTask[Task[T]], Generic[T]):
