@@ -9,6 +9,7 @@ class KetamaRing:
     def __init__(self, replicas=4):
         """Create a new HashRing."""
         self._distribution = Counter()
+        self._generation = 0
         self._keys = []
         self._nodes = {}
         self._replicas = replicas
@@ -50,6 +51,7 @@ class KetamaRing:
         self._distribution = _distribution
         self._keys = _keys
         self._ring = _ring
+        self._generation += 1
 
     def _remove_node(self, node_name):
         """Remove the given node from the continuum/ring.

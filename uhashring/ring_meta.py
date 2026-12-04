@@ -11,6 +11,7 @@ class MetaRing:
         :param hash_fn: use this callable function to hash keys.
         """
         self._distribution = Counter()
+        self._generation = 0
         self._keys = []
         self._node_points = {}
         self._nodes = {}
@@ -54,6 +55,7 @@ class MetaRing:
                 new_points.append(point)
             self._node_points[node_name] = new_points
         self._keys = sorted(self._ring.keys())
+        self._generation += 1
 
     def _remove_node(self, node_name):
         """Remove the given node from the continuum/ring.
@@ -79,3 +81,4 @@ class MetaRing:
             if self._ring.get(point) == node_name:
                 del self._ring[point]
         self._keys = sorted(self._ring.keys())
+        self._generation += 1

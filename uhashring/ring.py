@@ -4,6 +4,78 @@ from uhashring.ring_ketama import KetamaRing
 from uhashring.ring_meta import MetaRing
 
 
+class HashRingView:
+    """An immutable, generation-pinned snapshot of a HashRing.
+
+    Captures the sorted continuum keys, the point to node mapping and a
+    copy of every node's configuration at creation time. Iterating over
+    this view observes exactly one ring generation: concurrent node
+    removals, weight updates or mutations of the live nodename table
+    never leak into an ongoing traversal, and wrapping around the end
+    of the continuum can never yield a node twice because the ring was
+    swapped mid-iteration.
+    """
+
+    def __init__(self, runtime):
+        """Create a view pinned to the runtime's current generation.
+
+        :param runtime: the ring runtime (MetaRing or KetamaRing) to snapshot.
+        """
+        self.generation = runtime._generation
+        self._hashi = runtime.hashi
+        self._keys = list(runtime._keys)
+        self._ring = dict(runtime._ring)
+        self._nodes = {nodename: dict(conf) for nodename, conf in runtime._nodes.items()}
+
+    def _get_pos(self, key):
+        """Get the index of the given key in the view's sorted key list."""
+        p = bisect(self._keys, self._hashi(key))
+        if p == len(self._keys):
+            return 0
+        else:
+            return p
+
+    def range(self, key, size=None, unique=True):
+        """Returns a generator of nodes' configuration available
+        in this view of the continuum/ring.
+
+        :param key: the key to look for.
+        :param size: limit the list to at most this number of nodes.
+        :param unique: a node may only appear once in the list (default True).
+        """
+        all_nodes = set()
+        if unique:
+            size = size or len(self._nodes)
+        else:
+            all_nodes = []
+
+        pos = self._get_pos(key)
+        for key in self._keys[pos:]:
+            nodename = self._ring[key]
+            if unique:
+                if nodename in all_nodes:
+                    continue
+                all_nodes.add(nodename)
+            else:
+                all_nodes.append(nodename)
+            yield self._nodes[nodename]
+            if len(all_nodes) == size:
+                break
+        else:
+            for i, key in enumerate(self._keys):
+                if i < pos:
+                    nodename = self._ring[key]
+                    if unique:
+                        if nodename in all_nodes:
+                            continue
+                        all_nodes.add(nodename)
+                    else:
+                        all_nodes.append(nodename)
+                    yield self._nodes[nodename]
+                    if len(all_nodes) == size:
+                        break
+
+
 class HashRing:
     """Implement a consistent hashing ring."""
 
@@ -226,6 +298,11 @@ class HashRing:
         """Returns a list of the names of all the configured nodes."""
         return self.runtime._nodes.keys()
 
+    @property
+    def generation(self):
+        """The current ring generation, bumped on every ring rebuild."""
+        return self.runtime._generation
+
     def get_points(self):
         """Returns a ketama compatible list of (position, nodename) tuples."""
         return [(k, self.runtime._ring[k]) for k in self.runtime._keys]
@@ -268,41 +345,25 @@ class HashRing:
         """Returns a generator of nodes' configuration available
         in the continuum/ring.
 
+        The generator traverses a single generation of the ring,
+        captured in a `HashRingView` when this method is called: later
+        node or weight changes do not affect it. Use `snapshot()` to
+        keep the view (and its `generation`) around for validation.
+
         :param key: the key to look for.
         :param size: limit the list to at most this number of nodes.
         :param unique: a node may only appear once in the list (default True).
         """
-        all_nodes = set()
-        if unique:
-            size = size or len(self.runtime._nodes)
-        else:
-            all_nodes = []
+        return self.snapshot().range(key, size=size, unique=unique)
 
-        pos = self._get_pos(key)
-        for key in self.runtime._keys[pos:]:
-            nodename = self.runtime._ring[key]
-            if unique:
-                if nodename in all_nodes:
-                    continue
-                all_nodes.add(nodename)
-            else:
-                all_nodes.append(nodename)
-            yield self.runtime._nodes[nodename]
-            if len(all_nodes) == size:
-                break
-        else:
-            for i, key in enumerate(self.runtime._keys):
-                if i < pos:
-                    nodename = self.runtime._ring[key]
-                    if unique:
-                        if nodename in all_nodes:
-                            continue
-                        all_nodes.add(nodename)
-                    else:
-                        all_nodes.append(nodename)
-                    yield self.runtime._nodes[nodename]
-                    if len(all_nodes) == size:
-                        break
+    def snapshot(self):
+        """Returns a `HashRingView` pinned to the current ring generation.
+
+        Long traversals can iterate `view.range(...)` and later compare
+        `view.generation` against `ring.generation` to decide whether
+        already consumed (e.g. prewarmed) items need a re-check.
+        """
+        return HashRingView(self.runtime)
 
     def regenerate(self):
         """Regenerate the ring from the current nodes configuration.
