@@ -143,6 +143,7 @@ from botocore.vendored.requests.packages.urllib3.exceptions import (
 
 import s3transfer.compat
 from s3transfer.exceptions import RetriesExceededError, S3UploadFailedError
+from s3transfer.progress import UploadProgressTracker  # noqa: F401
 
 __author__ = 'Amazon Web Services'
 __version__ = '0.19.3'

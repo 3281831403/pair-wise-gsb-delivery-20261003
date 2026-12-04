@@ -135,6 +135,7 @@ class TransferMeta(BaseTransferMeta):
         self._size = None
         self._user_context = {}
         self._etag = None
+        self._progress_tracker = None
 
     @property
     def call_args(self):
@@ -161,6 +162,72 @@ class TransferMeta(BaseTransferMeta):
         """The etag of the stored object for validating multipart downloads"""
         return self._etag
 
+    @property
+    def progress_tracker(self):
+        """The tracker for reads and acknowledged upload ranges."""
+        return self._progress_tracker
+
+    @property
+    def upload_progress(self):
+        return self._progress_tracker
+
+    @property
+    def progress(self):
+        return self._progress_tracker
+
+    @property
+    def progress_snapshot(self):
+        if self._progress_tracker is None:
+            return None
+        return self._progress_tracker.snapshot()
+
+    @property
+    def bytes_read(self):
+        snapshot = self.progress_snapshot
+        if snapshot is None:
+            return 0
+        return snapshot['bytes_read']
+
+    @property
+    def bytes_confirmed(self):
+        snapshot = self.progress_snapshot
+        if snapshot is None:
+            return 0
+        return snapshot['bytes_confirmed']
+
+    @property
+    def bytes_attempted(self):
+        return self.bytes_read
+
+    @property
+    def acknowledged_bytes(self):
+        return self.bytes_confirmed
+
+    @property
+    def confirmed_ranges(self):
+        snapshot = self.progress_snapshot
+        if snapshot is None:
+            return ()
+        return snapshot['confirmed_ranges']
+
+    @property
+    def confirmed_watermark(self):
+        snapshot = self.progress_snapshot
+        if snapshot is None:
+            return 0
+        return snapshot['confirmed_watermark']
+
+    @property
+    def acknowledged_watermark(self):
+        return self.confirmed_watermark
+
+    @property
+    def read_counts(self):
+        snapshot = self.progress_snapshot
+        if snapshot is None:
+            return {}
+        return snapshot['read_counts']
+
     def provide_transfer_size(self, size):
         """A method to provide the size of a transfer request
 
@@ -178,6 +245,10 @@ class TransferMeta(BaseTransferMeta):
         the etag as the value to GetObject requests.
         """
         self._etag = etag
+
+    def set_progress_tracker(self, progress_tracker):
+        """Associate an upload progress tracker with this transfer."""
+        self._progress_tracker = progress_tracker
 
 
 class TransferCoordinator:

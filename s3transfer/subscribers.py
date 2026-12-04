@@ -75,6 +75,11 @@ class BaseSubscriber:
             invocation of the callback. Note that a negative amount can be
             provided, which usually indicates that an in-progress request
             needed to be retried and thus progress was rewound.
+
+        For uploads, ``future.meta.progress_tracker`` also provides the
+        cumulative attempted reads, per-part attempt counts, acknowledged
+        byte ranges, and the contiguous acknowledged watermark without
+        changing the raw ``bytes_transferred`` value.
         """
         pass
 

@@ -16,6 +16,16 @@ from io import BytesIO
 from s3transfer.compat import readable, seekable
 from s3transfer.constants import FULL_OBJECT_CHECKSUM_ARGS
 from s3transfer.futures import IN_MEMORY_UPLOAD_TAG
+from s3transfer.progress import (  # noqa: F401
+    ConfirmedRange,
+    PartProgress,
+    ProgressSnapshot,
+    ProgressTracker,
+    ReadAttempt,
+    TransferProgressTracker,
+    UploadProgress,
+    UploadProgressTracker,
+)
 from s3transfer.tasks import (
     CompleteMultipartUploadTask,
     CreateMultipartUploadTask,
@@ -61,6 +71,28 @@ class AggregatedProgressCallback:
         for callback in self._callbacks:
             callback(bytes_transferred=self._bytes_seen)
         self._bytes_seen = 0
+
+
+class _TrackedProgressCallback:
+    """Forward raw deltas while recording part and attempt information."""
+
+    def __init__(
+        self, tracker, aggregated_callback=None, part_number=1
+    ):
+        self._tracker = tracker
+        self._aggregated_callback = aggregated_callback
+        self._part_number = part_number
+
+    def __call__(self, bytes_transferred):
+        self._tracker.record_read(
+            bytes_transferred, part_number=self._part_number
+        )
+        if self._aggregated_callback is not None:
+            self._aggregated_callback(bytes_transferred)
+
+    def flush(self):
+        if self._aggregated_callback is not None:
+            self._aggregated_callback.flush()
 
 
 class InterruptReader:
@@ -217,13 +249,27 @@ class UploadInputManager:
             )
         return fileobj
 
-    def _get_progress_callbacks(self, transfer_future):
+    def _get_progress_callbacks(self, transfer_future, part_number=1):
         callbacks = get_callbacks(transfer_future, 'progress')
         # We only want to be wrapping the callbacks if there are callbacks to
         # invoke because we do not want to be doing any unnecessary work if
         # there are no callbacks to invoke.
+        aggregated_callback = None
         if callbacks:
-            return [AggregatedProgressCallback(callbacks)]
+            aggregated_callback = AggregatedProgressCallback(callbacks)
+        progress_tracker = getattr(
+            transfer_future.meta, 'progress_tracker', None
+        )
+        if progress_tracker is not None:
+            return [
+                _TrackedProgressCallback(
+                    progress_tracker,
+                    aggregated_callback=aggregated_callback,
+                    part_number=part_number,
+                )
+            ]
+        if aggregated_callback is not None:
+            return [aggregated_callback]
         return []
 
     def _get_close_callbacks(self, aggregated_progress_callbacks):
@@ -276,7 +322,9 @@ class UploadFilenameInputManager(UploadInputManager):
         full_file_size = transfer_future.meta.size
         num_parts = self._get_num_parts(transfer_future, chunksize)
         for part_number in range(1, num_parts + 1):
-            callbacks = self._get_progress_callbacks(transfer_future)
+            callbacks = self._get_progress_callbacks(
+                transfer_future, part_number=part_number
+            )
             close_callbacks = self._get_close_callbacks(callbacks)
             start_byte = chunksize * (part_number - 1)
             # Get a file-like object for that part and the size of the full
@@ -428,9 +476,11 @@ class UploadNonSeekableInputManager(UploadInputManager):
 
         # Continue reading parts from the file-like object until it is empty.
         while True:
-            callbacks = self._get_progress_callbacks(transfer_future)
-            close_callbacks = self._get_close_callbacks(callbacks)
             part_number += 1
+            callbacks = self._get_progress_callbacks(
+                transfer_future, part_number=part_number
+            )
+            close_callbacks = self._get_close_callbacks(callbacks)
             part_content = self._read(file_object, chunksize)
             if not part_content:
                 break
@@ -590,6 +640,12 @@ class UploadSubmissionTask(SubmissionTask):
         upload_input_manager = self._get_upload_input_manager_cls(
             transfer_future
         )(osutil, self._transfer_coordinator, bandwidth_limiter)
+        progress_tracker = self._get_or_create_progress_tracker(
+            transfer_future
+        )
+        self._transfer_coordinator.add_done_callback(
+            self._freeze_progress_tracker, progress_tracker
+        )
 
         # Determine the size if it was not provided
         if transfer_future.meta.size is None:
@@ -637,6 +693,19 @@ class UploadSubmissionTask(SubmissionTask):
             upload_input_manager, 'put_object'
         )
 
+        body = upload_input_manager.get_put_object_body(transfer_future)
+        progress_tracker = getattr(
+            transfer_future.meta, 'progress_tracker', None
+        )
+        if progress_tracker is not None:
+            size = transfer_future.meta.size
+            if size is None:
+                size = len(body)
+                progress_tracker.configure(total_size=size)
+            progress_tracker.register_part(
+                part_number=1, start_byte=0, size=size
+            )
+
         # Submit the request of a single upload.
         self._transfer_coordinator.submit(
             request_executor,
@@ -644,12 +713,11 @@ class UploadSubmissionTask(SubmissionTask):
                 transfer_coordinator=self._transfer_coordinator,
                 main_kwargs={
                     'client': client,
-                    'fileobj': upload_input_manager.get_put_object_body(
-                        transfer_future
-                    ),
+                    'fileobj': body,
                     'bucket': call_args.bucket,
                     'key': call_args.key,
                     'extra_args': put_object_extra_args,
+                    'progress_tracker': progress_tracker,
                 },
                 is_final=True,
             ),
@@ -707,11 +775,22 @@ class UploadSubmissionTask(SubmissionTask):
         size = transfer_future.meta.size
         adjuster = ChunksizeAdjuster()
         chunksize = adjuster.adjust_chunksize(config.multipart_chunksize, size)
+        progress_tracker = getattr(
+            transfer_future.meta, 'progress_tracker', None
+        )
+        if progress_tracker is not None:
+            progress_tracker.configure(
+                total_size=size, chunk_size=chunksize
+            )
         part_iterator = upload_input_manager.yield_upload_part_bodies(
             transfer_future, chunksize
         )
 
         for part_number, fileobj in part_iterator:
+            if progress_tracker is not None:
+                progress_tracker.register_part(
+                    part_number=part_number, size=len(fileobj)
+                )
             part_futures.append(
                 self._transfer_coordinator.submit(
                     request_executor,
@@ -724,6 +803,7 @@ class UploadSubmissionTask(SubmissionTask):
                             'key': call_args.key,
                             'part_number': part_number,
                             'extra_args': extra_part_args,
+                            'progress_tracker': progress_tracker,
                         },
                         pending_main_kwargs={
                             'upload_id': create_multipart_future
@@ -779,11 +859,33 @@ class UploadSubmissionTask(SubmissionTask):
             tag = IN_MEMORY_UPLOAD_TAG
         return tag
 
+    def _get_or_create_progress_tracker(self, transfer_future):
+        progress_tracker = getattr(
+            transfer_future.meta, 'progress_tracker', None
+        )
+        if progress_tracker is None:
+            progress_tracker = UploadProgressTracker()
+            progress_tracker.attach(transfer_future)
+        return progress_tracker
+
+    def _freeze_progress_tracker(self, progress_tracker):
+        progress_tracker.freeze(
+            success=self._transfer_coordinator.status == 'success'
+        )
+
 
 class PutObjectTask(Task):
     """Task to do a nonmultipart upload"""
 
-    def _main(self, client, fileobj, bucket, key, extra_args):
+    def _main(
+        self,
+        client,
+        fileobj,
+        bucket,
+        key,
+        extra_args,
+        progress_tracker=None,
+    ):
         """
         :param client: The client to use when calling PutObject
         :param fileobj: The file to upload.
@@ -792,15 +894,32 @@ class PutObjectTask(Task):
         :param extra_args: A dictionary of any extra arguments that may be
             used in the upload.
         """
-        with fileobj as body:
-            client.put_object(Bucket=bucket, Key=key, Body=body, **extra_args)
+        try:
+            with fileobj as body:
+                client.put_object(
+                    Bucket=bucket, Key=key, Body=body, **extra_args
+                )
+        except BaseException as e:
+            if progress_tracker is not None:
+                progress_tracker.fail(part_number=1, exception=e)
+            raise
+        if progress_tracker is not None:
+            progress_tracker.confirm(part_number=1)
 
 
 class UploadPartTask(Task):
     """Task to upload a part in a multipart upload"""
 
     def _main(
-        self, client, fileobj, bucket, key, upload_id, part_number, extra_args
+        self,
+        client,
+        fileobj,
+        bucket,
+        key,
+        upload_id,
+        part_number,
+        extra_args,
+        progress_tracker=None,
     ):
         """
         :param client: The client to use when calling PutObject
@@ -821,15 +940,20 @@ class UploadPartTask(Task):
             This value can be appended to a list to be used to complete
             the multipart upload.
         """
-        with fileobj as body:
-            response = client.upload_part(
-                Bucket=bucket,
-                Key=key,
-                UploadId=upload_id,
-                PartNumber=part_number,
-                Body=body,
-                **extra_args,
-            )
+        try:
+            with fileobj as body:
+                response = client.upload_part(
+                    Bucket=bucket,
+                    Key=key,
+                    UploadId=upload_id,
+                    PartNumber=part_number,
+                    Body=body,
+                    **extra_args,
+                )
+        except BaseException as e:
+            if progress_tracker is not None:
+                progress_tracker.fail(part_number=part_number, exception=e)
+            raise
         etag = response['ETag']
         part_metadata = {'ETag': etag, 'PartNumber': part_number}
         if 'ChecksumAlgorithm' in extra_args:
@@ -837,4 +961,6 @@ class UploadPartTask(Task):
             checksum_member = f'Checksum{algorithm_name}'
             if checksum_member in response:
                 part_metadata[checksum_member] = response[checksum_member]
+        if progress_tracker is not None:
+            progress_tracker.confirm(part_number=part_number)
         return part_metadata
