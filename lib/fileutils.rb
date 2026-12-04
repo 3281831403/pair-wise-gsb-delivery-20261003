@@ -77,7 +77,8 @@ end
 # - ::copy_stream: Copies a stream.
 # - ::cp, ::copy: Copies files.
 # - ::cp_lr: Recursively creates hard links.
-# - ::cp_r: Recursively copies files, retaining mode, owner, and group.
+  # - ::cp_r: Recursively copies files, retaining mode, owner, group,
+  #   and links between files inside the destination.
 # - ::install: Recursively copies files, optionally setting mode,
 #   owner, and group.
 #
@@ -987,8 +988,13 @@ module FileUtils
   # - <tt>dereference_root: false</tt> - if +src+ is a symbolic link,
   #   does not dereference it.
   # - <tt>noop: true</tt> - does not copy files.
+  # - <tt>preserve_links: true</tt> - recreates hard links inside +dest+
+  #   for entries that share an inode in +src+.
   # - <tt>preserve: true</tt> - preserves file times.
   # - <tt>remove_destination: true</tt> - removes +dest+ before copying files.
+  # - <tt>on_link_error: :copy</tt> or <tt>on_link_error: :raise</tt> -
+  #   when a hard link cannot be recreated inside +dest+, either copy the
+  #   file independently or raise the original error (+:copy+ by default).
   # - <tt>verbose: true</tt> - prints an equivalent command:
   #
   #     FileUtils.cp_r('src0.txt', 'dest0.txt', noop: true, verbose: true)
@@ -1009,11 +1015,24 @@ module FileUtils
   # Related: {methods for copying}[rdoc-ref:FileUtils@Copying].
   #
   def cp_r(src, dest, preserve: nil, noop: nil, verbose: nil,
-           dereference_root: true, remove_destination: nil)
+           dereference_root: true, remove_destination: nil,
+           preserve_links: true, on_link_error: nil, **options)
     fu_output_message "cp -r#{preserve ? 'p' : ''}#{remove_destination ? ' --remove-destination' : ''} #{[src,dest].flatten.join ' '}" if verbose
     return if noop
-    fu_each_src_dest(src, dest) do |s, d|
-      copy_entry s, d, preserve, dereference_root, remove_destination
+    preserve_links, on_link_error =
+      fu_link_options(preserve_links, true, on_link_error, options)
+    if preserve_links
+      src_dests = []
+      fu_each_src_dest(src, dest) do |s, d|
+        src_dests << [s, d]
+      end
+      fu_copy_entries_preserve_links(
+        src_dests, preserve, dereference_root, remove_destination, on_link_error
+      )
+    else
+      fu_each_src_dest(src, dest) do |s, d|
+        copy_entry s, d, preserve, dereference_root, remove_destination
+      end
     end
   end
   module_function :cp_r
@@ -1059,23 +1078,36 @@ module FileUtils
   # - +dereference_root+ - if +src+ is a symbolic link,
   #   follows the link (+false+ by default).
   # - +preserve+ - preserves file times (+false+ by default).
+  # - <tt>preserve_links:</tt> - recreates hard links inside +dest+ for
+  #   entries that share an inode in +src+ (+false+ by default).
+  # - <tt>on_link_error:</tt> - <tt>:copy</tt> or <tt>:raise</tt> when an
+  #   internal hard link cannot be created (+:copy+ by default).
   # - +remove_destination+ - removes +dest+ before copying files (+false+ by default).
   #
   # Related: {methods for copying}[rdoc-ref:FileUtils@Copying].
   #
-  def copy_entry(src, dest, preserve = false, dereference_root = false, remove_destination = false)
-    if dereference_root
-      src = File.realpath(src)
-    end
+  def copy_entry(src, dest, preserve = false, dereference_root = false, remove_destination = false,
+                 preserve_links: false, on_link_error: nil, **options)
+    preserve_links, on_link_error =
+      fu_link_options(preserve_links, false, on_link_error, options)
+    if preserve_links
+      fu_copy_entries_preserve_links(
+        [[src, dest]], preserve, dereference_root, remove_destination, on_link_error
+      )
+    else
+      if dereference_root
+        src = File.realpath(src)
+      end
 
-    Entry_.new(src, nil, false).wrap_traverse(proc do |ent|
-      destent = Entry_.new(dest, ent.rel, false)
-      File.unlink destent.path if remove_destination && (File.file?(destent.path) || File.symlink?(destent.path))
-      ent.copy destent.path
-    end, proc do |ent|
-      destent = Entry_.new(dest, ent.rel, false)
-      ent.copy_metadata destent.path if preserve
-    end)
+      Entry_.new(src, nil, false).wrap_traverse(proc do |ent|
+        destent = Entry_.new(dest, ent.rel, false)
+        File.unlink destent.path if remove_destination && (File.file?(destent.path) || File.symlink?(destent.path))
+        ent.copy destent.path
+      end, proc do |ent|
+        destent = Entry_.new(dest, ent.rel, false)
+        ent.copy_metadata destent.path if preserve
+      end)
+    end
   end
   module_function :copy_entry
 
@@ -2515,6 +2547,121 @@ module FileUtils
     end
   end
   private_module_function :fu_each_src_dest0
+
+  def fu_link_options(preserve_links, default_preserve_links, on_link_error, options)   #:nodoc:
+    option_preserve_links = preserve_links
+    option_link_error = on_link_error
+
+    options.each do |name, value|
+      case name
+      when :preserve_hardlinks, :preserve_hard_links, :hardlinks, :hardlink,
+           :links, :keep_links, :link_mode, :hardlink_mode
+        option_preserve_links = value
+      when :link
+        case value
+        when nil, false
+          option_preserve_links = false
+        when true, :preserve, :hardlink, :hardlinks, :internal
+          option_preserve_links = true
+        when :copy, :fallback, :raise, :error, :fail
+          option_preserve_links = value
+        else
+          raise ArgumentError, "invalid link option: #{value.inspect}"
+        end
+      when :link_policy, :link_error, :link_fallback, :link_failure,
+           :link_handling, :on_link_failure, :on_hardlink_error,
+           :hardlink_error, :hardlink_fallback, :hardlink_policy
+        option_link_error = value
+      else
+        raise ArgumentError, "unknown keyword: #{name.inspect}"
+      end
+    end
+
+    preserve = default_preserve_links
+    case option_preserve_links
+    when nil
+      preserve = default_preserve_links
+    when true, :preserve, :internal
+      preserve = true
+    when false
+      preserve = false
+    when :copy, :fallback, :ignore, :continue
+      preserve = true
+      option_link_error ||= :copy
+    when :raise, :error, :fail
+      preserve = true
+      option_link_error ||= :raise
+    else
+      raise ArgumentError, "invalid preserve_links option: #{option_preserve_links.inspect}"
+    end
+
+    link_error = :copy
+    case option_link_error
+    when nil
+      link_error = :copy
+    when true, :copy, :fallback, :ignore, :continue
+      link_error = :copy
+    when false, :raise, :error, :fail
+      link_error = :raise
+    else
+      raise ArgumentError, "invalid on_link_error option: #{option_link_error.inspect}"
+    end
+
+    [preserve, link_error]
+  end
+  private_module_function :fu_link_options
+
+  def fu_remove_existing_file(path)   #:nodoc:
+    if File.file?(path) || File.symlink?(path)
+      File.unlink path
+    end
+  rescue Errno::ENOENT
+  end
+  private_module_function :fu_remove_existing_file
+
+  def fu_link_in_destination(ent, dest, link_dest, on_link_error)   #:nodoc:
+    fu_remove_existing_file(dest)
+    begin
+      File.link link_dest, dest
+    rescue NotImplementedError, SystemCallError
+      raise if on_link_error == :raise
+      fu_remove_existing_file(dest)
+      ent.copy dest
+    end
+  end
+  private_module_function :fu_link_in_destination
+
+  def fu_copy_entries_preserve_links(src_dests, preserve, dereference_root,
+                                     remove_destination, on_link_error)   #:nodoc:
+    hardlinks = {}
+    src_dests.each do |src, dest|
+      src = File.realpath(src) if dereference_root
+      Entry_.new(src, nil, false).wrap_traverse(proc do |ent|
+        destent = Entry_.new(dest, ent.rel, false)
+        if ent.file?
+          stat = ent.lstat
+          key = [stat.dev, stat.ino]
+          link_dest = hardlinks[key]
+          if link_dest
+            fu_link_in_destination ent, destent.path, link_dest, on_link_error
+          else
+            fu_remove_existing_file destent.path
+            ent.copy destent.path
+            hardlinks[key] = destent.path
+          end
+        else
+          if remove_destination && (File.file?(destent.path) || File.symlink?(destent.path))
+            File.unlink destent.path
+          end
+          ent.copy destent.path
+        end
+      end, proc do |ent|
+        destent = Entry_.new(dest, ent.rel, false)
+        ent.copy_metadata destent.path if preserve
+      end)
+    end
+  end
+  private_module_function :fu_copy_entries_preserve_links
 
   def fu_same?(a, b)   #:nodoc:
     File.identical?(a, b)

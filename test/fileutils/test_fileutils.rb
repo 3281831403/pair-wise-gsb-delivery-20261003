@@ -588,6 +588,117 @@ class TestFileUtils < Test::Unit::TestCase
     end
   end if have_hardlink?
 
+  def with_file_link_error(error_class)
+    original = File.method(:link)
+    File.define_singleton_method(:link) do |_src, _dest|
+      raise error_class, "stubbed hard link failure"
+    end
+    begin
+      yield
+    ensure
+      File.define_singleton_method(:link, original)
+    end
+  end
+
+  def test_cp_r_preserves_links_inside_destination
+    mkdir 'tmp/link_src'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+    File.write('tmp/link_src/c', 'old')
+
+    cp_r 'tmp/link_src', 'tmp/link_dest'
+
+    assert(File.identical?('tmp/link_dest/a', 'tmp/link_dest/b'))
+    assert(!File.identical?('tmp/link_dest/a', 'tmp/link_dest/c'))
+    assert(!File.identical?('tmp/link_src/a', 'tmp/link_dest/a'))
+
+    File.write('tmp/link_dest/a', 'new')
+    assert_equal('new', File.read('tmp/link_dest/b'))
+    assert_equal('old', File.read('tmp/link_dest/c'))
+    assert_equal('old', File.read('tmp/link_src/a'))
+    assert_equal('old', File.read('tmp/link_src/b'))
+    assert(File.identical?('tmp/link_src/a', 'tmp/link_src/b'))
+  end if have_hardlink?
+
+  def test_cp_r_can_disable_link_preservation
+    mkdir 'tmp/link_src'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+
+    cp_r 'tmp/link_src', 'tmp/link_dest', preserve_links: false
+
+    assert(!File.identical?('tmp/link_dest/a', 'tmp/link_dest/b'))
+    assert_equal('old', File.read('tmp/link_dest/a'))
+    assert_equal('old', File.read('tmp/link_dest/b'))
+  end if have_hardlink?
+
+  def test_copy_entry_preserves_links_inside_destination
+    mkdir 'tmp/link_src'
+    mkdir 'tmp/link_dest'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+
+    copy_entry 'tmp/link_src', 'tmp/link_dest', false, false, false,
+               preserve_links: true
+
+    assert(File.identical?('tmp/link_dest/a', 'tmp/link_dest/b'))
+    assert(!File.identical?('tmp/link_src/a', 'tmp/link_dest/a'))
+  end if have_hardlink?
+
+  def test_cp_r_preserves_links_across_multiple_roots
+    mkdir 'tmp/link_src'
+    mkdir 'tmp/link_dest'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+
+    cp_r ['tmp/link_src/a', 'tmp/link_src/b'], 'tmp/link_dest'
+
+    assert(File.identical?('tmp/link_dest/a', 'tmp/link_dest/b'))
+    assert(!File.identical?('tmp/link_src/a', 'tmp/link_dest/a'))
+  end if have_hardlink?
+
+  def test_cp_r_link_failure_policy
+    mkdir 'tmp/link_src'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+
+    with_file_link_error(Errno::EXDEV) do
+      cp_r 'tmp/link_src', 'tmp/link_copy', on_link_error: :copy
+    end
+    assert(!File.identical?('tmp/link_copy/a', 'tmp/link_copy/b'))
+    assert_equal('old', File.read('tmp/link_copy/a'))
+    assert_equal('old', File.read('tmp/link_copy/b'))
+    assert(!File.identical?('tmp/link_src/a', 'tmp/link_copy/a'))
+
+    with_file_link_error(Errno::EXDEV) do
+      assert_raise(Errno::EXDEV) do
+        cp_r 'tmp/link_src', 'tmp/link_conflict', on_link_error: :raise
+      end
+    end
+  end if have_hardlink?
+
+  def test_cp_r_retry_does_not_link_to_stale_destination
+    mkdir 'tmp/link_src'
+    mkdir 'tmp/link_dest'
+    File.write('tmp/link_src/a', 'old')
+    File.link 'tmp/link_src/a', 'tmp/link_src/b'
+
+    with_file_link_error(Errno::EACCES) do
+      assert_raise(Errno::EACCES) do
+        cp_r 'tmp/link_src/.', 'tmp/link_dest', on_link_error: :raise
+      end
+    end
+
+    File.write('tmp/link_src/a', 'fresh')
+    cp_r 'tmp/link_src/.', 'tmp/link_dest', on_link_error: :raise
+
+    assert(File.identical?('tmp/link_dest/a', 'tmp/link_dest/b'))
+    assert_equal('fresh', File.read('tmp/link_dest/a'))
+    assert_equal('fresh', File.read('tmp/link_dest/b'))
+    assert_equal('fresh', File.read('tmp/link_src/a'))
+    assert_equal('fresh', File.read('tmp/link_src/b'))
+  end if have_hardlink?
+
   def test_mv
     check_singleton :mv
 
