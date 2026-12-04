@@ -75,6 +75,28 @@ Example
     asyncio.run(main())
 
 
+Runtime capacity
+----------------
+
+The capacity can be changed without replacing the queue object. Both
+``sync_q`` and ``async_q`` see the same value:
+
+.. code:: python
+
+    q = janus.Queue(maxsize=1)
+    q.maxsize = 2       # grow the buffer
+    q.maxsize = 0       # zero-buffer mode
+    q.maxsize = None    # unbounded
+
+Enlarging wakes producers that were already blocked at the old boundary before
+new producers may claim the additional space. Shrinking never removes items
+that are already buffered; it only stops further input above the new limit.
+Zero-buffer mode lets a producer hand an item directly to an already waiting
+consumer. ``set_maxsize()`` and ``resize()`` are aliases for the property
+assignment. As before, ``Queue()`` and ``Queue(maxsize=0)`` remain unbounded
+when constructed, and negative values assigned at runtime raise ``ValueError``.
+
+
 Limitations
 ===========
 

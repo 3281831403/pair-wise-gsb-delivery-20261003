@@ -6,6 +6,119 @@ import pytest
 import janus
 
 
+class TestDynamicMaxsize:
+    @pytest.mark.asyncio
+    async def test_setter_visible_from_both_faces(self):
+        q = janus.Queue(1)
+        q.maxsize = 2
+        assert q.maxsize == q.sync_q.maxsize == q.async_q.maxsize == 2
+
+        q.sync_q.resize(0)
+        assert q.maxsize == q.async_q.maxsize == 0
+        assert q.sync_q.full()
+
+        q.async_q.maxsize = None
+        assert q.maxsize is None
+        assert not q.sync_q.full()
+
+        with pytest.raises(ValueError):
+            q.maxsize = -1
+
+        await q.aclose()
+
+    @pytest.mark.asyncio
+    async def test_expand_prefers_blocked_async_putter(self):
+        q = janus.Queue(1)
+        q.sync_q.put_nowait("A")
+        putter = asyncio.create_task(q.async_q.put("B"))
+
+        while q._async_not_full_waiting != 1:
+            await asyncio.sleep(0)
+
+        q.maxsize = 2
+        with pytest.raises(janus.SyncQueueFull):
+            q.sync_q.put_nowait("C")
+
+        await putter
+        assert q.sync_q.qsize() == 2
+        assert q.sync_q.get() == "A"
+        assert q.sync_q.get() == "B"
+        await q.aclose()
+
+    @pytest.mark.asyncio
+    async def test_expand_prefers_blocked_sync_putter(self):
+        q = janus.Queue(1)
+        q.async_q.put_nowait("A")
+
+        with ThreadPoolExecutor(1) as executor:
+            putter = executor.submit(q.sync_q.put, "B")
+            while q._sync_not_full_waiting != 1:
+                await asyncio.sleep(0.001)
+
+            q.maxsize = 2
+            with pytest.raises(janus.AsyncQueueFull):
+                q.async_q.put_nowait("C")
+
+            await asyncio.wrap_future(putter)
+
+        assert q.sync_q.qsize() == 2
+        assert q.sync_q.get() == "A"
+        assert q.sync_q.get() == "B"
+        await q.aclose()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_putter_releases_new_slot(self):
+        q = janus.Queue(1)
+        q.async_q.put_nowait("A")
+        putter = asyncio.create_task(q.async_q.put("B"))
+
+        while q._async_not_full_waiting != 1:
+            await asyncio.sleep(0)
+
+        q.maxsize = 2
+        putter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await putter
+
+        q.sync_q.put_nowait("C")
+        assert q.sync_q.qsize() == 2
+        assert q.sync_q.get() == "A"
+        assert q.sync_q.get() == "C"
+        await q.aclose()
+
+    @pytest.mark.asyncio
+    async def test_shrink_preserves_items_and_zero_are_rendezvous(self):
+        q = janus.Queue(3)
+        for item in ("A", "B", "C"):
+            q.sync_q.put_nowait(item)
+
+        q.maxsize = 2
+        assert q.sync_q.qsize() == 3
+        with pytest.raises(janus.SyncQueueFull):
+            q.sync_q.put_nowait("D")
+
+        assert q.sync_q.get() == "A"
+        q.maxsize = 0
+        assert q.sync_q.qsize() == 2
+        with pytest.raises(janus.SyncQueueFull):
+            q.sync_q.put_nowait("E")
+        await q.aclose()
+
+        q = janus.Queue()
+        q.maxsize = 0
+        with pytest.raises(janus.SyncQueueFull):
+            q.sync_q.put_nowait("F")
+
+        getter = asyncio.create_task(q.async_q.get())
+        while q._async_not_empty_waiting != 1:
+            await asyncio.sleep(0)
+
+        q.sync_q.put_nowait("G")
+        assert await getter == "G"
+        assert q.sync_q.qsize() == 0
+        await q.aclose()
+
+
 class TestMixedMode:
     @pytest.mark.asyncio
     async def test_get_loop_ok(self):

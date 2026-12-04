@@ -55,11 +55,26 @@ RichComparableT = TypeVar("RichComparableT", bound=SupportsGT | SupportsLT)
 
 T = TypeVar("T")
 OptFloat = float | None
+MaxsizeT = int | float | None
+
+
+class _PutWaiter:
+    __slots__ = ("reserved",)
+
+    def __init__(self) -> None:
+        self.reserved = False
 
 
 class BaseQueue(Protocol[T]):
     @property
-    def maxsize(self) -> int: ...
+    def maxsize(self) -> MaxsizeT: ...
+
+    @maxsize.setter
+    def maxsize(self, value: MaxsizeT) -> None: ...
+
+    def set_maxsize(self, maxsize: MaxsizeT) -> None: ...
+
+    def resize(self, maxsize: MaxsizeT) -> None: ...
 
     @property
     def closed(self) -> bool: ...
@@ -101,13 +116,16 @@ class AsyncQueue(BaseQueue[T], Protocol[T]):
 class Queue(Generic[T]):
     _loop: asyncio.AbstractEventLoop | None = None
 
-    def __init__(self, maxsize: int = 0) -> None:
+    def __init__(self, maxsize: MaxsizeT = 0) -> None:
         self._maxsize = maxsize
+        self._zero_capacity = False
         self._is_shutdown = False
 
         self._init(maxsize)
 
         self._unfinished_tasks = 0
+        self._put_waiters: deque[_PutWaiter] = deque()
+        self._reserved_put_slots = 0
 
         self._sync_mutex = threading.Lock()
         self._sync_not_empty = threading.Condition(self._sync_mutex)
@@ -129,6 +147,18 @@ class Queue(Generic[T]):
 
         self._sync_queue = _SyncQueueProxy(self)
         self._async_queue = _AsyncQueueProxy(self)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Keep direct ``_maxsize`` updates working for callers that predate the
+        # public setter, including waking producers after a resize.
+        if (
+            name == "_maxsize"
+            and "_sync_mutex" in self.__dict__
+            and "_put_waiters" in self.__dict__
+        ):
+            self._apply_maxsize(value, zero_capacity=False)
+            return
+        object.__setattr__(self, name, value)
 
     def _get_loop(self) -> asyncio.AbstractEventLoop:
         # Warning!
@@ -210,8 +240,129 @@ class Queue(Generic[T]):
         return self._is_shutdown and not self._pending
 
     @property
-    def maxsize(self) -> int:
+    def maxsize(self) -> MaxsizeT:
         return self._maxsize
+
+    @maxsize.setter
+    def maxsize(self, value: MaxsizeT) -> None:
+        """Change the runtime capacity without replacing the queue.
+
+        A positive value is a bounded capacity, ``0`` disables buffering, and
+        ``None`` makes the queue unbounded.  Negative values are rejected.
+        The legacy ``Queue(maxsize=0)`` constructor still creates an unbounded
+        queue.
+        """
+        if value is None:
+            capacity: MaxsizeT = None
+            zero_capacity = False
+        elif value < 0:
+            raise ValueError("maxsize must be a non-negative number or None")
+        elif value == 0:
+            capacity = 0
+            zero_capacity = True
+        else:
+            capacity = value
+            zero_capacity = False
+
+        self._apply_maxsize(capacity, zero_capacity=zero_capacity)
+
+    def _apply_maxsize(self, capacity: MaxsizeT, *, zero_capacity: bool) -> None:
+        with self._sync_mutex:
+            object.__setattr__(self, "_maxsize", capacity)
+            object.__setattr__(self, "_zero_capacity", zero_capacity)
+            self._rebalance_put_waiters()
+            self._notify_not_full_all()
+
+    def set_maxsize(self, maxsize: MaxsizeT) -> None:
+        """Alias for assigning :attr:`maxsize`."""
+        self.maxsize = maxsize
+
+    def resize(self, maxsize: MaxsizeT) -> None:
+        """Alias for assigning :attr:`maxsize`."""
+        self.maxsize = maxsize
+
+    def _capacity(self) -> MaxsizeT:
+        if self._maxsize is None:
+            return None
+        if self._maxsize > 0:
+            return self._maxsize
+        if self._maxsize == 0 and self._zero_capacity:
+            return 0
+        return None
+
+    def _getter_waiting(self) -> int:
+        return self._sync_not_empty_waiting + self._async_not_empty_waiting
+
+    def _reservable_put_slots(self) -> MaxsizeT:
+        capacity = self._capacity()
+        if capacity is None:
+            return None
+        qsize = self._qsize()
+        if capacity == 0:
+            if qsize:
+                return 0
+            return self._getter_waiting()
+        return max(0, capacity - qsize)
+
+    def _rebalance_put_waiters(self) -> None:
+        # Warning!
+        # The function should be called when self._sync_mutex is locked.
+        self._reserved_put_slots = 0
+        for waiter in self._put_waiters:
+            waiter.reserved = False
+
+        slots = self._reservable_put_slots()
+        if slots is None:
+            return
+        for waiter in self._put_waiters:
+            if self._reserved_put_slots >= slots:
+                break
+            waiter.reserved = True
+            self._reserved_put_slots += 1
+
+    def _register_put_waiter(self) -> _PutWaiter:
+        # Warning!
+        # The function should be called when self._sync_mutex is locked.
+        waiter = _PutWaiter()
+        self._put_waiters.append(waiter)
+        self._rebalance_put_waiters()
+        return waiter
+
+    def _discard_put_waiter(self, waiter: _PutWaiter) -> None:
+        # Warning!
+        # The function should be called when self._sync_mutex is locked.
+        if waiter.reserved:
+            self._reserved_put_slots -= 1
+            waiter.reserved = False
+        try:
+            self._put_waiters.remove(waiter)
+        except ValueError:
+            return
+
+    def _finish_put_waiter(self, waiter: _PutWaiter) -> None:
+        self._discard_put_waiter(waiter)
+        self._rebalance_put_waiters()
+
+    def _has_put_capacity(self, waiter: _PutWaiter | None = None) -> bool:
+        capacity = self._capacity()
+        if capacity is None:
+            return True
+        if waiter is not None and waiter.reserved:
+            return True
+        if capacity == 0:
+            return (
+                not self._qsize()
+                and self._getter_waiting() > self._reserved_put_slots
+            )
+        return capacity - self._qsize() - self._reserved_put_slots > 0
+
+    def _notify_not_full_all(self) -> None:
+        # Warning!
+        # The function should be called when self._sync_mutex is locked.
+        if self._sync_not_full_waiting:
+            self._sync_not_full.notify_all()
+        if self._async_not_full_waiting:
+            self._notify_async(self._async_not_full.notify_all)
 
     @property
     def sync_q(self) -> "_SyncQueueProxy[T]":
@@ -225,7 +376,7 @@ class Queue(Generic[T]):
     # (e.g. stack or priority queue).
     # These will only be called with appropriate locks held
 
-    def _init(self, maxsize: int) -> None:
+    def _init(self, maxsize: MaxsizeT) -> None:
         self._queue: deque[T] = deque()
 
     def _qsize(self) -> int:
@@ -266,17 +417,24 @@ class Queue(Generic[T]):
 
 
 class _SyncQueueProxy(SyncQueue[T]):
-    """Create a queue object with a given maximum size.
-
-    If maxsize is <= 0, the queue size is infinite.
-    """
+    """Synchronous face of a mixed sync-async queue."""
 
     def __init__(self, parent: Queue[T]):
         self._parent = parent
 
     @property
-    def maxsize(self) -> int:
+    def maxsize(self) -> MaxsizeT:
         return self._parent._maxsize
+
+    @maxsize.setter
+    def maxsize(self, value: MaxsizeT) -> None:
+        self._parent.maxsize = value
+
+    def set_maxsize(self, maxsize: MaxsizeT) -> None:
+        self._parent.maxsize = maxsize
+
+    def resize(self, maxsize: MaxsizeT) -> None:
+        self._parent.maxsize = maxsize
 
     @property
     def closed(self) -> bool:
@@ -349,15 +507,13 @@ class _SyncQueueProxy(SyncQueue[T]):
         return not self._parent._qsize()
 
     def full(self) -> bool:
-        """Return True if the queue is full, False otherwise (not reliable!).
+        """Return True if the queue cannot accept another item immediately.
 
-        This method is likely to be removed at some point.  Use qsize() >= n
-        as a direct substitute, but be aware that either approach risks a race
-        condition where a queue can shrink before the result of full() or
-        qsize() can be used.
+        Capacity reserved for an already blocked producer counts as occupied.
+        A zero-buffer queue is full unless a consumer is already waiting.
         """
         parent = self._parent
-        return 0 < parent._maxsize <= parent._qsize()
+        return not parent._has_put_capacity()
 
     def put(self, item: T, block: bool = True, timeout: OptFloat = None) -> None:
         """Put an item into the queue.
@@ -374,12 +530,17 @@ class _SyncQueueProxy(SyncQueue[T]):
         with parent._sync_not_full:
             if parent._is_shutdown:
                 raise SyncQueueShutDown
-            if parent._maxsize > 0:
-                if not block:
-                    if parent._qsize() >= parent._maxsize:
+            capacity = parent._capacity()
+            parent._rebalance_put_waiters()
+            waiter: _PutWaiter | None = None
+            try:
+                if capacity is not None and not block:
+                    if not parent._has_put_capacity():
                         raise SyncQueueFull
-                elif timeout is None:
-                    while parent._qsize() >= parent._maxsize:
+                elif capacity is not None and timeout is None:
+                    while not parent._has_put_capacity(waiter):
+                        if waiter is None:
+                            waiter = parent._register_put_waiter()
                         parent._sync_not_full_waiting += 1
                         try:
                             parent._sync_not_full.wait()
@@ -387,14 +548,16 @@ class _SyncQueueProxy(SyncQueue[T]):
                             parent._sync_not_full_waiting -= 1
                         if parent._is_shutdown:
                             raise SyncQueueShutDown
-                elif timeout < 0:
-                    raise ValueError("'timeout' must be a non-negative number")
-                else:
+                elif capacity is not None and timeout is not None:
+                    if timeout < 0:
+                        raise ValueError("'timeout' must be a non-negative number")
                     endtime = monotonic() + timeout
-                    while parent._qsize() >= parent._maxsize:
+                    while not parent._has_put_capacity(waiter):
                         remaining = endtime - monotonic()
                         if remaining <= 0.0:
                             raise SyncQueueFull
+                        if waiter is None:
+                            waiter = parent._register_put_waiter()
                         parent._sync_not_full_waiting += 1
                         try:
                             parent._sync_not_full.wait(remaining)
@@ -402,7 +565,18 @@ class _SyncQueueProxy(SyncQueue[T]):
                             parent._sync_not_full_waiting -= 1
                         if parent._is_shutdown:
                             raise SyncQueueShutDown
-            parent._put_internal(item)
+
+                parent._put_internal(item)
+                if waiter is not None:
+                    parent._finish_put_waiter(waiter)
+                    waiter = None
+                else:
+                    parent._rebalance_put_waiters()
+            finally:
+                if waiter is not None:
+                    parent._discard_put_waiter(waiter)
+                    parent._rebalance_put_waiters()
+                    parent._notify_not_full_all()
             if parent._sync_not_empty_waiting:
                 parent._sync_not_empty.notify()
             if parent._async_not_empty_waiting:
@@ -429,10 +603,16 @@ class _SyncQueueProxy(SyncQueue[T]):
             elif timeout is None:
                 while not parent._qsize():
                     parent._sync_not_empty_waiting += 1
+                    if parent._capacity() == 0:
+                        parent._rebalance_put_waiters()
+                        parent._notify_not_full_all()
                     try:
                         parent._sync_not_empty.wait()
                     finally:
                         parent._sync_not_empty_waiting -= 1
+                        if parent._capacity() == 0:
+                            parent._rebalance_put_waiters()
+                            parent._notify_not_full_all()
                     if parent._is_shutdown and not parent._qsize():
                         raise SyncQueueShutDown
             elif timeout < 0:
@@ -444,17 +624,21 @@ class _SyncQueueProxy(SyncQueue[T]):
                     if remaining <= 0.0:
                         raise SyncQueueEmpty
                     parent._sync_not_empty_waiting += 1
+                    if parent._capacity() == 0:
+                        parent._rebalance_put_waiters()
+                        parent._notify_not_full_all()
                     try:
                         parent._sync_not_empty.wait(remaining)
                     finally:
                         parent._sync_not_empty_waiting -= 1
+                        if parent._capacity() == 0:
+                            parent._rebalance_put_waiters()
+                            parent._notify_not_full_all()
                     if parent._is_shutdown and not parent._qsize():
                         raise SyncQueueShutDown
             item = parent._get()
-            if parent._sync_not_full_waiting:
-                parent._sync_not_full.notify()
-            if parent._async_not_full_waiting:
-                parent._notify_async(parent._async_not_full.notify)
+            parent._rebalance_put_waiters()
+            parent._notify_not_full_all()
             return item
 
     def put_nowait(self, item: T) -> None:
@@ -490,10 +674,7 @@ class _SyncQueueProxy(SyncQueue[T]):
 
 
 class _AsyncQueueProxy(AsyncQueue[T]):
-    """Create a queue object with a given maximum size.
-
-    If maxsize is <= 0, the queue size is infinite.
-    """
+    """Asynchronous face of a mixed sync-async queue."""
 
     def __init__(self, parent: Queue[T]):
         self._parent = parent
@@ -515,26 +696,33 @@ class _AsyncQueueProxy(AsyncQueue[T]):
         return parent._unfinished_tasks
 
     @property
-    def maxsize(self) -> int:
+    def maxsize(self) -> MaxsizeT:
         """Number of items allowed in the queue."""
         parent = self._parent
         return parent._maxsize
+
+    @maxsize.setter
+    def maxsize(self, value: MaxsizeT) -> None:
+        self._parent.maxsize = value
+
+    def set_maxsize(self, maxsize: MaxsizeT) -> None:
+        self._parent.maxsize = maxsize
+
+    def resize(self, maxsize: MaxsizeT) -> None:
+        self._parent.maxsize = maxsize
 
     def empty(self) -> bool:
         """Return True if the queue is empty, False otherwise."""
         return self.qsize() == 0
 
     def full(self) -> bool:
-        """Return True if there are maxsize items in the queue.
+        """Return True if the queue cannot accept another item immediately.
 
-        Note: if the Queue was initialized with maxsize=0 (the default),
-        then full() is never True.
+        Capacity reserved for an already blocked producer counts as occupied.
+        A zero-buffer queue is full unless a consumer is already waiting.
         """
         parent = self._parent
-        if parent._maxsize <= 0:
-            return False
-        else:
-            return parent._qsize() >= parent._maxsize
+        return not parent._has_put_capacity()
 
     async def put(self, item: T) -> None:
         """Put an item into the queue.
@@ -550,18 +738,35 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                 if parent._is_shutdown:
                     raise AsyncQueueShutDown
                 parent._get_loop()  # check the event loop
-                while 0 < parent._maxsize <= parent._qsize():
-                    parent._async_not_full_waiting += 1
-                    parent._sync_mutex.release()
-                    try:
-                        await parent._async_not_full.wait()
-                    finally:
-                        parent._sync_mutex.acquire()
-                        parent._async_not_full_waiting -= 1
-                    if parent._is_shutdown:
-                        raise AsyncQueueShutDown
+                capacity = parent._capacity()
+                parent._rebalance_put_waiters()
+                waiter: _PutWaiter | None = None
+                try:
+                    if capacity is not None:
+                        while not parent._has_put_capacity(waiter):
+                            if waiter is None:
+                                waiter = parent._register_put_waiter()
+                            parent._async_not_full_waiting += 1
+                            parent._sync_mutex.release()
+                            try:
+                                await parent._async_not_full.wait()
+                            finally:
+                                parent._sync_mutex.acquire()
+                                parent._async_not_full_waiting -= 1
+                            if parent._is_shutdown:
+                                raise AsyncQueueShutDown
 
-                parent._put_internal(item)
+                    parent._put_internal(item)
+                    if waiter is not None:
+                        parent._finish_put_waiter(waiter)
+                        waiter = None
+                    else:
+                        parent._rebalance_put_waiters()
+                finally:
+                    if waiter is not None:
+                        parent._discard_put_waiter(waiter)
+                        parent._rebalance_put_waiters()
+                        parent._notify_not_full_all()
                 if parent._async_not_empty_waiting:
                     parent._async_not_empty.notify()
                 if parent._sync_not_empty_waiting:
@@ -578,10 +783,12 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                 raise AsyncQueueShutDown
 
             parent._get_loop()
-            if 0 < parent._maxsize <= parent._qsize():
+            parent._rebalance_put_waiters()
+            if not parent._has_put_capacity():
                 raise AsyncQueueFull
 
             parent._put_internal(item)
+            parent._rebalance_put_waiters()
             if parent._async_not_empty_waiting:
                 parent._notify_async(parent._async_not_empty.notify)
             if parent._sync_not_empty_waiting:
@@ -602,20 +809,24 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                 parent._get_loop()  # check the event loop
                 while not parent._qsize():
                     parent._async_not_empty_waiting += 1
+                    if parent._capacity() == 0:
+                        parent._rebalance_put_waiters()
+                        parent._notify_not_full_all()
                     parent._sync_mutex.release()
                     try:
                         await parent._async_not_empty.wait()
                     finally:
                         parent._sync_mutex.acquire()
                         parent._async_not_empty_waiting -= 1
+                        if parent._capacity() == 0:
+                            parent._rebalance_put_waiters()
+                            parent._notify_not_full_all()
                     if parent._is_shutdown and not parent._qsize():
                         raise AsyncQueueShutDown
 
                 item = parent._get()
-                if parent._async_not_full_waiting:
-                    parent._async_not_full.notify()
-                if parent._sync_not_full_waiting:
-                    parent._sync_not_full.notify()
+                parent._rebalance_put_waiters()
+                parent._notify_not_full_all()
                 return item
 
     def get_nowait(self) -> T:
@@ -632,10 +843,8 @@ class _AsyncQueueProxy(AsyncQueue[T]):
 
             parent._get_loop()
             item = parent._get()
-            if parent._async_not_full_waiting:
-                parent._notify_async(parent._async_not_full.notify)
-            if parent._sync_not_full_waiting:
-                parent._sync_not_full.notify()
+            parent._rebalance_put_waiters()
+            parent._notify_not_full_all()
             return item
 
     def task_done(self) -> None:
@@ -708,7 +917,7 @@ class PriorityQueue(Queue[RichComparableT]):
 
     """
 
-    def _init(self, maxsize: int) -> None:
+    def _init(self, maxsize: MaxsizeT) -> None:
         self._heap_queue: list[RichComparableT] = []
 
     def _qsize(self) -> int:
