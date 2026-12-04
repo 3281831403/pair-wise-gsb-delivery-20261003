@@ -522,6 +522,7 @@ class PySparkCompiler(SQLGlotCompiler):
         column_name: str,
         offset: str | None,
         keep_empty: bool,
+        origin: str | None = None,
     ):
         quoted = self.quoted
 
@@ -559,6 +560,17 @@ class PySparkCompiler(SQLGlotCompiler):
             offset = sg.column(offset, quoted=quoted)
             selcols.append(offset)
             alias_columns.append(offset)
+
+        if origin is not None:
+            if offset is None:
+                raise NotImplementedError(
+                    "`origin` requires an `offset` column for table unnest"
+                )
+            selcols.append(
+                self._table_unnest_origin(column, offset >= 0).as_(
+                    origin, quoted=quoted
+                )
+            )
 
         alias_columns.append(column_alias)
 

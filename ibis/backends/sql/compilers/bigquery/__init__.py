@@ -1037,6 +1037,7 @@ class BigQueryCompiler(SQLGlotCompiler):
         column_name: str,
         offset: str | None,
         keep_empty: bool,
+        origin: str | None = None,
     ):
         quoted = self.quoted
 
@@ -1066,6 +1067,17 @@ class BigQueryCompiler(SQLGlotCompiler):
         if offset is not None:
             offset = sg.to_identifier(offset, quoted=quoted)
             selcols.append(offset)
+
+        if origin is not None:
+            if offset is None:
+                raise NotImplementedError(
+                    "`origin` requires an `offset` column for table unnest"
+                )
+            selcols.append(
+                self._table_unnest_origin(
+                    column, offset.is_(sg.not_(NULL, copy=False))
+                ).as_(origin, quoted=quoted)
+            )
 
         unnest = sge.Unnest(
             expressions=[column],

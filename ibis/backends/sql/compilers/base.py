@@ -563,6 +563,16 @@ class SQLGlotCompiler(abc.ABC):
             false=None if false is None else sge.convert(false),
         )
 
+    def _table_unnest_origin(self, array, is_element):
+        """Build an expression describing the origin of an unnested row."""
+        return sge.Case(
+            ifs=[
+                self.if_(is_element, "element"),
+                self.if_(array.is_(NULL), "missing_array"),
+            ],
+            default=sge.Literal.string("empty_array"),
+        )
+
     def cast(self, arg, to: dt.DataType) -> sge.Cast:
         return sge.Cast(
             this=sge.convert(arg), to=self.type_mapper.from_ibis(to), copy=False

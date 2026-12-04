@@ -5401,7 +5401,13 @@ class Table(Expr, FixedTextJupyterMixin):
         return in_desc
 
     def unnest(
-        self, column, /, *, offset: str | None = None, keep_empty: bool = False
+        self,
+        column,
+        /,
+        *,
+        offset: str | None = None,
+        keep_empty: bool = False,
+        origin: str | None = None,
     ) -> Table:
         """Unnest an array `column` from a table.
 
@@ -5413,10 +5419,23 @@ class Table(Expr, FixedTextJupyterMixin):
         column
             Array column to unnest.
         offset
-            Name of the resulting index column.
+            Name of the resulting zero-based index column. Use a distinct
+            name for each level when chaining multiple array unnests so the
+            full position path remains available.
         keep_empty
             Keep empty array values as `NULL` in the output table, as well as
             existing `NULL` values.
+        origin
+            Optional name of the column used to record the structural origin
+            of each output row. When `keep_empty=True` and `offset` is set,
+            omitting this parameter names the column `structure_origin`. Its
+            values are `missing_array` for a `NULL` array, `empty_array` for
+            an explicit empty array, and `element` for a row produced from an
+            actual array element. A `NULL` array element still has a
+            non-`NULL` offset.
+            Use a distinct origin name for each unnest level in a nested
+            expansion; if the default name is already present, a numeric
+            suffix is appended.
 
         Returns
         -------
@@ -5479,23 +5498,29 @@ class Table(Expr, FixedTextJupyterMixin):
         │     5 │     4 │     2 │
         └───────┴───────┴───────┘
 
-        Unnest the array column `x` keep empty array values as `NULL` in the
-        output table.
+        Unnest the array column `x` while keeping rows for `NULL` and empty
+        arrays. The default `structure_origin` column records the source
+        state: `missing_array` for a `NULL` array, `empty_array` for `[]`,
+        and `element` for an actual array element. A `NULL` element is still
+        an `element` and retains its zero-based offset.
 
         >>> t.unnest(_.x, offset="idx", keep_empty=True).order_by(_.x, _.y)
-        ┏━━━━━━━┳━━━━━━━┳━━━━━━━┓
-        ┃ x     ┃ y     ┃ idx   ┃
-        ┡━━━━━━━╇━━━━━━━╇━━━━━━━┩
-        │ int64 │ int64 │ int64 │
-        ├───────┼───────┼───────┤
-        │     1 │     1 │     0 │
-        │     2 │     1 │     1 │
-        │     3 │     4 │     0 │
-        │     4 │     4 │     1 │
-        │     5 │     4 │     2 │
-        │  NULL │     2 │  NULL │
-        │  NULL │     3 │  NULL │
-        └───────┴───────┴───────┘
+        ┏━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━┓
+        ┃ x     ┃ y     ┃ idx   ┃ structure_origin ┃
+        ┡━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━┩
+        │ int64 │ int64 │ int64 │ string           │
+        ├───────┼───────┼───────┼──────────────────┤
+        │     1 │     1 │     0 │ element          │
+        │     2 │     1 │     1 │ element          │
+        │     3 │     4 │     0 │ element          │
+        │     4 │     4 │     1 │ element          │
+        │     5 │     4 │     2 │ element          │
+        │  NULL │     2 │  NULL │ empty_array      │
+        │  NULL │     3 │  NULL │ missing_array    │
+        └───────┴───────┴───────┴──────────────────┘
+
+        Aggregate the offset column (or filter on `structure_origin ==
+        "element"`) so retained placeholder rows do not count as elements.
 
         If you need to preserve the row order of the preserved empty arrays or
         null values use
@@ -5508,19 +5533,19 @@ class Table(Expr, FixedTextJupyterMixin):
         ...     .relocate("original_row")
         ...     .order_by("original_row", "idx")
         ... )
-        ┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━┓
-        ┃ original_row ┃ x     ┃ y     ┃ idx   ┃
-        ┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━┩
-        │ int64        │ int64 │ int64 │ int64 │
-        ├──────────────┼───────┼───────┼───────┤
-        │            0 │     1 │     1 │     0 │
-        │            0 │     2 │     1 │     1 │
-        │            1 │  NULL │     2 │  NULL │
-        │            2 │  NULL │     3 │  NULL │
-        │            3 │     3 │     4 │     0 │
-        │            3 │     4 │     4 │     1 │
-        │            3 │     5 │     4 │     2 │
-        └──────────────┴───────┴───────┴───────┘
+        ┏━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━┓
+        ┃ original_row ┃ x     ┃ y     ┃ idx   ┃ structure_origin ┃
+        ┡━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━┩
+        │ int64        │ int64 │ int64 │ int64 │ string           │
+        ├──────────────┼───────┼───────┼───────┼──────────────────┤
+        │            0 │     1 │     1 │     0 │ element          │
+        │            0 │     2 │     1 │     1 │ element          │
+        │            1 │  NULL │     2 │  NULL │ empty_array      │
+        │            2 │  NULL │     3 │  NULL │ missing_array    │
+        │            3 │     3 │     4 │     0 │ element          │
+        │            3 │     4 │     4 │     1 │ element          │
+        │            3 │     5 │     4 │     2 │ element          │
+        └──────────────┴───────┴───────┴───────┴──────────────────┘
 
         You can also unnest more complex expressions, and the resulting column
         will be projected as the last expression in the result.
@@ -5539,12 +5564,20 @@ class Table(Expr, FixedTextJupyterMixin):
         └──────────────────────┴───────┴──────────┘
         """
         (column,) = self.bind(column)
+        if keep_empty and offset is not None and origin is None:
+            origin = "structure_origin"
+            if origin in self.columns:
+                i = 1
+                while (candidate := f"structure_origin_{i}") in self.columns:
+                    i += 1
+                origin = candidate
         return ops.TableUnnest(
             parent=self,
             column=column,
             column_name=column.get_name(),
             offset=offset,
             keep_empty=keep_empty,
+            origin=origin,
         ).to_expr()
 
 

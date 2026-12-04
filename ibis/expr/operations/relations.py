@@ -504,6 +504,7 @@ class TableUnnest(Relation):
     column_name: str
     offset: typing.Union[str, None]
     keep_empty: bool
+    origin: typing.Union[str, None] = None
 
     @attribute
     def values(self):
@@ -516,6 +517,9 @@ class TableUnnest(Relation):
 
         if self.offset is not None:
             base[self.offset] = dt.int64
+
+        if self.origin is not None:
+            base[self.origin] = dt.string
 
         return Schema(base)
 

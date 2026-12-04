@@ -659,6 +659,7 @@ class DuckDBCompiler(SQLGlotCompiler):
         column_name: str,
         offset: str | None,
         keep_empty: bool,
+        origin: str | None = None,
     ):
         quoted = self.quoted
 
@@ -671,10 +672,15 @@ class DuckDBCompiler(SQLGlotCompiler):
 
         table = sg.to_identifier(parent.alias_or_name, quoted=quoted)
 
-        if offset is not None:
+        has_position = offset is not None or origin is not None
+        if has_position:
+            array_column = column
             # TODO: clean this up once WITH ORDINALITY is supported in DuckDB
             # no need for struct_extract once that's upstream
-            column = self.f.list_zip(column, self.f.range(self.f.len(column)))
+            indexed_column = self.f.list_zip(
+                array_column, self.f.range(self.f.len(array_column))
+            )
+            position_column = self.f.struct_extract(column_alias, 2)
             extract = self.f.struct_extract(column_alias, 1).as_(
                 column_name, quoted=quoted
             )
@@ -686,19 +692,40 @@ class DuckDBCompiler(SQLGlotCompiler):
                 selcols.append(sge.Column(this=STAR, table=table))
                 selcols.append(extract)
 
-            selcols.append(
-                self.f.struct_extract(column_alias, 2).as_(offset, quoted=quoted)
-            )
+            if offset is not None:
+                selcols.append(position_column.as_(offset, quoted=quoted))
+
+            if origin is not None:
+                origin_expression = sge.Anonymous(
+                    this="if",
+                    expressions=[
+                        position_column.is_(sg.not_(NULL, copy=False)),
+                        sge.Literal.string("element"),
+                        sge.Anonymous(
+                            this="if",
+                            expressions=[
+                                array_column.is_(NULL),
+                                sge.Literal.string("missing_array"),
+                                sge.Literal.string("empty_array"),
+                            ],
+                        ),
+                    ],
+                )
+                selcols.append(origin_expression.as_(origin, quoted=quoted))
+
+            unnest_column = indexed_column
         elif overlaps_with_parent:
             selcols.append(
                 sge.Column(this=sge.Star(replace=[computed_column]), table=table)
             )
+            unnest_column = column
         else:
             selcols.append(sge.Column(this=STAR, table=table))
             selcols.append(computed_column)
+            unnest_column = column
 
         unnest = sge.Unnest(
-            expressions=[column],
+            expressions=[unnest_column],
             alias=sge.TableAlias(
                 this=sg.to_identifier(gen_name("table_unnest"), quoted=quoted),
                 columns=[column_alias],

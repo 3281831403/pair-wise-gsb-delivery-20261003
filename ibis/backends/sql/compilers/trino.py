@@ -644,6 +644,7 @@ class TrinoCompiler(SQLGlotCompiler):
         column_name: str,
         offset: str | None,
         keep_empty: bool,
+        origin: str | None = None,
     ):
         quoted = self.quoted
 
@@ -678,6 +679,19 @@ class TrinoCompiler(SQLGlotCompiler):
             offset_name = offset
             offset = sg.to_identifier(offset_name, quoted=quoted)
             selcols.append((offset - 1).as_(offset_name, quoted=quoted))
+        else:
+            offset_name = None
+
+        if origin is not None:
+            if offset_name is None:
+                raise NotImplementedError(
+                    "`origin` requires an `offset` column for table unnest"
+                )
+            selcols.append(
+                self._table_unnest_origin(
+                    column, offset.is_(sg.not_(NULL, copy=False))
+                ).as_(origin, quoted=quoted)
+            )
 
         unnest = sge.Unnest(
             expressions=[column],

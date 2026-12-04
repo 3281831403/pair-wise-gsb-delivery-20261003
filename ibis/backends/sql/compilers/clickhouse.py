@@ -759,6 +759,7 @@ class ClickHouseCompiler(SQLGlotCompiler):
         column_name: str,
         offset: str | None,
         keep_empty: bool,
+        origin: str | None = None,
     ):
         quoted = self.quoted
 
@@ -784,6 +785,13 @@ class ClickHouseCompiler(SQLGlotCompiler):
 
             offset = sg.to_identifier(offset, quoted=quoted)
             selcols.append(offset)
+
+            if origin is not None:
+                selcols.append(
+                    self._table_unnest_origin(
+                        column, offset.is_(sg.not_(NULL, copy=False))
+                    ).as_(origin, quoted=quoted)
+                )
         elif overlaps_with_parent:
             selcols.append(
                 sge.Column(this=sge.Star(replace=[computed_column]), table=table)
@@ -791,6 +799,11 @@ class ClickHouseCompiler(SQLGlotCompiler):
         else:
             selcols.append(sge.Column(this=STAR, table=table))
             selcols.append(computed_column)
+
+        if origin is not None and offset is None:
+            raise NotImplementedError(
+                "`origin` requires an `offset` column for table unnest"
+            )
 
         select = (
             sg.select(*selcols)

@@ -294,6 +294,9 @@ class ArrayValue(Value):
         ## Empty arrays and `NULL`s are dropped in the output.
         To preserve empty arrays as `NULL`s as well as existing `NULL` values,
         use [`Table.unnest`](./expression-tables.qmd#ibis.expr.types.relations.Table.unnest).
+        Passing both `keep_empty=True` and `offset` also adds a
+        `structure_origin` column that distinguishes missing arrays, empty
+        arrays, and real elements.
         :::
 
         Returns

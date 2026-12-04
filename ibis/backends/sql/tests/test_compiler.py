@@ -36,3 +36,44 @@ def test_to_sql_knows_every_sql_backend(dialect):
     # every SQL backend's compiler module has to be imported there
     expr = ibis.table({"a": "int64"}, name="t")
     assert ibis.to_sql(expr, dialect=dialect)
+
+
+def test_table_unnest_origin_defaults_with_offset_and_keep_empty():
+    table = ibis.table({"id": "int64", "events": "array<int64>"}, name="events")
+
+    default_expr = table.unnest("events")
+    default_sql = ibis.to_sql(default_expr, dialect="duckdb").casefold()
+    assert "structure_origin" not in default_sql
+    assert "left join" not in default_sql
+
+    keep_empty_without_offset = table.unnest("events", keep_empty=True)
+    keep_empty_sql = ibis.to_sql(
+        keep_empty_without_offset, dialect="duckdb"
+    ).casefold()
+    assert "structure_origin" not in keep_empty_sql
+
+    expr = table.unnest("events", offset="offset", keep_empty=True)
+    assert str(expr.schema()["structure_origin"]) == "string"
+
+    sql = ibis.to_sql(expr, dialect="duckdb").casefold()
+    assert "left join" in sql
+    assert '"offset"' in sql
+    assert '"structure_origin"' in sql
+    assert "case" not in sql
+    assert "'missing_array'" in sql
+    assert "'empty_array'" in sql
+    assert "'element'" in sql
+
+
+def test_table_unnest_custom_origin_name():
+    table = ibis.table({"id": "int64", "events": "array<int64>"}, name="events")
+    expr = table.unnest(
+        "events",
+        offset="event_offset",
+        keep_empty=True,
+        origin="event_origin",
+    )
+    assert str(expr.schema()["event_origin"]) == "string"
+    sql = ibis.to_sql(expr, dialect="duckdb").casefold()
+    assert '"event_origin"' in sql
+    assert '"structure_origin"' not in sql
