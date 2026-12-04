@@ -1222,6 +1222,135 @@ def test_allowed_methods_querying():
     assert sorted(a.allowed_methods("/foo")) == ["GET", "HEAD", "POST"]
 
 
+def test_match_methods_reports_slash_sources():
+    get_rule = r.Rule("/jobs/", endpoint="jobs_get", methods=["GET"])
+    post_rule = r.Rule("/jobs", endpoint="jobs_post", methods=["POST"])
+    m = r.Map([get_rule, post_rule])
+    a = m.bind("example.org", "/admin", query_args="page=1")
+
+    report = a.match_methods("/jobs", ["GET", "HEAD", "POST"])
+
+    assert report["GET"].status == "redirect"
+    assert report["GET"].kind == "slash"
+    assert report["GET"].rule is get_rule
+    assert report["GET"].new_url == "http://example.org/admin/jobs/?page=1"
+
+    assert report["HEAD"].status == "redirect"
+    assert report["HEAD"].kind == "slash"
+    assert report["HEAD"].rule is get_rule
+
+    assert report["POST"].status == "match"
+    assert report["POST"].kind == "match"
+    assert report["POST"].rule is post_rule
+
+    assert a.allowed_methods("/jobs") == ["POST"]
+
+
+def test_match_methods_alias_source_is_not_rematched():
+    alias_rule = r.Rule(
+        "/legacy/", endpoint="canonical", alias=True, methods=["GET"]
+    )
+    canonical_rule = r.Rule(
+        "/canonical/<value>",
+        defaults={"value": "1"},
+        endpoint="canonical",
+        methods=["GET"],
+    )
+    shadow_rule = r.Rule(
+        "/canonical/<int:value>", endpoint="shadow", methods=["GET"]
+    )
+    m = r.Map([alias_rule, canonical_rule, shadow_rule])
+    a = m.bind("example.com", "/app", query_args="page=1")
+
+    result = a.match_methods("/legacy/", ["GET"])["GET"]
+
+    assert result.status == "redirect"
+    assert result.kind == "alias"
+    assert result.rule is alias_rule
+    assert result.new_url == "http://example.com/app/canonical/1?page=1"
+
+    with pytest.raises(r.RequestRedirect) as excinfo:
+        a.match("/legacy/")
+
+    assert excinfo.value.new_url == result.new_url
+    assert a.match("/canonical/1")[0] == "shadow"
+
+
+def test_match_methods_websocket():
+    ws_rule = r.Rule(
+        "/socket/", endpoint="socket", methods=["GET"], websocket=True
+    )
+    m = r.Map([ws_rule])
+    a = m.bind("example.org", url_scheme="ws", query_args="token=x")
+
+    report = a.match_methods("/socket", ["GET"], websocket=True)
+    assert report["GET"].status == "redirect"
+    assert report["GET"].kind == "slash"
+    assert report["GET"].rule is ws_rule
+    assert report["GET"].new_url == "ws://example.org/socket/?token=x"
+
+    report = a.match_methods("/socket/", ["GET"], websocket=False)
+    assert report["GET"].status == "no_match"
+    assert report["GET"].kind == "websocket_mismatch"
+
+
+def test_match_methods_converter_rejection_uses_priority_candidate():
+    class RejectingConverter(r.BaseConverter):
+        regex = "[^/]+"
+        weight = 10
+
+        def to_python(self, value: str) -> t.Any:
+            raise r.ValidationError(value)
+
+    rejecting_rule = r.Rule("/pick/<reject:value>", endpoint="reject", methods=["GET"])
+    fallback_rule = r.Rule("/pick/<value>", endpoint="fallback", methods=["GET"])
+    m = r.Map(
+        [rejecting_rule, fallback_rule],
+        converters={"reject": RejectingConverter},
+    )
+    a = m.bind("example.org")
+
+    result = a.match_methods("/pick/value", ["GET"])["GET"]
+
+    assert result.status == "no_match"
+    assert result.kind == "validation_error"
+    assert result.rule is rejecting_rule
+    assert result.values == {}
+    assert result.error is not None
+
+    with pytest.raises(NotFound):
+        a.match("/pick/value")
+
+
+def test_match_methods_callable_redirect_is_pending():
+    calls = []
+
+    def redirect_to(adapter, value):
+        calls.append(value)
+        return f"/redirected/{value}"
+
+    rule = r.Rule(
+        "/source/<value>", endpoint="source", redirect_to=redirect_to, methods=["GET"]
+    )
+    m = r.Map([rule])
+    a = m.bind("example.org", "/app")
+
+    result = a.match_methods("/source/target", ["GET"])["GET"]
+
+    assert result.status == "pending"
+    assert result.kind == "redirect_to"
+    assert result.rule is rule
+    assert result.values == {"value": "target"}
+    assert result.redirect_url is None
+    assert calls == []
+
+    with pytest.raises(r.RequestRedirect) as excinfo:
+        a.match("/source/target")
+
+    assert excinfo.value.new_url == "http://example.org/redirected/target"
+    assert calls == ["target"]
+
+
 def test_external_building_with_port():
     map = r.Map([r.Rule("/", endpoint="index")])
     adapter = map.bind("example.org:5000", "/")

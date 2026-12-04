@@ -4,6 +4,8 @@ import collections.abc as cabc
 import typing as t
 import warnings
 import wsgiref.types as wt
+from dataclasses import dataclass
+from dataclasses import field
 from pprint import pformat
 from threading import Lock
 from urllib.parse import quote
@@ -21,6 +23,7 @@ from ..urls import _urlencode
 from ..wrappers.request import Request
 from . import converters
 from .converters import BaseConverter
+from .converters import ValidationError
 from .exceptions import BuildError
 from .exceptions import NoMatch
 from .exceptions import RequestAliasRedirect
@@ -459,6 +462,150 @@ class Map:
         return f"{type(self).__name__}({pformat(list(rules))})"
 
 
+@dataclass
+class MatchResult:
+    """The routing decision for one method without applying a redirect.
+
+    ``status`` is one of ``"match"``, ``"redirect"``, ``"pending"``, or
+    ``"no_match"``. ``kind`` and ``reason`` provide the more specific reason,
+    such as ``"slash"``, ``"alias"``, ``"method_not_allowed"``, or
+    ``"validation_error"``.
+
+    ``rule`` is the directly matched rule, or the source rule that caused a
+    redirect. For a failed conversion it is the highest-priority candidate
+    that was selected before the conversion was attempted.
+    """
+
+    method: str
+    status: str
+    rule: Rule | None = None
+    values: dict[str, t.Any] = field(default_factory=dict)
+    redirect_url: str | None = None
+    redirect_kind: str | None = None
+    reason: str | None = None
+    valid_methods: set[str] = field(default_factory=set)
+    converter_error: ValidationError | None = None
+
+    @property
+    def kind(self) -> str:
+        """The detailed result kind."""
+        return self.redirect_kind or self.reason or self.status
+
+    @property
+    def outcome(self) -> str:
+        """An alias for :attr:`kind`."""
+        return self.kind
+
+    @property
+    def source_rule(self) -> Rule | None:
+        """The rule that produced the result."""
+        return self.rule
+
+    @property
+    def source(self) -> Rule | None:
+        """An alias for :attr:`source_rule`."""
+        return self.rule
+
+    @property
+    def redirect_source(self) -> Rule | None:
+        """The source rule for a redirect result."""
+        return self.rule if self.redirect else None
+
+    @property
+    def matched_rule(self) -> Rule | None:
+        """An alias for :attr:`rule`."""
+        return self.rule
+
+    @property
+    def candidate_rule(self) -> Rule | None:
+        """An alias for :attr:`rule`, useful for validation failures."""
+        return self.rule
+
+    @property
+    def endpoint(self) -> t.Any:
+        """The endpoint of :attr:`rule`, or ``None``."""
+        return None if self.rule is None else self.rule.endpoint
+
+    @property
+    def args(self) -> dict[str, t.Any]:
+        """An alias for :attr:`values`."""
+        return self.values
+
+    @property
+    def new_url(self) -> str | None:
+        """An alias for :attr:`redirect_url`."""
+        return self.redirect_url
+
+    @property
+    def url(self) -> str | None:
+        """An alias for :attr:`redirect_url`."""
+        return self.redirect_url
+
+    @property
+    def error(self) -> ValidationError | None:
+        """An alias for :attr:`converter_error`."""
+        return self.converter_error
+
+    @property
+    def redirect(self) -> bool:
+        """Whether this result requires a redirect."""
+        return self.status in {"redirect", "pending"}
+
+    @property
+    def pending(self) -> bool:
+        """Whether a callable ``redirect_to`` still needs to be evaluated."""
+        return self.status == "pending"
+
+    @property
+    def direct(self) -> bool:
+        """Whether the rule handles the request without a redirect."""
+        return self.status == "match"
+
+    @property
+    def is_match(self) -> bool:
+        return self.status == "match"
+
+    @property
+    def is_redirect(self) -> bool:
+        return self.redirect
+
+    @property
+    def is_no_match(self) -> bool:
+        return self.status == "no_match"
+
+
+class MethodMatchResults(dict[str, MatchResult]):
+    """A mapping of request methods to their :class:`MatchResult`."""
+
+    def __init__(
+        self,
+        results: dict[str, MatchResult],
+        *,
+        path_info: str,
+        query_args: t.Mapping[str, t.Any] | str,
+        websocket: bool,
+    ) -> None:
+        super().__init__(results)
+        self.path_info = path_info
+        self.query_args = query_args
+        self.websocket = websocket
+
+    @property
+    def reports(self) -> MethodMatchResults:
+        return self
+
+    @property
+    def methods(self) -> tuple[str, ...]:
+        return tuple(self)
+
+    @property
+    def by_method(self) -> MethodMatchResults:
+        return self
+
+    def for_method(self, method: str) -> MatchResult:
+        return self[method.upper()]
+
+
 class MapAdapter:
     """Returned by :meth:`Map.bind` or :meth:`Map.bind_to_request` and does
     the URL matching and building based on runtime information.
@@ -778,6 +925,226 @@ class MapAdapter:
         except HTTPException:
             pass
         return []
+
+    def match_methods(
+        self,
+        path_info: str | t.Iterable[str] | None = None,
+        methods: t.Iterable[str] | str | None = None,
+        *,
+        query_args: t.Mapping[str, t.Any] | str | None = None,
+        websocket: bool | None = None,
+    ) -> MethodMatchResults:
+        """Match a path for each of the given methods without applying
+        redirects.
+
+        This is a diagnostic, read-only alternative to calling :meth:`match`
+        once per method. Each method maps to a :class:`MatchResult` that
+        identifies the rule that matched directly or the source rule that
+        would cause a redirect. Redirect URLs are generated the same way as
+        :meth:`match`. A callable ``redirect_to`` is not called; its result
+        has status ``"pending"`` and retains the source rule and values.
+
+        The arguments may be passed as ``(path_info, methods)``, matching the
+        order of :meth:`match`, or as ``(methods, path_info)``.
+
+        :param path_info: The path to match. Defaults to the adapter path.
+        :param methods: The request methods to check. Method names are
+            uppercased. ``HEAD`` is matched according to each rule's methods.
+        :param query_args: Query arguments used when generating redirect URLs.
+        :param websocket: Match WebSocket rules instead of HTTP rules.
+
+        .. versionadded:: 3.2
+        """
+        if path_info is not None and not isinstance(path_info, str):
+            if methods is None:
+                methods = path_info
+                path_info = None
+            elif isinstance(methods, str):
+                path_info, methods = methods, path_info
+            else:
+                raise TypeError("The path and methods arguments are ambiguous.")
+
+        if methods is None:
+            raise TypeError("methods is required.")
+
+        if isinstance(methods, str):
+            method_list = [methods.upper()]
+        else:
+            method_list = [method.upper() for method in methods]
+
+        self.map.update()
+
+        if path_info is None:
+            path_info = self.path_info
+
+        if query_args is None:
+            query_args = self.query_args or {}
+
+        if websocket is None:
+            websocket = self.websocket
+
+        if self.map.subdomain_matching:
+            domain_part = self.subdomain
+        elif self.map.host_matching:
+            domain_part = self.server_name
+        else:
+            domain_part = ""
+
+        path_part = f"/{path_info.lstrip('/')}" if path_info else ""
+        results = {
+            method: self._match_method(
+                method,
+                path_info,
+                path_part,
+                domain_part,
+                query_args,
+                websocket,
+            )
+            for method in method_list
+        }
+        return MethodMatchResults(
+            results,
+            path_info=path_info,
+            query_args=query_args,
+            websocket=websocket,
+        )
+
+    def route(
+        self,
+        path_info: str | t.Iterable[str] | None = None,
+        methods: t.Iterable[str] | str | None = None,
+        *,
+        query_args: t.Mapping[str, t.Any] | str | None = None,
+        websocket: bool | None = None,
+    ) -> MethodMatchResults:
+        """An alias for :meth:`match_methods`."""
+        return self.match_methods(
+            path_info,
+            methods,
+            query_args=query_args,
+            websocket=websocket,
+        )
+
+    def _match_method(
+        self,
+        method: str,
+        path_info: str,
+        path_part: str,
+        domain_part: str,
+        query_args: t.Mapping[str, t.Any] | str,
+        websocket: bool,
+    ) -> MatchResult:
+        match = self.map._matcher.match_detailed(
+            domain_part, path_part, method, websocket
+        )
+
+        if match.kind == "match":
+            assert match.rule is not None
+            rule = match.rule
+            values = match.values
+
+            if self.map.redirect_defaults:
+                redirect_url = self.get_default_redirect(
+                    rule, method, dict(values), query_args
+                )
+
+                if redirect_url is not None:
+                    return MatchResult(
+                        method,
+                        "redirect",
+                        rule,
+                        values,
+                        redirect_url=redirect_url,
+                        redirect_kind="defaults",
+                        reason="defaults",
+                    )
+
+            if rule.redirect_to is not None:
+                if isinstance(rule.redirect_to, str):
+                    redirect_url = self._make_redirect_to_url(rule, values)
+                    return MatchResult(
+                        method,
+                        "redirect",
+                        rule,
+                        values,
+                        redirect_url=redirect_url,
+                        redirect_kind="redirect_to",
+                        reason="redirect_to",
+                    )
+
+                return MatchResult(
+                    method,
+                    "pending",
+                    rule,
+                    values,
+                    redirect_kind="redirect_to",
+                    reason="redirect_to",
+                )
+
+            return MatchResult(method, "match", rule, values)
+
+        if match.kind in {"slash", "merge_slashes"}:
+            assert match.rule is not None
+            new_path = quote(match.path_info or path_info, safe="!$&'()*+,/:;=@")
+            return MatchResult(
+                method,
+                "redirect",
+                match.rule,
+                match.values,
+                redirect_url=self.make_redirect_url(new_path, query_args),
+                redirect_kind=match.kind,
+                reason=match.kind,
+                converter_error=match.error,
+            )
+
+        if match.kind == "alias":
+            assert match.rule is not None
+            return MatchResult(
+                method,
+                "redirect",
+                match.rule,
+                match.values,
+                redirect_url=self.make_alias_redirect_url(
+                    f"{domain_part}|{path_part}",
+                    match.rule.endpoint,
+                    match.values,
+                    method,
+                    query_args,
+                ),
+                redirect_kind="alias",
+                reason="alias",
+            )
+
+        return MatchResult(
+            method,
+            "no_match",
+            match.rule,
+            match.values,
+            reason=match.kind,
+            valid_methods=set(match.valid_methods),
+            converter_error=match.error,
+        )
+
+    def _make_redirect_to_url(
+        self, rule: Rule, values: t.Mapping[str, t.Any]
+    ) -> str:
+        assert isinstance(rule.redirect_to, str)
+
+        def _handle_match(match: t.Match[str]) -> str:
+            value = values[match.group(1)]
+            return rule._converters[match.group(1)].to_url(value)
+
+        redirect_url = _simple_rule_re.sub(_handle_match, rule.redirect_to)
+
+        if self.subdomain:
+            netloc = f"{self.subdomain}.{self.server_name}"
+        else:
+            netloc = self.server_name
+
+        return urljoin(
+            f"{self.url_scheme or 'http'}://{netloc}{self.script_name}",
+            redirect_url,
+        )
 
     def get_host(self, domain_part: str | None) -> str:
         """Figures out the full host name for the given domain part.  The

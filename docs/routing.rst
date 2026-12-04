@@ -64,6 +64,17 @@ The :meth:`MapAdapter.match` method can then either return a tuple in the form
 or :exc:`~werkzeug.exceptions.RequestRedirect`.  For more details about those
 exceptions have a look at the documentation of the :meth:`MapAdapter.match` method.
 
+To inspect the routing decision for several methods without raising or
+applying redirects, use :meth:`MapAdapter.match_methods`. It returns a
+:class:`MethodMatchResults` mapping each method to a :class:`MatchResult`. The
+result includes the directly matched rule, or the source rule that would cause
+a redirect, and a more specific ``kind`` such as ``slash``, ``alias``,
+``redirect_to``, ``method_not_allowed``, or ``validation_error``. Redirect
+URLs are generated normally, including the query string and script root. A
+callable ``redirect_to`` is not called; its result has status ``pending`` and
+retains the source rule and parsed arguments so the destination can be
+evaluated separately.
+
 
 Rule Format
 ===========
@@ -161,6 +172,12 @@ Maps, Rules and Adapters
       instead.
 
 .. autoclass:: MapAdapter
+   :members:
+
+.. autoclass:: MatchResult
+   :members:
+
+.. autoclass:: MethodMatchResults
    :members:
 
 .. autoclass:: Rule

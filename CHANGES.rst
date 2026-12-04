@@ -3,6 +3,11 @@
 Version 3.2.0
 -------------
 
+-   Add :meth:`~werkzeug.routing.MapAdapter.match_methods` to inspect the
+    routing decision for multiple methods without applying redirects. The
+    :class:`~werkzeug.routing.MatchResult` reports the matched or redirecting
+    source rule, redirect URL or pending callable, and the reason for a failed
+    match.
 -   Drop support for Python 3.9 and 3.10. :pr:`3098`
 -   Remove previous deprecated code: :pr:`3099`
 
