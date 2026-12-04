@@ -7,8 +7,11 @@ from .context import Context, MockContext  # noqa
 from .exceptions import (  # noqa
     AmbiguousEnvVar,
     AuthFailure,
+    CircularDependencyError,
     CollectionNotFound,
     CommandTimedOut,
+    DependencyCycleError,
+    DependencyPreflightError,
     Exit,
     ParseError,
     PlatformError,
@@ -18,12 +21,23 @@ from .exceptions import (  # noqa
     UncastableEnvVar,
     UnexpectedExit,
     UnknownFileType,
+    UnresolvedDependencyError,
     UnpicklableConfigMember,
     WatcherError,
 )
 from .executor import Executor  # noqa
 from .loader import FilesystemLoader  # noqa
 from .parser import Argument, Parser, ParserContext, ParseResult  # noqa
+from .plan import (  # noqa
+    CyclePath,
+    DependencyPlan,
+    DependencyPlanner,
+    DuplicateDecision,
+    ExecutionPlan,
+    PlanEdge,
+    PlanNode,
+    UnresolvedReference,
+)
 from .program import Program  # noqa
 from .runners import Failure, Local, Promise, Result, Runner  # noqa
 from .tasks import Call, Task, call, task  # noqa

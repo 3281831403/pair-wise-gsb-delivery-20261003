@@ -67,8 +67,12 @@ class Task(Generic[T]):
         default: bool = False,
         auto_shortflags: bool = True,
         help: Optional[Dict[str, Any]] = None,
-        pre: Optional[Union[List[str], str]] = None,
-        post: Optional[Union[List[str], str]] = None,
+        pre: Optional[
+            Union[List[Union[str, "Task", "Call"]], str]
+        ] = None,
+        post: Optional[
+            Union[List[Union[str, "Task", "Call"]], str]
+        ] = None,
         autoprint: bool = False,
         iterable: Optional[Iterable[str]] = None,
         incrementable: Optional[Iterable[str]] = None,
@@ -94,8 +98,8 @@ class Task(Generic[T]):
         self.auto_shortflags = auto_shortflags
         self.help = (help or {}).copy()
         # Call chain bidness
-        self.pre = pre or []
-        self.post = post or []
+        self.pre = [pre] if isinstance(pre, str) else (pre or [])
+        self.post = [post] if isinstance(post, str) else (post or [])
         self.times_called = 0
         # Whether to print return value post-execution
         self.autoprint = autoprint
@@ -325,8 +329,9 @@ def task(*args: Any, **kwargs: Any) -> Callable:
       displayed in ``--help`` output. For arguments containing underscores
       (which are transformed into dashes on the CLI by default), either the
       dashed or underscored version may be supplied here.
-    * ``pre``, ``post``: Lists of task objects to execute prior to, or after,
-      the wrapped task whenever it is executed.
+    * ``pre``, ``post``: Lists of task objects (or `.Call` objects, task
+      names, or aliases) to execute prior to, or after, the wrapped task
+      whenever it is executed.
     * ``autoprint``: Boolean determining whether to automatically print this
       task's return value to standard output when invoked directly via the CLI.
       Defaults to False.

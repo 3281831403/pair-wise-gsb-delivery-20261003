@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
 from .config import Config
 from .parser import ParserContext, ParseResult
+from .plan import DependencyPlanner, ExecutionPlan
 from .tasks import Call, Task
 from .util import debug
 
@@ -105,17 +106,10 @@ class Executor:
         # Obtain copy of directly-given tasks since they should sometimes
         # behave differently
         direct = list(calls)
-        # Expand pre/post tasks
-        # TODO: may make sense to bundle expansion & deduping now eh?
-        expanded = self.expand_calls(calls)
-        # Get some good value for dedupe option, even if config doesn't have
-        # the tree we expect. (This is a concession to testing.)
-        try:
-            dedupe = self.config.tasks.dedupe
-        except AttributeError:
-            dedupe = True
-        # Dedupe across entire run now that we know about all calls in order
-        calls = self.dedupe(expanded) if dedupe else expanded
+        # Build and validate the complete plan before invoking any task body.
+        plan = self.build_plan_for_calls(calls)
+        plan.validate()
+        calls = plan.calls
         # Execute
         results = {}
         # TODO: maybe clone initial config here? Probably not necessary,
@@ -147,6 +141,53 @@ class Executor:
             # case, wherein one task obj maps to >1 result.
             results[call.task] = result
         return results
+
+    def build_plan(
+        self,
+        *tasks: Union[str, Tuple[str, Dict[str, Any]], ParserContext],
+        dedupe: Optional[bool] = None,
+    ) -> ExecutionPlan:
+        """Build a dependency plan without executing any task bodies."""
+
+        return self.build_plan_for_calls(
+            self.normalize(tasks), dedupe=dedupe
+        )
+
+    def build_plan_for_calls(
+        self,
+        calls: List["Call"],
+        dedupe: Optional[bool] = None,
+    ) -> ExecutionPlan:
+        """Build a dependency plan for already-normalized `.Call` objects."""
+
+        if dedupe is None:
+            # Get some good value for dedupe option, even if config doesn't
+            # have the tree we expect. (This is a concession to testing.)
+            try:
+                dedupe = self.config.tasks.dedupe
+            except AttributeError:
+                dedupe = True
+        return DependencyPlanner(self.collection).build(calls, dedupe=dedupe)
+
+    def plan(
+        self,
+        *tasks: Union[str, Tuple[str, Dict[str, Any]], ParserContext],
+        dedupe: Optional[bool] = None,
+    ) -> ExecutionPlan:
+        """Build and validate a dependency plan, raising on any errors."""
+
+        plan = self.build_plan(*tasks, dedupe=dedupe)
+        plan.validate()
+        return plan
+
+    def preflight(
+        self,
+        *tasks: Union[str, Tuple[str, Dict[str, Any]], ParserContext],
+        dedupe: Optional[bool] = None,
+    ) -> ExecutionPlan:
+        """Alias for `.plan` emphasizing that no task body has run yet."""
+
+        return self.plan(*tasks, dedupe=dedupe)
 
     def normalize(
         self,
@@ -211,22 +252,11 @@ class Executor:
 
         .. versionadded:: 1.0
         """
-        ret = []
-        for call in calls:
-            # Normalize to Call (this method is sometimes called with pre/post
-            # task lists, which may contain 'raw' Task objects)
-            if isinstance(call, Task):
-                call = Call(call)
-            debug("Expanding task-call {!r}".format(call))
-            # TODO: this is where we _used_ to call Executor.config_for(call,
-            # config)...
-            # TODO: now we may need to preserve more info like where the call
-            # came from, etc, but I feel like that shit should go _on the call
-            # itself_ right???
-            # TODO: we _probably_ don't even want the config in here anymore,
-            # we want this to _just_ be about the recursion across pre/post
-            # tasks or parameterization...?
-            ret.extend(self.expand_calls(call.pre))
-            ret.append(call)
-            ret.extend(self.expand_calls(call.post))
-        return ret
+        debug(
+            "Expanding task-calls {!r} with dependency preflight".format(
+                calls
+            )
+        )
+        plan = DependencyPlanner(self.collection).build(calls, dedupe=False)
+        plan.validate()
+        return plan.occurrences

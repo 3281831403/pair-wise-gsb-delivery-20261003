@@ -3,7 +3,20 @@ from unittest.mock import Mock
 import pytest
 from _util import expect
 
-from invoke import Collection, Config, Context, Executor, Task, call, task
+from invoke import (
+    Call,
+    Collection,
+    Config,
+    Context,
+    Executor,
+    Task,
+    call,
+    task,
+)
+from invoke.exceptions import (
+    DependencyCycleError,
+    UnresolvedDependencyError,
+)
 from invoke.parser import ParserContext, ParseResult
 
 # TODO: why does this not work as a decorator? probably relaxed's fault - but
@@ -263,6 +276,119 @@ bar
                 assert isinstance(body_call[0][0], Context)
                 param_list.append(body_call[0][1])
             assert set(param_list) == {5, 7}
+
+    class dependency_preflight:
+        def shared_pre_task_has_two_edges_but_runs_once(self):
+            prep_body, a_body, b_body = Mock(), Mock(), Mock()
+            prep = Task(prep_body, name="prep")
+            a = Task(a_body, name="a", pre=[prep])
+            b = Task(b_body, name="b", pre=[prep])
+            coll = Collection(a=a, b=b, prep=prep)
+            executor = Executor(collection=coll)
+            plan = executor.build_plan("a", "b")
+            assert len(plan.nodes) == 3
+            assert len(plan.edges) == 2
+            assert len(plan.shared_edges) == 2
+            assert [call.task.name for call in plan.calls] == [
+                "prep",
+                "a",
+                "b",
+            ]
+            executor.execute("a", "b")
+            assert prep_body.call_count == 1
+            assert a_body.call_count == 1
+            assert b_body.call_count == 1
+
+        def alias_cycle_reports_edges_and_runs_nothing(self):
+            a_body, b_body, prep_body = Mock(), Mock(), Mock()
+            a = Task(a_body, name="a", aliases=["a-alias"])
+            b = Task(b_body, name="b")
+            prep = Task(
+                prep_body,
+                name="prep",
+                aliases=["prep-alias"],
+                pre=[b],
+            )
+            a.pre = [
+                Call(
+                    prep,
+                    called_as="prep-alias",
+                    kwargs={"clean": True},
+                )
+            ]
+            b.post = [Call(a, called_as="a-alias")]
+            coll = Collection(a=a, b=b, prep=prep)
+            executor = Executor(collection=coll)
+            with pytest.raises(DependencyCycleError) as info:
+                executor.execute("a")
+            assert [node.name for node in info.value.path.nodes] == [
+                "a",
+                "prep",
+                "b",
+                "a",
+            ]
+            assert [edge.kind for edge in info.value.path.edges] == [
+                "pre",
+                "pre",
+                "post",
+            ]
+            assert "prep-alias" in str(info.value)
+            assert "a-alias" in str(info.value)
+            assert "args=" in str(info.value)
+            assert "kwargs=" in str(info.value)
+            for body in (a_body, b_body, prep_body):
+                assert body.call_count == 0
+
+        def unresolved_reference_is_not_reported_as_a_cycle(self):
+            body = Mock()
+            task = Task(body, name="task", pre=["missing"])
+            coll = Collection(task=task)
+            with pytest.raises(UnresolvedDependencyError) as info:
+                Executor(collection=coll).execute("task")
+            assert info.value.cycles == []
+            assert len(info.value.unresolved) == 1
+            assert "unknown task or alias" in str(info.value)
+            assert body.call_count == 0
+
+        def same_task_in_distinct_collections_is_not_deduped(self):
+            body = Mock()
+            shared = Task(body, name="shared")
+            one = Collection("one", shared=shared)
+            two = Collection("two", shared=shared)
+
+            @task(
+                pre=[
+                    Call(
+                        shared,
+                        called_as="one.shared",
+                        kwargs={"value": "one"},
+                    ),
+                    Call(
+                        shared,
+                        called_as="two.shared",
+                        kwargs={"value": "two"},
+                    ),
+                ]
+            )
+            def root(c):
+                pass
+
+            coll = Collection(root=root, one=one, two=two)
+            plan = Executor(collection=coll).build_plan("root")
+            shared_nodes = [x for x in plan.nodes if x.name == "shared"]
+            assert {x.scope for x in shared_nodes} == {
+                "one.shared",
+                "two.shared",
+            }
+            assert len([x for x in plan.calls if x.task == shared]) == 2
+            assert all(
+                "collection" in decision.basis
+                and decision.basis["collection"]
+                for decision in plan.dedupe_decisions
+                if decision.node.name == "shared"
+            )
+            Executor(collection=coll).execute("root")
+            assert body.call_count == 2
 
     class collection_driven_config:
         "Collection-driven config concerns"

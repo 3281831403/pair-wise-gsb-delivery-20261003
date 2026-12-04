@@ -18,7 +18,13 @@ from typing import (
 
 from . import Collection, Config, Executor, FilesystemLoader
 from .completion.complete import complete, print_completion_script
-from .exceptions import CollectionNotFound, Exit, ParseError, UnexpectedExit
+from .exceptions import (
+    CollectionNotFound,
+    DependencyPreflightError,
+    Exit,
+    ParseError,
+    UnexpectedExit,
+)
 from .parser import Argument, Parser, ParserContext
 from .terminals import pty_size
 from .util import debug, enable_logging, helpline
@@ -362,8 +368,8 @@ class Program:
 
         :param bool exit:
             When ``False`` (default: ``True``), will ignore `.ParseError`,
-            `.Exit` and `.Failure` exceptions, which otherwise trigger calls to
-            `sys.exit`.
+            `.Exit`, `.Failure` and `.DependencyPreflightError` exceptions,
+            which otherwise trigger calls to `sys.exit`.
 
             .. note::
                 This is mostly a concession to testing. If you're setting this
@@ -396,12 +402,17 @@ class Program:
             # Create an Executor, passing in the data resulting from the prior
             # steps, then tell it to execute the tasks.
             self.execute()
-        except (UnexpectedExit, Exit, ParseError) as e:
+        except (
+            UnexpectedExit,
+            Exit,
+            ParseError,
+            DependencyPreflightError,
+        ) as e:
             debug("Received a possibly-skippable exception: {!r}".format(e))
             # Print error messages from parser, runner, etc if necessary;
             # prevents messy traceback but still clues interactive user into
             # problems.
-            if isinstance(e, ParseError):
+            if isinstance(e, (ParseError, DependencyPreflightError)):
                 print(e, file=sys.stderr)
             if isinstance(e, Exit) and e.message:
                 print(e.message, file=sys.stderr)
@@ -413,7 +424,7 @@ class Program:
                     code = e.result.exited
                 elif isinstance(e, Exit):
                     code = e.code
-                elif isinstance(e, ParseError):
+                elif isinstance(e, (ParseError, DependencyPreflightError)):
                     code = 1
                 sys.exit(code)
             else:

@@ -22,6 +22,42 @@ class CollectionNotFound(Exception):
         self.start = start
 
 
+class DependencyPreflightError(Exception):
+    """
+    A dependency plan could not be built.
+
+    ``cycles`` contains every `.CyclePath` found, while ``unresolved``
+    contains references which did not name an actual task. Both are separate
+    from task execution: this exception is raised before any task body runs.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        cycles: Any = None,
+        unresolved: Any = None,
+    ) -> None:
+        super().__init__(message)
+        self.cycles = list(cycles or [])
+        self.unresolved = list(unresolved or [])
+
+
+class DependencyCycleError(DependencyPreflightError):
+    """A dependency cycle was found while building the execution plan."""
+
+    @property
+    def path(self) -> Any:
+        return self.cycles[0] if self.cycles else None
+
+
+class UnresolvedDependencyError(DependencyPreflightError):
+    """One or more pre/post references could not be resolved to a task."""
+
+
+#: Backwards-friendly spelling for callers which use "circular" terminology.
+CircularDependencyError = DependencyCycleError
+
+
 class Failure(Exception):
     """
     Exception subclass representing failure of a command execution.
