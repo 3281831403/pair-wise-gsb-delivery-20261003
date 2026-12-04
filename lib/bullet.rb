@@ -20,6 +20,8 @@ module Bullet
   autoload :Detector, 'bullet/detector'
   autoload :Registry, 'bullet/registry'
   autoload :NotificationCollector, 'bullet/notification_collector'
+  autoload :ProfileReport, 'bullet/profile_report'
+  autoload :ProfileEntry, 'bullet/notification_collector'
 
   if defined?(Rails::Railtie)
     class BulletRailtie < Rails::Railtie
@@ -32,6 +34,9 @@ module Bullet
       end
     end
   end
+
+  ProfileFrame =
+    Struct.new(:name, :path, :collector, :standalone, :retain_on_error, :owns_request, keyword_init: true)
 
   class << self
     attr_writer :n_plus_one_query_enable,
@@ -167,6 +172,7 @@ module Bullet
       end
       Bullet.state[:bullet_start] = true
       Bullet.state[:bullet_notification_collector] = Bullet::NotificationCollector.new
+      Bullet.state[:bullet_profile_stack] = []
 
       Bullet.state[:bullet_object_associations] = Bullet::Registry::Base.new
       Bullet.state[:bullet_call_object_associations] = Bullet::Registry::Base.new
@@ -188,6 +194,7 @@ module Bullet
     def end_request
       Bullet.state[:bullet_start] = nil
       Bullet.state[:bullet_notification_collector] = nil
+      Bullet.state[:bullet_profile_stack] = nil
 
       Bullet.state[:bullet_object_associations] = nil
       Bullet.state[:bullet_call_object_associations] = nil
@@ -271,24 +278,20 @@ module Bullet
       end
     end
 
-    def profile
-      return_value = nil
-
-      if Bullet.enable?
-        begin
-          Bullet.start_request
-
-          return_value = yield
-
-          Bullet.perform_out_of_channel_notifications if Bullet.notification?
-        ensure
-          Bullet.end_request
-        end
-      else
-        return_value = yield
-      end
-
-      return_value
+    # Profile a block of background work.
+    #
+    # Nested calls form parent/child profiling scopes. A child either folds
+    # its evidence into the enclosing report (+merge: true+, the default) or
+    # keeps an isolated report (+standalone: true+). Folded entries keep their
+    # nested scope path, and a folded child never fires its own notifications.
+    #
+    # Options:
+    # +name+::            label of this profiling layer (the scope path element).
+    # +merge+::           when false, the nested layer keeps an isolated report.
+    # +retain_on_error+:: keep evidence gathered before a raised exception.
+    # +report+::          return the ProfileReport instead of the block result.
+    def profile(name = :profile, report: false, **options, &block)
+      run_profile(name: name, report: report, **options, &block)
     end
 
     def console_enabled?
@@ -324,6 +327,99 @@ module Bullet
       else
         "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
       end
+    end
+
+    def run_profile(name:, report:, merge: true, retain_on_error: false, &block)
+      return yield unless Bullet.enable?
+
+      profile_stack.empty? ? run_root_profile(name, report, retain_on_error, block)
+                           : run_nested_profile(name, report, merge, retain_on_error, block)
+    end
+
+    def run_root_profile(name, report, retain_on_error, block)
+      result = nil
+      owns_request = !Bullet.start?
+      Bullet.start_request if owns_request
+      previous_collector = Bullet.state[:bullet_notification_collector]
+      begin
+        frame = push_profile_frame(name, Bullet::NotificationCollector.new([name]), false, retain_on_error,
+                                   owns_request)
+        activate_frame(frame)
+        result = block.call
+        profile_report = build_report(frame, result)
+        perform_notifications_with(notification_collector) if notification_collector.notifications_present?
+        report ? profile_report : result
+      ensure
+        profile_stack.pop
+        Bullet.state[:bullet_notification_collector] = previous_collector
+        Bullet.end_request if owns_request
+      end
+    end
+
+    def run_nested_profile(name, report, merge, retain_on_error, block)
+      parent_frame = profile_stack.last
+      standalone = merge == false
+      frame = push_profile_frame(name, Bullet::NotificationCollector.new(parent_frame.path + [name]),
+                                 standalone, retain_on_error, false)
+      previous_collector = Bullet.state[:bullet_notification_collector]
+      activate_frame(frame)
+      result = nil
+      completed = false
+      begin
+        result = block.call
+        completed = true
+      ensure
+        unwind_profile_frame(frame, completed)
+        Bullet.state[:bullet_notification_collector] = previous_collector
+      end
+      profile_report = build_report(frame, result)
+      report ? profile_report : result
+    end
+
+    def unwind_profile_frame(frame, completed)
+      profile_stack.pop
+      return unless frame.collector.notifications_present?
+      return unless completed || frame.retain_on_error
+
+      if frame.standalone
+        perform_notifications_with(frame.collector)
+      else
+        profile_stack.last.collector.absorb(frame.collector)
+      end
+    end
+
+    def activate_frame(frame)
+      Bullet.state[:bullet_notification_collector] = frame.collector
+    end
+
+    def push_profile_frame(name, collector, standalone, retain_on_error, owns_request)
+      path = profile_stack.empty? ? [name] : profile_stack.last.path + [name]
+      frame = Bullet::ProfileFrame.new(
+        name: name,
+        path: path,
+        collector: collector,
+        standalone: standalone,
+        retain_on_error: retain_on_error,
+        owns_request: owns_request
+      )
+      profile_stack << frame
+      frame
+    end
+
+    def build_report(frame, result)
+      Bullet::ProfileReport.new(frame.name, frame.collector.entries, result)
+    end
+
+    def perform_notifications_with(collector)
+      previous_collector = Bullet.state[:bullet_notification_collector]
+      Bullet.state[:bullet_notification_collector] = collector
+      Bullet.perform_out_of_channel_notifications
+    ensure
+      Bullet.state[:bullet_notification_collector] = previous_collector
+    end
+
+    def profile_stack
+      Bullet.state[:bullet_profile_stack] ||= []
     end
   end
 end

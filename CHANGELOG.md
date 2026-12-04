@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Support nested `Bullet.profile` scopes with merged or standalone reports, scope-path tagged evidence, configurable error retention, and no duplicate child notifications
+
 ## 8.3.1 (10/24/2026)
 
 * Avoid redefining the `footer_position` getter

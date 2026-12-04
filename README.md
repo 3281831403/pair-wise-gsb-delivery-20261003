@@ -245,6 +245,40 @@ class ApplicationJob < ActiveJob::Base
 end
 ```
 
+#### Nested profiling scopes
+
+`Bullet.profile` blocks can be nested. By default a nested layer folds the
+evidence it gathers into the enclosing report, while every entry keeps the
+scope path that produced it. A nested layer therefore never sends a duplicate
+notification; only the outermost report notifies once when it closes.
+
+```ruby
+report = Bullet.profile(:invoices, report: true) do
+  # ... N+1 query detected here ...
+  Bullet.profile(:items) do
+    # ... N+1 query detected in the nested layer ...
+  end
+end
+
+report.entries.map { |entry| [entry.notification, entry.scope_path] }
+# [[invoice_notification, [:invoices]],
+#  [item_notification, [:invoices, :items]]]
+
+report.entries_for(:items) # evidence produced inside the :items layer
+report.own_entries         # evidence produced directly by :invoices
+```
+
+Pass `merge: false` to keep an isolated report for the nested layer; it keeps
+its own evidence and sends its own notification instead of folding into the
+parent. Without `report: true`, `Bullet.profile` still returns the block
+result, preserving the single-layer return value.
+
+Exceptions raised inside a nested layer are always re-raised so the caller can
+rescue and keep going. Evidence collected before the failure is dropped by
+default; pass `retain_on_error: true` to keep it in the enclosing report (or
+in the standalone report). Once a profile finishes, the next independent
+`Bullet.profile` starts with an empty collector.
+
 ### Work with sinatra
 
 Configure and use `Bullet::Rack`.
