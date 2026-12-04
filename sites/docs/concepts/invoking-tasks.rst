@@ -579,6 +579,14 @@ With deduplication turned off (see below), the above would execute ``clean`` ->
     However, two separate references to ``call(clean, 'html')`` *would* become
     deduplicated.
 
+.. note::
+    Deduplication also takes each call's effective collection-level
+    configuration into account: the same task invoked through two different
+    subcollections (whose configurations differ) will run once per such
+    "scope", while aliases resolving to the same scope still collapse into a
+    single run. See `.Call.dedupe_key` for the exact comparison, which
+    subclasses may override.
+
 Disabling deduplication
 ~~~~~~~~~~~~~~~~~~~~~~~
 

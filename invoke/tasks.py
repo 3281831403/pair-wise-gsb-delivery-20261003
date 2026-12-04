@@ -398,6 +398,9 @@ class Call:
         self.called_as = called_as
         self.args = args or tuple()
         self.kwargs = kwargs or dict()
+        # Calls which were deduplicated into this one, if any. Filled in by
+        # `.Executor.dedupe` (via `.Call.absorb`).
+        self.merged: List["Call"] = []
 
     # TODO: just how useful is this? feels like maybe overkill magic
     def __getattr__(self, name: str) -> Any:
@@ -427,6 +430,48 @@ class Call:
             if getattr(self, attr) != getattr(other, attr):
                 return False
         return True
+
+    def dedupe_key(
+        self, collection_config: Optional[Dict[str, Any]] = None
+    ) -> Tuple[Any, ...]:
+        """
+        Return a value identifying this call for deduplication purposes.
+
+        `.Executor.dedupe` hands in a snapshot of the collection-level
+        configuration in effect for this call's namespaced path (i.e. the
+        scope it will actually run under this time). The default key includes
+        that scope, so two otherwise-identical calls made under different
+        effective configurations are not merged - while aliases resolving to
+        the same scope still are.
+
+        Subclasses may override this method to customize deduplication, e.g.
+        to ignore the scope or to add their own distinguishing state.
+
+        :param collection_config:
+            The collection configuration dict applicable to this call, as
+            obtained from `.Collection.configuration`. ``None`` when no
+            collection was involved.
+
+        :returns: A tuple suitable for equality-based comparison.
+
+        .. versionadded:: 3.1
+        """
+        return (self.task, self.args, self.kwargs, collection_config)
+
+    def absorb(self, other: "Call") -> None:
+        """
+        Record that ``other`` was deduplicated into this call.
+
+        Called by `.Executor.dedupe` when ``other`` is considered a duplicate
+        of this call; the default implementation appends ``other`` to this
+        call's `.Call.merged` list, so reports may observe which input paths
+        (e.g. aliases) collapsed into a single execution.
+
+        :param other: The `.Call` being merged into this one.
+
+        .. versionadded:: 3.1
+        """
+        self.merged.append(other)
 
     def make_context(
         self,

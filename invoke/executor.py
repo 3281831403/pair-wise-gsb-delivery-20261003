@@ -187,16 +187,35 @@ class Executor:
         :returns: A list of `.Call` objects.
 
         .. versionadded:: 1.0
+        .. versionchanged:: 3.1
+            Deduplication now compares each call's `.Call.dedupe_key`, which
+            by default includes a snapshot of the collection-level
+            configuration in effect for that call's namespaced path. Calls
+            merged into a surviving call are recorded on its `.Call.merged`
+            list.
         """
         deduped = []
         debug("Deduplicating tasks...")
         for call in calls:
-            if call not in deduped:
+            # Snapshot the collection-level configuration this call will run
+            # under, so dedup identity reflects this run's actual scope. This
+            # consults only the collection's local record (not the live,
+            # fully-merged Config), so temporary runtime overrides made by
+            # other tasks cannot perturb the comparison.
+            scope = self.collection.configuration(call.called_as)
+            key = call.dedupe_key(scope)
+            match = None
+            for existing_key, existing_call in deduped:
+                if existing_key == key:
+                    match = existing_call
+                    break
+            if match is None:
                 debug("{!r}: no duplicates found, ok".format(call))
-                deduped.append(call)
+                deduped.append((key, call))
             else:
-                debug("{!r}: found in list already, skipping".format(call))
-        return deduped
+                debug("{!r}: found in list already, merging".format(call))
+                match.absorb(call)
+        return [call for _, call in deduped]
 
     def expand_calls(self, calls: List["Call"]) -> List["Call"]:
         """

@@ -484,6 +484,10 @@ class Call_:
             def may_be_given(self):
                 assert Call(_, kwargs={"foo": "bar"}).kwargs == {"foo": "bar"}
 
+        class merged:
+            def defaults_to_empty_list(self):
+                assert Call(_).merged == []
+
     class stringrep:
         "__str__"
 
@@ -516,6 +520,47 @@ class Call_:
         def skips_aka_if_explicit_name_same_as_task_name(self):
             call = Call(self.task, called_as="mytask")
             assert str(call) == "<Call 'mytask', args: (), kwargs: {}>"
+
+    class dedupe_key:
+        def includes_task_args_kwargs_and_scope_by_default(self):
+            call = Call(self.task, kwargs={"a": 1})
+            scope = {"publish_dir": "A"}
+            assert call.dedupe_key(scope) == (
+                self.task,
+                tuple(),
+                {"a": 1},
+                scope,
+            )
+
+        def scope_defaults_to_None(self):
+            assert Call(self.task).dedupe_key() == (
+                self.task,
+                tuple(),
+                {},
+                None,
+            )
+
+        def distinguishes_differing_scopes(self):
+            key_a = Call(self.task).dedupe_key({"publish_dir": "A"})
+            key_b = Call(self.task).dedupe_key({"publish_dir": "B"})
+            assert key_a != key_b
+
+        def may_be_overridden_by_subclasses(self):
+            class MyCall(Call):
+                def dedupe_key(self, collection_config=None):
+                    return (self.task, "custom")
+
+            assert MyCall(self.task).dedupe_key({"x": 1}) == (
+                self.task,
+                "custom",
+            )
+
+    class absorb:
+        def appends_other_call_to_merged(self):
+            call = Call(self.task, called_as="left.prep")
+            other = Call(self.task, called_as="left.setup")
+            call.absorb(other)
+            assert call.merged == [other]
 
     class make_context:
         def requires_config_and_core_parse_result_arguments(self):

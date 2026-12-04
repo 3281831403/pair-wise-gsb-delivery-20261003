@@ -264,6 +264,82 @@ bar
                 param_list.append(body_call[0][1])
             assert set(param_list) == {5, 7}
 
+    class deduping_by_scope:
+        "Scope-aware deduplication"
+
+        def _publish_collection(self, body):
+            # One Task mounted under two subcollections whose effective
+            # configs differ; 'left' also exposes an alias of the task.
+            prep = Task(body, name="prep")
+            left = Collection()
+            left.add_task(prep, name="prep", aliases=("setup",))
+            left.configure({"publish_dir": "A"})
+            right = Collection()
+            right.add_task(prep, name="prep")
+            right.configure({"publish_dir": "B"})
+            root = Collection()
+            root.add_collection(left, "left")
+            root.add_collection(right, "right")
+            return root
+
+        def _seen_dirs(self, body):
+            return [x[0][0].config.publish_dir for x in body.call_args_list]
+
+        def same_task_under_differing_scopes_runs_once_per_scope(self):
+            body = Mock()
+            root = self._publish_collection(body)
+            Executor(collection=root).execute(
+                "left.prep", "left.setup", "right.prep"
+            )
+            # Aliases within one scope collapse into a single call, but the
+            # other scope's differing config means it runs separately.
+            assert self._seen_dirs(body) == ["A", "B"]
+
+        def merged_calls_remember_their_input_paths(self):
+            body = Mock()
+            root = self._publish_collection(body)
+            executor = Executor(collection=root)
+            calls = executor.normalize(
+                ("left.prep", "left.setup", "right.prep")
+            )
+            deduped = executor.dedupe(calls)
+            assert len(deduped) == 2
+            first, second = deduped
+            assert first.called_as == "left.prep"
+            assert [x.called_as for x in first.merged] == ["left.setup"]
+            assert second.called_as == "right.prep"
+            assert second.merged == []
+
+        def temporary_runtime_overrides_do_not_hide_scope_differences(self):
+            seen = []
+
+            @task
+            def prep(c):
+                seen.append(c.config.publish_dir)
+                # Temporary override, only visible to tasks running later
+                c.config.load_overrides({"temp_flag": "set-by-prep"})
+
+            @task
+            def cleanup(c):
+                seen.append(c.config.temp_flag)
+
+            left = Collection()
+            left.add_task(prep, name="prep")
+            left.configure({"publish_dir": "A"})
+            right = Collection()
+            right.add_task(prep, name="prep")
+            right.configure({"publish_dir": "B"})
+            root = Collection()
+            root.add_collection(left, "left")
+            root.add_collection(right, "right")
+            root.add_task(cleanup)
+            Executor(collection=root).execute(
+                "left.prep", "right.prep", "cleanup"
+            )
+            # Both scopes still ran exactly once each, and the later cleanup
+            # task observed the temporary override.
+            assert seen == ["A", "B", "set-by-prep"]
+
     class collection_driven_config:
         "Collection-driven config concerns"
 
