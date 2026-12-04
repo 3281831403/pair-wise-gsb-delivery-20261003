@@ -2,6 +2,17 @@
 Changelog
 =========
 
+- :feature:`-` `~invoke.executor.Executor.execute` now returns a
+  `~invoke.executor.ResultMap` holding one `~invoke.executor.CallResult` per
+  call that actually ran, so invoking the same task repeatedly with different
+  arguments no longer causes earlier return values to be overwritten by later
+  ones. Each record exposes the explicit args/kwargs and the resolved pre/post
+  calls, while the previous task-keyed, last-value dictionary behavior remains
+  fully supported (including equality with a plain dict). Unhashable
+  list/dict arguments need no special handling, deduplicated/aliased shared
+  actions still run only once, and a new
+  `~invoke.exceptions.ExecutionFailure` exposes partial results plus the
+  explicit calls that never ran when a task fails.
 - :release:`3.0.3 <2026-04-07>`
 - :support:`- backported` Reverted the `@task
   <invoke.tasks.task>` return value type hint change; it actually just makes

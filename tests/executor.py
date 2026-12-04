@@ -3,8 +3,19 @@ from unittest.mock import Mock
 import pytest
 from _util import expect
 
-from invoke import Collection, Config, Context, Executor, Task, call, task
+from invoke import (
+    Collection,
+    Config,
+    Context,
+    ExecutionFailure,
+    Executor,
+    Task,
+    call,
+    task,
+)
+from invoke.executor import CallResult, ResultMap
 from invoke.parser import ParserContext, ParseResult
+from invoke.tasks import Call
 
 # TODO: why does this not work as a decorator? probably relaxed's fault - but
 # how?
@@ -317,6 +328,201 @@ bar
         def with_post_tasks(self):
             result = self.executor.execute("task4")
             assert result == {self.task1: 7, self.task4: 15}
+
+    class per_call_results:
+        "per-request Call results instead of task-keyed overwrites"
+
+        def setup_method(self):
+            @task
+            def prep(c):
+                return "prep-receipt"
+
+            @task(pre=[prep])
+            def build(c, labels=None):
+                return ("built", list(labels))
+
+            self.prep = prep
+            self.build = build
+            coll = Collection()
+            coll.add_task(prep, name="prep")
+            coll.add_task(build, name="build")
+            self.executor = Executor(collection=coll)
+
+        def returns_result_map_with_one_record_per_execution(self):
+            results = self.executor.execute(
+                ("build", {"labels": ["a"]}),
+                ("build", {"labels": ["b"]}),
+            )
+            assert isinstance(results, ResultMap)
+            assert len(results.calls()) == 3
+
+        def each_explicit_call_keeps_its_own_value_in_input_order(self):
+            results = self.executor.execute(
+                ("build", {"labels": ["a"]}),
+                ("build", {"labels": ["b"]}),
+            )
+            first = Call(self.build, kwargs={"labels": ["a"]})
+            second = Call(self.build, kwargs={"labels": ["b"]})
+            assert results[first].value == ("built", ["a"])
+            assert results[second].value == ("built", ["b"])
+            assert [r.value for r in results.calls()] == [
+                "prep-receipt",
+                ("built", ["a"]),
+                ("built", ["b"]),
+            ]
+
+        def records_expose_explicit_inputs(self):
+            results = self.executor.execute(
+                ("build", {"labels": ["a"]}),
+            )
+            record = results[Call(self.build, kwargs={"labels": ["a"]})]
+            assert isinstance(record, CallResult)
+            assert record.kwargs == {"labels": ["a"]}
+            assert record.task is self.build
+
+        def shared_pre_task_runs_once_and_links_to_same_record(self):
+            results = self.executor.execute(
+                ("build", {"labels": ["a"]}),
+                ("build", {"labels": ["b"]}),
+            )
+            first = results[Call(self.build, kwargs={"labels": ["a"]})]
+            second = results[Call(self.build, kwargs={"labels": ["b"]})]
+            assert self.prep.times_called == 1
+            assert self.build.times_called == 2
+            assert first.pre and second.pre
+            assert first.pre[0] is second.pre[0]
+            assert first.pre[0].value == "prep-receipt"
+
+        def task_keyed_lookup_still_returns_last_value_like_a_dict(self):
+            results = self.executor.execute(
+                ("build", {"labels": ["a"]}),
+                ("build", {"labels": ["b"]}),
+            )
+            assert results[self.build] == ("built", ["b"])
+            assert results == {
+                self.prep: "prep-receipt",
+                self.build: ("built", ["b"]),
+            }
+            assert self.build in results
+            assert results.get(self.build) == ("built", ["b"])
+
+        def unhashable_list_and_dict_arguments_need_no_hashing(self):
+            @task
+            def work(c, payload=None):
+                return payload
+
+            coll = Collection(work=work)
+            results = Executor(collection=coll).execute(
+                ("work", {"payload": {"x": [1, 2]}}),
+                ("work", {"payload": {"x": [3, 4]}}),
+            )
+            first = Call(work, kwargs={"payload": {"x": [1, 2]}})
+            second = Call(work, kwargs={"payload": {"x": [3, 4]}})
+            assert results[first].value == {"x": [1, 2]}
+            assert results[second].value == {"x": [3, 4]}
+            assert len(results.calls()) == 2
+
+        def identical_unhashable_arguments_still_dedupe(self):
+            @task
+            def work(c, payload=None):
+                return payload
+
+            results = Executor(collection=Collection(work=work)).execute(
+                ("work", {"payload": {"x": [1]}}),
+                ("work", {"payload": {"x": [1]}}),
+            )
+            assert work.times_called == 1
+            assert len(results.calls()) == 1
+
+    class post_task_linking:
+        def post_tasks_are_linked_even_though_they_run_after_parent(self):
+            @task
+            def post_task(c):
+                return "post"
+
+            @task(post=[post_task])
+            def main_task(c):
+                return "main"
+
+            results = Executor(
+                collection=Collection(post_task=post_task, main_task=main_task)
+            ).execute("main_task")
+            record = results[Call(main_task)]
+            assert record.value == "main"
+            assert [r.value for r in record.post] == ["post"]
+
+    class failure_reporting:
+        def setup_method(self):
+            @task
+            def good(c):
+                return "good-result"
+
+            @task
+            def boom(c):
+                raise RuntimeError("kaboom")
+
+            @task
+            def later(c):
+                return "later-result"
+
+            self.good = good
+            self.boom = boom
+            self.later = later
+            coll = Collection()
+            coll.add_task(good, name="good")
+            coll.add_task(boom, name="boom")
+            coll.add_task(later, name="later")
+            self.executor = Executor(collection=coll)
+
+        def raises_execution_failure_wrapping_original(self):
+            with pytest.raises(ExecutionFailure) as info:
+                self.executor.execute("boom")
+            assert isinstance(info.value.original, RuntimeError)
+
+        def keeps_previously_readable_results(self):
+            with pytest.raises(ExecutionFailure) as info:
+                self.executor.execute("good", "boom", "later")
+            assert info.value.results[self.good] == "good-result"
+
+        def lists_explicit_calls_that_never_ran(self):
+            with pytest.raises(ExecutionFailure) as info:
+                self.executor.execute("good", "boom", "later")
+            not_run = [call.called_as for call in info.value.not_run]
+            assert not_run == ["boom", "later"]
+
+        def failing_pre_task_marks_parent_as_not_run(self):
+            @task
+            def bad_pre(c):
+                raise ValueError("pre-boom")
+
+            @task(pre=[bad_pre])
+            def needs_pre(c):
+                return "nope"
+
+            coll = Collection(bad_pre=bad_pre, needs_pre=needs_pre)
+            with pytest.raises(ExecutionFailure) as info:
+                Executor(collection=coll).execute("needs_pre")
+            assert [c.called_as for c in info.value.not_run] == [
+                "needs_pre"
+            ]
+
+    class aliased_calls:
+        def separate_positions_dedupe_to_one_real_execution(self):
+            @task(aliases=["alt"])
+            def solo(c, v=None):
+                return ("solo", v)
+
+            coll = Collection()
+            coll.add_task(solo, name="solo")
+            results = Executor(collection=coll).execute(
+                ("solo", {"v": 1}),
+                ("alt", {"v": 1}),
+            )
+            assert solo.times_called == 1
+            assert len(results.calls()) == 1
+            primary = Call(solo, called_as="solo", kwargs={"v": 1})
+            aliased = Call(solo, called_as="alt", kwargs={"v": 1})
+            assert results[primary] is results[aliased]
 
     class autoprinting:
         def defaults_to_off_and_no_output(self):

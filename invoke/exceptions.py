@@ -204,6 +204,40 @@ class ParseError(Exception):
         self.context = context
 
 
+class ExecutionFailure(Exception):
+    """
+    Raised when one or more task bodies raise during `.Executor.execute`.
+
+    The original exception is preserved both as the chained cause (see
+    ``raise ... from``) and on the ``original`` attribute. The partially
+    collected results remain available on ``results`` (including every call
+    that had already run, in order), and the explicitly requested calls that
+    never got to run are listed in ``not_run``.
+
+    .. versionadded:: 3.1
+    """
+
+    def __init__(
+        self,
+        original: BaseException,
+        results: Any,
+        not_run: List[Any],
+    ) -> None:
+        self.original = original
+        self.results = results
+        self.not_run = not_run
+        super().__init__(str(original))
+
+    def __str__(self) -> str:
+        names = ", ".join(
+            getattr(call, "called_as", None) or "?"
+            for call in self.not_run
+        )
+        return "Task execution failed ({}); not run: {}".format(
+            self.original, names or "none"
+        )
+
+
 class Exit(Exception):
     """
     Simple custom stand-in for SystemExit.

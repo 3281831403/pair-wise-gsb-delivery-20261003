@@ -9,6 +9,7 @@ from .exceptions import (  # noqa
     AuthFailure,
     CollectionNotFound,
     CommandTimedOut,
+    ExecutionFailure,
     Exit,
     ParseError,
     PlatformError,
