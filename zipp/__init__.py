@@ -18,8 +18,26 @@ import zipfile
 
 from ._functools import none_as, save_method_args
 from .glob import Translator
+from .reference import (
+    ArchiveVersionChanged,
+    MemberReference,
+    MemberReferenceNotFound,
+    Reference,
+    ReferenceError,
+    ReferenceMismatch,
+    ZipMemberReference,
+)
 
-__all__ = ['Path']
+__all__ = [
+    'Path',
+    'Reference',
+    'MemberReference',
+    'ZipMemberReference',
+    'ReferenceError',
+    'ReferenceMismatch',
+    'ArchiveVersionChanged',
+    'MemberReferenceNotFound',
+]
 
 
 def _parents(path):
@@ -324,6 +342,56 @@ class Path:
 
     def __hash__(self):
         return hash((self.root, self.at))
+
+    def reference(
+        self,
+        *,
+        archive_id=None,
+        version=None,
+        locator="auto",
+        info=None,
+        index=None,
+    ):
+        """
+        Return a saveable :class:`Reference` for this member.
+
+        Unlike equality on ``Path`` objects, which follows the active root
+        object, the returned reference records the archive source, the
+        archive generation, the member name, and an explicit locator.  It
+        can be serialized to a manifest and checked against another open
+        handle to the same archive version.
+
+        For archives containing multiple entries with the same name, pass
+        ``info`` from :meth:`zipfile.ZipFile.infolist` or ``index`` to
+        select the intended actual member; ``locator`` selects how the
+        member is relocated (``"auto"``, ``"name"``, ``"index"``, or
+        ``"offset"``).
+
+        ``archive_id`` and ``version`` let an application supply its own
+        stable archive identity and generation when the source is not tied
+        to a filesystem path.
+        """
+        return Reference.from_path(
+            self,
+            archive_id=archive_id,
+            version=version,
+            locator=locator,
+            info=info,
+            index=index,
+        )
+
+    def references(self, *, archive_id=None, version=None, locator="auto"):
+        """Return saveable references for every real member in this archive."""
+        return [
+            Reference.from_info(
+                self.root,
+                info,
+                archive_id=archive_id,
+                version=version,
+                locator=locator,
+            )
+            for info in self.root.infolist()
+        ]
 
     def open(self, mode='r', *args, pwd=None, **kwargs):
         """
