@@ -75,6 +75,43 @@ Example
     asyncio.run(main())
 
 
+Updatable priority entries
+--------------------------
+
+``PriorityQueue`` continues to accept ordinary comparable priority objects
+through the usual ``put`` / ``put_nowait`` entry points.  For work that may
+become more urgent after registration, use the explicit registration API to
+receive a stable ``PriorityReceipt``:
+
+.. code:: python
+
+    queue = janus.PriorityQueue()
+
+    item_a = queue.sync_q.register_nowait(2, "A", key="work-a")
+    item_b = queue.sync_q.register_nowait(2, "B", key="work-b")
+
+    result = item_b.update_priority(0)
+    assert result.changed
+    assert result.same_identity
+
+    assert queue.sync_q.get_nowait() == "B"
+    queue.sync_q.task_done()
+    assert queue.sync_q.get_nowait() == "A"
+    queue.sync_q.task_done()
+
+The receipt keeps the same registration identity across ordinary priority
+changes, equal-priority updates, and keyed resubmission.  Reprioritization
+adds no queue item and no extra ``unfinished_tasks`` count.  Updating a
+receipt after its item has been claimed returns ``PriorityStatus.CLAIMED``
+instead of silently requeueing it.
+
+The asynchronous proxy provides ``await queue.async_q.register(...)``,
+``queue.async_q.register_nowait(...)``, and the usual ``await
+queue.async_q.get()`` entry point.  ``PriorityQueue.priority_heap_probe()``
+returns a small lock-protected view of physical heap records and stale
+generation counts for boundary checks.
+
+
 Limitations
 ===========
 

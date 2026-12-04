@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import importlib.metadata
 import sys
@@ -6,11 +8,14 @@ from asyncio import QueueEmpty as AsyncQueueEmpty
 from asyncio import QueueFull as AsyncQueueFull
 from collections import deque
 from collections.abc import Callable
-from heapq import heappop, heappush
+from dataclasses import dataclass
+from enum import StrEnum
+from heapq import heapify, heappop, heappush
+from itertools import count
 from queue import Empty as SyncQueueEmpty
 from queue import Full as SyncQueueFull
 from time import monotonic
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar, cast
 
 if sys.version_info >= (3, 13):
     from asyncio import QueueShutDown as AsyncQueueShutDown
@@ -40,6 +45,14 @@ __all__ = (
     "AsyncQueueFull",
     "AsyncQueueShutDown",
     "BaseQueue",
+    "PriorityReceipt",
+    "PriorityRegistration",
+    "PriorityTicket",
+    "PriorityHandle",
+    "PriorityStatus",
+    "PriorityChangeKind",
+    "PriorityIdentityEvent",
+    "PriorityUpdateResult",
 )
 
 
@@ -55,6 +68,30 @@ RichComparableT = TypeVar("RichComparableT", bound=SupportsGT | SupportsLT)
 
 T = TypeVar("T")
 OptFloat = float | None
+
+
+def _normalize_priority_registration(
+    priority: Any,
+    item: Any | None,
+    key: Any | None,
+    identity: Any | None,
+) -> tuple[Any, Any, Any | None]:
+    if item is None and isinstance(priority, tuple) and len(priority) == 2:
+        priority, item = priority
+    if key is None:
+        key = identity
+    return priority, item, key
+
+
+def _registration_identity(
+    parent: Queue[Any], key: Any | None
+) -> PriorityReceipt[Any] | None:
+    if key is None:
+        return None
+    getter = getattr(parent, "_get_active_priority_identity", None)
+    if getter is None:
+        return None
+    return getter(key)
 
 
 class BaseQueue(Protocol[T]):
@@ -159,7 +196,7 @@ class Queue(Generic[T]):
             self._is_shutdown = True
             if immediate:
                 while self._qsize():
-                    self._get()
+                    self._discard_item()
                     if self._unfinished_tasks > 0:
                         self._unfinished_tasks -= 1
                 # release all blocked threads in `join()`
@@ -238,6 +275,12 @@ class Queue(Generic[T]):
     # Get an item from the queue
     def _get(self) -> T:
         return self._queue.popleft()
+
+    # Remove an item during immediate shutdown.  The default organization
+    # treats this exactly like a normal retrieval; priority queues use the
+    # hook to distinguish discarded registrations from claimed ones.
+    def _discard_item(self) -> T:
+        return self._get()
 
     def _put_internal(self, item: T) -> None:
         self._put(item)
@@ -465,6 +508,68 @@ class _SyncQueueProxy(SyncQueue[T]):
         """
         return self.put(item, block=False)
 
+    def register(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+        block: bool = True,
+        timeout: OptFloat = None,
+    ) -> PriorityReceipt[T]:
+        """Register one prioritized work item and return its receipt.
+
+        The receipt is the stable identity used by
+        ``PriorityReceipt.update_priority()``.  Registrations without an
+        explicit ``key`` remain independent even when their priority and
+        payload compare equal.
+        """
+        priority, normalized_item, key = _normalize_priority_registration(
+            priority, item, key, identity
+        )
+        existing = _registration_identity(self._parent, key)
+        if existing is not None:
+            existing.resubmit(priority)
+            return cast(PriorityReceipt[T], existing)
+        receipt = PriorityReceipt(
+            cast(Any, self._parent), priority, cast(T, normalized_item), key=key
+        )
+        try:
+            self.put(cast(T, receipt), block=block, timeout=timeout)
+        except Exception:
+            cast(Any, self._parent)._forget_priority_receipt(receipt)
+            raise
+        return receipt
+
+    def register_nowait(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[T]:
+        """Register one prioritized work item without blocking."""
+        return self.register(
+            priority,
+            item,
+            key=key,
+            identity=identity,
+            block=False,
+        )
+
+    def register_priority(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[T]:
+        """Alias for :meth:`register_nowait`."""
+        return self.register_nowait(priority, item, key=key, identity=identity)
+
     def get_nowait(self) -> T:
         """Remove and return an item from the queue without blocking.
 
@@ -587,6 +692,69 @@ class _AsyncQueueProxy(AsyncQueue[T]):
             if parent._sync_not_empty_waiting:
                 parent._sync_not_empty.notify()
 
+    async def register(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[T]:
+        """Register one prioritized work item from the event-loop side."""
+        priority, normalized_item, key = _normalize_priority_registration(
+            priority, item, key, identity
+        )
+        existing = _registration_identity(self._parent, key)
+        if existing is not None:
+            existing.resubmit(priority)
+            return cast(PriorityReceipt[T], existing)
+        receipt = PriorityReceipt(
+            cast(Any, self._parent), priority, cast(T, normalized_item), key=key
+        )
+        try:
+            await self.put(cast(T, receipt))
+        except Exception:
+            cast(Any, self._parent)._forget_priority_receipt(receipt)
+            raise
+        return receipt
+
+    def register_nowait(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[T]:
+        """Register one prioritized work item without blocking."""
+        priority, normalized_item, key = _normalize_priority_registration(
+            priority, item, key, identity
+        )
+        existing = _registration_identity(self._parent, key)
+        if existing is not None:
+            existing.resubmit(priority)
+            return cast(PriorityReceipt[T], existing)
+        receipt = PriorityReceipt(
+            cast(Any, self._parent), priority, cast(T, normalized_item), key=key
+        )
+        try:
+            self.put_nowait(cast(T, receipt))
+        except Exception:
+            cast(Any, self._parent)._forget_priority_receipt(receipt)
+            raise
+        return receipt
+
+    def register_priority(
+        self,
+        priority: Any,
+        item: T | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[T]:
+        """Alias for :meth:`register_nowait`."""
+        return self.register_nowait(priority, item, key=key, identity=identity)
+
     async def get(self) -> T:
         """Remove and return an item from the queue.
 
@@ -700,6 +868,239 @@ class _AsyncQueueProxy(AsyncQueue[T]):
         self._parent.shutdown(immediate)
 
 
+class PriorityStatus(StrEnum):
+    """Lifecycle state of an explicit priority registration."""
+
+    PENDING = "pending"
+    CLAIMED = "claimed"
+    COMPLETED = "completed"
+    DISCARDED = "discarded"
+    UNKNOWN = "unknown"
+
+
+class PriorityChangeKind(StrEnum):
+    """Identity-relative kind of a priority ledger event."""
+
+    REGISTERED = "registered"
+    MORE_URGENT = "more_urgent"
+    BACKWARD = "backward"
+    TIE = "tie"
+    RESUBMITTED = "resubmitted"
+    CLAIMED = "claimed"
+    COMPLETED = "completed"
+    DISCARDED = "discarded"
+
+
+@dataclass(frozen=True, slots=True)
+class PriorityIdentityEvent:
+    """One auditable transition for a stable registration identity."""
+
+    registration_id: int
+    operation: str
+    revision: int
+    previous_priority: Any
+    priority: Any
+    same_identity: bool = True
+    note: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriorityUpdateResult(Generic[T]):
+    """Result of attempting to change one registration's priority."""
+
+    receipt: PriorityReceipt[T]
+    status: PriorityStatus
+    previous_priority: Any
+    priority: Any
+    revision: int
+    changed: bool
+    same_identity: bool = True
+    operation: PriorityChangeKind | None = None
+    message: str | None = None
+
+
+class _PriorityHeapNode(Generic[T]):
+    """One immutable heap generation for either a legacy item or receipt."""
+
+    __slots__ = (
+        "order_key",
+        "sequence",
+        "revision",
+        "payload",
+        "registration",
+    )
+
+    def __init__(
+        self,
+        order_key: Any,
+        sequence: int,
+        revision: int,
+        payload: T,
+        registration: PriorityReceipt[T] | None = None,
+    ) -> None:
+        self.order_key = order_key
+        self.sequence = sequence
+        self.revision = revision
+        self.payload = payload
+        self.registration = registration
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, _PriorityHeapNode):
+            return NotImplemented
+        try:
+            if self.order_key < other.order_key:
+                return True
+            if other.order_key < self.order_key:
+                return False
+        except TypeError:
+            return self.sequence < other.sequence
+        return self.sequence < other.sequence
+
+    def is_stale(self) -> bool:
+        registration = self.registration
+        if registration is None:
+            return False
+        return (
+            registration.status is not PriorityStatus.PENDING
+            or registration.revision != self.revision
+            or registration._current_node is not self
+        )
+
+
+class PriorityReceipt(Generic[T]):
+    """Stable credential for one explicitly registered priority item."""
+
+    __slots__ = (
+        "_queue",
+        "id",
+        "sequence",
+        "key",
+        "item",
+        "priority",
+        "revision",
+        "status",
+        "history",
+        "_current_node",
+    )
+
+    def __init__(
+        self,
+        queue: PriorityQueue[T],
+        priority: Any,
+        item: T,
+        *,
+        key: Any | None = None,
+    ) -> None:
+        self._queue = queue
+        self.id = queue._next_registration_id()
+        self.sequence = queue._next_order_sequence()
+        self.key = key
+        self.item = item
+        self.priority = priority
+        self.revision = 0
+        self.status = PriorityStatus.PENDING
+        self.history: list[PriorityIdentityEvent] = []
+        self._current_node: _PriorityHeapNode[T] | None = None
+        self._append_event_locked(PriorityChangeKind.REGISTERED, None, priority)
+        queue._add_receipt(self)
+
+    @property
+    def credential_id(self) -> int:
+        return self.id
+
+    @property
+    def registration_id(self) -> int:
+        return self.id
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status is PriorityStatus.PENDING
+
+    def events(self) -> tuple[PriorityIdentityEvent, ...]:
+        with self._queue._sync_mutex:
+            return tuple(self.history)
+
+    def update_priority(
+        self, priority: Any, *, note: str | None = None
+    ) -> PriorityUpdateResult[T]:
+        return self._queue._update_priority_receipt(self, priority, note=note)
+
+    def change_priority(
+        self, priority: Any, *, note: str | None = None
+    ) -> PriorityUpdateResult[T]:
+        return self.update_priority(priority, note=note)
+
+    def reprioritize(
+        self, priority: Any, *, note: str | None = None
+    ) -> PriorityUpdateResult[T]:
+        return self.update_priority(priority, note=note)
+
+    def update(
+        self, priority: Any, *, note: str | None = None
+    ) -> PriorityUpdateResult[T]:
+        return self.update_priority(priority, note=note)
+
+    def resubmit(
+        self,
+        priority: Any | None = None,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[T]:
+        return self._queue._resubmit_priority_receipt(self, priority, note=note)
+
+    def mark_completed(self, *, note: str | None = None) -> PriorityStatus:
+        with self._queue._sync_mutex:
+            if self.status in (PriorityStatus.CLAIMED, PriorityStatus.COMPLETED):
+                self.status = PriorityStatus.COMPLETED
+                self._append_event_locked(
+                    PriorityChangeKind.COMPLETED,
+                    self.priority,
+                    self.priority,
+                    note=note,
+                )
+            return self.status
+
+    def _append_event_locked(
+        self,
+        operation: PriorityChangeKind,
+        previous_priority: Any,
+        priority: Any,
+        *,
+        note: str | None = None,
+        same_identity: bool = True,
+    ) -> None:
+        self.history.append(
+            PriorityIdentityEvent(
+                registration_id=self.id,
+                operation=operation.value,
+                revision=self.revision,
+                previous_priority=previous_priority,
+                priority=priority,
+                same_identity=same_identity,
+                note=note,
+            )
+        )
+
+    def _mark_claimed(self) -> None:
+        if self.status is PriorityStatus.PENDING:
+            self.status = PriorityStatus.CLAIMED
+            self._append_event_locked(
+                PriorityChangeKind.CLAIMED, self.priority, self.priority
+            )
+
+    def _mark_discarded(self) -> None:
+        if self.status is PriorityStatus.PENDING:
+            self.status = PriorityStatus.DISCARDED
+            self._append_event_locked(
+                PriorityChangeKind.DISCARDED, self.priority, self.priority
+            )
+
+
+PriorityRegistration = PriorityReceipt
+PriorityTicket = PriorityReceipt
+PriorityHandle = PriorityReceipt
+
+
 class PriorityQueue(Queue[RichComparableT]):
     """Variant of Queue that retrieves open entries in priority order
     (lowest first).
@@ -709,16 +1110,330 @@ class PriorityQueue(Queue[RichComparableT]):
     """
 
     def _init(self, maxsize: int) -> None:
-        self._heap_queue: list[RichComparableT] = []
+        self._heap_queue: list[_PriorityHeapNode[RichComparableT]] = []
+        self._priority_receipts: dict[int, PriorityReceipt[Any]] = {}
+        self._priority_identity_keys: dict[Any, PriorityReceipt[Any]] = {}
+        self._priority_registration_ids = count(1)
+        self._priority_order_sequences = count(1)
+        self._priority_logical_size = 0
+        self._priority_update_count = 0
+        self._priority_compactions = 0
+
+    def _next_registration_id(self) -> int:
+        return next(self._priority_registration_ids)
+
+    def _next_order_sequence(self) -> int:
+        return next(self._priority_order_sequences)
+
+    def _add_receipt(self, receipt: PriorityReceipt[Any]) -> None:
+        with self._sync_mutex:
+            self._priority_receipts[receipt.id] = receipt
+            if receipt.key is not None:
+                self._priority_identity_keys[receipt.key] = receipt
+
+    def _get_active_priority_identity(
+        self, key: Any
+    ) -> PriorityReceipt[Any] | None:
+        with self._sync_mutex:
+            receipt = self._priority_identity_keys.get(key)
+            if receipt is not None and receipt.status is PriorityStatus.PENDING:
+                return receipt
+            return None
+
+    def _forget_priority_receipt(self, receipt: PriorityReceipt[Any]) -> None:
+        with self._sync_mutex:
+            if self._priority_receipts.get(receipt.id) is receipt:
+                del self._priority_receipts[receipt.id]
+            if (
+                receipt.key is not None
+                and self._priority_identity_keys.get(receipt.key) is receipt
+            ):
+                del self._priority_identity_keys[receipt.key]
 
     def _qsize(self) -> int:
-        return len(self._heap_queue)
+        return self._priority_logical_size
 
     def _put(self, item: RichComparableT) -> None:
-        heappush(self._heap_queue, item)
+        if isinstance(item, PriorityReceipt):
+            receipt = item
+            node = _PriorityHeapNode(
+                order_key=(receipt.priority, receipt.item),
+                sequence=receipt.sequence,
+                revision=receipt.revision,
+                payload=receipt.item,
+                registration=receipt,
+            )
+            receipt._current_node = node
+        else:
+            node = _PriorityHeapNode(
+                order_key=item,
+                sequence=self._next_order_sequence(),
+                revision=0,
+                payload=item,
+            )
+        heappush(self._heap_queue, node)
+        self._priority_logical_size += 1
 
     def _get(self) -> RichComparableT:
-        return heappop(self._heap_queue)
+        node = self._pop_live_heap_node()
+        self._priority_logical_size -= 1
+        registration = node.registration
+        if registration is not None:
+            registration._mark_claimed()
+        self._compact_priority_heap_locked()
+        return cast(RichComparableT, node.payload)
+
+    def _discard_item(self) -> RichComparableT:
+        node = self._pop_live_heap_node()
+        self._priority_logical_size -= 1
+        registration = node.registration
+        if registration is not None:
+            registration._mark_discarded()
+        self._compact_priority_heap_locked()
+        return cast(RichComparableT, node.payload)
+
+    def _pop_live_heap_node(self) -> _PriorityHeapNode[RichComparableT]:
+        while True:
+            node = heappop(self._heap_queue)
+            if not node.is_stale():
+                return node
+
+    def _compact_priority_heap_locked(self, *, force: bool = False) -> int:
+        heap = self._heap_queue
+        stale_count = sum(node.is_stale() for node in heap)
+        if stale_count == 0:
+            return 0
+        if (
+            not force
+            and self._priority_logical_size > 0
+            and stale_count <= self._priority_logical_size
+        ):
+            return 0
+        live_nodes = [node for node in heap if not node.is_stale()]
+        heap.clear()
+        heap.extend(live_nodes)
+        heapify(heap)
+        self._priority_compactions += 1
+        return stale_count
+
+    def _update_priority_receipt(
+        self,
+        receipt: PriorityReceipt[Any],
+        priority: Any,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[Any]:
+        with self._sync_mutex:
+            return self._update_priority_locked(receipt, priority, note=note)
+
+    def _update_priority_locked(
+        self,
+        receipt: PriorityReceipt[Any],
+        priority: Any,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[Any]:
+        known = self._priority_receipts.get(receipt.id) is receipt
+        if receipt._queue is not self or not known:
+            return PriorityUpdateResult(
+                receipt=receipt,
+                status=PriorityStatus.UNKNOWN,
+                previous_priority=receipt.priority,
+                priority=priority,
+                revision=receipt.revision,
+                changed=False,
+                same_identity=False,
+                message="Receipt does not belong to this PriorityQueue",
+            )
+
+        previous_priority = receipt.priority
+        if receipt.status is not PriorityStatus.PENDING:
+            return PriorityUpdateResult(
+                receipt=receipt,
+                status=receipt.status,
+                previous_priority=previous_priority,
+                priority=priority,
+                revision=receipt.revision,
+                changed=False,
+                same_identity=True,
+                message=(
+                    f"Registration is {receipt.status.value}; "
+                    "its priority cannot be changed while it is not pending"
+                ),
+            )
+
+        try:
+            equal = previous_priority == priority
+            is_backward = not equal and previous_priority < priority
+        except TypeError:
+            raise TypeError("Priority values must support comparison") from None
+
+        if equal:
+            operation = PriorityChangeKind.TIE
+            changed = False
+        elif is_backward:
+            operation = PriorityChangeKind.BACKWARD
+            changed = True
+        else:
+            operation = PriorityChangeKind.MORE_URGENT
+            changed = True
+
+        if changed:
+            receipt.priority = priority
+            receipt.revision += 1
+            node = _PriorityHeapNode(
+                order_key=(priority, receipt.item),
+                sequence=receipt.sequence,
+                revision=receipt.revision,
+                payload=receipt.item,
+                registration=receipt,
+            )
+            receipt._current_node = node
+            heappush(self._heap_queue, node)
+            self._priority_update_count += 1
+            self._compact_priority_heap_locked()
+
+        receipt._append_event_locked(
+            operation, previous_priority, priority, note=note
+        )
+        return PriorityUpdateResult(
+            receipt=receipt,
+            status=receipt.status,
+            previous_priority=previous_priority,
+            priority=priority,
+            revision=receipt.revision,
+            changed=changed,
+            same_identity=True,
+            operation=operation,
+        )
+
+    def _resubmit_priority_receipt(
+        self,
+        receipt: PriorityReceipt[Any],
+        priority: Any | None,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[Any]:
+        with self._sync_mutex:
+            known = self._priority_receipts.get(receipt.id) is receipt
+            if receipt._queue is not self or not known:
+                return PriorityUpdateResult(
+                    receipt=receipt,
+                    status=PriorityStatus.UNKNOWN,
+                    previous_priority=receipt.priority,
+                    priority=(
+                        priority if priority is not None else receipt.priority
+                    ),
+                    revision=receipt.revision,
+                    changed=False,
+                    same_identity=False,
+                    message="Receipt does not belong to this PriorityQueue",
+                )
+            requested_priority = (
+                receipt.priority if priority is None else priority
+            )
+            receipt._append_event_locked(
+                PriorityChangeKind.RESUBMITTED,
+                receipt.priority,
+                requested_priority,
+                note=note,
+            )
+            if priority is None:
+                return PriorityUpdateResult(
+                    receipt=receipt,
+                    status=receipt.status,
+                    previous_priority=receipt.priority,
+                    priority=receipt.priority,
+                    revision=receipt.revision,
+                    changed=False,
+                    same_identity=True,
+                    operation=PriorityChangeKind.RESUBMITTED,
+                )
+            return self._update_priority_locked(receipt, priority, note=note)
+
+    def register(
+        self,
+        priority: Any,
+        item: RichComparableT | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+        block: bool = True,
+        timeout: OptFloat = None,
+    ) -> PriorityReceipt[RichComparableT]:
+        return self.sync_q.register(
+            priority,
+            item,
+            key=key,
+            identity=identity,
+            block=block,
+            timeout=timeout,
+        )
+
+    def register_nowait(
+        self,
+        priority: Any,
+        item: RichComparableT | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[RichComparableT]:
+        return self.sync_q.register_nowait(
+            priority, item, key=key, identity=identity
+        )
+
+    def register_priority(
+        self,
+        priority: Any,
+        item: RichComparableT | None = None,
+        *,
+        key: Any | None = None,
+        identity: Any | None = None,
+    ) -> PriorityReceipt[RichComparableT]:
+        return self.register_nowait(priority, item, key=key, identity=identity)
+
+    def update_priority(
+        self,
+        receipt: PriorityReceipt[Any],
+        priority: Any,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[Any]:
+        return self._update_priority_receipt(receipt, priority, note=note)
+
+    def change_priority(
+        self,
+        receipt: PriorityReceipt[Any],
+        priority: Any,
+        *,
+        note: str | None = None,
+    ) -> PriorityUpdateResult[Any]:
+        return self.update_priority(receipt, priority, note=note)
+
+    def priority_heap_probe(self) -> dict[str, Any]:
+        with self._sync_mutex:
+            heap = self._heap_queue
+            stale_records = sum(node.is_stale() for node in heap)
+            pending_registrations = sum(
+                receipt.status is PriorityStatus.PENDING
+                for receipt in self._priority_receipts.values()
+            )
+            return {
+                "heap_size": len(heap),
+                "live_heap_records": len(heap) - stale_records,
+                "stale_heap_records": stale_records,
+                "logical_size": self._priority_logical_size,
+                "pending_registrations": pending_registrations,
+                "registrations": len(self._priority_receipts),
+                "priority_updates": self._priority_update_count,
+                "compactions": self._priority_compactions,
+                "bounded": len(heap)
+                <= 2 * max(1, self._priority_logical_size) + 1,
+            }
+
+    def heap_probe(self) -> dict[str, Any]:
+        return self.priority_heap_probe()
+
 
 
 class LifoQueue(Queue[T]):
