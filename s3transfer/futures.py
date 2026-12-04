@@ -14,6 +14,7 @@ import copy
 import logging
 import sys
 import threading
+import time
 from collections import namedtuple
 from concurrent import futures
 
@@ -30,6 +31,32 @@ except ImportError:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_wait_on_done_callbacks(wait_on_done_callbacks, kwargs):
+    aliases = (
+        'wait_for_done_callbacks',
+        'wait_until_on_done_callbacks_complete',
+    )
+    for alias in aliases:
+        if alias in kwargs:
+            wait_on_done_callbacks = kwargs.pop(alias)
+    if kwargs:
+        unexpected = next(iter(kwargs))
+        raise TypeError(f"Unexpected keyword argument '{unexpected}'")
+    return wait_on_done_callbacks
+
+
+def _get_deadline(timeout):
+    if timeout is None:
+        return None
+    return time.monotonic() + timeout
+
+
+def _get_remaining_time(deadline):
+    if deadline is None:
+        return MAXINT
+    return max(0, deadline - time.monotonic())
 
 
 class BaseTransferFuture:
@@ -53,6 +80,10 @@ class BaseTransferFuture:
         failure.
         """
         raise NotImplementedError('result()')
+
+    def wait_until_on_done_callbacks_complete(self, timeout=None):
+        """Waits until any done callbacks have finished running"""
+        raise NotImplementedError('wait_until_on_done_callbacks_complete()')
 
     def cancel(self):
         """Cancels the request associated with the TransferFuture"""
@@ -103,18 +134,44 @@ class TransferFuture(BaseTransferFuture):
     def done(self):
         return self._coordinator.done()
 
-    def result(self):
+    def result(
+        self,
+        timeout=None,
+        wait_on_done_callbacks=False,
+        **kwargs,
+    ):
+        """Waits until the transfer is done and returns the result.
+
+        By default this only waits for the transfer itself. Done callbacks may
+        still be running when this method returns. Set
+        ``wait_on_done_callbacks`` to True to also wait for the done callbacks
+        to finish. This is useful when callbacks finalize local state, such as
+        renaming a downloaded file.
+
+        ``wait_for_done_callbacks`` and
+        ``wait_until_on_done_callbacks_complete`` are accepted as aliases for
+        ``wait_on_done_callbacks``.
+        """
         try:
             # Usually the result() method blocks until the transfer is done,
             # however if a KeyboardInterrupt is raised we want want to exit
             # out of this and propagate the exception.
-            return self._coordinator.result()
+            if timeout is None and not wait_on_done_callbacks and not kwargs:
+                return self._coordinator.result()
+            return self._coordinator.result(
+                timeout=timeout,
+                wait_on_done_callbacks=wait_on_done_callbacks,
+                **kwargs,
+            )
         except KeyboardInterrupt as e:
             self.cancel()
             raise e
 
     def cancel(self):
         self._coordinator.cancel()
+
+    def wait_until_on_done_callbacks_complete(self, timeout=None):
+        return self._coordinator.wait_until_on_done_callbacks_complete(timeout)
 
     def set_exception(self, exception):
         """Sets the exception on the future."""
@@ -192,10 +249,13 @@ class TransferCoordinator:
         self._failure_cleanups = []
         self._done_callbacks = []
         self._done_event = threading.Event()
+        self._done_callbacks_complete_event = threading.Event()
         self._lock = threading.Lock()
         self._associated_futures_lock = threading.Lock()
         self._done_callbacks_lock = threading.Lock()
         self._failure_cleanups_lock = threading.Lock()
+        self._done_callbacks_running = False
+        self._done_callbacks_complete = False
 
     def __repr__(self):
         return f'{self.__class__.__name__}(transfer_id={self.transfer_id})'
@@ -268,18 +328,41 @@ class TransferCoordinator:
                 self._exception = exception
                 self._status = 'failed'
 
-    def result(self):
+    def result(
+        self,
+        timeout=None,
+        wait_on_done_callbacks=False,
+        **kwargs,
+    ):
         """Waits until TransferFuture is done and returns the result
 
         If the TransferFuture succeeded, it will return the result. If the
         TransferFuture failed, it will raise the exception associated to the
         failure.
+
+        If ``wait_on_done_callbacks`` is True, this will also wait for all
+        done callbacks to finish before returning. The default is False so
+        that a done callback can call result() without deadlocking.
         """
+        wait_on_done_callbacks = _resolve_wait_on_done_callbacks(
+            wait_on_done_callbacks, kwargs
+        )
+        deadline = _get_deadline(timeout)
+
         # Doing a wait() with no timeout cannot be interrupted in python2 but
         # can be interrupted in python3 so we just wait with the largest
         # possible value integer value, which is on the scale of billions of
         # years...
-        self._done_event.wait(MAXINT)
+        if not self._done_event.wait(_get_remaining_time(deadline)):
+            raise TimeoutError('Timed out waiting for transfer result.')
+
+        if wait_on_done_callbacks:
+            if not self.wait_until_on_done_callbacks_complete(
+                _get_remaining_time(deadline)
+            ):
+                raise TimeoutError(
+                    'Timed out waiting for done callbacks to complete.'
+                )
 
         # Once done waiting, raise an exception if present or return the
         # final result.
@@ -369,9 +452,14 @@ class TransferCoordinator:
     def add_done_callback(self, function, *args, **kwargs):
         """Add a done callback to be invoked when transfer is done"""
         with self._done_callbacks_lock:
-            self._done_callbacks.append(
-                FunctionContainer(function, *args, **kwargs)
-            )
+            callback = FunctionContainer(function, *args, **kwargs)
+            if self._done_callbacks_complete:
+                run_immediately = True
+            else:
+                self._done_callbacks.append(callback)
+                run_immediately = False
+        if run_immediately:
+            self._run_callback(callback)
 
     def add_failure_cleanup(self, function, *args, **kwargs):
         """Adds a callback to call upon failure"""
@@ -393,13 +481,36 @@ class TransferCoordinator:
         self._done_event.set()
         self._run_done_callbacks()
 
+    def wait_until_on_done_callbacks_complete(self, timeout=None):
+        """Wait until all done callbacks have finished.
+
+        :returns: True if the callbacks finished before the timeout, False
+            otherwise. If no timeout is provided, this returns True.
+        """
+        return self._done_callbacks_complete_event.wait(timeout)
+
     def _run_done_callbacks(self):
-        # Run the callbacks and remove the callbacks from the internal
-        # list so they do not get ran again if done is announced more than
-        # once.
-        with self._done_callbacks_lock:
-            self._run_callbacks(self._done_callbacks)
-            self._done_callbacks = []
+        # Callbacks can register more done callbacks while they are running.
+        # Keep draining the queue so those callbacks are still part of this
+        # completion round. Do not hold the lock while invoking callbacks:
+        # otherwise registering another callback from inside a callback
+        # would deadlock.
+        while True:
+            with self._done_callbacks_lock:
+                if self._done_callbacks_running:
+                    return
+                if not self._done_callbacks:
+                    self._done_callbacks_complete = True
+                    self._done_callbacks_complete_event.set()
+                    return
+                callbacks = self._done_callbacks
+                self._done_callbacks = []
+                self._done_callbacks_running = True
+
+            self._run_callbacks(callbacks)
+
+            with self._done_callbacks_lock:
+                self._done_callbacks_running = False
 
     def _run_failure_cleanups(self):
         # Run the cleanup callbacks and remove the callbacks from the internal

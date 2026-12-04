@@ -88,6 +88,11 @@ class BaseSubscriber:
             * Running some task after the transfer completed like changing
               the last modified time of a downloaded file.
 
+        Note that ``future.result()`` waits only for the transfer itself by
+        default. Callers outside of this callback that also need to wait for
+        done callbacks to finish can use
+        ``future.result(wait_on_done_callbacks=True)``.
+
         :type future: s3transfer.futures.TransferFuture
         :param future: The TransferFuture representing the requested transfer.
         """

@@ -10,9 +10,11 @@
 # distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF
 # ANY KIND, either express or implied. See the License for the specific
 # language governing permissions and limitations under the License.
+import functools
 import logging
 import re
 import threading
+import time
 from collections import namedtuple
 from io import BytesIO
 
@@ -55,6 +57,32 @@ from s3transfer.utils import (
 logger = logging.getLogger(__name__)
 
 CRT_S3_PROCESS_LOCK = None
+
+
+def _resolve_wait_on_done_callbacks(wait_on_done_callbacks, kwargs):
+    aliases = (
+        'wait_for_done_callbacks',
+        'wait_until_on_done_callbacks_complete',
+    )
+    for alias in aliases:
+        if alias in kwargs:
+            wait_on_done_callbacks = kwargs.pop(alias)
+    if kwargs:
+        unexpected = next(iter(kwargs))
+        raise TypeError(f"Unexpected keyword argument '{unexpected}'")
+    return wait_on_done_callbacks
+
+
+def _get_deadline(timeout):
+    if timeout is None:
+        return None
+    return time.monotonic() + timeout
+
+
+def _get_remaining_time(deadline):
+    if deadline is None:
+        return None
+    return max(0, deadline - time.monotonic())
 
 
 def acquire_crt_s3_process_lock(name):
@@ -458,11 +486,30 @@ class CRTTransferFuture(BaseTransferFuture):
     def done(self):
         return self._coordinator.done()
 
-    def result(self, timeout=None):
-        self._coordinator.result(timeout)
+    def result(
+        self,
+        timeout=None,
+        wait_on_done_callbacks=False,
+        **kwargs,
+    ):
+        """Waits until the transfer is done and returns the result.
+
+        By default this only waits for the transfer itself. Done callbacks may
+        still be running when this method returns. Set
+        ``wait_on_done_callbacks`` to True to also wait for the done callbacks
+        to finish.
+        """
+        return self._coordinator.result(
+            timeout=timeout,
+            wait_on_done_callbacks=wait_on_done_callbacks,
+            **kwargs,
+        )
 
     def cancel(self):
         self._coordinator.cancel()
+
+    def wait_until_on_done_callbacks_complete(self, timeout=None):
+        return self._coordinator.wait_until_on_done_callbacks_complete(timeout)
 
     def set_exception(self, exception):
         """Sets the exception on the future."""
@@ -708,7 +755,7 @@ class CRTTransferCoordinator:
         self._done_event.set()
 
     def wait_until_on_done_callbacks_complete(self, timeout=None):
-        self._done_event.wait(timeout)
+        return self._done_event.wait(timeout)
 
     def set_exception(self, exception, override=False):
         with self._lock:
@@ -719,20 +766,68 @@ class CRTTransferCoordinator:
         if self._s3_request:
             self._s3_request.cancel()
 
-    def result(self, timeout=None):
-        if self._exception:
+    def result(
+        self,
+        timeout=None,
+        wait_on_done_callbacks=False,
+        **kwargs,
+    ):
+        wait_on_done_callbacks = _resolve_wait_on_done_callbacks(
+            wait_on_done_callbacks, kwargs
+        )
+        deadline = _get_deadline(timeout)
+
+        # An exception may have been set before the CRT future was created,
+        # such as during request setup. Preserve the ability to report that
+        # exception without requiring a CRT future.
+        if self._exception is not None:
+            if wait_on_done_callbacks:
+                if not self.wait_until_on_done_callbacks_complete(
+                    _get_remaining_time(deadline)
+                ):
+                    raise TimeoutError(
+                        'Timed out waiting for done callbacks to complete.'
+                    )
             raise self._exception
+
+        transfer_result = None
+        transfer_exception = None
         try:
-            self._crt_future.result(timeout)
+            if deadline is None:
+                transfer_result = self._crt_future.result()
+            else:
+                transfer_result = self._crt_future.result(
+                    _get_remaining_time(deadline)
+                )
         except KeyboardInterrupt:
             self.cancel()
-            self._crt_future.result(timeout)
+            if deadline is None:
+                self._crt_future.result()
+            else:
+                self._crt_future.result(_get_remaining_time(deadline))
             raise
         except Exception as e:
-            self.handle_exception(e)
+            transfer_exception = e
         finally:
             if self._s3_request:
                 self._s3_request = None
+
+        if wait_on_done_callbacks:
+            if not self.wait_until_on_done_callbacks_complete(
+                _get_remaining_time(deadline)
+            ):
+                raise TimeoutError(
+                    'Timed out waiting for done callbacks to complete.'
+                )
+
+        # A done callback may have set the final exception while cleaning up
+        # local state. Check it again after waiting for callbacks so callers
+        # that opted into that wait can observe the finalization failure.
+        if transfer_exception is not None:
+            self.handle_exception(transfer_exception)
+        if self._exception is not None:
+            raise self._exception
+        return transfer_result
 
     def handle_exception(self, exc):
         translated_exc = None
@@ -854,19 +949,81 @@ class S3ClientArgsCreator:
             callbacks_list = []
             if before_subscribers is not None:
                 callbacks_list += before_subscribers
-            callbacks_list += get_callbacks(future, callback_type)
+
+            if callback_type != 'done':
+                callbacks_list += get_callbacks(future, callback_type)
+                if after_subscribers is not None:
+                    callbacks_list += after_subscribers
+                for callback in callbacks_list:
+                    self._invoke_crt_callback(
+                        callback, callback_type, args, kwargs
+                    )
+                return
+
+            # Done subscribers may append another subscriber while they are
+            # running. Keep scheduling from the original list so newly
+            # appended entries run in this completion round, before the
+            # completion signal callbacks.
+            subscribers = future.meta.call_args.subscribers
+            if not isinstance(subscribers, list):
+                subscribers = list(subscribers)
+            scheduled_subscriber_count = 0
+
+            def add_new_done_subscribers():
+                nonlocal scheduled_subscriber_count
+                while scheduled_subscriber_count < len(subscribers):
+                    subscriber = subscribers[scheduled_subscriber_count]
+                    scheduled_subscriber_count += 1
+                    callback_name = 'on_' + callback_type
+                    if hasattr(subscriber, callback_name):
+                        callbacks_list.append(
+                            functools.partial(
+                                getattr(subscriber, callback_name),
+                                future=future,
+                            )
+                        )
+
+            add_new_done_subscribers()
+            callback_index = 0
+            while callback_index < len(callbacks_list):
+                callback = callbacks_list[callback_index]
+                callback_index += 1
+                self._invoke_crt_callback(
+                    callback, callback_type, args, kwargs
+                )
+                try:
+                    add_new_done_subscribers()
+                except Exception:
+                    logger.debug(
+                        "Exception while registering done subscribers.",
+                        exc_info=True,
+                    )
+
             if after_subscribers is not None:
-                callbacks_list += after_subscribers
-            for callback in callbacks_list:
-                # The get_callbacks helper will set the first augment
-                # by keyword, the other augments need to be set by keyword
-                # as well
-                if callback_type == "progress":
-                    callback(bytes_transferred=args[0])
-                else:
-                    callback(*args, **kwargs)
+                for callback in after_subscribers:
+                    self._invoke_crt_callback(
+                        callback, callback_type, args, kwargs
+                    )
 
         return invoke_all_callbacks
+
+    def _invoke_crt_callback(self, callback, callback_type, args, kwargs):
+        if callback_type != 'done':
+            if callback_type == "progress":
+                callback(bytes_transferred=args[0])
+            else:
+                callback(*args, **kwargs)
+            return
+
+        try:
+            # The get_callbacks helper will set the first argument
+            # by keyword, the other arguments need to be set by keyword
+            # as well.
+            callback(*args, **kwargs)
+        except Exception:
+            # Keep later callbacks, including the callback that
+            # marks completion, running even if one callback fails.
+            logger.debug(f"Exception raised in {callback}.", exc_info=True)
 
     def _get_make_request_args_put_object(
         self,

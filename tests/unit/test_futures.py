@@ -12,6 +12,7 @@
 # language governing permissions and limitations under the License.
 import os
 import sys
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -123,6 +124,144 @@ class TestTransferFuture(unittest.TestCase):
         self.future.cancel()
         self.assertTrue(self.future.done())
         self.assertEqual(self.coordinator.status, 'cancelled')
+
+    def test_result_does_not_wait_for_done_callbacks_by_default(self):
+        callback_started = threading.Event()
+        callback_release = threading.Event()
+
+        def callback():
+            callback_started.set()
+            callback_release.wait(1)
+
+        self.coordinator.set_result('result')
+        self.coordinator.add_done_callback(callback)
+        announce_thread = threading.Thread(
+            target=self.coordinator.announce_done
+        )
+        announce_thread.start()
+        self.assertTrue(callback_started.wait(1))
+
+        self.assertEqual(self.future.result(), 'result')
+
+        callback_release.set()
+        announce_thread.join()
+
+    def test_result_can_wait_for_done_callbacks(self):
+        callback_started = threading.Event()
+        callback_release = threading.Event()
+        results = []
+
+        def callback():
+            callback_started.set()
+            callback_release.wait(1)
+
+        def get_result():
+            results.append(
+                self.future.result(wait_on_done_callbacks=True)
+            )
+
+        self.coordinator.set_result('result')
+        self.coordinator.add_done_callback(callback)
+        announce_thread = threading.Thread(
+            target=self.coordinator.announce_done
+        )
+        result_thread = threading.Thread(target=get_result)
+        announce_thread.start()
+        self.assertTrue(callback_started.wait(1))
+        result_thread.start()
+
+        self.assertTrue(result_thread.is_alive())
+        callback_release.set()
+        announce_thread.join()
+        result_thread.join()
+
+        self.assertEqual(results, ['result'])
+
+    def test_done_callback_can_call_result(self):
+        results = []
+
+        def callback():
+            results.append(self.future.result())
+
+        self.coordinator.set_result('result')
+        self.coordinator.add_done_callback(callback)
+        self.coordinator.announce_done()
+
+        self.assertEqual(results, ['result'])
+
+    def test_done_callback_added_while_running_is_waited_for(self):
+        callback_started = threading.Event()
+        callback_release = threading.Event()
+        results = []
+
+        def second_callback():
+            callback_started.set()
+            callback_release.wait(1)
+
+        def first_callback():
+            self.coordinator.add_done_callback(second_callback)
+
+        def get_result():
+            results.append(
+                self.future.result(wait_on_done_callbacks=True)
+            )
+
+        self.coordinator.set_result('result')
+        self.coordinator.add_done_callback(first_callback)
+        announce_thread = threading.Thread(
+            target=self.coordinator.announce_done
+        )
+        result_thread = threading.Thread(target=get_result)
+        announce_thread.start()
+        self.assertTrue(callback_started.wait(1))
+        result_thread.start()
+
+        self.assertTrue(result_thread.is_alive())
+        callback_release.set()
+        announce_thread.join()
+        result_thread.join()
+
+        self.assertEqual(results, ['result'])
+        self.assertTrue(
+            self.coordinator.wait_until_on_done_callbacks_complete(1)
+        )
+
+    def test_done_callback_exception_does_not_skip_other_callbacks(self):
+        callback_invocations = []
+
+        def failing_callback():
+            raise RuntimeError('callback failed')
+
+        def later_callback():
+            callback_invocations.append('later')
+
+        self.coordinator.add_done_callback(failing_callback)
+        self.coordinator.add_done_callback(later_callback)
+        self.coordinator.announce_done()
+
+        self.assertEqual(callback_invocations, ['later'])
+        self.assertTrue(
+            self.coordinator.wait_until_on_done_callbacks_complete(1)
+        )
+
+    def test_result_can_observe_exception_set_by_done_callback(self):
+        callback_error = ValueError('callback failed')
+
+        def failing_callback():
+            self.coordinator.set_exception(
+                callback_error, override=True
+            )
+
+        self.coordinator.set_result('result')
+        self.coordinator.add_done_callback(failing_callback)
+        announce_thread = threading.Thread(
+            target=self.coordinator.announce_done
+        )
+        announce_thread.start()
+        announce_thread.join()
+
+        with self.assertRaisesRegex(ValueError, 'callback failed'):
+            self.future.result(wait_on_done_callbacks=True)
 
     def test_set_exception(self):
         # Set the result such that there is no exception

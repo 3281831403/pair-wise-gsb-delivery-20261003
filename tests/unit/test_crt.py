@@ -11,6 +11,7 @@
 # ANY KIND, either express or implied. See the License for the specific
 # language governing permissions and limitations under the License.
 import io
+import threading
 
 import pytest
 from botocore.credentials import Credentials, ReadOnlyCredentials
@@ -322,6 +323,55 @@ class TestCRTTransferFuture(unittest.TestCase):
         self.future.set_exception(CustomFutureException())
         with self.assertRaises(CustomFutureException):
             self.future.result()
+
+    def test_result_returns_crt_future_result(self):
+        self.mock_crt_future.result.return_value = 'result'
+        self.assertEqual(self.future.result(), 'result')
+
+    def test_result_does_not_wait_for_done_callbacks_by_default(self):
+        self.mock_crt_future.result.return_value = 'result'
+        self.assertEqual(self.future.result(), 'result')
+
+    def test_result_can_wait_for_done_callbacks(self):
+        self.mock_crt_future.result.return_value = 'result'
+        results = []
+
+        def get_result():
+            results.append(
+                self.future.result(wait_on_done_callbacks=True)
+            )
+
+        result_thread = threading.Thread(target=get_result)
+        result_thread.start()
+        self.assertTrue(result_thread.is_alive())
+
+        self.coordinator.set_done_callbacks_complete()
+        result_thread.join()
+
+        self.assertEqual(results, ['result'])
+
+    def test_result_observes_exception_set_by_done_callback(self):
+        self.mock_crt_future.result.return_value = 'result'
+        results = []
+
+        def get_result():
+            try:
+                results.append(
+                    self.future.result(wait_on_done_callbacks=True)
+                )
+            except CustomFutureException as e:
+                results.append(e)
+
+        result_thread = threading.Thread(target=get_result)
+        result_thread.start()
+        self.assertTrue(result_thread.is_alive())
+
+        error = CustomFutureException()
+        self.coordinator.set_exception(error)
+        self.coordinator.set_done_callbacks_complete()
+        result_thread.join()
+
+        self.assertEqual(results, [error])
 
 
 @requires_crt()
