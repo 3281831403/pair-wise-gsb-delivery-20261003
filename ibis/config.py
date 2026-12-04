@@ -35,6 +35,16 @@ class SQL(Config):
     fuse_selects : bool
         Whether to fuse consecutive select queries into a single query where
         possible.
+    reuse_identical_relations : bool
+        Whether to factor out structurally identical relation subexpressions
+        into shared common table expressions.
+
+        The sharing is driven entirely by the (structural) relational semantics
+        of the lowered graph: two relations are merged only when every argument,
+        including their ordering, filters and set-operation distinctness, compare
+        equal. A different ordering, predicate, limit count or wrapping alias is
+        enough to keep two relations independent. When disabled (the default)
+        the generated SQL is unchanged.
     default_limit : int | None
         Number of rows to be retrieved for a table expression without an
         explicit limit. [](`None`) means no limit.
@@ -44,6 +54,7 @@ class SQL(Config):
     """
 
     fuse_selects: bool = True
+    reuse_identical_relations: bool = False
     default_limit: Optional[PosInt] = None
     default_dialect: str = "duckdb"
 

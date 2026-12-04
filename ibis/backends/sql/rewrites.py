@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import operator
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import reduce
 from typing import TYPE_CHECKING, Any
 
@@ -347,12 +347,144 @@ def extract_ctes(node: ops.Relation) -> set[ops.Relation]:
     return result
 
 
+def _split_branch_selects(node: ops.Relation) -> ops.Relation:
+    """Move a `Select`'s filters and ordering into a separate outer `Select`.
+
+    Fusing adjacent selects folds each branch's filters and ordering into its
+    own copy of a shared projection. The different `predicates` and
+    `sort_keys` then make otherwise identical relations structurally unequal
+    and block sharing.
+
+    Splitting the branch-specific parts back out restores a plain inner
+    relation that is identical across branches while keeping the per-branch
+    filters and ordering in an independent outer relation. Every value
+    (predicates, qualified predicates and sort keys) that referenced the old
+    parent is rebound to a field of the new inner relation, so the result
+    preserves the original semantics.
+    """
+    def transform(current, children):
+        rebuilt = current.__recreate__(
+            {
+                name: _lookup_child(value, children)
+                for name, value in zip(current.__argnames__, current.__args__)
+            }
+        )
+
+        if isinstance(rebuilt, Select) and (
+            rebuilt.sort_keys or rebuilt.predicates or rebuilt.qualified
+        ):
+            inner = rebuilt.copy(sort_keys=(), predicates=(), qualified=())
+            inner_names = inner.schema.names
+            substitutions = {
+                field: ops.Field(inner, field.name)
+                for field in rebuilt.find_below(ops.Field, filter=ops.Value)
+                if field.name in inner_names
+            }
+            # The outer relation only filters and/or orders the inner one, so
+            # project each inner column as a plain field instead of
+            # recomputing its (potentially expensive) expression per branch.
+            selections = {name: ops.Field(inner, name) for name in inner_names}
+            predicates = tuple(
+                predicate.replace(substitutions, filter=ops.Value)
+                for predicate in rebuilt.predicates
+            )
+            qualified = tuple(
+                predicate.replace(substitutions, filter=ops.Value)
+                for predicate in rebuilt.qualified
+            )
+            sort_keys = tuple(
+                key.copy(arg=key.arg.replace(substitutions, filter=ops.Value))
+                for key in rebuilt.sort_keys
+            )
+            rebuilt = Select(
+                inner,
+                selections=selections,
+                predicates=predicates,
+                qualified=qualified,
+                sort_keys=sort_keys,
+                distinct=rebuilt.distinct,
+            )
+        return rebuilt
+
+    return _rebuild_relations(node, transform)
+
+
+def _canonicalize_relations(node: ops.Relation) -> ops.Relation:
+    """Collapse structurally equal `Relation` nodes onto a single object.
+
+    The ibis node model is immutable and defines structural equality across all
+    of its arguments, so equal relations are guaranteed to have identical
+    relational semantics. Ordering, filters, limits, distinctness and wrapping
+    aliases are part of those arguments, hence a mismatch in any of them keeps
+    two relations distinct. Only relations are canonicalized: scalar value
+    expressions are left untouched, avoiding any change to projection shape.
+    """
+    canonical: dict[ops.Relation, ops.Relation] = {}
+    def transform(current, children):
+        rebuilt = current.__recreate__(
+            {
+                name: _lookup_child(value, children)
+                for name, value in zip(current.__argnames__, current.__args__)
+            }
+        )
+        if isinstance(rebuilt, ops.Relation):
+            rebuilt = canonical.setdefault(rebuilt, rebuilt)
+        return rebuilt
+
+    return _rebuild_relations(node, transform)
+
+
+def _lookup_child(value, replacements: Mapping[ops.Node, ops.Node]):
+    """Resolve a node argument against its already rebuilt children."""
+    if isinstance(value, ops.Node):
+        return replacements.get(value, value)
+    if isinstance(value, tuple):
+        return tuple(_lookup_child(item, replacements) for item in value)
+    if isinstance(value, Mapping):
+        return {
+            key: _lookup_child(item, replacements) for key, item in value.items()
+        }
+    return value
+
+
+def _rebuild_relations(
+    node: ops.Relation,
+    transform: Callable[[ops.Node, Mapping[ops.Node, ops.Node]], ops.Node],
+) -> ops.Relation:
+    """Rebuild a graph bottom-up, applying `transform` to every node.
+
+    `transform` receives each node together with a mapping of its already
+    rebuilt node children and returns the replacement node. Unlike
+    `Node.replace`, newly introduced nodes are not themselves revisited, which
+    is what enables splitting one relation into a pair of nested relations.
+    """
+    graph, _ = Graph.from_bfs(node).toposort()
+    replacements: dict[ops.Node, ops.Node] = {}
+    for current in graph:
+        replacements[current] = transform(current, replacements)
+    return replacements.get(node, node)
+
+
+def reuse_identical_relations(node: ops.Relation) -> ops.Relation:
+    """Factor out structurally identical relation subexpressions for sharing.
+
+    Ordering is first separated from the shared projections so that branches
+    which only differ in how they order the same cleaned relation still expose
+    that relation as a single, equal node. Relations are then canonicalized,
+    turning repeated occurrences into one object that `extract_ctes` can hoist
+    into a shared common table expression while the divergent ordering, filters,
+    limits and set operations remain independent.
+    """
+    return _canonicalize_relations(_split_branch_selects(node))
+
+
 def sqlize(
     node: ops.Node,
     params: Mapping[ops.ScalarParameter, Any],
     rewrites: Sequence[Pattern] = (),
     post_rewrites: Sequence[Pattern] = (),
     fuse_selects: bool = True,
+    reuse_relations: bool = False,
 ) -> tuple[ops.Node, list[ops.Node]]:
     """Lower the ibis expression graph to a SQL-like relational algebra.
 
@@ -368,6 +500,9 @@ def sqlize(
         Supplementary rewrites to apply after SQL-specific transforms.
     fuse_selects
         Whether to merge subsequent Select nodes into one where possible.
+    reuse_relations
+        Whether to factor structurally identical relation subexpressions out
+        into shared common table expressions.
 
     Returns
     -------
@@ -402,6 +537,10 @@ def sqlize(
 
     if post_rewrites:
         result = result.replace(reduce(operator.or_, post_rewrites))
+
+    # optionally share relation subexpressions that have identical semantics
+    if reuse_relations:
+        result = reuse_identical_relations(result)
 
     # extract common table expressions while wrapping them in a CTE node
     ctes = extract_ctes(result)

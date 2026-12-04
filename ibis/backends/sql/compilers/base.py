@@ -632,6 +632,7 @@ class SQLGlotCompiler(abc.ABC):
             rewrites=self.rewrites,
             post_rewrites=self.post_rewrites,
             fuse_selects=options.sql.fuse_selects,
+            reuse_relations=options.sql.reuse_identical_relations,
         )
 
         aliases = {}
