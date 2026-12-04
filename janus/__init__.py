@@ -1,11 +1,13 @@
 import asyncio
 import importlib.metadata
+import logging
 import sys
 import threading
 from asyncio import QueueEmpty as AsyncQueueEmpty
 from asyncio import QueueFull as AsyncQueueFull
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from heapq import heappop, heappush
 from queue import Empty as SyncQueueEmpty
 from queue import Full as SyncQueueFull
@@ -31,6 +33,7 @@ __all__ = (
     "Queue",
     "PriorityQueue",
     "LifoQueue",
+    "ShutdownResult",
     "SyncQueue",
     "SyncQueueEmpty",
     "SyncQueueFull",
@@ -56,6 +59,32 @@ RichComparableT = TypeVar("RichComparableT", bound=SupportsGT | SupportsLT)
 T = TypeVar("T")
 OptFloat = float | None
 
+logger = logging.getLogger("janus")
+
+
+@dataclass(frozen=True)
+class ShutdownResult(Generic[T]):
+    """Auditable outcome of the first :meth:`Queue.shutdown` call.
+
+    The result is computed once and frozen: repeated shutdown calls (including
+    ones racing from another thread or coroutine) return the very same object,
+    so there is a single authoritative receipt for the queue.
+
+    ``discarded`` lists the items that were still sitting in the buffer when an
+    immediate shutdown drained them; these were never handed to a consumer.
+
+    ``in_flight`` (alias ``unacknowledged``) lists the items that had already
+    been handed to consumers via ``get()`` but had not been confirmed with
+    ``task_done()`` at the moment of shutdown. They remain owned by their
+    consumers: shutdown does not mark them failed and ``join()`` still waits for
+    their acknowledgments.
+    """
+
+    immediate: bool
+    discarded: tuple[T, ...] = field(default_factory=tuple)
+    in_flight: tuple[T, ...] = field(default_factory=tuple)
+    unacknowledged: tuple[T, ...] = field(default_factory=tuple)
+
 
 class BaseQueue(Protocol[T]):
     @property
@@ -79,7 +108,7 @@ class BaseQueue(Protocol[T]):
 
     def get_nowait(self) -> T: ...
 
-    def shutdown(self, immediate: bool = False) -> None: ...
+    def shutdown(self, immediate: bool = False) -> "ShutdownResult[T]": ...
 
 
 class SyncQueue(BaseQueue[T], Protocol[T]):
@@ -104,6 +133,13 @@ class Queue(Generic[T]):
     def __init__(self, maxsize: int = 0) -> None:
         self._maxsize = maxsize
         self._is_shutdown = False
+        # Items handed out through get() but not yet confirmed by task_done().
+        # A deque (rather than a set) so unhashable items are supported; the
+        # length is always the exact number of outstanding items. Identities
+        # are reconciled in FIFO order because task_done() carries no item.
+        self._in_flight: deque[T] = deque()
+        # Frozen, single authoritative receipt produced by the first shutdown.
+        self._shutdown_result: ShutdownResult[T] | None = None
 
         self._init(maxsize)
 
@@ -142,7 +178,7 @@ class Queue(Generic[T]):
             raise RuntimeError(f"{self!r} is bound to a different event loop")
         return loop
 
-    def shutdown(self, immediate: bool = False) -> None:
+    def shutdown(self, immediate: bool = False) -> "ShutdownResult[T]":
         """Shut-down the queue, making queue gets and puts raise an exception.
 
         By default, gets will only raise once the queue is empty. Set
@@ -154,19 +190,47 @@ class Queue(Generic[T]):
 
         The raise exception is SyncQueueShutDown for sync api and AsyncQueueShutDown
         for async one.
+
+        Returns a frozen :class:`ShutdownResult` describing, for accounting,
+        the buffered items discarded by an immediate shutdown and the items
+        still in flight with consumers. The first call produces the
+        authoritative receipt; retries and concurrent shutdowns return it.
         """
         with self._sync_mutex:
-            self._is_shutdown = True
-            if immediate:
-                while self._qsize():
-                    self._get()
-                    if self._unfinished_tasks > 0:
-                        self._unfinished_tasks -= 1
-                # release all blocked threads in `join()`
-                if self._sync_tasks_done_waiting:
-                    self._sync_tasks_done.notify_all()
-                if self._async_tasks_done_waiting:
-                    self._notify_async(self._async_tasks_done.notify_all)
+            result = self._shutdown_result
+            if result is None:
+                self._is_shutdown = True
+                discarded: list[T] = []
+                if immediate:
+                    while self._qsize():
+                        item = self._get()
+                        discarded.append(item)
+                        if self._unfinished_tasks > 0:
+                            self._unfinished_tasks -= 1
+                # Snapshot the items still owned by consumers. These are not
+                # judged failed by shutdown: join() keeps waiting for their
+                # task_done() and they remain reported by their consumers.
+                in_flight = tuple(self._in_flight)
+                result = ShutdownResult(
+                    immediate=immediate,
+                    discarded=tuple(discarded),
+                    in_flight=in_flight,
+                    unacknowledged=in_flight,
+                )
+                self._shutdown_result = result
+                if immediate:
+                    # release all blocked threads in `join()`
+                    if self._sync_tasks_done_waiting:
+                        self._sync_tasks_done.notify_all()
+                    if self._async_tasks_done_waiting:
+                        self._notify_async(self._async_tasks_done.notify_all)
+                if in_flight:
+                    logger.warning(
+                        "Queue shutdown leaves %d unacknowledged item(s) still "
+                        "owned by consumers: %r",
+                        len(in_flight),
+                        list(in_flight),
+                    )
             # All getters need to re-check queue-empty to raise ShutDown
             if self._sync_not_empty_waiting:
                 self._sync_not_empty.notify_all()
@@ -176,13 +240,48 @@ class Queue(Generic[T]):
                 self._notify_async(self._async_not_empty.notify_all)
             if self._async_not_full_waiting:
                 self._notify_async(self._async_not_full.notify_all)
+            return result
 
-    def close(self) -> None:
+    def shutdown_result(self) -> ShutdownResult[T] | None:
+        """Return the frozen shutdown receipt, or ``None`` before shutdown.
+
+        The receipt is created once by the first :meth:`shutdown` call; retries
+        and concurrent shutdowns keep returning the same object.
+        """
+        return self._shutdown_result
+
+    def unacknowledged_items(self) -> tuple[T, ...]:
+        """Snapshot of items handed to consumers but not yet task_done().
+
+        These are the items currently owned by a consumer. After shutdown the
+        value is frozen in :class:`ShutdownResult`; before shutdown it reflects
+        the live set of outstanding items.
+        """
+        with self._sync_mutex:
+            result = self._shutdown_result
+            if result is not None:
+                return result.unacknowledged
+            return tuple(self._in_flight)
+
+    # Called under the queue lock right after a successful _get().
+    def _track_get(self, item: T) -> None:
+        self._in_flight.append(item)
+
+    # Called from task_done() to retire the oldest outstanding item.
+    def _track_task_done(self) -> None:
+        # The shutdown receipt keeps its own frozen snapshot; this only retires
+        # the live tracking so late task_done() calls never raise and the
+        # outstanding count stays consistent.
+        if self._in_flight:
+            self._in_flight.popleft()
+
+    def close(self) -> "ShutdownResult[T]":
         """Close the queue.
 
-        The method is a shortcut for .shutdown(immediate=True)
+        The method is a shortcut for .shutdown(immediate=True) and returns the
+        same frozen :class:`ShutdownResult` receipt.
         """
-        self.shutdown(immediate=True)
+        return self.shutdown(immediate=True)
 
     async def wait_closed(self) -> None:
         """Wait for finishing all pending activities"""
@@ -307,6 +406,7 @@ class _SyncQueueProxy(SyncQueue[T]):
                 if parent._async_tasks_done_waiting:
                     parent._notify_async(parent._async_tasks_done.notify_all)
             parent._unfinished_tasks = unfinished
+            parent._track_task_done()
 
     def join(self) -> None:
         """Blocks until all items in the Queue have been gotten and processed.
@@ -451,6 +551,7 @@ class _SyncQueueProxy(SyncQueue[T]):
                     if parent._is_shutdown and not parent._qsize():
                         raise SyncQueueShutDown
             item = parent._get()
+            parent._track_get(item)
             if parent._sync_not_full_waiting:
                 parent._sync_not_full.notify()
             if parent._async_not_full_waiting:
@@ -473,7 +574,7 @@ class _SyncQueueProxy(SyncQueue[T]):
         """
         return self.get(block=False)
 
-    def shutdown(self, immediate: bool = False) -> None:
+    def shutdown(self, immediate: bool = False) -> "ShutdownResult[T]":
         """Shut-down the queue, making queue gets and puts raise an exception.
 
         By default, gets will only raise once the queue is empty. Set
@@ -486,7 +587,7 @@ class _SyncQueueProxy(SyncQueue[T]):
         The raise exception is SyncQueueShutDown for sync api and AsyncQueueShutDown
         for async one.
         """
-        self._parent.shutdown(immediate)
+        return self._parent.shutdown(immediate)
 
 
 class _AsyncQueueProxy(AsyncQueue[T]):
@@ -612,6 +713,7 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                         raise AsyncQueueShutDown
 
                 item = parent._get()
+                parent._track_get(item)
                 if parent._async_not_full_waiting:
                     parent._async_not_full.notify()
                 if parent._sync_not_full_waiting:
@@ -632,6 +734,7 @@ class _AsyncQueueProxy(AsyncQueue[T]):
 
             parent._get_loop()
             item = parent._get()
+            parent._track_get(item)
             if parent._async_not_full_waiting:
                 parent._notify_async(parent._async_not_full.notify)
             if parent._sync_not_full_waiting:
@@ -662,6 +765,7 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                     parent._notify_async(parent._async_tasks_done.notify_all)
                 if parent._sync_tasks_done_waiting:
                     parent._sync_tasks_done.notify_all()
+            parent._track_task_done()
 
     async def join(self) -> None:
         """Block until all items in the queue have been gotten and processed.
@@ -684,7 +788,7 @@ class _AsyncQueueProxy(AsyncQueue[T]):
                         parent._sync_mutex.acquire()
                         parent._async_tasks_done_waiting -= 1
 
-    def shutdown(self, immediate: bool = False) -> None:
+    def shutdown(self, immediate: bool = False) -> "ShutdownResult[T]":
         """Shut-down the queue, making queue gets and puts raise an exception.
 
         By default, gets will only raise once the queue is empty. Set
@@ -697,7 +801,7 @@ class _AsyncQueueProxy(AsyncQueue[T]):
         The raise exception is SyncQueueShutDown for sync api and AsyncQueueShutDown
         for async one.
         """
-        self._parent.shutdown(immediate)
+        return self._parent.shutdown(immediate)
 
 
 class PriorityQueue(Queue[RichComparableT]):

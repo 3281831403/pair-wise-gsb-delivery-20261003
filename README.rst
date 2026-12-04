@@ -75,6 +75,35 @@ Example
     asyncio.run(main())
 
 
+Shutdown accounting
+===================
+
+``shutdown(immediate=True)`` (or ``close()``) drains the items still waiting in
+the buffer, but consumers may already hold items that are being processed. The
+method returns a frozen ``ShutdownResult`` so the control side can reconcile the
+shutdown instead of guessing from ``qsize()``:
+
+* ``discarded``: items that were never handed out and were dropped from the
+  buffer by the immediate shutdown.
+* ``in_flight`` (alias ``unacknowledged``): items already returned by ``get()``
+  but not yet confirmed with ``task_done()``. They stay owned by their
+  consumers; shutdown does not mark them failed and ``join()`` still blocks
+  until they are acknowledged. If any remain, a warning is logged with the
+  unacknowledged items.
+
+The receipt is authoritative and idempotent: the first shutdown builds it and
+every later call -- including retries or a shutdown racing from the other side
+-- returns the same object. A graceful ``shutdown(immediate=False)`` never
+discards buffered items.
+
+.. code:: python
+
+    result = queue.close()
+    print(result.discarded)       # dropped straight from the buffer
+    print(result.unacknowledged)  # still owned by consumers
+    queue.sync_q.join()           # waits for those consumers' task_done()
+
+
 Limitations
 ===========
 
