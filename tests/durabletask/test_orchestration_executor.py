@@ -3233,6 +3233,95 @@ def test_when_any():
     assert complete_action.result.value == encoded_output
 
 
+def test_when_any_uses_historical_completion_order_on_replay():
+    """The when_any winner follows recorded completion order, not parameter order.
+
+    Both activities are already finished in history when the when_any aggregate
+    is constructed during replay. The activity that finished first in history
+    must win even though it is listed second in the ``when_any`` call. Replay
+    must not reschedule either activity.
+    """
+
+    def hello(_, name: str):
+        return f"Hello {name}!"
+
+    def orchestrator(ctx: task.OrchestrationContext, _):
+        tokyo = ctx.call_activity(hello, input="Tokyo")
+        seattle = ctx.call_activity(hello, input="Seattle")
+        # Parameter order deliberately disagrees with the historical finish order.
+        winner = yield task.when_any([tokyo, seattle])
+        return winner.get_result()
+
+    registry = worker._Registry()
+    orchestrator_name = registry.add_orchestrator(orchestrator)
+    activity_name = registry.add_activity(hello)
+
+    seattle_output = json.dumps(hello(None, "Seattle"))
+    tokyo_output = json.dumps(hello(None, "Tokyo"))
+
+    # Full history: Seattle (task #2) finished BEFORE Tokyo (task #1). Both
+    # completions are replayed before the orchestrator reaches when_any.
+    old_events = [
+        helpers.new_orchestrator_started_event(),
+        helpers.new_execution_started_event(orchestrator_name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_task_scheduled_event(1, activity_name, encoded_input=json.dumps("Tokyo")),
+        helpers.new_task_scheduled_event(2, activity_name, encoded_input=json.dumps("Seattle")),
+        helpers.new_task_completed_event(2, seattle_output),
+        helpers.new_task_completed_event(1, tokyo_output),
+    ]
+
+    executor = worker._OrchestrationExecutor(registry, TEST_LOGGER, JsonDataConverter())
+    result = executor.execute(
+        TEST_INSTANCE_ID, old_events, [helpers.new_orchestrator_started_event()])
+
+    # Only the completion action is emitted: no scheduleTask actions means the
+    # already-decided branch is not resubmitted.
+    complete_action = get_and_validate_complete_orchestration_action_list(1, result.actions)
+    assert complete_action.orchestrationStatus == pb.ORCHESTRATION_STATUS_COMPLETED
+    assert complete_action.result.value == seattle_output
+
+
+def test_when_any_live_batch_matches_historical_order():
+    """Completions delivered in one batch select the same winner as replay order."""
+
+    def hello(_, name: str):
+        return f"Hello {name}!"
+
+    def orchestrator(ctx: task.OrchestrationContext, _):
+        tokyo = ctx.call_activity(hello, input="Tokyo")
+        seattle = ctx.call_activity(hello, input="Seattle")
+        winner = yield task.when_any([tokyo, seattle])
+        return winner.get_result()
+
+    registry = worker._Registry()
+    orchestrator_name = registry.add_orchestrator(orchestrator)
+    activity_name = registry.add_activity(hello)
+
+    scheduled_events = [
+        helpers.new_orchestrator_started_event(),
+        helpers.new_execution_started_event(orchestrator_name, TEST_INSTANCE_ID, encoded_input=None),
+        helpers.new_task_scheduled_event(1, activity_name, encoded_input=json.dumps("Tokyo")),
+        helpers.new_task_scheduled_event(2, activity_name, encoded_input=json.dumps("Seattle")),
+    ]
+    seattle_output = json.dumps(hello(None, "Seattle"))
+    tokyo_output = json.dumps(hello(None, "Tokyo"))
+
+    # A single new-event batch carries both completions, Seattle first.
+    executor = worker._OrchestrationExecutor(registry, TEST_LOGGER, JsonDataConverter())
+    result = executor.execute(
+        TEST_INSTANCE_ID,
+        scheduled_events,
+        [
+            helpers.new_task_completed_event(2, seattle_output),
+            helpers.new_task_completed_event(1, tokyo_output),
+        ],
+    )
+
+    complete_action = get_and_validate_complete_orchestration_action_list(1, result.actions)
+    assert complete_action.orchestrationStatus == pb.ORCHESTRATION_STATUS_COMPLETED
+    assert complete_action.result.value == seattle_output
+
+
 def test_replay_safe_logger_suppresses_during_replay():
     """Validates that the replay-safe logger suppresses log messages during replay."""
     log_calls: list[str] = []

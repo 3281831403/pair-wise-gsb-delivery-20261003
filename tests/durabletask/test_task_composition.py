@@ -303,3 +303,140 @@ def test_distinct_equal_unhashable_tasks_and_parents() -> None:
     assert not root.is_complete
     second.complete("B")
     assert root.get_result() == [["A", "B", "A"], ["A"]]
+
+
+@pytest.mark.parametrize("constructor_order", [("A", "B"), ("B", "A")])
+def test_when_any_restored_from_history_prefers_actual_completion_order(
+    constructor_order: tuple[str, str],
+) -> None:
+    # B finishes first in history; A finishes later. Building the aggregate from
+    # already-finished children must select B regardless of parameter order.
+    first = task.CompletableTask[str]()
+    second = task.CompletableTask[str]()
+    by_name = {"A": first, "B": second}
+
+    second.complete("B")
+    first.complete("A")
+
+    children = [by_name[name] for name in constructor_order]
+    race = task.when_any(children)
+
+    assert race.is_complete
+    assert race.get_result() is second
+    assert race.terminal_sequence is not None
+    assert all(id(race) not in child._parents for child in children)
+
+
+@pytest.mark.parametrize("constructor_order", [("A", "B"), ("B", "A")])
+def test_when_any_live_and_restored_select_same_winner(
+    constructor_order: tuple[str, str],
+) -> None:
+    # Same historical completion order (B first, A later) delivered into an
+    # already-built aggregate must match a build-from-history restore.
+    first = task.CompletableTask[str]()
+    second = task.CompletableTask[str]()
+    by_name = {"A": first, "B": second}
+
+    live_children = [by_name[name] for name in constructor_order]
+    live_race = task.when_any(live_children)
+    second.complete("B")
+    first.complete("A")
+    assert live_race.get_result() is second
+
+    restored_first = task.CompletableTask[str]()
+    restored_second = task.CompletableTask[str]()
+    restored_by_name = {"A": restored_first, "B": restored_second}
+    restored_second.complete("B")
+    restored_first.complete("A")
+    restored_children = [restored_by_name[name] for name in constructor_order]
+    restored_race = task.when_any(restored_children)
+
+    assert restored_race.get_result() is restored_second
+
+
+def test_when_any_same_event_tie_breaks_by_constructor_position() -> None:
+    # Two children finishing inside the same event share a recorded position;
+    # the winner must be reproducible via the constructor index.
+    left = task.CompletableTask[str]()
+    right = task.CompletableTask[str]()
+    left.complete("L")
+    right.complete("R")
+    left._terminal_sequence = right._terminal_sequence = 1
+
+    assert task.when_any([left, right]).get_result() is left
+    assert task.when_any([right, left]).get_result() is right
+
+
+def test_when_any_terminal_sequences_are_monotonic_and_distinct() -> None:
+    children = [task.CompletableTask[int]() for _ in range(3)]
+    races: list[task.WhenAnyTask[int]] = []
+    for child in children:
+        races.append(task.when_any([child]))
+
+    children[2].complete(2)
+    children[0].complete(0)
+    children[1].complete(1)
+
+    sequences = [child.terminal_sequence for child in children]
+    assert sequences[0] is not None and sequences[1] is not None and sequences[2] is not None
+    assert sequences[2] < sequences[0] < sequences[1]
+    assert all(race.is_complete for race in races)
+
+
+def test_when_any_success_only_policy_waits_for_successful_child() -> None:
+    failed = task.CompletableTask[str]()
+    cancelled = task.CancellableTask[str]()
+    succeeded = task.CompletableTask[str]()
+    race = task.when_any(
+        [failed, cancelled, succeeded], policy=task.WhenAnyPolicy.SUCCESS_ONLY)
+
+    failed.fail("boom", ValueError("boom"))
+    cancelled.cancel()
+    assert not race.is_complete
+
+    succeeded.complete("ok")
+    assert race.get_result() is succeeded
+
+
+def test_when_any_allow_failed_policy_rejects_cancellation() -> None:
+    failed = task.CompletableTask[str]()
+    cancelled = task.CancellableTask[str]()
+
+    failed_first = task.when_any([cancelled, failed], policy=task.WhenAnyPolicy.ALLOW_FAILED)
+    failed.fail("boom", ValueError("boom"))
+    assert failed_first.get_result() is failed
+
+    cancelled_only = task.CancellableTask[str]()
+    pending = task.CompletableTask[str]()
+    waiting_race = task.when_any(
+        [cancelled_only, pending], policy=task.WhenAnyPolicy.ALLOW_FAILED)
+    cancelled_only.cancel()
+    assert not waiting_race.is_complete
+    pending.complete("done")
+    assert waiting_race.get_result() is pending
+
+
+def test_when_any_fallback_resolves_when_all_children_violate_policy() -> None:
+    earlier = task.CompletableTask[str]()
+    later = task.CompletableTask[str]()
+    race = task.when_any([later, earlier], policy=task.WhenAnyPolicy.SUCCESS_ONLY)
+
+    earlier.fail("earlier", ValueError("earlier"))
+    later.fail("later", ValueError("later"))
+
+    assert race.is_complete
+    assert race.get_result() is earlier
+
+
+def test_when_any_does_not_resubscribe_or_cancel_losers() -> None:
+    winner = task.CompletableTask[str]()
+    loser = task.CompletableTask[str]()
+    race = task.when_any([winner, loser])
+
+    winner.complete("win")
+
+    assert race.get_result() is winner
+    assert not loser.is_complete
+    assert id(race) not in loser._parents
+    loser.complete("late")
+    assert race.get_result() is winner

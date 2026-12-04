@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from typing import Any, Generic, TypeAlias, TypeVar, cast, overload
 
 from durabletask.entities import DurableEntity, EntityInstanceId, EntityLock, EntityContext
@@ -19,6 +20,37 @@ import durabletask.internal.orchestrator_service_pb2 as pb
 T = TypeVar('T')
 TInput = TypeVar('TInput')
 TOutput = TypeVar('TOutput')
+
+# Monotonic counter shared by every task in the process. A task is stamped with
+# the next value when it reaches a terminal state (success, failure, or
+# cancellation), so the relative ordering of completions is captured even when
+# several tasks finish inside the same orchestration event or are already
+# finished by the time a composite is constructed during replay.
+_terminal_sequence_counter = 0
+
+# Sentinel larger than any real terminal position, used only defensively when a
+# finished task somehow lacks a recorded sequence.
+_MAX_TERMINAL_SEQUENCE = 10 ** 18
+
+
+class WhenAnyPolicy(Enum):
+    """Controls which terminal child states may win a :func:`when_any` race.
+
+    The policy decides whether a failed or cancelled child is treated as an
+    eligible winner instead of being skipped while other children remain
+    outstanding. If every child terminates but none matches the policy, the
+    earliest-terminated child still resolves the race deterministically so the
+    composite never hangs.
+    """
+
+    SUCCESS_ONLY = 'success_only'
+    """Only successfully completed children can win; failures and cancellations wait."""
+
+    ALLOW_FAILED = 'allow_failed'
+    """Successful or failed children can win; cancelled children wait."""
+
+    ALLOW_FAILED_AND_CANCELED = 'allow_failed_and_canceled'
+    """Any terminal child (success, failure, or cancellation) can win."""
 
 
 class OrchestrationContext(ABC):
@@ -604,11 +636,16 @@ class Task(ABC, Generic[T]):
     _result: T
     _exception: TaskFailedError | None
     _parents: dict[int, CompositeTask[Any]]
+    _terminal_sequence: int | None
 
     def __init__(self) -> None:
         super().__init__()
         self._is_complete = False
         self._exception = None
+        # ``None`` until the task reaches a terminal state. The value records
+        # the order in which tasks actually finished, independent of the order
+        # in which they were passed to a composite.
+        self._terminal_sequence = None
         # Dict insertion order preserves subscription order for shared races.
         self._parents = {}
 
@@ -621,6 +658,17 @@ class Task(ABC, Generic[T]):
     def is_failed(self) -> bool:
         """Returns True if the task has failed, False otherwise."""
         return self._exception is not None
+
+    @property
+    def terminal_sequence(self) -> int | None:
+        """Monotonic position at which the task reached a terminal state.
+
+        Returns ``None`` while the task is still running. Tasks that finish
+        earlier receive smaller values, regardless of how the tasks are
+        ordered when later composed. This makes the historical completion
+        order observable and reproducible during replay.
+        """
+        return self._terminal_sequence
 
     @property
     def result(self) -> T:
@@ -640,6 +688,18 @@ class Task(ABC, Generic[T]):
         if self._exception is None:
             raise ValueError('The task has not failed.')
         return self._exception
+
+    def _mark_terminal(self) -> int:
+        """Stamp the task with the next global completion position.
+
+        Called exactly once per task, on the transition into a terminal state,
+        so success, failure, and cancellation all share one ordering.
+        """
+        global _terminal_sequence_counter
+        _terminal_sequence_counter += 1
+        self._is_complete = True
+        self._terminal_sequence = _terminal_sequence_counter
+        return _terminal_sequence_counter
 
     def _notify_parent(self) -> None:
         parents = tuple(self._parents.values())
@@ -734,7 +794,7 @@ class WhenAllTask(CompositeTask[list[T]]):
             # semantics of .NET's Task.WhenAll: the composite task waits for all
             # children to finish and, if any failed, surfaces the first failure
             # rather than failing fast on the first error.
-            self._is_complete = True
+            self._mark_terminal()
             if self._pending_exception is not None:
                 self._exception = self._pending_exception
             else:
@@ -758,14 +818,14 @@ class CompletableTask(Task[T]):
         if self._is_complete:
             raise ValueError('The task has already completed.')
         self._result = result
-        self._is_complete = True
+        self._mark_terminal()
         self._notify_parent()
 
     def fail(self, message: str, details: Exception | pb.TaskFailureDetails):
         if self._is_complete:
             raise ValueError('The task has already completed.')
         self._exception = TaskFailedError(message, details)
-        self._is_complete = True
+        self._mark_terminal()
         self._notify_parent()
 
 
@@ -805,7 +865,7 @@ class CancellableTask(CompletableTask[T]):
             self._cancel_handler()
 
         self._is_cancelled = True
-        self._is_complete = True
+        self._mark_terminal()
         self._notify_parent()
         return True
 
@@ -887,17 +947,116 @@ class TimerTask(CancellableTask[None]):
 
 
 class WhenAnyTask(CompositeTask[Task[T]], Generic[T]):
-    """A task that completes when any of its child tasks complete."""
+    """A task that completes when one of its child tasks reaches a terminal state."""
 
-    def __init__(self, tasks: list[Task[T]]):
-        super().__init__(cast(list[Task[Any]], tasks))
+    def __init__(self, tasks: list[Task[T]],
+                 policy: WhenAnyPolicy = WhenAnyPolicy.ALLOW_FAILED_AND_CANCELED):
+        # Do NOT call CompositeTask.__init__: the base constructor resolves
+        # already-finished children in parameter/insertion order, which can
+        # disagree with the order in which they actually finished in history.
+        # We resolve finished children by their recorded terminal sequence so
+        # replay and live execution pick the same winner.
+        Task.__init__(self)
+        self._tasks = list(tasks)
+        self._completed_tasks = 0
+        self._failed_tasks = 0
+        self._policy = policy
+        # Best eligible winner and earliest-terminated child seen so far. The
+        # latter is a deterministic fallback when no child matches the policy.
+        # Both are keyed by (terminal_sequence, constructor_index); the index
+        # breaks ties for children that terminate inside the same event.
+        self._fallback_key: tuple[int, int] | None = None
+        self._fallback_child: Task[Any] | None = None
+        self._winner_key: tuple[int, int] | None = None
+        self._winner_child: Task[Any] | None = None
+        # Track references by identity, including unhashable Task subclasses.
+        self._pending_children: dict[int, tuple[Task[Any], int]] = {}
+        for index, child in enumerate(self._tasks):
+            _, count = self._pending_children.get(id(child), (child, 0))
+            self._pending_children[id(child)] = (child, count + 1)
+
+        # Record every child that had already finished (e.g. recovered from
+        # history), then resolve once after all of them are known, so a child
+        # earlier in history but later in the parameter list can still win.
+        # Still-running children are subscribed for later notifications.
+        for index, child in enumerate(self._tasks):
+            if child.is_complete:
+                self._record_terminal_child(child, index)
+            elif id(child) in self._pending_children and id(self) not in child._parents:
+                child._parents[id(self)] = self
+
+        if self.is_complete or not self._tasks:
+            # An empty race never completes, matching prior behavior.
+            return
+        if self._winner_child is not None:
+            # An already-finished eligible child wins even if others are still
+            # running; losers are simply left unsubscribed.
+            self._resolve(self._winner_child)
+        elif not self._pending_children:
+            # Every child terminated but none matched the policy.
+            self._resolve(self._select_winner())
+
+    def _matches_policy(self, child: Task[Any]) -> bool:
+        if child.is_failed:
+            return self._policy in (
+                WhenAnyPolicy.ALLOW_FAILED,
+                WhenAnyPolicy.ALLOW_FAILED_AND_CANCELED,
+            )
+        if isinstance(child, CancellableTask) and child.is_cancelled:
+            return self._policy is WhenAnyPolicy.ALLOW_FAILED_AND_CANCELED
+        return True
+
+    def _ordering_key(self, child: Task[Any], index: int) -> tuple[int, int]:
+        sequence = child.terminal_sequence
+        # A finished child always carries a terminal sequence, but fall back to
+        # a large value defensively so ordering never raises on external tasks.
+        return (sequence if sequence is not None else _MAX_TERMINAL_SEQUENCE, index)
+
+    def _record_terminal_child(self, child: Task[Any], index: int) -> None:
+        """Account for a finished distinct child without resolving yet."""
+        pending = self._pending_children.pop(id(child), None)
+        if pending is None:
+            return
+        _, occurrences = pending
+        self._completed_tasks += occurrences
+        if child.is_failed:
+            self._failed_tasks += occurrences
+
+        ordering_key = self._ordering_key(child, index)
+        if self._fallback_key is None or ordering_key < self._fallback_key:
+            self._fallback_key = ordering_key
+            self._fallback_child = child
+
+        if self._matches_policy(child) and (
+            self._winner_key is None or ordering_key < self._winner_key
+        ):
+            self._winner_key = ordering_key
+            self._winner_child = child
+
+    def _select_winner(self) -> Task[Any]:
+        # Prefer an eligible child; otherwise use the earliest-terminated child
+        # so a race whose children all violate the policy still terminates.
+        if self._winner_child is not None:
+            return self._winner_child
+        assert self._fallback_child is not None
+        return self._fallback_child
+
+    def _resolve(self, winner: Task[Any]) -> None:
+        self._mark_terminal()
+        self._result = cast(Task[T], winner)
+        self._notify_parent()
 
     def on_child_completed(self, task: Task[Any]) -> None:
-        # The first task to complete is the result of the WhenAnyTask.
-        if not self.is_complete:
-            self._is_complete = True
-            self._result = cast(Task[T], task)
-            self._notify_parent()
+        if self.is_complete:
+            return
+        index = next((i for i, child in enumerate(self._tasks) if child is task), 0)
+        self._record_terminal_child(task, index)
+        if self._winner_child is task:
+            # This is the earliest eligible terminator observed so far.
+            self._resolve(task)
+        elif not self._pending_children:
+            # Every child has terminated but none satisfies the policy.
+            self._resolve(self._select_winner())
 
 
 def when_all(tasks: list[Task[T]]) -> WhenAllTask[T]:
@@ -910,12 +1069,22 @@ def when_all(tasks: list[Task[T]]) -> WhenAllTask[T]:
     return WhenAllTask(tasks)
 
 
-def when_any(tasks: Sequence[Task[T]]) -> WhenAnyTask[T]:
-    """Return the first direct child to complete or fail.
+def when_any(tasks: Sequence[Task[T]],
+             policy: WhenAnyPolicy = WhenAnyPolicy.ALLOW_FAILED_AND_CANCELED) -> WhenAnyTask[T]:
+    """Return the first direct child to reach a terminal state.
 
-    Tasks may be shared between groups. Losing tasks are not canceled.
+    The winner is chosen by the order in which children actually finished,
+    using their recorded completion position rather than the order they are
+    passed in. This keeps the choice identical between live execution and
+    replay from already-completed history, including children that finished
+    inside the same event (ties break by the constructor position).
+
+    ``policy`` decides whether failed or cancelled children are eligible
+    winners. If every child terminates without matching the policy, the
+    earliest-terminated child still resolves the race. Tasks may be shared
+    between groups; losing tasks are not canceled.
     """
-    return WhenAnyTask(list(tasks))
+    return WhenAnyTask(list(tasks), policy)
 
 
 class ActivityContext:

@@ -131,6 +131,27 @@ remove other groups' subscriptions. Completion notifications follow group
 subscription order, so shared nested races can select a composite rather than
 the leaf task that triggered it.
 
+The winner is chosen by the order in which children actually reached a terminal
+state, not the order they are passed in. Each task records its completion
+position, so a group rebuilt from already-completed history during replay
+selects the same child as a group that observed those completions live. When
+several children finish inside the same orchestration event, ties are broken
+reproducibly by the child's position in the `when_any` argument list.
+
+Pass `policy` to decide which terminal states are eligible winners:
+
+- `task.WhenAnyPolicy.ALLOW_FAILED_AND_CANCELED` (default): success, failure,
+  and cancellation can all win, preserving the historical behavior.
+- `task.WhenAnyPolicy.ALLOW_FAILED`: success or failure can win; a cancelled
+  child keeps waiting for another child.
+- `task.WhenAnyPolicy.SUCCESS_ONLY`: only a successful child can win; failed or
+  cancelled children wait.
+
+If every child terminates without matching the policy, the earliest-terminated
+child still resolves the race so the group never hangs. A losing task is never
+canceled, and a group that already decided its branch during replay does not
+reschedule that work.
+
 > [!WARNING]
 > Corrected shared-task notifications can change race winners during replay of
 > existing instances. Drain affected instances on the previous SDK or isolate

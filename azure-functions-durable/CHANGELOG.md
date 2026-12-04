@@ -28,6 +28,12 @@ minimum updates belong in the dedicated release PR.
 
 FIXED
 
+- With the corresponding core SDK update, `context.task_any()` (backed by
+`task.when_any()`) picks its winner by the recorded historical completion
+order instead of argument order, so replay from already-completed history
+makes the same choice as live execution without resubmitting the decided
+branch. See the [core upgrade guidance](../CHANGELOG.md#unreleased) for
+details and the new `task.WhenAnyPolicy` option.
 - With the corresponding core SDK update, activity and sub-orchestration
 `retry_timeout` decisions use replay-safe orchestration time rather than
 wall-clock time. See the [core upgrade guidance](../CHANGELOG.md#unreleased)

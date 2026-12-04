@@ -16,6 +16,18 @@ protobuf policies remain supported. See [ID reuse](docs/features.md#orchestratio
 
 FIXED
 
+- `task.when_any()` now selects its winner by the recorded order in which child
+tasks actually reached a terminal state instead of the constructor argument
+order. Each task carries a monotonic completion position, so a race rebuilt
+from already-completed history during replay makes the same choice as the
+original live execution (including when both children finished before the
+aggregate was constructed), and no longer resubmits the already-decided branch.
+Children that terminate inside the same event tie deterministically by their
+position in the `when_any` argument list. A new `task.WhenAnyPolicy` parameter
+lets callers explicitly choose whether failed and/or cancelled children are
+eligible winners; if all children violate the policy, the earliest-terminated
+child still resolves the race. Default behavior (any terminal child can win) is
+unchanged for histories that never relied on argument-order tie-breaking.
 - Activity and sub-orchestration `retry_timeout` decisions now use replay-safe
 orchestration time, preventing retries from expiring solely because history is
 replayed later. Retry calculations also accept timezone-aware timestamps.
