@@ -451,97 +451,104 @@ class Redis
 
       (before, after) = handling
 
-      # Modify the local *args array in-place, no need to copy it.
-      args.map! {|arg| clone_args(arg)}
-
-      # Add the namespace to any parameters that are keys.
-      case before
-      when :first
-        args[0] = add_namespace(args[0]) if args[0]
-        args[-1] = ruby2_keywords_hash(args[-1]) if args[-1].is_a?(Hash)
-      when :first_two
-        args[0] = add_namespace(args[0]) if args[0]
-        args[1] = add_namespace(args[1]) if args[1]
-        args[-1] = ruby2_keywords_hash(args[-1]) if args[-1].is_a?(Hash)
-      when :all
-        args = add_namespace(args)
-      when :exclude_first
-        first = args.shift
-        args = add_namespace(args)
-        args.unshift(first) if first
-      when :exclude_last
-        last = args.pop unless args.length == 1
-        args = add_namespace(args)
-        args.push(last) if last
-      when :exclude_options
-        if args.last.is_a?(Hash)
-          last = ruby2_keywords_hash(args.pop)
-          args = add_namespace(args)
-          args.push(last)
-        else
-          args = add_namespace(args)
-        end
-      when :alternate
-        args = args.flatten
-        args.each_with_index { |a, i| args[i] = add_namespace(a) if i.even? }
-      when :sort
-        args[0] = add_namespace(args[0]) if args[0]
-        if args[1].is_a?(Hash)
-          [:by, :store].each do |key|
-            args[1][key] = add_namespace(args[1][key]) if args[1][key]
-          end
-
-          args[1][:get] = Array(args[1][:get])
-
-          args[1][:get].each_index do |i|
-            args[1][:get][i] = add_namespace(args[1][:get][i]) unless args[1][:get][i] == "#"
-          end
-          args[1] = ruby2_keywords_hash(args[1])
-        end
-      when :eval_style
-        # redis.eval() and evalsha() can either take the form:
-        #
-        #   redis.eval(script, [key1, key2], [argv1, argv2])
-        #
-        # Or:
-        #
-        #   redis.eval(script, :keys => ['k1', 'k2'], :argv => ['arg1', 'arg2'])
-        #
-        # This is a tricky + annoying special case, where we only want the `keys`
-        # argument to be namespaced.
-        if args.last.is_a?(Hash)
-          args.last[:keys] = add_namespace(args.last[:keys])
-        else
-          args[1] = add_namespace(args[1])
-        end
-      when :scan_style
-        options = (args.last.kind_of?(Hash) ? args.pop : {})
-        options[:match] = add_namespace(options.fetch(:match, '*'))
-        args << ruby2_keywords_hash(options)
-
-        if block
-          original_block = block
-          block = proc { |key| original_block.call rem_namespace(key) }
-        end
+      if before.nil? && after.nil?
+        args.map! {|arg| clone_args(arg)}
+        return wrapped_send(@redis, command, args, &block)
       end
 
-      # Dispatch the command to Redis and store the result.
-      result = wrapped_send(@redis, command, args, &block)
+      with_namespace do |current_namespace|
+        # Modify the local *args array in-place, no need to copy it.
+        args.map! {|arg| clone_args(arg)}
 
-      # Don't try to remove namespace from a Redis::Future, you can't.
-      return result if result.is_a?(Redis::Future)
+        # Add the namespace to any parameters that are keys.
+        case before
+        when :first
+          args[0] = add_namespace(args[0], current_namespace) if args[0]
+          args[-1] = ruby2_keywords_hash(args[-1]) if args[-1].is_a?(Hash)
+        when :first_two
+          args[0] = add_namespace(args[0], current_namespace) if args[0]
+          args[1] = add_namespace(args[1], current_namespace) if args[1]
+          args[-1] = ruby2_keywords_hash(args[-1]) if args[-1].is_a?(Hash)
+        when :all
+          args = add_namespace(args, current_namespace)
+        when :exclude_first
+          first = args.shift
+          args = add_namespace(args, current_namespace)
+          args.unshift(first) if first
+        when :exclude_last
+          last = args.pop unless args.length == 1
+          args = add_namespace(args, current_namespace)
+          args.push(last) if last
+        when :exclude_options
+          if args.last.is_a?(Hash)
+            last = ruby2_keywords_hash(args.pop)
+            args = add_namespace(args, current_namespace)
+            args.push(last)
+          else
+            args = add_namespace(args, current_namespace)
+          end
+        when :alternate
+          args = args.flatten
+          args.each_with_index { |a, i| args[i] = add_namespace(a, current_namespace) if i.even? }
+        when :sort
+          args[0] = add_namespace(args[0], current_namespace) if args[0]
+          if args[1].is_a?(Hash)
+            [:by, :store].each do |key|
+              args[1][key] = add_namespace(args[1][key], current_namespace) if args[1][key]
+            end
 
-      # Remove the namespace from results that are keys.
-      case after
-      when :all
-        result = rem_namespace(result)
-      when :first
-        result[0] = rem_namespace(result[0]) if result
-      when :second
-        result[1] = rem_namespace(result[1]) if result
+            args[1][:get] = Array(args[1][:get])
+
+            args[1][:get].each_index do |i|
+              args[1][:get][i] = add_namespace(args[1][:get][i], current_namespace) unless args[1][:get][i] == "#"
+            end
+            args[1] = ruby2_keywords_hash(args[1])
+          end
+        when :eval_style
+          # redis.eval() and evalsha() can either take the form:
+          #
+          #   redis.eval(script, [key1, key2], [argv1, argv2])
+          #
+          # Or:
+          #
+          #   redis.eval(script, :keys => ['k1', 'k2'], :argv => ['arg1', 'arg2'])
+          #
+          # This is a tricky + annoying special case, where we only want the `keys`
+          # argument to be namespaced.
+          if args.last.is_a?(Hash)
+            args.last[:keys] = add_namespace(args.last[:keys], current_namespace)
+          else
+            args[1] = add_namespace(args[1], current_namespace)
+          end
+        when :scan_style
+          options = (args.last.kind_of?(Hash) ? args.pop : {})
+          options[:match] = add_namespace(options.fetch(:match, '*'), current_namespace)
+          args << ruby2_keywords_hash(options)
+
+          if block
+            original_block = block
+            block = proc { |key| original_block.call rem_namespace(key, current_namespace) }
+          end
+        end
+
+        # Dispatch the command to Redis and store the result.
+        result = wrapped_send(@redis, command, args, &block)
+
+        # Don't try to remove namespace from a Redis::Future, you can't.
+        return result if result.is_a?(Redis::Future)
+
+        # Remove the namespace from results that are keys.
+        case after
+        when :all
+          result = rem_namespace(result, current_namespace)
+        when :first
+          result[0] = rem_namespace(result[0], current_namespace) if result
+        when :second
+          result[1] = rem_namespace(result[1], current_namespace) if result
+        end
+
+        result
       end
-
-      result
     end
     ruby2_keywords(:call_with_namespace) if respond_to?(:ruby2_keywords, true)
 
@@ -597,31 +604,48 @@ class Redis
       end
     end
 
-    def add_namespace(key)
+    def with_namespace
+      scopes = Thread.current[:redis_namespace_call_scopes]
+      return yield scopes[self] if scopes && scopes.key?(self)
+
+      scopes ||= {}
+      resolved_namespace = namespace
+      scopes[self] = resolved_namespace
+      Thread.current[:redis_namespace_call_scopes] = scopes
+
+      begin
+        yield resolved_namespace
+      ensure
+        scopes.delete(self)
+        Thread.current[:redis_namespace_call_scopes] = nil if scopes.empty?
+      end
+    end
+
+    def add_namespace(key, namespace = self.namespace)
       return key unless key && namespace
 
       case key
       when Array
-        key.map! {|k| add_namespace k}
+        key.map! {|k| add_namespace(k, namespace)}
       when Hash
-        key.keys.each {|k| key[add_namespace(k)] = key.delete(k)}
+        key.keys.each {|k| key[add_namespace(k, namespace)] = key.delete(k)}
         key
       else
         "#{namespace}:#{key}"
       end
     end
 
-    def rem_namespace(key)
+    def rem_namespace(key, namespace = self.namespace)
       return key unless key && namespace
 
       case key
       when Array
-        key.map {|k| rem_namespace k}
+        key.map {|k| rem_namespace(k, namespace)}
       when Hash
-        Hash[*key.map {|k, v| [ rem_namespace(k), v ]}.flatten]
+        Hash[*key.map {|k, v| [ rem_namespace(k, namespace), v ]}.flatten]
       when Enumerator
         create_enumerator do |yielder|
-          key.each { |k| yielder.yield rem_namespace(k) }
+          key.each { |k| yielder.yield rem_namespace(k, namespace) }
         end
       else
         key.to_s.sub(/\A#{namespace}:/, '')
