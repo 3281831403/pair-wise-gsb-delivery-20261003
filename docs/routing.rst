@@ -163,6 +163,9 @@ Maps, Rules and Adapters
 .. autoclass:: MapAdapter
    :members:
 
+.. autoclass:: MapPublication
+   :members:
+
 .. autoclass:: Rule
    :members: empty
 
@@ -170,6 +173,36 @@ Maps, Rules and Adapters
 
 .. autoclass:: DuplicateRuleError
     :members:
+
+
+Stable Rule Views
+=================
+
+.. currentmodule:: werkzeug.routing
+
+A deployment middleware may add or replace URL rules while requests are
+still being handled. Binding a request with :meth:`Map.bind` or
+:meth:`Map.bind_to_request` returns a :class:`MapAdapter` backed by a fixed
+:class:`MapPublication` of the rules as they existed when the binding was
+created. For the lifetime of that adapter, :meth:`MapAdapter.match` and
+:meth:`MapAdapter.build` read the same publication. A rule update made
+during the request is therefore invisible to the adapter, and matching and
+reverse URL generation cannot observe different rule versions. A binding
+created after the update uses the newest publication immediately, and the
+older request's adapter does not hold any lock that would delay it.
+
+The compiled :class:`Rule` objects, their converters and generated URL
+builders are shared by all publications and are compiled once when the
+rules are added. Repeated bindings to a map whose rules have not changed
+reuse the cached publication; a new publication only rebuilds the match
+index and the build ordering from the existing rules, so no request or
+binding repeats the full rule compilation.
+
+The previous live behavior remains available through :meth:`Map.bind_live`
+or by passing ``snapshot=False`` to :meth:`Map.bind` and
+:meth:`Map.bind_to_request`. A live adapter synchronizes with the map on
+every match and build and sees rules added after the binding.
+:meth:`Map.bind_snapshot` is the explicit entry point for the fixed view.
 
 
 Rule Factories

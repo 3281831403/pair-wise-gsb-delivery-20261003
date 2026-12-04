@@ -35,6 +35,64 @@ if t.TYPE_CHECKING:
     from .rules import RuleFactory
 
 
+class MapPublication:
+    """An immutable, consistent view of a :class:`Map`'s rules at one
+    revision.
+
+    A publication bundles the two indexes a :class:`MapAdapter` uses for a
+    single binding: the :class:`~.matcher.StateMachineMatcher` used by
+    :meth:`MapAdapter.match` and the endpoint-to-rules ordering used by
+    :meth:`MapAdapter.build` and default redirects. Both indexes are
+    assembled from the same set of rules, so matching and reverse building
+    never observe different generations while an adapter is in use.
+
+    The :class:`Rule` objects, their compiled parts, converters and URL
+    builders are created once when the rules are bound and are shared by
+    every publication. They are treated as immutable after compilation,
+    so they are safe to share between publications and adapters. Only the
+    index structures stored on a publication are private to it; they are
+    sorted and finalized when the publication is created and never mutated
+    afterwards. A request-bound adapter therefore reads a publication
+    without taking the map's update lock, and newer publications can be
+    published by the map while the adapter's request is still running.
+
+    Repeated bindings to a map whose rule revision has not changed reuse
+    the cached current publication instead of rebuilding its indexes. A
+    new publication is assembled only when rules are added or otherwise
+    advance the revision; rule compilation is never repeated per request
+    or per binding.
+
+    :param revision: The :attr:`Map.revision` this publication represents.
+    :param matcher: The finalized match index for the revision.
+    :param rules_by_endpoint: Build-ordered rules grouped by endpoint.
+    :param rules: All rules in the revision, including build-only rules.
+
+    .. versionadded:: 3.2
+    """
+
+    __slots__ = ("revision", "matcher", "rules_by_endpoint", "rules")
+
+    revision: int
+    matcher: StateMachineMatcher
+    rules_by_endpoint: dict[t.Any, list[Rule]]
+    rules: tuple[Rule, ...]
+
+    def __init__(
+        self,
+        revision: int,
+        matcher: StateMachineMatcher,
+        rules_by_endpoint: t.Mapping[t.Any, list[Rule]],
+        rules: t.Sequence[Rule],
+    ) -> None:
+        self.revision = revision
+        self.matcher = matcher
+        self.rules_by_endpoint = {
+            endpoint: list(endpoint_rules)
+            for endpoint, endpoint_rules in rules_by_endpoint.items()
+        }
+        self.rules = tuple(rules)
+
+
 class Map:
     """The map class stores all the URL rules and some configuration
     parameters.  Some of the configuration values are only stored on the
@@ -126,6 +184,8 @@ class Map:
         self._rules_by_endpoint: dict[t.Any, list[Rule]] = {}
         self._remap = True
         self._remap_lock = self.lock_class()
+        self._revision = 0
+        self._publication: MapPublication | None = None
 
         self.default_subdomain = default_subdomain
         self.strict_slashes = strict_slashes
@@ -143,6 +203,18 @@ class Map:
 
         for rulefactory in rules or ():
             self.add(rulefactory)
+
+    @property
+    def revision(self) -> int:
+        """Monotonic revision of the rule set.
+
+        Each successful :meth:`add` advances the revision. Bindings made
+        while the revision is unchanged share the same cached
+        :class:`MapPublication`.
+
+        .. versionadded:: 3.2
+        """
+        return self._revision
 
     @property
     def merge_slashes(self) -> bool:
@@ -200,6 +272,50 @@ class Map:
                 self._matcher.add(rule)
             self._rules_by_endpoint.setdefault(rule.endpoint, []).append(rule)
         self._remap = True
+        self._revision += 1
+
+    def _current_publication(self) -> MapPublication:
+        """Return the immutable publication for the current rule revision.
+
+        The latest publication is cached and shared by every snapshot
+        binding while the revision is unchanged. When the map has advanced
+        to a new revision, a fresh index is assembled from the existing,
+        already compiled rules. This never recompiles rules and never
+        blocks a request that is already reading an older publication.
+        """
+        with self._remap_lock:
+            publication = self._publication
+            if publication is None or publication.revision != self._revision:
+                publication = self._build_publication(self._revision)
+                self._publication = publication
+            return publication
+
+    def _build_publication(self, revision: int) -> MapPublication:
+        """Assemble a finalized publication from the current rule objects.
+
+        Rule compilation (parsing, converter construction and builder code
+        generation) already happened in :meth:`Rule.bind`; here only the
+        match state machine and the build-ordered endpoint groups are
+        indexed. The rule objects are shared with the live map and any
+        older publications.
+        """
+        matcher = StateMachineMatcher(self.merge_slashes)
+        rules: list[Rule] = []
+        rules_by_endpoint: dict[t.Any, list[Rule]] = {}
+
+        for endpoint, endpoint_rules in self._rules_by_endpoint.items():
+            ordered = sorted(
+                endpoint_rules, key=lambda rule: rule.build_compare_key()
+            )
+            rules_by_endpoint[endpoint] = ordered
+            rules.extend(ordered)
+
+        for rule in rules:
+            if not rule.build_only:
+                matcher.add(rule)
+
+        matcher.update()
+        return MapPublication(revision, matcher, rules_by_endpoint, rules)
 
     def bind(
         self,
@@ -210,11 +326,28 @@ class Map:
         default_method: str = "GET",
         path_info: str | None = None,
         query_args: t.Mapping[str, t.Any] | str | None = None,
+        snapshot: bool = True,
     ) -> MapAdapter:
         """Create a :class:`MapAdapter` to match and build URLs based on the
         given request information. Typically, you should call
         :meth:`bind_to_request` instead to extract the information from a
         request object.
+
+        By default the adapter is bound to a fixed :class:`MapPublication`
+        of the rules as they exist when :meth:`bind` is called. For the
+        lifetime of that binding, :meth:`MapAdapter.match` and
+        :meth:`MapAdapter.build` both read from that same publication, so
+        rules added to the map while the request is in progress (for
+        example by a route reload in a deployment middleware) are not
+        visible to the adapter and cannot make matching and URL generation
+        use different rule versions. A later call to :meth:`bind` creates
+        an adapter for the newest publication without waiting for the
+        earlier request to finish.
+
+        Pass ``snapshot=False`` (or use :meth:`bind_live`) to get the
+        original live adapter, which reads the map's current indexes on
+        every match and build and immediately sees rules added after the
+        binding.
 
         :param url_scheme: The protocol of the request. Used to match HTTP vs
             WebSocket rules, and when building external URLs.
@@ -232,6 +365,13 @@ class Map:
             rules. Defaults to the base ``/``.
         :param query_args: The part of the URL after ``?``. Used to preserve the
             args when redirecting during matching, not used to match or build.
+        :param snapshot: Bind to an immutable publication of the current
+            rules instead of the map's live indexes. Defaults to ``True``.
+
+        .. versionchanged:: 3.2
+            ``bind`` returns a fixed publication-backed adapter by default.
+            Pass ``snapshot=False`` or use :meth:`bind_live` for the
+            previous live behavior. Added :meth:`bind_snapshot`.
 
         .. versionchanged:: 1.0
             If ``url_scheme`` is ``ws`` or ``wss``, only WebSocket rules
@@ -268,6 +408,8 @@ class Map:
         except UnicodeError as e:
             raise BadHost() from e
 
+        publication = self._current_publication() if snapshot else None
+
         return MapAdapter(
             map=self,
             url_scheme=url_scheme,
@@ -277,6 +419,75 @@ class Map:
             script_name=script_name,
             path_info=path_info,
             query_args=query_args,
+            publication=publication,
+        )
+
+    def bind_snapshot(
+        self,
+        server_name: str,
+        script_name: str | None = None,
+        subdomain: str | None = None,
+        url_scheme: str = "http",
+        default_method: str = "GET",
+        path_info: str | None = None,
+        query_args: t.Mapping[str, t.Any] | str | None = None,
+    ) -> MapAdapter:
+        """Create a :class:`MapAdapter` bound to a fixed
+        :class:`MapPublication` of the current rules.
+
+        This is the explicit entry point for requests that need a stable
+        rule view: matching and URL generation for the returned adapter
+        always use the publication captured here, even if the map's rules
+        are updated before the request finishes. A new binding made after
+        an update uses the new publication independently.
+
+        See :meth:`bind` for the meaning of the request information
+        parameters.
+
+        .. versionadded:: 3.2
+        """
+        return self.bind(
+            server_name,
+            script_name=script_name,
+            subdomain=subdomain,
+            url_scheme=url_scheme,
+            default_method=default_method,
+            path_info=path_info,
+            query_args=query_args,
+            snapshot=True,
+        )
+
+    def bind_live(
+        self,
+        server_name: str,
+        script_name: str | None = None,
+        subdomain: str | None = None,
+        url_scheme: str = "http",
+        default_method: str = "GET",
+        path_info: str | None = None,
+        query_args: t.Mapping[str, t.Any] | str | None = None,
+    ) -> MapAdapter:
+        """Create a :class:`MapAdapter` using the map's live indexes.
+
+        This preserves the historical behavior of :meth:`bind` before
+        fixed publications became the default: every :meth:`MapAdapter.match`
+        and :meth:`MapAdapter.build` call synchronizes with the map and
+        sees rules added or changed after the adapter was created.
+
+        See :meth:`bind` for the meaning of the request information
+        parameters.
+
+        .. versionadded:: 3.2
+        """
+        return self.bind(
+            server_name,
+            script_name=script_name,
+            subdomain=subdomain,
+            url_scheme=url_scheme,
+            default_method=default_method,
+            path_info=path_info,
+            query_args=query_args,
+            snapshot=False,
         )
 
     def bind_to_environ(
@@ -362,6 +573,7 @@ class Map:
         request: SansIORequest,
         server_name: str | None = None,
         subdomain: str | None = None,
+        snapshot: bool = True,
     ) -> MapAdapter:
         """Create a :class:`MapAdapter` to match and build URLs, by calling
         :meth:`bind` with the current request object.
@@ -385,6 +597,9 @@ class Map:
             be removed.
         :param subdomain: Route using this subdomain rather than determining it
             using ``server_name``.
+        :param snapshot: Bind to a fixed :class:`MapPublication` of the
+            current rules instead of the live indexes. Defaults to ``True``;
+            pass ``False`` for the historical live behavior.
 
         .. versionadded:: 3.2
         """
@@ -436,6 +651,7 @@ class Map:
             script_name=request.root_path,
             path_info=request.path,
             query_args=request.query_string.decode(),
+            snapshot=snapshot,
         )
 
     def update(self) -> None:
@@ -474,9 +690,11 @@ class MapAdapter:
         path_info: str,
         default_method: str,
         query_args: t.Mapping[str, t.Any] | str | None = None,
+        publication: MapPublication | None = None,
     ):
         self.map = map
         self.server_name = server_name
+        self._publication = publication
 
         if not script_name.endswith("/"):
             script_name += "/"
@@ -488,6 +706,25 @@ class MapAdapter:
         self.default_method = default_method
         self.query_args = query_args
         self.websocket = self.url_scheme in {"ws", "wss"}
+
+    @property
+    def _matcher(self) -> StateMachineMatcher:
+        """The match index this adapter reads."""
+        if self._publication is not None:
+            return self._publication.matcher
+        return self.map._matcher
+
+    @property
+    def _rules_by_endpoint(self) -> dict[t.Any, list[Rule]]:
+        """The build-ordered endpoint groups this adapter reads."""
+        if self._publication is not None:
+            return self._publication.rules_by_endpoint
+        return self.map._rules_by_endpoint
+
+    def _sync_indexes(self) -> None:
+        """Bring live map indexes up to date before a match or build."""
+        if self._publication is None:
+            self.map.update()
 
     def dispatch(
         self,
@@ -665,7 +902,7 @@ class MapAdapter:
         .. versionadded:: 0.6
             Added ``return_rule``.
         """
-        self.map.update()
+        self._sync_indexes()
 
         if path_info is None:
             path_info = self.path_info
@@ -688,7 +925,7 @@ class MapAdapter:
         path_part = f"/{path_info.lstrip('/')}" if path_info else ""
 
         try:
-            result = self.map._matcher.match(domain_part, path_part, method, websocket)
+            result = self._matcher.match(domain_part, path_part, method, websocket)
         except RequestPath as e:
             # safe = https://url.spec.whatwg.org/#url-path-segment-string
             new_path = quote(e.path_info, safe="!$&'()*+,/:;=@")
@@ -813,7 +1050,7 @@ class MapAdapter:
         :internal:
         """
         assert self.map.redirect_defaults
-        for r in self.map._rules_by_endpoint[rule.endpoint]:
+        for r in self._rules_by_endpoint[rule.endpoint]:
             # every rule that comes after this one, including ourself
             # has a lower priority for the defaults.  We order the ones
             # with the highest priority up for building.
@@ -895,7 +1132,7 @@ class MapAdapter:
         # host is found, go with first result.
         first_match = None
 
-        for rule in self.map._rules_by_endpoint.get(endpoint, ()):
+        for rule in self._rules_by_endpoint.get(endpoint, ()):
             if rule.suitable_for(values, method):
                 build_rv = rule.build(values, append_unknown)
 
@@ -968,7 +1205,7 @@ class MapAdapter:
         .. versionadded:: 0.6
            Added the ``append_unknown`` parameter.
         """
-        self.map.update()
+        self._sync_indexes()
 
         if values:
             if isinstance(values, MultiDict):

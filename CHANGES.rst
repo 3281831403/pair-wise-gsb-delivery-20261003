@@ -221,6 +221,18 @@ Version 3.2.0
     :pr:`3101`
 -   Raise a ``DuplicateRuleError`` when attempting to add a rule to a map with
     an equal rule. :issue:`3037`
+-   ``Map.bind`` and ``Map.bind_to_request`` return a
+    :class:`~werkzeug.routing.MapAdapter` backed by a fixed
+    :class:`~werkzeug.routing.MapPublication` of the rules at binding time.
+    Matching and URL building for one binding read the same publication, so a
+    route update during the request is not visible to that adapter and the two
+    operations cannot use different rule versions. New bindings use the newest
+    publication without waiting for an in-flight request.
+    :meth:`~werkzeug.routing.Map.bind_snapshot` is the explicit fixed-view
+    entry; :meth:`~werkzeug.routing.Map.bind_live` and the ``snapshot=False``
+    argument keep the previous live behavior. Compiled rules and converters
+    are shared between publications, and unchanged maps reuse the cached
+    publication instead of recompiling per request.
 -   Add ``Request.sec_fetch_site``, ``sec_fetch_mode``, ``sec_fetch_user``, and
     ``sec_fetch_dest`` header properties. :pr:`3082`
 -   ``Response.apply_conditions`` sets the ``Accept-Ranges`` header even if it

@@ -1917,3 +1917,173 @@ def test_bind_untrusted_host() -> None:
 
     with pytest.raises(SecurityError):
         r.Map().bind_to_request(req)
+
+
+class SignedConverter(r.BaseConverter):
+    """A custom converter for an optional sign followed by digits."""
+
+    regex = r"[+-]?\d+"
+
+    def to_python(self, value: str) -> int:
+        return int(value)
+
+    def to_url(self, value: t.Any) -> str:
+        return str(int(value))
+
+
+def test_bind_snapshot_keeps_one_publication_for_match_and_build() -> None:
+    url_map = r.Map(
+        [r.Rule("/view", endpoint="view")],
+        converters={"signed": SignedConverter},
+    )
+    url_map.add(r.Rule("/num/<signed:n>", endpoint="num"))
+
+    old = url_map.bind("fixture.invalid")
+    assert old._publication is not None
+    assert isinstance(old._publication, r.MapPublication)
+    assert old.match("/view") == ("view", {})
+    assert old.match("/num/-42") == ("num", {"n": -42})
+    assert old.build("num", {"n": -42}) == "/num/-42"
+
+    url_map.add(r.Rule("/extra", endpoint="extra"))
+    new = url_map.bind("fixture.invalid")
+
+    with pytest.raises(NotFound):
+        old.match("/extra")
+    with pytest.raises(r.BuildError):
+        old.build("extra")
+    assert old.match("/view") == ("view", {})
+    assert old.match("/num/+7") == ("num", {"n": 7})
+    assert old.match("/num/-9") == ("num", {"n": -9})
+    assert old.build("num", {"n": 7}) == "/num/7"
+    assert old.build("num", {"n": -9}) == "/num/-9"
+
+    assert new.match("/extra") == ("extra", {})
+    assert new.build("extra") == "/extra"
+    assert new.match("/view") == ("view", {})
+    assert new.match("/num/3") == ("num", {"n": 3})
+    assert new.build("num", {"n": 3}) == "/num/3"
+
+    assert old._publication is not new._publication
+    assert old._publication.matcher is not new._publication.matcher
+    old_num = next(
+        rule for rule in old._publication.rules if rule.endpoint == "num"
+    )
+    new_num = next(
+        rule for rule in new._publication.rules if rule.endpoint == "num"
+    )
+    assert old_num is new_num
+    assert old_num._build is new_num._build
+    assert old_num._converters["n"] is new_num._converters["n"]
+    assert not any(
+        rule.endpoint == "extra" for rule in old._publication.rules
+    )
+    assert any(rule.endpoint == "extra" for rule in new._publication.rules)
+
+
+def test_bind_reuses_publication_until_revision_changes() -> None:
+    url_map = r.Map([r.Rule("/view", endpoint="view")])
+    first = url_map.bind("example.com")
+    second = url_map.bind("example.com")
+
+    assert first._publication is second._publication is url_map._publication
+    revision = first._publication.revision
+
+    url_map.add(r.Rule("/extra", endpoint="extra"))
+    assert url_map.revision == revision + 1
+
+    third = url_map.bind("example.com")
+    assert third._publication is not first._publication
+    assert third._publication.revision == url_map.revision
+
+
+def test_bind_snapshot_explicit_entry_and_live_opt_in() -> None:
+    url_map = r.Map([r.Rule("/view", endpoint="view")])
+    live_method = url_map.bind_live("example.com")
+    live_kwarg = url_map.bind("example.com", snapshot=False)
+    snapshot_method = url_map.bind_snapshot("example.com")
+    default = url_map.bind("example.com")
+
+    assert live_method._publication is None
+    assert live_kwarg._publication is None
+    assert snapshot_method._publication is not None
+    assert default._publication is not None
+
+    url_map.add(r.Rule("/extra", endpoint="extra"))
+
+    assert live_method.match("/extra") == ("extra", {})
+    assert live_kwarg.match("/extra") == ("extra", {})
+
+    assert snapshot_method.match("/view") == ("view", {})
+    with pytest.raises(NotFound):
+        snapshot_method.match("/extra")
+
+    updated = url_map.bind_snapshot("example.com")
+    assert updated.match("/extra") == ("extra", {})
+    assert default.match("/view") == ("view", {})
+
+
+def test_bind_to_request_snapshot_option() -> None:
+    request = Request.from_values("/view", "http://example.com")
+    url_map = r.Map([r.Rule("/view", endpoint="view")])
+
+    adapter = url_map.bind_to_request(request)
+    assert adapter._publication is not None
+    assert adapter.match() == ("view", {})
+
+    url_map.add(r.Rule("/extra", endpoint="extra"))
+    with pytest.raises(NotFound):
+        adapter.match("/extra")
+
+    live = url_map.bind_to_request(request, snapshot=False)
+    assert live._publication is None
+    assert live.match("/extra") == ("extra", {})
+
+
+def test_snapshot_preserves_strict_slashes_and_host_matching() -> None:
+    url_map = r.Map([r.Rule("/view/", endpoint="view")])
+    old = url_map.bind("example.com")
+    url_map.add(r.Rule("/extra", endpoint="extra"))
+    new = url_map.bind("example.com")
+
+    with pytest.raises(r.RequestRedirect) as exc_info:
+        old.match("/view")
+    assert exc_info.value.new_url == "http://example.com/view/"
+    assert old.match("/view/") == ("view", {})
+    with pytest.raises(NotFound):
+        old.match("/extra")
+    assert new.match("/view/") == ("view", {})
+    assert new.match("/extra") == ("extra", {})
+
+    host_map = r.Map(
+        [r.Rule("/view", endpoint="view", host="a.example.com")],
+        host_matching=True,
+    )
+    old_host = host_map.bind("a.example.com")
+    host_map.add(r.Rule("/extra", endpoint="extra", host="a.example.com"))
+    new_host = host_map.bind("a.example.com")
+
+    assert old_host.match("/view") == ("view", {})
+    assert old_host.build("view") == "/view"
+    with pytest.raises(NotFound):
+        old_host.match("/extra")
+    assert new_host.match("/extra") == ("extra", {})
+    assert new_host.match("/view") == ("view", {})
+
+
+def test_snapshot_adapter_keeps_working_after_repeated_updates() -> None:
+    url_map = r.Map([r.Rule("/a", endpoint="a")])
+    adapter = url_map.bind("example.com")
+
+    for index in range(5):
+        url_map.add(r.Rule(f"/route-{index}", endpoint=f"route-{index}"))
+
+    assert adapter.match("/a") == ("a", {})
+    with pytest.raises(NotFound):
+        adapter.match("/route-0")
+    assert adapter.build("a") == "/a"
+
+    latest = url_map.bind("example.com")
+    for index in range(5):
+        assert latest.match(f"/route-{index}") == (f"route-{index}", {})
+        assert latest.build(f"route-{index}") == f"/route-{index}"
