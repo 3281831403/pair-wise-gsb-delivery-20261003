@@ -40,6 +40,40 @@ redis_connection = Redis.new
 namespaced_redis = Redis::Namespace.new(Proc.new { Tenant.current_tenant }, redis: redis_connection)
 ```
 
+Pipelines and Futures
+---------------------
+Commands queued inside a `pipelined` (or `multi`) block return a `Redis::Future`
+instead of an immediate value, because the reply only exists once the pipeline
+executes. `Redis::Namespace` wraps those futures so that, when their value is
+finally read, key results are translated back into the logical key names using
+the naming convention that was in effect when the command was queued.
+
+The convention is captured per command at queue time, so changing the namespace
+of the surrounding object before the pipeline flushes does not retroactively
+change how earlier commands are decoded. Each wrapped object remains a
+`Redis::Future` (`future.is_a?(Redis::Future)` and `future.class ==
+Redis::Future` both hold), and not-ready and error replies surface exactly as
+they would from the underlying redis gem.
+
+```ruby
+namespaced_redis.namespace = :active
+futures = namespaced_redis.pipelined do |r|
+  scan_future = r.scan(0, match: '*')
+  keys_future = r.keys('*')
+  namespaced_redis.namespace = :archive
+  [scan_future, keys_future]
+end
+
+# Both were queued while :active was in effect, so they decode against
+# :active even though the namespace is now :archive.
+_cursor, scan_keys = futures[0].value
+keys = futures[1].value
+```
+
+Commands documented as returning something other than a key name (for example
+`GET`) deliver their business value untouched, including values that merely
+happen to contain the same characters as a namespaced key.
+
 Installation
 ============
 

@@ -257,6 +257,57 @@ class Redis
       attr_accessor :sadd_returns_boolean, :srem_returns_boolean
     end
 
+    # A Future returned while a command is queued inside a +pipelined+ (or
+    # +multi+) block. The underlying redis gem hands back a Redis::Future whose
+    # value is only populated once the pipeline executes, by which point the
+    # namespace of the surrounding object may already have changed. This wrapper
+    # keeps behaving like the original Redis::Future while remembering how to
+    # translate the eventual reply into the logical key names in effect when the
+    # command was queued.
+    #
+    # It subclasses Redis::Future so that existing callers that match on the
+    # class (e.g. <tt>future.is_a?(Redis::Future)</tt>) keep working, and it
+    # delegates every other method to the wrapped future. The decoding block is
+    # only applied to a ready value, so not-ready and error replies surface
+    # exactly as they would from the raw Redis::Future.
+    class Future < ::Redis::Future
+      def initialize(future, &decoder)
+        @_ns_future = future
+        @_ns_decoder = decoder
+      end
+
+      def value
+        raw = @_ns_future.value
+        @_ns_decoder ? @_ns_decoder.call(raw) : raw
+      end
+
+      def _set(*)
+        @_ns_future._set(*)
+        value
+      end
+
+      def inspect
+        @_ns_future.inspect
+      end
+
+      def is_a?(klass)
+        klass == ::Redis::Future || super
+      end
+      alias kind_of? is_a?
+
+      def respond_to?(name, include_private = false)
+        # Redis::Future is a BasicObject without Kernel#respond_to?, so mirror
+        # the small, fixed surface it exposes rather than probing it directly.
+        @_ns_future.class.method_defined?(name) ||
+          (include_private && @_ns_future.class.private_method_defined?(name))
+      end
+
+      def method_missing(name, *args, &block)
+        @_ns_future.__send__(name, *args, &block)
+      end
+      ruby2_keywords(:method_missing) if respond_to?(:ruby2_keywords, true)
+    end
+
     attr_writer :namespace
     attr_reader :redis
     attr_accessor :warning
@@ -528,20 +579,18 @@ class Redis
       # Dispatch the command to Redis and store the result.
       result = wrapped_send(@redis, command, args, &block)
 
-      # Don't try to remove namespace from a Redis::Future, you can't.
-      return result if result.is_a?(Redis::Future)
+      # Commands whose reply is made up of keys need that reply translated back
+      # into logical key names. Commands documented as returning something
+      # other than keys (after is nil) pass their value through untouched.
+      return result if after.nil?
 
-      # Remove the namespace from results that are keys.
-      case after
-      when :all
-        result = rem_namespace(result)
-      when :first
-        result[0] = rem_namespace(result[0]) if result
-      when :second
-        result[1] = rem_namespace(result[1]) if result
-      end
+      # A Future is only a placeholder while the pipeline is queued, so its
+      # value cannot be decoded yet. Capture both the future and the decoding
+      # rule for the namespace in effect at queue time instead; the translation
+      # is applied lazily once the value becomes available.
+      return namespaced_future(result, after) if result.is_a?(::Redis::Future)
 
-      result
+      decode_result(result, after)
     end
     ruby2_keywords(:call_with_namespace) if respond_to?(:ruby2_keywords, true)
 
@@ -552,6 +601,39 @@ class Redis
     end
 
   private
+
+    # Wrap a Redis::Future so the eventual reply is decoded with the namespace
+    # that was active when the command was queued, rather than whatever the
+    # namespace happens to be when the pipeline finishes.
+    def namespaced_future(future, after)
+      namespace_snapshot = namespace
+      decoder = proc do |value|
+        # With exception: false a failed command resolves to the error object
+        # instead of raising; never treat an error as a decodable key reply.
+        next value if value.is_a?(::StandardError)
+        decode_result_with_namespace(value, after, namespace_snapshot)
+      end
+      Future.new(future, &decoder)
+    end
+
+    def decode_result(result, after)
+      decode_result_with_namespace(result, after, namespace)
+    end
+
+    def decode_result_with_namespace(result, after, current_namespace)
+      case after
+      when :all
+        rem_namespace_with(result, current_namespace)
+      when :first
+        result[0] = rem_namespace_with(result[0], current_namespace) if result
+        result
+      when :second
+        result[1] = rem_namespace_with(result[1], current_namespace) if result
+        result
+      else
+        result
+      end
+    end
 
     if Hash.respond_to?(:ruby2_keywords_hash)
       def ruby2_keywords_hash(kwargs)
@@ -612,19 +694,26 @@ class Redis
     end
 
     def rem_namespace(key)
-      return key unless key && namespace
+      rem_namespace_with(key, namespace)
+    end
+
+    # As with #rem_namespace, but strips an explicitly provided namespace. This
+    # is what lets a queued Future decode its reply using the namespace that was
+    # active at queue time, even if the surrounding object has changed since.
+    def rem_namespace_with(key, current_namespace)
+      return key unless key && current_namespace
 
       case key
       when Array
-        key.map {|k| rem_namespace k}
+        key.map {|k| rem_namespace_with(k, current_namespace) }
       when Hash
-        Hash[*key.map {|k, v| [ rem_namespace(k), v ]}.flatten]
+        Hash[*key.map {|k, v| [ rem_namespace_with(k, current_namespace), v ]}.flatten]
       when Enumerator
         create_enumerator do |yielder|
-          key.each { |k| yielder.yield rem_namespace(k) }
+          key.each { |k| yielder.yield rem_namespace_with(k, current_namespace) }
         end
       else
-        key.to_s.sub(/\A#{namespace}:/, '')
+        key.to_s.sub(/\A#{current_namespace}:/, '')
       end
     end
 

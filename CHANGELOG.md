@@ -1,5 +1,12 @@
 ## master
 
+- Decode `Redis::Future` results returned inside `pipelined`/`multi` blocks back
+  into logical key names. Each future now remembers the naming convention in
+  effect when its command was queued, so later namespace changes on the same
+  connection do not affect earlier commands. The wrapped objects stay
+  `Redis::Future` instances and preserve not-ready and error behavior; commands
+  that return non-key values continue to deliver them untouched.
+
 ## 1.11.0
 
 - CI: Name the test job for clearer output (#219)
