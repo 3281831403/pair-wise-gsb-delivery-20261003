@@ -23,6 +23,30 @@ module Bullet
             end
         end
 
+        # Identifies the database the record was loaded from. The value is read
+        # from the object's own connection so it never depends on the currently
+        # switched global role/shard, which can change after the model is loaded.
+        def bullet_shard_name
+          @bullet_shard_name ||=
+            if respond_to?(:connection)
+              pool = connection.pool
+              shard_name = pool.try(:shard)
+              # The default shard is equivalent to no sharding; keep the
+              # original class and primary key identity in that case.
+              shard_name unless shard_name.nil? || shard_name == :default
+            end
+        end
+
+        # Key used by the counter cache detector. Same models can live in
+        # separate sharded databases with their primary keys restarting at 1,
+        # so the record's source shard is part of the identity alongside the
+        # class and primary key value.
+        def bullet_counter_key
+          key = bullet_key
+          shard_name = bullet_shard_name
+          shard_name ? "#{key}:#{shard_name}" : key
+        end
+
         private
 
         def bullet_join_potential_composite_primary_key(primary_keys)

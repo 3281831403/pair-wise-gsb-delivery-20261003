@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Scope counter cache registrations by the record's own connection shard so records with identical model and primary key in different shards no longer share evidence
+
 ## 8.3.1 (10/24/2026)
 
 * Avoid redefining the `footer_position` getter

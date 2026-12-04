@@ -13,7 +13,7 @@ module Bullet
 
           Bullet.debug(
             'Detector::CounterCache#add_counter_cache',
-            "object: #{object.bullet_key}, associations: #{associations}"
+            "object: #{object.bullet_counter_key}, associations: #{associations}"
           )
           create_notification object.class.to_s, associations if conditions_met?(object, associations)
         end
@@ -27,9 +27,9 @@ module Bullet
 
           Bullet.debug(
             'Detector::CounterCache#add_possible_objects',
-            "objects: #{objects.map(&:bullet_key).join(', ')}"
+            "objects: #{objects.map(&:bullet_counter_key).join(', ')}"
           )
-          objects.each { |object| possible_objects.add object.bullet_key }
+          objects.each { |object| possible_objects.add object.bullet_counter_key }
         end
 
         def add_impossible_object(object)
@@ -37,12 +37,13 @@ module Bullet
           return unless Bullet.counter_cache_enable?
           return unless object.bullet_primary_key_value
 
-          Bullet.debug('Detector::CounterCache#add_impossible_object', "object: #{object.bullet_key}")
-          impossible_objects.add object.bullet_key
+          Bullet.debug('Detector::CounterCache#add_impossible_object', "object: #{object.bullet_counter_key}")
+          impossible_objects.add object.bullet_counter_key
         end
 
         def conditions_met?(object, _associations)
-          possible_objects.include?(object.bullet_key) && !impossible_objects.include?(object.bullet_key)
+          possible_objects.include?(object.bullet_counter_key) &&
+            !impossible_objects.include?(object.bullet_counter_key)
         end
 
         def possible_objects
