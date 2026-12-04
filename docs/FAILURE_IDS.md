@@ -55,6 +55,61 @@ compare and the mutation in a single Lua script.
 Consuming it
 ------------
 
+Removing from every backend
+---------------------------
+
+Under `Resque::Failure::Multiple` the numeric index only means something inside
+the backend it was read from. Each backend receives data at a different time, so
+the position selected in the first backend can point at a different record in
+the others - and another record can shift into that position before the removal
+runs. Passing the same index to every backend is therefore unsafe.
+
+`remove` accepts the selected `failure_id` to switch into identity based mode.
+The index is then treated as a hint about the *first* backend only; every
+backend re-reads the record, confirms it really carries the id, and only then
+removes its own copy by its own position:
+
+``` ruby
+selected = Resque::Failure.all(index)
+report = Resque::Failure.remove(index, queue, :failure_id => selected['failure_id'])
+```
+
+The call returns a report keyed by backend class. Nothing is ever removed on an
+index alone, and each backend is accounted for independently:
+
+``` ruby
+report.each do |backend, result|
+  case result[:status]
+  when :removed      then # confirmed and removed
+  when :missing      then # not present: never stored there, or already removed
+  when :ambiguous    then # two records share the id; nothing was removed
+  when :unverifiable then # the backend raised; left untouched, retry later
+  end
+end
+```
+
+* `:removed` - the unique record carrying the id was confirmed and removed.
+* `:missing` - the backend was readable but holds no record with the id. A
+  record that was never stored and one that was already removed are
+  indistinguishable, so they share this status.
+* `:ambiguous` - two different records reference the same id. The backend is
+  left untouched rather than guessing which one you meant.
+* `:unverifiable` - reading or writing the backend raised, so its storage could
+  not be confirmed. It is left untouched and can be retried on its own:
+
+``` ruby
+Resque::Failure::Multiple.remove_by_failure_id(selected_id)
+```
+
+Calling `remove` with no `failure_id` keeps the historical index-only
+behaviour, including for backends that do not understand ids. The index must
+not be reused as a common index once identity based removal is in play.
+
+A record without a `failure_id`, or an id referenced by two different records,
+cannot be removed safely this way: an empty id is rejected with an
+`ArgumentError`, and a duplicated id comes back as `:ambiguous` with the
+positions of every matching record.
+
 Check for the field **per record** and degrade when it is absent. Failures
 recorded before you upgraded do not have one, and neither do failures recorded
 by an older Resque, so there is no version check that will save you from this:

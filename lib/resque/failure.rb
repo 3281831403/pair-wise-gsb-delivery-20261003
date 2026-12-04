@@ -122,8 +122,34 @@ module Resque
       backend.requeue(id, queue)
     end
 
-    def self.remove(id, queue = nil)
-      backend.remove(id, queue)
+    # Removes a failure. With an index only this keeps the historical
+    # position based behaviour. Pass `failure_id:` to remove by identity: the
+    # index is then a hint about the first backend only, and backends that
+    # support identity based removal confirm the record before touching it.
+    #
+    # Backends without identity based removal fall back to the index call, so
+    # third-party backends keep working unchanged.
+    def self.remove(id, queue = nil, failure_id: nil)
+      if failure_id && backend.respond_to?(:remove_by_failure_id)
+        backend.remove(id, queue, :failure_id => failure_id)
+      else
+        backend.remove(id, queue)
+      end
+    end
+
+    # Removes a failure from every configured backend by its shared
+    # `failure_id`, without assuming any numeric index. Backends that do not
+    # support identity based removal raise so the caller never mistakes a
+    # positional removal for a confirmed one.
+    def self.remove_by_failure_id(failure_id, index_hint: nil, queue: nil)
+      unless backend.respond_to?(:remove_by_failure_id)
+        raise NotImplementedError,
+              "#{backend} does not support removal by failure_id"
+      end
+
+      backend.remove_by_failure_id(failure_id,
+                                   :index_hint => index_hint,
+                                   :queue => queue)
     end
 
     # Requeues all failed jobs in a specific queue.
