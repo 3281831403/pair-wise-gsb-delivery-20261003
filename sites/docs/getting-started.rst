@@ -198,6 +198,51 @@ Now when you ``invoke build``, it will automatically run ``clean`` first.
 Details can be found in :ref:`how-tasks-run`.
 
 
+Guaranteed resource cleanup
+===========================
+
+Pre- and post-tasks are flattened into a single sequence, and post-tasks only
+run on success. When a task acquires temporary resources (locks, scratch
+directories, remote allocations...) that must always be handed back, use a
+`.Scope` instead. A scope pairs an acquisition task with one or more release
+tasks and is attached via the ``scopes`` keyword argument::
+
+    from invoke import Scope, task
+
+    @task
+    def allocate_db(c):
+        c.run("provision-temp-db")
+
+    @task
+    def drop_db(c):
+        c.run("teardown-temp-db")
+
+    @task
+    def snapshot_db(c):
+        c.run("snapshot-temp-db")
+
+    db = Scope(allocate_db, [snapshot_db, drop_db], name="temp-db")
+
+    @task(scopes=[db])
+    def migrate(c):
+        c.run("run-migrations")
+
+Scopes differ from post-tasks in three important ways:
+
+- Release tasks run whenever acquisition succeeded, including when the task
+  body or one of its post-tasks raises. A scope whose acquisition never ran
+  (for example because an earlier task already failed) is never released.
+- A failure in one release task is recorded but does not stop the remaining
+  release tasks, or releases of other acquired scopes, from running.
+- When several running tasks share one scope object, its acquisition runs
+  once and its release runs exactly once, after the last active consumer has
+  finished.
+
+Failures are reported together via `.ScopeFailure`: the first body or
+post-task failure is kept as the ``primary`` error (never overwritten), while
+independent release failures are collected in ``cleanup_failures``.
+
+
 Creating namespaces
 ===================
 

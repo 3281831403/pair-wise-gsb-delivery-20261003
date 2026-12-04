@@ -2,6 +2,14 @@
 Changelog
 =========
 
+- :feature:`-` Added `.Scope` for guaranteed resource cleanup. A scope binds
+  an acquisition task to one or more release tasks via the new ``scopes``
+  keyword argument of `@task <invoke.tasks.task>`; releases run whenever the
+  resource was actually acquired, even when the consuming task body or a
+  post-task fails. Individual release failures no longer abort the remaining
+  cleanup, shared scopes are released once after their last consumer, and the
+  new `.ScopeFailure` exception preserves the primary failure alongside
+  independent cleanup failures.
 - :release:`3.0.3 <2026-04-07>`
 - :support:`- backported` Reverted the `@task
   <invoke.tasks.task>` return value type hint change; it actually just makes

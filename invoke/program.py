@@ -18,7 +18,13 @@ from typing import (
 
 from . import Collection, Config, Executor, FilesystemLoader
 from .completion.complete import complete, print_completion_script
-from .exceptions import CollectionNotFound, Exit, ParseError, UnexpectedExit
+from .exceptions import (
+    CollectionNotFound,
+    Exit,
+    ParseError,
+    ScopeFailure,
+    UnexpectedExit,
+)
 from .parser import Argument, Parser, ParserContext
 from .terminals import pty_size
 from .util import debug, enable_logging, helpline
@@ -396,12 +402,14 @@ class Program:
             # Create an Executor, passing in the data resulting from the prior
             # steps, then tell it to execute the tasks.
             self.execute()
-        except (UnexpectedExit, Exit, ParseError) as e:
+        except (UnexpectedExit, Exit, ParseError, ScopeFailure) as e:
             debug("Received a possibly-skippable exception: {!r}".format(e))
             # Print error messages from parser, runner, etc if necessary;
             # prevents messy traceback but still clues interactive user into
             # problems.
             if isinstance(e, ParseError):
+                print(e, file=sys.stderr)
+            if isinstance(e, ScopeFailure):
                 print(e, file=sys.stderr)
             if isinstance(e, Exit) and e.message:
                 print(e.message, file=sys.stderr)
@@ -411,6 +419,8 @@ class Program:
             if exit:
                 if isinstance(e, UnexpectedExit):
                     code = e.result.exited
+                elif isinstance(e, ScopeFailure):
+                    code = 1
                 elif isinstance(e, Exit):
                     code = e.code
                 elif isinstance(e, ParseError):

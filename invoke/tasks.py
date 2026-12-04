@@ -34,6 +34,78 @@ if TYPE_CHECKING:
 T = TypeVar("T", bound=Callable)
 
 
+class Scope:
+    """
+    A named resource scope with an acquisition task and guaranteed release.
+
+    A scope pairs an *acquire* task (which obtains a temporary resource such as
+    a lock, scratch directory or remote allocation) with one or more
+    *release* tasks (which give that resource back).
+
+    Scopes are attached to tasks via the ``scopes`` kwarg of `@task
+    <invoke.tasks.task>` / `.Task`. Unlike regular post-tasks, release tasks
+    are executed whenever the scope was successfully acquired -- including
+    when the consuming task body, or one of its post-tasks, raises an
+    exception. A failure in one release task does not prevent the remaining
+    release tasks (or releases of other acquired scopes) from running.
+
+    When several active tasks share the same scope object, its release runs
+    exactly once, after the last of those tasks has finished.
+
+    .. versionadded:: 3.1
+    """
+
+    def __init__(
+        self,
+        acquire: Union["Task", "Call", Callable],
+        release: Union[
+            "Task", "Call", Callable, Iterable[Union["Task", "Call", Callable]]
+        ],
+        name: Optional[str] = None,
+    ) -> None:
+        """
+        Create a new resource scope.
+
+        :param acquire:
+            The task (or `.Call`, or bare task callable) that obtains the
+            resource. It is run like a pre-task before any consuming task.
+
+        :param release:
+            A task, `.Call`, bare callable, or a list of them, that releases
+            the resource. Each item is run in declaration order once every
+            active consumer of the scope has finished. Release tasks run even
+            if the consuming task failed, but only when acquisition itself
+            succeeded.
+
+        :param name:
+            Optional human-readable name used in error reporting and
+            ``repr`` output. Defaults to the acquire task's name.
+        """
+        self.acquire = _as_call(acquire)
+        if isinstance(release, (Task, Call)) or callable(release):
+            release = [release]
+        self.release = [_as_call(item) for item in release]
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        if self._name is not None:
+            return self._name
+        return self.acquire.task.name
+
+    def __repr__(self) -> str:
+        return "<Scope {!r}>".format(self.name)
+
+
+def _as_call(value: Union["Task", "Call", Callable]) -> "Call":
+    # Normalize the various task-ish inputs accepted by Scope into a Call.
+    if isinstance(value, Call):
+        return value
+    if isinstance(value, Task):
+        return Call(value)
+    return Call(Task(value))
+
+
 class Task(Generic[T]):
     """
     Core object representing an executable task & its argument specification.
@@ -69,6 +141,7 @@ class Task(Generic[T]):
         help: Optional[Dict[str, Any]] = None,
         pre: Optional[Union[List[str], str]] = None,
         post: Optional[Union[List[str], str]] = None,
+        scopes: Optional[Union[List["Scope"], "Scope"]] = None,
         autoprint: bool = False,
         iterable: Optional[Iterable[str]] = None,
         incrementable: Optional[Iterable[str]] = None,
@@ -94,8 +167,16 @@ class Task(Generic[T]):
         self.auto_shortflags = auto_shortflags
         self.help = (help or {}).copy()
         # Call chain bidness
-        self.pre = pre or []
+        pre = list(pre or [])
         self.post = post or []
+        # Resource scopes whose release is guaranteed even when a task fails.
+        # Scopes may also be handed in via pre; normalize them into scopes so
+        # their release is tied to the whole task region rather than treated
+        # as an ordinary pre-task.
+        nested_scopes = [item for item in pre if isinstance(item, Scope)]
+        self.pre = [item for item in pre if not isinstance(item, Scope)]
+        declared = list(scopes) if scopes else []
+        self.scopes = declared + nested_scopes
         self.times_called = 0
         # Whether to print return value post-execution
         self.autoprint = autoprint
@@ -327,6 +408,9 @@ def task(*args: Any, **kwargs: Any) -> Callable:
       dashed or underscored version may be supplied here.
     * ``pre``, ``post``: Lists of task objects to execute prior to, or after,
       the wrapped task whenever it is executed.
+    * ``scopes``: A `.Scope` (or list of them) describing temporary resources
+      acquired before the task and guaranteed to be released afterwards, even
+      if the task or one of its post-tasks fails.
     * ``autoprint``: Boolean determining whether to automatically print this
       task's return value to standard output when invoked directly via the CLI.
       Defaults to False.

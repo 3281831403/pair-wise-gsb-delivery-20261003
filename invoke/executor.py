@@ -1,13 +1,48 @@
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
 from .config import Config
+from .exceptions import ScopeFailure, TaskError
 from .parser import ParserContext, ParseResult
-from .tasks import Call, Task
+from .tasks import Call, Scope, Task
 from .util import debug
 
 if TYPE_CHECKING:
     from .collection import Collection
     from .runners import Result
+
+
+class _ScopeEnter:
+    """Internal event marker: a resource scope is about to be acquired."""
+
+    def __init__(self, scope: "Scope") -> None:
+        self.scope = scope
+
+    def __repr__(self) -> str:
+        return "<_ScopeEnter {!r}>".format(self.scope)
+
+
+class _ScopeExit:
+    """Internal event marker: a consumer has left a resource scope."""
+
+    def __init__(self, scope: "Scope") -> None:
+        self.scope = scope
+
+    def __repr__(self) -> str:
+        return "<_ScopeExit {!r}>".format(self.scope)
+
+
+class _ScopedCall:
+    """A task `.Call` paired with the resource scopes active around it."""
+
+    def __init__(self, call: "Call", scopes: Tuple["Scope", ...]) -> None:
+        self.call = call
+        self.scopes = scopes
+
+    def __repr__(self) -> str:
+        return "<_ScopedCall {!r}, scopes={!r}>".format(
+            self.call,
+            [scope.name for scope in self.scopes],
+        )
 
 
 class Executor:
@@ -105,48 +140,134 @@ class Executor:
         # Obtain copy of directly-given tasks since they should sometimes
         # behave differently
         direct = list(calls)
-        # Expand pre/post tasks
-        # TODO: may make sense to bundle expansion & deduping now eh?
-        expanded = self.expand_calls(calls)
-        # Get some good value for dedupe option, even if config doesn't have
-        # the tree we expect. (This is a concession to testing.)
-        try:
-            dedupe = self.config.tasks.dedupe
-        except AttributeError:
-            dedupe = True
-        # Dedupe across entire run now that we know about all calls in order
-        calls = self.dedupe(expanded) if dedupe else expanded
-        # Execute
+        # Expand into an event stream of task calls plus resource-scope
+        # entry/exit markers, then execute the stream with guaranteed cleanup.
+        # Scope markers are planned on the unexpanded call tree so their
+        # boundaries survive pre/post flattening and dedupe.
+        events, post_calls = self.plan_scope_events(calls)
         results = {}
+        # Active scope instances, each paired with its active consumer count.
+        active: Dict[Scope, int] = {}
+        # Scopes whose acquisition failed; their consumer events are skipped.
+        dead: set = set()
+        # First body/post failure encountered; never overwritten.
+        primary: Optional[TaskError] = None
+        # Independent (scope, call, cause) tuples from release tasks.
+        cleanup_failures: List[Tuple[Scope, Call, BaseException]] = []
         # TODO: maybe clone initial config here? Probably not necessary,
         # especially given Executor is not designed to execute() >1 time at the
         # moment...
-        for call in calls:
-            autoprint = call in direct and call.autoprint
+        for event in events:
+            if isinstance(event, _ScopeEnter):
+                scope = event.scope
+                if scope in active:
+                    active[scope] += 1
+                    debug("Reusing active scope {!r}".format(scope))
+                    continue
+                if scope in dead:
+                    continue
+                active[scope] = 1
+                debug("Acquiring scope {!r}".format(scope))
+                try:
+                    self._run_call(scope.acquire, direct, results)
+                except Exception as exc:
+                    # The resource was never obtained, so no release is owed.
+                    debug(
+                        "Scope {!r} acquisition failed: {!r}".format(
+                            scope, exc
+                        )
+                    )
+                    active.pop(scope, None)
+                    dead.add(scope)
+                    if primary is None:
+                        primary = TaskError(
+                            scope.acquire.task, "acquire", exc
+                        )
+                continue
+            if isinstance(event, _ScopeExit):
+                scope = event.scope
+                if scope not in active or scope in dead:
+                    # Acquisition failed earlier; nothing to release.
+                    continue
+                active[scope] -= 1
+                if active[scope] > 0:
+                    debug(
+                        "Scope {!r} still in use ({} consumer(s))".format(
+                            scope, active[scope]
+                        )
+                    )
+                    continue
+                active.pop(scope, None)
+                debug("Releasing scope {!r}".format(scope))
+                for release_call in scope.release:
+                    try:
+                        self._run_call(release_call, direct, results)
+                    except Exception as exc:
+                        debug(
+                            "Scope {!r} release failed: {!r}".format(
+                                scope, exc
+                            )
+                        )
+                        cleanup_failures.append((scope, release_call, exc))
+                continue
+            call = event.call
+            if any(scope in dead for scope in event.scopes):
+                debug(
+                    "Skipping {!r}; its scope was never acquired".format(call)
+                )
+                continue
             debug("Executing {!r}".format(call))
-            # Hand in reference to our config, which will preserve user
-            # modifications across the lifetime of the session.
-            config = self.config
-            # But make sure we reset its task-sensitive levels each time
-            # (collection & shell env)
-            # TODO: load_collection needs to be skipped if task is anonymous
-            # (Fabric 2 or other subclassing libs only)
-            collection_config = self.collection.configuration(call.called_as)
-            config.load_collection(collection_config)
-            config.load_shell_env()
-            debug("Finished loading collection & shell env configs")
-            # Get final context from the Call (which will know how to generate
-            # an appropriate one; e.g. subclasses might use extra data from
-            # being parameterized), handing in this config for use there.
-            context = call.make_context(config, core_parse_result=self.core)
-            args = (context, *call.args)
-            result = call.task(*args, **call.kwargs)
-            if autoprint:
-                print(result)
-            # TODO: handle the non-dedupe case / the same-task-different-args
-            # case, wherein one task obj maps to >1 result.
-            results[call.task] = result
+            phase = "post" if call in post_calls else "body"
+            try:
+                self._run_call(call, direct, results)
+            except Exception as exc:
+                debug("Call {!r} failed: {!r}".format(call, exc))
+                if primary is None:
+                    primary = TaskError(call.task, phase, exc)
+                continue
+        involved_scopes = any(
+            isinstance(event, (_ScopeEnter, _ScopeExit)) for event in events
+        )
+        if involved_scopes and (
+            primary is not None or cleanup_failures
+        ):
+            raise ScopeFailure(primary, cleanup_failures)
+        if primary is not None:
+            # No resource scope was involved; preserve historical behavior by
+            # letting the original task exception propagate unchanged.
+            raise primary.cause
         return results
+
+    def _run_call(
+        self,
+        call: "Call",
+        direct: List["Call"],
+        results: Dict["Task", "Result"],
+    ) -> Any:
+        autoprint = call in direct and call.autoprint
+        # Hand in reference to our config, which will preserve user
+        # modifications across the lifetime of the session.
+        config = self.config
+        # But make sure we reset its task-sensitive levels each time
+        # (collection & shell env)
+        # TODO: load_collection needs to be skipped if task is anonymous
+        # (Fabric 2 or other subclassing libs only)
+        collection_config = self.collection.configuration(call.called_as)
+        config.load_collection(collection_config)
+        config.load_shell_env()
+        debug("Finished loading collection & shell env configs")
+        # Get final context from the Call (which will know how to generate
+        # an appropriate one; e.g. subclasses might use extra data from
+        # being parameterized), handing in this config for use there.
+        context = call.make_context(config, core_parse_result=self.core)
+        args = (context, *call.args)
+        result = call.task(*args, **call.kwargs)
+        if autoprint:
+            print(result)
+        # TODO: handle the non-dedupe case / the same-task-different-args
+        # case, wherein one task obj maps to >1 result.
+        results[call.task] = result
+        return result
 
     def normalize(
         self,
@@ -230,3 +351,135 @@ class Executor:
             ret.append(call)
             ret.extend(self.expand_calls(call.post))
         return ret
+
+    def plan_scope_events(
+        self, calls: List["Call"]
+    ) -> Tuple[List[Any], List["Call"]]:
+        """
+        Turn the requested call tree into a scope-aware execution stream.
+
+        The returned stream interleaves `_ScopeEnter` / `_ScopeExit` markers
+        around the calls that consume each declared `.Scope`, while regular
+        task calls are wrapped in `_ScopedCall` (recording which scopes are
+        active at that point). A scope shared by several consumers gets one
+        enter marker per consumer, but its reference count ensures release
+        runs only after the last consumer leaves.
+
+        Pre/post expansion and dedupe (matching the historical flat behavior)
+        are applied to the regular task calls within this walk, so scope
+        boundaries are not lost during flattening.
+
+        The second return value lists calls that originate from a task's
+        ``post`` list, used to label failure phases accurately.
+        """
+        try:
+            dedupe = self.config.tasks.dedupe
+        except AttributeError:
+            dedupe = True
+        events: List[Any] = []
+        post_calls: List["Call"] = []
+        seen: List["Call"] = []
+        # Flatten first, remembering the scopes active around each call and
+        # whether the call is a post-task. Markers are then inserted based on
+        # first/last occurrence, so a shared scope spans every consumer while
+        # still releasing in LIFO order for nested scopes.
+        flat: List[Tuple["Call", Tuple["Scope", ...], bool]] = []
+
+        def walk(
+            stream: List[Any],
+            active: Tuple["Scope", ...],
+            is_post: bool = False,
+        ) -> Tuple["Scope", ...]:
+            # Returns the scopes introduced within this stream that must stay
+            # alive for the enclosing host region (scopes opened by pre-tasks).
+            introduced: Tuple["Scope", ...] = ()
+            for item in stream:
+                if isinstance(item, Task):
+                    item = Call(item)
+                if isinstance(item, Scope):
+                    scope = item
+                    walk([scope.acquire], active + (scope,))
+                    if scope not in active and scope not in introduced:
+                        introduced += (scope,)
+                    continue
+                if dedupe and item in seen:
+                    debug("{!r}: found in list already, skipping".format(item))
+                    continue
+                seen.append(item)
+                entered = tuple(
+                    scope
+                    for scope in item.task.scopes
+                    if scope not in active
+                )
+                walk(item.pre, active + entered)
+                # Even when a pre-task is deduped away here, scopes it would
+                # have opened remain active for this host region.
+                pre_scopes = self._scope_closure(item.pre)
+                current = active + entered + tuple(
+                    scope
+                    for scope in pre_scopes
+                    if scope not in active and scope not in entered
+                )
+                flat.append((item, current, is_post))
+                if is_post and item not in post_calls:
+                    post_calls.append(item)
+                walk(item.post, current, is_post=True)
+                introduced += tuple(
+                    scope
+                    for scope in entered
+                    if scope not in introduced
+                )
+            return introduced
+
+        walk(calls, ())
+        # First/last flat index at which each scope is active.
+        first_index: Dict[Scope, int] = {}
+        last_index: Dict[Scope, int] = {}
+        for index, (_, active_scopes, _) in enumerate(flat):
+            for scope in active_scopes:
+                if scope not in first_index:
+                    first_index[scope] = index
+                last_index[scope] = index
+        for index, (call_obj, active_scopes, _) in enumerate(flat):
+            entering = [
+                scope
+                for scope in active_scopes
+                if first_index[scope] == index
+            ]
+            for scope in entering:
+                events.append(_ScopeEnter(scope))
+            events.append(_ScopedCall(call_obj, active_scopes))
+            exiting = [
+                scope
+                for scope in active_scopes
+                if last_index[scope] == index
+            ]
+            for scope in reversed(exiting):
+                events.append(_ScopeExit(scope))
+        return events, post_calls
+
+    def _scope_closure(self, stream: List[Any]) -> Tuple["Scope", ...]:
+        """
+        Collect every `.Scope` opened anywhere within ``stream``'s task tree.
+
+        Used to keep a host task inside scopes whose acquiring pre-task is
+        deduped away at the host's own position (because an earlier consumer
+        already ran that pre-task).
+        """
+        found: Tuple["Scope", ...] = ()
+        for item in stream:
+            if isinstance(item, Task):
+                item = Call(item)
+            if isinstance(item, Scope):
+                if item not in found:
+                    found += (item,)
+                nested = self._scope_closure([item.acquire])
+            else:
+                nested = self._scope_closure(
+                    list(item.pre) + list(item.post)
+                )
+                nested += tuple(item.task.scopes)
+            for scope in nested:
+                if scope not in found:
+                    found += (scope,)
+        return found

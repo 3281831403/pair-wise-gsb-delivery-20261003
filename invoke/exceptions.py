@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 if TYPE_CHECKING:
     from .parser import ParserContext
     from .runners import Result
+    from .tasks import Call, Scope, Task
     from .util import ExceptionWrapper
 
 
@@ -423,3 +424,97 @@ class SubprocessPipeError(Exception):
     """
 
     pass
+
+
+class TaskError(Exception):
+    """
+    A task body or post-task raised an exception during execution.
+
+    The original exception is preserved on the ``cause`` attribute, while
+    ``task`` and ``phase`` identify exactly which task ("body" or "post")
+    failed, making the origin of the failure straightforward to locate.
+
+    .. versionadded:: 3.1
+    """
+
+    def __init__(
+        self,
+        task: "Task",
+        phase: str,
+        cause: BaseException,
+    ) -> None:
+        self.task = task
+        self.phase = phase
+        self.cause = cause
+
+    def __repr__(self) -> str:
+        return "<TaskError task={!r} phase={!r} cause={!r}>".format(
+            self.task.name,
+            self.phase,
+            self.cause,
+        )
+
+    def __str__(self) -> str:
+        return "Task {!r} {} failed: {}: {}".format(
+            self.task.name,
+            self.phase,
+            type(self.cause).__name__,
+            self.cause,
+        )
+
+
+class ScopeFailure(Exception):
+    """
+    Raised after guaranteed resource-scope cleanup has run.
+
+    The first failure of a task body or post-task (if any) is kept on
+    ``primary`` and is never overwritten by cleanup problems. Exceptions raised
+    by individual release tasks are collected independently in
+    ``cleanup_failures`` so that one failing release cannot prevent the
+    remaining resources from being released.
+
+    Each entry in ``cleanup_failures`` is a ``(scope, call, cause)`` tuple.
+
+    .. versionadded:: 3.1
+    """
+
+    def __init__(
+        self,
+        primary: Optional["TaskError"],
+        cleanup_failures: List[Tuple["Scope", "Call", BaseException]],
+    ) -> None:
+        self.primary = primary
+        self.cleanup_failures = list(cleanup_failures)
+
+    @property
+    def causes(self) -> Tuple[BaseException, ...]:
+        """
+        All underlying exceptions, primary failure first when present.
+        """
+        items = []
+        if self.primary is not None:
+            items.append(self.primary.cause)
+        for _, _, cause in self.cleanup_failures:
+            items.append(cause)
+        return tuple(items)
+
+    def __repr__(self) -> str:
+        return "<ScopeFailure primary={!r} cleanup_failures={}>".format(
+            self.primary,
+            len(self.cleanup_failures),
+        )
+
+    def __str__(self) -> str:
+        lines = []
+        if self.primary is not None:
+            lines.append(str(self.primary))
+        for scope, call_obj, cause in self.cleanup_failures:
+            lines.append(
+                "Scope {!r} release task {!r} failed: {}: {}".format(
+                    scope.name,
+                    call_obj.task.name,
+                    type(cause).__name__,
+                    cause,
+                )
+            )
+        return "\n".join(lines)
