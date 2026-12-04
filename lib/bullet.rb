@@ -15,11 +15,30 @@ module Bullet
   autoload :ActiveRecord, "bullet/#{active_record_version}" if active_record?
   autoload :Mongoid, "bullet/#{mongoid_version}" if mongoid?
   autoload :Rack, 'bullet/rack'
+  autoload :RequestContext, 'bullet/request_context'
+  autoload :ResponseBodyProxy, 'bullet/response_body_proxy'
   autoload :ActiveJob, 'bullet/active_job'
   autoload :Notification, 'bullet/notification'
   autoload :Detector, 'bullet/detector'
   autoload :Registry, 'bullet/registry'
   autoload :NotificationCollector, 'bullet/notification_collector'
+
+  # Keys of the per-request analysis state. A request context snapshots and
+  # restores exactly these entries so a deferred (streaming) response keeps its
+  # own registries and notification collector until its body is closed.
+  REQUEST_STATE_KEYS = %i[
+    bullet_start
+    bullet_notification_collector
+    bullet_object_associations
+    bullet_call_object_associations
+    bullet_possible_objects
+    bullet_impossible_objects
+    bullet_inversed_objects
+    bullet_eager_loadings
+    bullet_call_stacks
+    bullet_counter_possible_objects
+    bullet_counter_impossible_objects
+  ].freeze
 
   if defined?(Rails::Railtie)
     class BulletRailtie < Rails::Railtie
@@ -46,7 +65,8 @@ module Bullet
                   :orm_patches_applied,
                   :skip_http_headers,
                   :always_append_html_body,
-                  :skip_user_in_notification
+                  :skip_user_in_notification,
+                  :stream_responses
 
     available_notifiers =
       UniformNotifier::AVAILABLE_NOTIFIERS.select { |notifier| notifier != :raise }
@@ -165,39 +185,47 @@ module Bullet
       if Fiber.respond_to?(:[])
         Fiber[:bullet_state] = state.slice(:owner)
       end
-      Bullet.state[:bullet_start] = true
-      Bullet.state[:bullet_notification_collector] = Bullet::NotificationCollector.new
-
-      Bullet.state[:bullet_object_associations] = Bullet::Registry::Base.new
-      Bullet.state[:bullet_call_object_associations] = Bullet::Registry::Base.new
-      Bullet.state[:bullet_possible_objects] = Bullet::Registry::Object.new
-      Bullet.state[:bullet_impossible_objects] = Bullet::Registry::Object.new
-      Bullet.state[:bullet_inversed_objects] = Bullet::Registry::Base.new
-      Bullet.state[:bullet_eager_loadings] = Bullet::Registry::Association.new
-      Bullet.state[:bullet_call_stacks] = Bullet::Registry::CallStack.new
-
-      unless Bullet.state[:bullet_counter_possible_objects]
-        Bullet.state[:bullet_counter_possible_objects] = Bullet::Registry::Object.new
-      end
-
-      unless Bullet.state[:bullet_counter_impossible_objects]
-        Bullet.state[:bullet_counter_impossible_objects] = Bullet::Registry::Object.new
-      end
+      build_request_state.each { |key, value| Bullet.state[key] = value }
     end
 
     def end_request
-      Bullet.state[:bullet_start] = nil
-      Bullet.state[:bullet_notification_collector] = nil
+      clear_request_state
+    end
 
-      Bullet.state[:bullet_object_associations] = nil
-      Bullet.state[:bullet_call_object_associations] = nil
-      Bullet.state[:bullet_possible_objects] = nil
-      Bullet.state[:bullet_impossible_objects] = nil
-      Bullet.state[:bullet_inversed_objects] = nil
-      Bullet.state[:bullet_eager_loadings] = nil
+    # Build a fresh set of per-request registries. Counter cache registries are
+    # reused when already present so they survive a request restart on the same
+    # fiber/thread.
+    def build_request_state
+      {
+        bullet_start: true,
+        bullet_notification_collector: Bullet::NotificationCollector.new,
+        bullet_object_associations: Bullet::Registry::Base.new,
+        bullet_call_object_associations: Bullet::Registry::Base.new,
+        bullet_possible_objects: Bullet::Registry::Object.new,
+        bullet_impossible_objects: Bullet::Registry::Object.new,
+        bullet_inversed_objects: Bullet::Registry::Base.new,
+        bullet_eager_loadings: Bullet::Registry::Association.new,
+        bullet_call_stacks: Bullet::Registry::CallStack.new,
+        bullet_counter_possible_objects: Bullet.state[:bullet_counter_possible_objects] || Bullet::Registry::Object.new,
+        bullet_counter_impossible_objects:
+          Bullet.state[:bullet_counter_impossible_objects] || Bullet::Registry::Object.new
+      }
+    end
 
-      Bullet.state[:bullet_counter_possible_objects] = nil
-      Bullet.state[:bullet_counter_impossible_objects] = nil
+    def clear_request_state
+      REQUEST_STATE_KEYS.each { |key| Bullet.state[key] = nil }
+    end
+
+    # Snapshot the current per-request state so it can be carried by a deferred
+    # response and restored each time its body is consumed or closed.
+    def snapshot_request_state
+      REQUEST_STATE_KEYS.each_with_object({}) do |key, snapshot|
+        snapshot[key] = Bullet.state[key]
+      end
+    end
+
+    def restore_request_state(snapshot)
+      REQUEST_STATE_KEYS.each { |key| Bullet.state[key] = snapshot[key] }
     end
 
     def start?

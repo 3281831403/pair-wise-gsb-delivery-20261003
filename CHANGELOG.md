@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Add `Bullet.stream_responses` to keep a closable per-response analysis context for iterable bodies, covering chunk consumption and close without two responses overwriting each other; deferred notifications are delivered out of channel when the body closes and the sent headers/body are never altered
+
 ## 8.3.1 (10/24/2026)
 
 * Avoid redefining the `footer_position` getter

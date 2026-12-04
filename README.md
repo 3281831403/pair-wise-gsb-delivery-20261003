@@ -79,6 +79,7 @@ config.after_initialize do
   Bullet.raise = false
   Bullet.always_append_html_body = false
   Bullet.skip_user_in_notification = false
+  Bullet.stream_responses = false
 end
 ```
 
@@ -110,6 +111,7 @@ The code above will enable all of the Bullet notification systems:
 * `Bullet.raise`: raise errors, useful for making your specs fail unless they have optimized queries
 * `Bullet.always_append_html_body`: always append the html body even if no notifications are present. Note: `console` or `add_footer` must also be true. Useful for Single Page Applications where the initial page load might not have any notifications present.
 * `Bullet.skip_user_in_notification`: exclude the OS user (`whoami`) from notifications.
+* `Bullet.stream_responses`: keep a per-response analysis context for iterable (streaming) bodies whose queries run while the client consumes each chunk, after the middleware has returned. Each response keeps its own registries and report, and notifications discovered after the headers were delivered are sent out of channel when the body closes; the already-sent headers and body are never modified. Disable it to restore the fully synchronous behavior. Defaults to off.
 
 
 Bullet also allows you to disable any of its detectors.

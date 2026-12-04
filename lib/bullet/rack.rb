@@ -2,6 +2,7 @@
 
 require 'rack/request'
 require 'json'
+require 'securerandom'
 
 if RUBY_VERSION.to_i >= 4
   require 'cgi/escape'
@@ -23,36 +24,66 @@ module Bullet
       return @app.call(env) unless Bullet.enable?
 
       Bullet.start_request
-      status, headers, response = @app.call(env)
+      deferred_context = nil
 
-      response_body = nil
+      begin
+        status, headers, response = @app.call(env)
+        response_body = nil
 
-      if Bullet.notification? || Bullet.always_append_html_body
-        request = ::Rack::Request.new(env)
-        if Bullet.inject_into_page? && !skip_html_injection?(request) && !file?(headers) && !sse?(headers) && !empty?(response) && status == 200
-          if html_request?(headers, response)
-            response_body = response_body(response)
+        if Bullet.notification? || Bullet.always_append_html_body
+          request = ::Rack::Request.new(env)
+          if Bullet.inject_into_page? && !skip_html_injection?(request) && !file?(headers) && !sse?(headers) && !empty?(response) && status == 200
+            if html_request?(headers, response)
+              response_body = response_body(response)
 
-            with_security_policy_nonce(headers) do |nonce|
-              response_body = append_to_html_body(response_body, footer_note(nonce)) if Bullet.add_footer
-              response_body = append_to_html_body(response_body, Bullet.gather_inline_notifications)
-              if Bullet.add_footer && !Bullet.skip_http_headers
-                response_body = append_to_html_body(response_body, xhr_script(nonce))
+              with_security_policy_nonce(headers) do |nonce|
+                response_body = append_to_html_body(response_body, footer_note(nonce)) if Bullet.add_footer
+                response_body = append_to_html_body(response_body, Bullet.gather_inline_notifications)
+                if Bullet.add_footer && !Bullet.skip_http_headers
+                  response_body = append_to_html_body(response_body, xhr_script(nonce))
+                end
               end
-            end
 
-            headers['Content-Length'] = response_body.bytesize.to_s
-          elsif !Bullet.skip_http_headers
-            set_header(headers, 'X-bullet-footer-text', Bullet.footer_info.uniq) if Bullet.add_footer
-            set_header(headers, 'X-bullet-console-text', Bullet.text_notifications) if Bullet.console_enabled?
+              headers['Content-Length'] = response_body.bytesize.to_s
+            elsif !Bullet.skip_http_headers
+              set_header(headers, 'X-bullet-footer-text', Bullet.footer_info.uniq) if Bullet.add_footer
+              set_header(headers, 'X-bullet-console-text', Bullet.text_notifications) if Bullet.console_enabled?
+            end
           end
+          Bullet.perform_out_of_channel_notifications(env)
         end
-        Bullet.perform_out_of_channel_notifications(env)
+
+        final_response = response_body ? [response_body] : response
+        if stream_responses? && iterable_body?(final_response)
+          deferred_context = build_context(env)
+          final_response = Bullet::ResponseBodyProxy.new(final_response, deferred_context)
+        end
+
+        [status, headers, final_response]
+      ensure
+        # A deferred context owns the request state until the wrapped body is
+        # closed; every other request ends when this method returns.
+        deferred_context ? detach_request_state : Bullet.end_request
       end
-      [status, headers, response_body ? [response_body] : response]
-    ensure
-      Bullet.end_request
     end
+
+    def stream_responses?
+      Bullet.stream_responses
+    end
+
+    def iterable_body?(response)
+      response.respond_to?(:each) && !response.is_a?(Array)
+    end
+
+    def build_context(env)
+      Bullet::RequestContext.new(SecureRandom.uuid, env, Bullet.snapshot_request_state)
+    end
+
+    def detach_request_state
+      Bullet::REQUEST_STATE_KEYS.each { |key| Bullet.state[key] = nil }
+    end
+
+    public
 
     # fix issue if response's body is a Proc
     def empty?(response)
@@ -93,8 +124,6 @@ module Bullet
         %(<style type="text/css">#{css}</style>)
       end
     end
-
-    private
 
     def footer_position_css
       case Bullet.footer_position
