@@ -80,6 +80,173 @@ def _difference(minuend, subtrahend):
     return itertools.filterfalse(set(subtrahend).__contains__, minuend)
 
 
+class _Node:
+    """
+    A directory in the :class:`_Index`.
+
+    Two ordered views are kept: the direct ``children`` for
+    :meth:`Path.iterdir` and all ``names`` beneath the directory for
+    :meth:`Path.glob`. Each lists raw members before implied
+    directories, matching :meth:`CompleteDirs.namelist` order. Raw
+    members keep every archive entry (including duplicate names, which
+    remain observable in order); implied directories are deduplicated.
+    Companion sets give O(1) membership and metadata lookup.
+    """
+
+    def __init__(self):
+        self.raw_children = []
+        self._raw_children_set = set()
+        self._implied_children = set()
+        self.implied_children = []
+        self.raw_names = []
+        self._implied_names = set()
+        self.implied_names = []
+        self.raw_set = set()
+
+    def add_raw(self, name, info, direct):
+        self.raw_names.append(name)
+        self.raw_set.add(name)
+        if name in self._implied_names:
+            self._implied_names.discard(name)
+            self.implied_names.remove(name)
+        if direct and name not in self._raw_children_set:
+            self._raw_children_set.add(name)
+            self.raw_children.append(name)
+            if name in self._implied_children:
+                self._implied_children.discard(name)
+                self.implied_children.remove(name)
+
+    def add_implied(self, name, direct):
+        if name not in self.raw_set and name not in self._implied_names:
+            self._implied_names.add(name)
+            self.implied_names.append(name)
+        if (
+            direct
+            and name not in self.raw_set
+            and name not in self._implied_children
+        ):
+            self._implied_children.add(name)
+            self.implied_children.append(name)
+
+    @property
+    def names(self):
+        yield from self.raw_names
+        yield from self.implied_names
+
+    @property
+    def children(self):
+        yield from self.raw_children
+        yield from self.implied_children
+
+
+class _Index:
+    """
+    A shared index of the entries in an archive.
+
+    Listing or searching a single directory prefix normally requires
+    scanning the complete namelist. This index is a trie of
+    :class:`_Node` directories (keyed by their prefix, the root being the
+    empty string), so an access reuses one shared structure and touches
+    only the relevant subtree.
+
+    Every node records its raw members before its implied directories,
+    each deduplicated on first appearance, reproducing the observable
+    order of :meth:`CompleteDirs.namelist` without caching the result of
+    any one query.
+
+    The index is built once and updated incrementally: when new members
+    appear (an archive may be appendable), only those members and the
+    directories they imply are folded in. Prefixes that already existed
+    and gain no children are never re-indexed.
+    """
+
+    def __init__(self):
+        self.nodes = {'': _Node()}
+        self.synced = 0
+
+    def _node(self, prefix):
+        return self.nodes.setdefault(prefix, _Node())
+
+    @staticmethod
+    def _directory_chain(name):
+        """
+        Given an entry name, yield the directory prefixes whose subtree
+        contains it: the containing directory and every ancestor up to
+        the root (empty string). For a directory entry, include the
+        directory itself.
+        """
+        base = name.rstrip(posixpath.sep)
+        path = base if name.endswith(posixpath.sep) else posixpath.dirname(base)
+        if path and path != posixpath.sep:
+            yield path
+            yield from _parents(path)
+        yield ''
+
+    @staticmethod
+    def _parent_of(name):
+        base = name.rstrip(posixpath.sep)
+        return posixpath.dirname(base)
+
+    def _record(self, name):
+        """
+        Yield ``(prefix, node, direct)`` for every directory whose
+        subtree contains ``name`` (the chain ends at the root). Only the
+        containing directory sees ``name`` as a direct child.
+        """
+        parent = self._parent_of(name)
+        for prefix in self._directory_chain(name):
+            yield prefix, self._node(prefix), prefix == parent
+
+    def _add_raw(self, info):
+        name = info.filename
+        for _prefix, node, direct in self._record(name):
+            node.add_raw(name, info, direct)
+
+    def _add_implied(self, dirname):
+        name = dirname + posixpath.sep
+        for _prefix, node, direct in self._record(name):
+            node.add_implied(name, direct)
+
+    def sync(self, infos, count):
+        """
+        Fold in any members added since the last synchronization.
+
+        Only the members beyond ``self.synced`` are inspected, so a
+        prefix that already existed and gains no children is never
+        re-indexed.
+        """
+        for info in infos[self.synced:]:
+            self._add_raw(info)
+            for parent in _parents(info.filename):
+                self._add_implied(parent)
+        self.synced = count
+
+    def __contains__(self, name):
+        node = self.nodes.get(self._parent_of(name))
+        return node is not None and (
+            name in node.raw_set or name in node._implied_names
+        )
+
+    def children(self, prefix):
+        """
+        Yield the direct children of ``prefix`` in namelist order.
+        """
+        node = self.nodes.get(prefix)
+        if node is None:
+            return
+        yield from node.children
+
+    def descendants(self, prefix):
+        """
+        Yield every member beneath ``prefix`` (excluding ``prefix``
+        itself) in namelist order. The root prefix (empty string)
+        includes its top-level members.
+        """
+        node = self.nodes.get(prefix)
+        if node is not None:
+            yield from node.names
+
+
 class InitializedState:
     """
     Mix-in to save the initialization state for pickling.
@@ -118,8 +285,32 @@ class CompleteDirs(InitializedState, zipfile.ZipFile):
         names = super().namelist()
         return names + list(self._implied_dirs(names))
 
+    @functools.cached_property
+    def _index(self):
+        index = _Index()
+        self._sync_index(index)
+        return index
+
+    def _entry_count(self):
+        return len(self.filelist)
+
+    def _sync_index(self, index):
+        count = self._entry_count()
+        if index.synced != count:
+            index.sync(self.infolist(), count)
+        return index
+
     def _name_set(self):
-        return set(self.namelist())
+        self._sync_index(self._index)
+        return self._index
+
+    def children(self, prefix):
+        self._sync_index(self._index)
+        return self._index.children(prefix)
+
+    def descendants(self, prefix):
+        self._sync_index(self._index)
+        return self._index.descendants(prefix)
 
     def resolve_dir(self, name):
         """
@@ -136,11 +327,14 @@ class CompleteDirs(InitializedState, zipfile.ZipFile):
         Supplement getinfo for implied dirs.
         """
         try:
-            return super().getinfo(name)
+            info = super().getinfo(name)
         except KeyError:
-            if not name.endswith('/') or name not in self._name_set():
+            self._sync_index(self._index)
+            if not name.endswith('/') or name not in self._index:
                 raise
             return zipfile.ZipInfo(filename=name)
+        else:
+            return info
 
     @classmethod
     def make(cls, source):
@@ -183,11 +377,8 @@ class FastLookup(CompleteDirs):
         return super().namelist()
 
     def _name_set(self):
-        return self._name_set_prop
-
-    @functools.cached_property
-    def _name_set_prop(self):
-        return super()._name_set()
+        self._sync_index(self._index)
+        return self._index
 
 
 def _extract_text_encoding(encoding=None, *args, **kwargs):
@@ -390,13 +581,14 @@ class Path:
         return self.exists() and not self.is_dir()
 
     def exists(self):
-        return self.at in self.root._name_set()
+        self.root._sync_index(self.root._index)
+        return self.at in self.root._index
 
     def iterdir(self):
         if not self.is_dir():
             raise NotADirectoryError("Can't listdir a file")
-        subs = map(self._next, self.root.namelist())
-        return filter(self._is_child, subs)
+        prefix = self.at.rstrip("/")
+        return map(self._next, self.root.children(prefix))
 
     def match(self, path_pattern):
         return pathlib.PurePosixPath(self.at).match(path_pattern)
@@ -416,7 +608,9 @@ class Path:
         prefix = re.escape(self.at)
         tr = Translator(seps='/')
         matches = re.compile(prefix + tr.translate(pattern)).fullmatch
-        return map(self._next, filter(matches, self.root.namelist()))
+        at = self.at.rstrip("/")
+        candidates = self.root.descendants(at)
+        return map(self._next, filter(matches, candidates))
 
     def rglob(self, pattern):
         return self.glob(f'**/{pattern}')

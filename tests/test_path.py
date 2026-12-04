@@ -308,6 +308,77 @@ class TestPath(unittest.TestCase):
         (baz,) = (root / 'bar').iterdir()
         assert baz.read_text(encoding="utf-8") == 'baz'
 
+    def test_prefix_index_is_reused(self):
+        """
+        Repeated prefix access reuses one index instead of rebuilding it.
+        """
+        archive = self.counting_archive()
+        root = zipfile.Path(archive)
+
+        list((root / 'a').glob('*.txt'))
+        assert archive.scanned == archive.total
+        assert archive.infolist_calls == 1
+
+        archive.reset_counts()
+        list((root / 'a').glob('o*.txt'))
+        list((root / 'a').iterdir())
+        assert archive.scanned == 0
+        assert archive.infolist_calls == 0
+
+    def test_incremental_index_only_scans_new_members(self):
+        """
+        Appending members updates only the affected part of the index.
+        """
+        archive = self.counting_archive()
+        root = zipfile.Path(archive)
+        list((root / 'a').iterdir())
+
+        archive.writestr('a/new.txt', 'new')
+        archive.writestr('b/item.txt', 'item')
+        archive.reset_counts()
+
+        assert [p.at for p in (root / 'a').glob('*.txt')] == [
+            'a/one.txt',
+            'a/two.txt',
+            'a/new.txt',
+        ]
+        assert [p.at for p in (root / 'b').iterdir()] == ['b/item.txt']
+        assert (root / 'b').is_dir()
+
+        # Only the two new members were inspected, never the whole tree.
+        assert archive.scanned == 2
+        assert archive.infolist_calls == 1
+
+        archive.reset_counts()
+        list((root / 'mid' / 'big').iterdir())
+        assert archive.scanned == 0
+
+    def test_incremental_index_preserves_order(self):
+        archive = self.counting_archive()
+        root = zipfile.Path(archive)
+        before = [p.at for p in (root / 'mid').rglob('*.txt')]
+
+        archive.writestr('a/new.txt', 'new')
+        archive.writestr('b/item.txt', 'item')
+
+        after = [p.at for p in (root / 'mid').rglob('*.txt')]
+        assert after == before
+        assert [p.at for p in root.iterdir()] == [
+            'a/',
+            'mid/',
+            'b/',
+        ]
+
+    def counting_archive(self):
+        archive = CountingArchive(io.BytesIO(), mode='w')
+        archive.writestr('a/one.txt', 'one')
+        archive.writestr('a/two.txt', 'two')
+        for index in range(50):
+            archive.writestr(f'mid/big/item{index}.txt', 'x')
+        archive.writestr('mid/big/nested/deep.txt', 'deep')
+        archive.filename = 'counting.zip'
+        return archive
+
     HUGE_ZIPFILE_NUM_ENTRIES = 2**13
 
     def huge_zipfile(self):
@@ -702,3 +773,43 @@ class DirtyZipInfo(zipfile.ZipInfo, ForArchive):  # type: ignore[name-defined]
     def __init__(self, filename, *args, **kwargs):
         super().__init__(filename, *args, **kwargs)
         self.filename = filename
+
+
+class _Tracking(list):
+    """A list that counts indexed access to its elements."""
+
+    def __init__(self, items, owner):
+        super().__init__(items)
+        self.owner = owner
+
+    def __getitem__(self, index):
+        result = super().__getitem__(index)
+        self.owner.scanned += len(result) if isinstance(index, slice) else 1
+        return result
+
+
+class CountingArchive(zipfile._path.CompleteDirs):
+    """
+    An archive stand-in that counts the entries actually inspected.
+
+    ``scanned`` grows once per member visited while building or
+    incrementally syncing the shared index, so a full re-index costs the
+    whole member count while an append only costs the new members.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.infolist_calls = 0
+        self.scanned = 0
+
+    @property
+    def total(self):
+        return len(zipfile.ZipFile.infolist(self))
+
+    def reset_counts(self):
+        self.infolist_calls = 0
+        self.scanned = 0
+
+    def infolist(self):
+        self.infolist_calls += 1
+        return _Tracking(zipfile.ZipFile.infolist(self), self)
