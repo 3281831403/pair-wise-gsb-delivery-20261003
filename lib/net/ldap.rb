@@ -27,6 +27,7 @@ require_relative 'ldap/instrumentation'
 require_relative 'ldap/connection'
 require_relative 'ldap/version'
 require_relative 'ldap/error'
+require_relative 'ldap/capability'
 require_relative 'ldap/auth_adapter'
 require_relative 'ldap/auth_adapter/simple'
 require_relative 'ldap/auth_adapter/sasl'
@@ -563,6 +564,12 @@ class Net::LDAP
 
     @instrumentation_service = args[:instrumentation_service]
 
+    # Tri-state RootDSE paging capability evidence, keyed by the actual
+    # connected path and effective bind identity. A custom registry may be
+    # injected (for example to share evidence between client objects).
+    @capability_registry = args[:capability_registry] || Net::LDAP::CapabilityRegistry.new
+    @last_paged_capability = nil
+
     # This variable is only set when we are created with LDAP::open. All of
     # our internal methods will connect using it, or else they will create
     # their own.
@@ -714,6 +721,7 @@ class Net::LDAP
     instrument "open.net_ldap" do |payload|
       begin
         @open_connection = new_connection
+        remember_connection_identity!(@open_connection, @auth)
         payload[:connection] = @open_connection
         payload[:bind]       = @result = @open_connection.bind(@auth)
         yield self
@@ -774,16 +782,33 @@ class Net::LDAP
   #    end
   #  end
   def search(args = {})
-    unless args[:ignore_server_caps]
-      args[:paged_searches_supported] = paged_searches_supported?
-    end
-
     args[:base] ||= @base
     return_result_set = args[:return_result] != false
     result_set = return_result_set ? [] : nil
 
     instrument "search.net_ldap", args do |payload|
       @result = use_connection(args) do |conn|
+        # Resolve the paging verdict on the very connection that is about to
+        # serve this search, so a probe can never describe a different node
+        # than the business query.
+        unless args[:ignore_server_caps]
+          record =
+            if @force_no_page
+              # Legacy explicit opt-out: never send a RootDSE probe.
+              Net::LDAP::CapabilityRecord.new(
+                state: :forced_off,
+                path: connected_path_key(conn),
+                identity: effective_identity_key(conn, args[:auth] || @auth),
+                reason: :force_no_page, connection: conn
+              ).adopt!
+            else
+              resolve_paged_capability(conn, args[:auth] || @auth)
+            end
+          args[:paged_searches_supported] = record.paged?
+          @last_paged_capability = record
+          payload[:capability] = record.to_h
+        end
+
         conn.search(args) do |entry|
           result_set << entry if result_set
           yield entry if block_given?
@@ -863,10 +888,12 @@ class Net::LDAP
     instrument "bind.net_ldap" do |payload|
       if @open_connection
         payload[:connection] = @open_connection
-        payload[:bind]       = @result = @open_connection.bind(auth)
+        remember_connection_identity!(@open_connection, auth)
+        payload[:bind]        = @result = @open_connection.bind(auth)
       else
         begin
           conn = new_connection
+          remember_connection_identity!(conn, auth)
           payload[:connection] = conn
           payload[:bind]       = @result = conn.bind(auth)
         ensure
@@ -1287,19 +1314,54 @@ class Net::LDAP
     (rs and rs.first) or Net::LDAP::Entry.new
   end
 
+  # The route-scoped capability registry backing paging decisions for this
+  # client object. Records are keyed by the actual connected path and the
+  # effective bind identity; callers may inspect them for provenance or call
+  # +reset+ to force fresh probes.
+  attr_reader :capability_registry
+
+  # The CapabilityRecord adopted by the most recent #search, or nil before
+  # the first capability-aware search. Use #explain_paged_capability for a
+  # human-readable account of which probe supplied the decision.
+  attr_reader :last_paged_capability
+
+  # Returns a human-readable explanation of the capability verdict adopted
+  # by the given record (defaults to the most recent search's record).
+  def explain_paged_capability(record = @last_paged_capability)
+    record ? record.explain : "No RootDSE paging-capability probe has been adopted yet."
+  end
+
   #--
-  # Convenience method to query server capabilities.
-  # Only do this once per Net::LDAP object.
-  # Note, we call a search, and we might be called from inside a search!
-  # MUST refactor the root_dse call out.
+  # Convenience predicate for the paged-results capability.
+  #
+  # The search path resolves this verdict against the exact connection that
+  # will run the query (see #resolve_paged_capability). This no-argument
+  # form keeps the historical entry point working: when an #open block is in
+  # progress it inspects that connection; otherwise it performs a probe on a
+  # short-lived bound connection and stores the verdict against the resulting
+  # path and identity.
+  #
+  # The legacy +:force_no_page+ opt-out never issues a RootDSE request.
   #++
   def paged_searches_supported?
     # active directory returns that it supports paged results. However
     # it returns binary data in the rfc2696_cookie which throws an
     # encoding exception breaking searching.
     return false if @force_no_page
-    @server_caps ||= search_root_dse
-    @server_caps[:supportedcontrol].include?(Net::LDAP::LDAPControls::PAGED_RESULTS)
+
+    if @open_connection
+      resolve_paged_capability(@open_connection, @auth).paged?
+    else
+      conn = new_connection
+      begin
+        remember_connection_identity!(conn, @auth)
+        bind_result = conn.bind(@auth)
+        return false unless bind_result.result_code == Net::LDAP::ResultCodeSuccess
+        resolve_paged_capability(conn, @auth).paged?
+      ensure
+        conn.close if conn
+      end
+    end
   end
 
   # Mask auth password
@@ -1326,7 +1388,9 @@ class Net::LDAP
     else
       begin
         conn = new_connection
-        result = conn.bind(args[:auth] || @auth)
+        auth = args[:auth] || @auth
+        remember_connection_identity!(conn, auth)
+        result = conn.bind(auth)
         return result unless result.result_code == Net::LDAP::ResultCodeSuccess
         yield conn
       ensure
@@ -1354,6 +1418,151 @@ class Net::LDAP
       :errorMessage => ResultStrings[ResultCodeUnavailable],
     }
     raise e
+  end
+
+  # Resolve the paged-results verdict for the concrete connection that is
+  # about to run a business search. A reusable definitive record for the
+  # same connected path and effective identity is adopted without another
+  # RootDSE request; an unknown/missing verdict triggers a fresh probe on
+  # this same connection.
+  def resolve_paged_capability(conn, auth)
+    path = connected_path_key(conn)
+    identity = effective_identity_key(conn, auth)
+    key = [path, identity]
+
+    existing = @capability_registry.lookup(key)
+    if existing && existing.definitive?
+      record = existing.adopt!
+      stamp_connection_capability(conn, record)
+      return record
+    end
+
+    attempt = existing ? existing.attempts + 1 : 1
+    history = existing ? existing.history : []
+    record = probe_paged_capability(conn, path, identity, attempt, history)
+    @capability_registry.store(key, record)
+    stamp_connection_capability(conn, record)
+    record.adopt!
+  end
+
+  # Issue the RootDSE probe directly on the serving connection (bypassing
+  # Net::LDAP#search so there is no re-entrant connection selection) and
+  # classify the result into the tri-state CapabilityRecord. Transient
+  # read failures become :unknown rather than a cached negative or a
+  # verdict borrowed from another route.
+  def probe_paged_capability(conn, path, identity, attempt, history)
+    probed_at = Time.now
+    begin
+      entries = []
+      probe_result = conn.search(root_dse_probe_args) do |entry|
+        entries << entry
+      end
+      entry = entries.first
+
+      if entry.nil?
+        result_code = probe_result.respond_to?(:result_code) ? probe_result.result_code : nil
+        attempt_summary = {
+          :attempt => attempt, :state => :unknown, :at => probed_at,
+          :reason => :root_dse_unavailable, :result_code => result_code,
+        }
+        return Net::LDAP::CapabilityRecord.new(
+          state: :unknown, path: path, identity: identity, attempts: attempt,
+          probed_at: probed_at, reason: :root_dse_unavailable, connection: conn,
+          history: history + [attempt_summary]
+        )
+      end
+
+      controls = Array(entry[:supportedcontrol]).map { |value| value.to_s }
+      state = controls.include?(Net::LDAP::LDAPControls::PAGED_RESULTS) ? :supported : :unsupported
+      attempt_summary = { :attempt => attempt, :state => state, :at => probed_at, :controls => controls }
+      Net::LDAP::CapabilityRecord.new(
+        state: state, path: path, identity: identity, attempts: attempt,
+        controls: controls, probed_at: probed_at, connection: conn,
+        history: history + [attempt_summary]
+      )
+    rescue StandardError => error
+      attempt_summary = {
+        :attempt => attempt, :state => :unknown, :at => probed_at,
+        :error => "#{error.class}: #{error.message}",
+      }
+      Net::LDAP::CapabilityRecord.new(
+        state: :unknown, path: path, identity: identity, attempts: attempt,
+        probed_at: probed_at, error: error, reason: :probe_error,
+        connection: conn, history: history + [attempt_summary]
+      )
+    end
+  end
+
+  # Arguments for the capability RootDSE read. Paging is explicitly off on
+  # the probe itself so the discovery request never carries the control it
+  # is trying to detect.
+  def root_dse_probe_args
+    {
+      :base      => "",
+      :scope     => SearchScope_BaseObject,
+      :attributes => %i[
+        altServer
+        namingContexts
+        supportedCapabilities
+        supportedControl
+        supportedExtension
+        supportedFeatures
+        supportedLdapVersion
+        supportedSASLMechanisms
+      ],
+      :paged_searches_supported => false,
+    }
+  end
+
+  # Stable identity of the path a connection is actually attached to. Real
+  # connections report their resolved host:port (so rebuilding a connection
+  # to the same hostname reuses verified evidence); test doubles may expose
+  # +capability_path+; otherwise the connection object itself is the route.
+  def connected_path_key(conn)
+    if conn.respond_to?(:capability_path)
+      path = conn.capability_path
+      return path.to_s unless path.nil? || path.to_s.empty?
+    end
+    if conn.is_a?(Net::LDAP::Connection)
+      "connection:#{conn.object_id}"
+    else
+      "double:#{conn.class.name || "anonymous"}:#{conn.object_id}"
+    end
+  end
+
+  # The identity that is actually bound on the connection when the bind
+  # path recorded one; otherwise fall back to the auth of the current
+  # operation. Passwords are never part of the key.
+  def effective_identity_key(conn, auth)
+    recorded =
+      if conn.respond_to?(:effective_identity)
+        conn.effective_identity
+      elsif conn.respond_to?(:instance_variable_get) &&
+            conn.instance_variables.include?(:@net_ldap_effective_identity)
+        conn.instance_variable_get(:@net_ldap_effective_identity)
+      end
+    recorded || Net::LDAP::CapabilityRegistry.identity_key(auth)
+  end
+
+  def remember_connection_identity!(conn, auth)
+    key = Net::LDAP::CapabilityRegistry.identity_key(auth)
+    if conn.respond_to?(:effective_identity=)
+      conn.effective_identity = key
+    elsif conn.respond_to?(:instance_variable_set)
+      conn.instance_variable_set(:@net_ldap_effective_identity, key)
+    end
+    key
+  end
+
+  # Attach the adopted verdict to the connection that carried the probe and
+  # query when the connection exposes a slot for it (real Connection does).
+  def stamp_connection_capability(conn, record)
+    if conn.respond_to?(:capability_record=)
+      conn.capability_record = record
+    elsif conn.respond_to?(:instance_variable_set)
+      conn.instance_variable_set(:@net_ldap_capability_record, record)
+    end
+    record
   end
 
   # Normalize encryption parameter the constructor accepts, expands a few

@@ -6,6 +6,19 @@ class Net::LDAP::Connection #:nodoc:
   # Seconds before failing for socket connect timeout
   DefaultConnectTimeout = 5
 
+  # Effective bind identity descriptor (method + username) recorded by
+  # Net::LDAP when this connection is bound. Part of the capability route
+  # key so verdicts are scoped to the identity actually authenticated.
+  attr_accessor :effective_identity
+
+  # The CapabilityRecord adopted for the most recent search on this
+  # connection, attached for provenance/inspection.
+  attr_accessor :capability_record
+
+  # The concrete endpoint this connection successfully attached to, when
+  # the connection was established through host failover.
+  attr_reader :connected_host, :connected_port
+
   LdapVersion = 3
 
   # Initialize a connection to an LDAP server
@@ -63,6 +76,8 @@ class Net::LDAP::Connection #:nodoc:
             @conn.post_connection_check(host)
           end
         end
+        @connected_host = host
+        @connected_port = port
         return
       rescue Net::LDAP::Error, SocketError, SystemCallError,
              OpenSSL::SSL::SSLError, *additional_connection_errors => e
@@ -729,6 +744,20 @@ class Net::LDAP::Connection #:nodoc:
   # LDAP server.
   #
   # Typically a TCPSocket, but can be a OpenSSL::SSL::SSLSocket
+  #
+  # Internal: Stable descriptor of the concrete path this connection is
+  # attached to. Used to scope RootDSE capability evidence so that rebuilding
+  # a connection to the same hostname reuses a verified probe while a
+  # failover to another node probes independently. Returns nil for connections
+  # backed by a pre-built socket without endpoint information.
+  def capability_path
+    if @connected_host
+      "#{@connected_host}:#{@connected_port}"
+    elsif @server.is_a?(Hash) && (@server[:host] || @server[:port])
+      "#{@server[:host] || Net::LDAP::DefaultHost}:#{@server[:port] || Net::LDAP::DefaultPort}"
+    end
+  end
+
   def socket
     return @conn if defined?(@conn) && !@conn.nil?
 
