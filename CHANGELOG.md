@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## Unreleased
+* fix: keep every candidate at a colliding MetaRing point and fail over to
+  the previous contributor when the holder is removed, instead of losing
+  the point
+* feat: add `get_candidates(point)` to inspect a point's contributors and
+  their contribution counts; `print_continuum` reports them on collisions
+* fix: count a node's self-colliding vnodes so its removal withdraws every
+  contribution rather than relying on a single point-to-node mapping
+* fix: rebuilding one node (weight/vnodes change or regenerate) preserves
+  candidate ordering and never recomputes other nodes' virtual points
+
 ## version 2.5
 * security: pypi trusted publisher
 * codeql: add workflow and dependabot

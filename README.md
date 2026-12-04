@@ -239,6 +239,9 @@ print(hr.get_node('my key hashed by your function'))
     the hashed key.
 -   **get_nodes()**: returns a list of the names of all the configured
     nodes.
+-   **get_candidates(point)**: returns an ordered dict of every node that
+    contributed a virtual node at the given ring point, mapped to the
+    number of its contributions; the last entry is the point's holder.
 -   **get_points()**: returns a ketama compatible list of (position,
     nodename) tuples.
 -   **get_server(key)**: returns a ketama compatible (position,
@@ -263,6 +266,19 @@ print(hr.get_node('my key hashed by your function'))
 -   **nodes**: same as conf.
 -   **ring**: hash key/node mapping of the consistent hash ring.
 -   **size**: size of the consistent hash ring.
+
+### Hash collisions and candidate nodes
+
+A configurable hash function can map the virtual nodes of two different
+nodes to the exact same ring point. The ring keeps **every** contributor of
+such a point instead of only the last one: the latest contributor *holds*
+the point and is returned by the lookup methods, while the others remain
+recorded as candidates. When the holder is removed, ownership falls back
+to the most recent remaining candidate, so the point keeps serving keys
+without recomputing any surviving node's virtual points. Use
+`get_candidates(point)` to inspect the contributors of a point. A node
+whose own virtual nodes collide is counted as many times as it
+contributed, which also makes its removal exact.
 
 ## Integration (monkey patching)
 

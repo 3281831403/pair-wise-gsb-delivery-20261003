@@ -230,6 +230,20 @@ class HashRing:
         """Returns a ketama compatible list of (position, nodename) tuples."""
         return [(k, self.runtime._ring[k]) for k in self.runtime._keys]
 
+    def get_candidates(self, point):
+        """Return every node that contributed a vnode at the given point.
+
+        When several nodes hash a vnode to the same point they collide. The
+        latest contributor (the one returned by :meth:`get_points` and the
+        lookup methods) holds the point; the others stay recorded as
+        candidates and take over if the holder leaves. The returned dict is
+        ordered from the first contributor to the current holder and maps
+        each node to the number of its vnodes present at the point.
+
+        :param point: the ring point (hash value) to inspect.
+        """
+        return self.runtime.get_candidates(point)
+
     def get_server(self, key):
         """Returns a ketama compatible (position, nodename) tuple.
 
@@ -262,7 +276,12 @@ class HashRing:
             print("Continuum empty")
         for p in self.get_points():
             point, node = p
-            print(f"{node} ({point})")
+            candidates = self.runtime.get_candidates(point)
+            if len(candidates) > 1:
+                contributors = ", ".join(f"{name}:{count}" for name, count in candidates.items())
+                print(f"{node} ({point}) candidates: {contributors}")
+            else:
+                print(f"{node} ({point})")
 
     def range(self, key, size=None, unique=True):
         """Returns a generator of nodes' configuration available

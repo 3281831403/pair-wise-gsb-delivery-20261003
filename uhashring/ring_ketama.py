@@ -20,6 +20,21 @@ class KetamaRing:
         rd = replica * 4
         return (dh[3 + rd] << 24) | (dh[2 + rd] << 16) | (dh[1 + rd] << 8) | dh[0 + rd]
 
+    def get_candidates(self, point):
+        """Return the candidates holding a ring point.
+
+        The ketama continuum keeps a single owner per point, so the only
+        candidate is that owner.
+
+        :param point: the ring point to inspect.
+        :returns: a dict mapping the owner to a single contribution, or an
+            empty dict for an unknown point.
+        """
+        nodename = self._ring.get(point)
+        if nodename is None:
+            return {}
+        return {nodename: 1}
+
     def _hashi_weight_generator(self, node_name, node_conf):
         """Calculate the weight factor of the given node and
         yield its hash key for every configured replica.
