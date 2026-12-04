@@ -14,9 +14,13 @@ module Bullet
     include Dependency
 
     NONCE_MATCHER = /(script|style)-src .*'nonce-(?<nonce>[A-Za-z0-9+\/]+={0,2})'/
+    DEFAULT_HTTP_HEADERS_BUDGET = 8 * 1024
+    DEBUG_HEADERS_IVAR = :@__bullet_debug_headers
 
-    def initialize(app)
+    def initialize(app, budget = nil, **options)
       @app = app
+      @http_headers_budget = budget || option_value(options, :http_headers_budget, :http_header_budget, :budget)
+      @http_headers_priority = option_value(options, :http_headers_priority, :http_header_priority, :priority)
     end
 
     def call(env)
@@ -43,8 +47,12 @@ module Bullet
 
             headers['Content-Length'] = response_body.bytesize.to_s
           elsif !Bullet.skip_http_headers
-            set_header(headers, 'X-bullet-footer-text', Bullet.footer_info.uniq) if Bullet.add_footer
-            set_header(headers, 'X-bullet-console-text', Bullet.text_notifications) if Bullet.console_enabled?
+            debug_headers = []
+            debug_headers << ['X-bullet-footer-text', Bullet.footer_info.uniq] if Bullet.add_footer
+            debug_headers << ['X-bullet-console-text', Bullet.text_notifications] if Bullet.console_enabled?
+            debug_headers.reverse! if http_headers_priority == :console
+
+            debug_headers.each { |header_name, header_array| set_header(headers, header_name, header_array) }
           end
         end
         Bullet.perform_out_of_channel_notifications(env)
@@ -96,6 +104,35 @@ module Bullet
 
     private
 
+    def option_value(options, *keys)
+      keys.each do |key|
+        return options[key] if options.key?(key)
+      end
+      nil
+    end
+
+    def debug_header_keys(headers)
+      keys = headers.instance_variable_get(DEBUG_HEADERS_IVAR)
+      return keys if keys
+
+      keys = []
+      headers.instance_variable_set(DEBUG_HEADERS_IVAR, keys)
+      keys
+    rescue FrozenError, TypeError
+      @debug_header_keys_fallback ||= {}
+      @debug_header_keys_fallback[headers.object_id] ||= []
+    end
+
+    def header_value_bytes(value)
+      value ? value.to_s.bytesize : 0
+    end
+
+    def omitted_header_name(header_name)
+      name = header_name.to_s
+      return if name.end_with?('-omitted')
+      return "#{name}-omitted" if name.downcase.include?('footer') || name.downcase.include?('console')
+    end
+
     def footer_position_css
       case Bullet.footer_position
       when 'bottom_left'
@@ -126,12 +163,64 @@ module Bullet
       end
     end
 
-    def set_header(headers, header_name, header_array)
-      # Many proxy applications such as Nginx and AWS ELB limit
-      # the size a header to 8KB, so truncate the list of reports to
-      # be under that limit
-      header_array.pop while JSON.generate(header_array).length > 8 * 1024
-      headers[header_name] = JSON.generate(header_array)
+    def set_header(headers, header_name, header_array, budget = nil, **options)
+      budget = options[:budget] if options.key?(:budget)
+      budget ||= http_headers_budget
+
+      tracked_headers = debug_header_keys(headers)
+      omitted_header = omitted_header_name(header_name)
+      tracked_headers.delete(header_name)
+      tracked_headers.delete(omitted_header) if omitted_header
+      headers.delete(omitted_header) if omitted_header && headers.key?(omitted_header)
+
+      used_bytes = tracked_headers.sum { |name| header_value_bytes(headers[name]) }
+      remaining_bytes = [budget - used_bytes, 0].max
+
+      # Keep the source array untouched: the same array can be inspected by
+      # other notifiers after the HTTP headers have been trimmed.
+      header_array = header_array.dup
+      original_count = header_array.length
+
+      encoded = JSON.generate(header_array)
+      # The smallest fallback is the valid JSON array "[]". If the budget is
+      # below that floor we still emit it rather than invalid JSON, and the
+      # companion overflow count is skipped when it cannot fit.
+      while encoded.bytesize > remaining_bytes && !header_array.empty?
+        header_array.pop
+        encoded = JSON.generate(header_array)
+      end
+
+      headers[header_name] = encoded
+      tracked_headers << header_name
+
+      omitted_count = original_count - header_array.length
+      if omitted_header && omitted_count > 0
+        count_value = omitted_count.to_s
+        while encoded.bytesize + count_value.bytesize > remaining_bytes && !header_array.empty?
+          header_array.pop
+          encoded = JSON.generate(header_array)
+          omitted_count += 1
+          count_value = omitted_count.to_s
+        end
+        if encoded.bytesize + count_value.bytesize <= remaining_bytes
+          headers[omitted_header] = count_value
+          tracked_headers << omitted_header
+        end
+      end
+
+      encoded
+    end
+
+    def http_headers_budget
+      value = instance_variable_defined?(:@http_headers_budget) && @http_headers_budget ? @http_headers_budget : Bullet.http_headers_budget
+      Integer(value)
+    rescue ArgumentError, TypeError
+      DEFAULT_HTTP_HEADERS_BUDGET
+    end
+
+    def http_headers_priority
+      value = instance_variable_defined?(:@http_headers_priority) && @http_headers_priority ? @http_headers_priority : Bullet.http_headers_priority
+      value.to_s.downcase.include?('console') ? :console : :footer
     end
 
     def skip_html_injection?(request)

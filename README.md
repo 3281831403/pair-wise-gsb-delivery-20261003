@@ -72,6 +72,8 @@ config.after_initialize do
   Bullet.footer_position = 'bottom_left'  # or 'bottom_right', 'top_left', 'top_right'
   Bullet.skip_html_injection = false
   Bullet.skip_http_headers = false
+  Bullet.http_headers_budget = 8 * 1024
+  Bullet.http_headers_priority = :footer # or :console
   Bullet.stacktrace_includes = [ 'your_gem', 'your_middleware' ]
   Bullet.stacktrace_excludes = [ 'their_gem', 'their_middleware', ['my_file.rb', 'my_method'], ['my_file.rb', 16..20] ]
   Bullet.slack = { webhook_url: 'http://some.slack.url', channel: '#default', username: 'notifier' }
@@ -101,6 +103,8 @@ The code above will enable all of the Bullet notification systems:
 * `Bullet.footer_position`: position of the footer on the page. Valid values are 'bottom_left' (default), 'bottom_right', 'top_left', or 'top_right'. This is useful when the default position clashes with browser UI elements like Chrome's URL preview.
 * `Bullet.skip_html_injection`: prevents Bullet from injecting code into the returned HTML. This must be false for receiving alerts, showing the footer or console logging.
 * `Bullet.skip_http_headers`: don't add headers to API requests, and remove the javascript that relies on them. Note that this prevents bullet from logging warnings to the browser console or updating the footer.
+* `Bullet.http_headers_budget`: total byte budget shared by the `X-bullet-footer-text` and `X-bullet-console-text` JSON headers. The default is 8 KB. Only diagnostic headers written by Bullet count toward this budget; ordinary response headers and the body do not.
+* `Bullet.http_headers_priority`: which diagnostic channel to fill first when the shared budget is tight. `:footer` and `:console` are accepted; the default is `:footer`.
 * `Bullet.stacktrace_includes`: include paths with any of these substrings in the stack trace, even if they are not in your main app
 * `Bullet.stacktrace_excludes`: ignore paths with any of these substrings in the stack trace, even if they are not in your main app.
    Each item can be a string (match substring), a regex, or an array where the first item is a path to match, and the second
@@ -110,6 +114,10 @@ The code above will enable all of the Bullet notification systems:
 * `Bullet.raise`: raise errors, useful for making your specs fail unless they have optimized queries
 * `Bullet.always_append_html_body`: always append the html body even if no notifications are present. Note: `console` or `add_footer` must also be true. Useful for Single Page Applications where the initial page load might not have any notifications present.
 * `Bullet.skip_user_in_notification`: exclude the OS user (`whoami`) from notifications.
+
+When both HTTP debug headers are enabled, they share `Bullet.http_headers_budget` measured in the actual UTF-8 bytes sent. Entries are dropped from the end of each list, so the remaining entries keep their original order and the JSON array format is unchanged. If entries are dropped, the channel also gets an `-omitted` companion header, such as `X-bullet-console-text-omitted: 1`. Those count headers are included in the budget. Other enabled notifiers still receive the complete, untrimmed notification list.
+
+The smallest valid JSON array is `[]`. If the configured budget is too small to fit even that summary plus an overflow count, the fallback is to keep valid `[]` header values and omit the companion count header when it cannot fit. At least 2 bytes per channel are therefore required for valid JSON, and extremely small budgets can fall short of that floor. Complete diagnostics remain available through non-HTTP notifiers.
 
 
 Bullet also allows you to disable any of its detectors.

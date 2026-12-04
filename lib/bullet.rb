@@ -295,6 +295,31 @@ module Bullet
       UniformNotifier.active_notifiers.include?(UniformNotifier::JavascriptConsole)
     end
 
+    def http_headers_budget
+      defined?(@http_headers_budget) && @http_headers_budget ? @http_headers_budget : 8 * 1024
+    end
+
+    def http_headers_budget=(value)
+      @http_headers_budget = value
+    end
+
+    def http_headers_priority
+      @http_headers_priority
+    end
+
+    def http_headers_priority=(value)
+      @http_headers_priority = value
+    end
+
+    alias http_header_budget http_headers_budget
+    alias http_header_budget= http_headers_budget=
+    alias http_headers_limit http_headers_budget
+    alias http_headers_limit= http_headers_budget=
+    alias http_header_priority http_headers_priority
+    alias http_header_priority= http_headers_priority=
+    alias header_priority http_headers_priority
+    alias header_priority= http_headers_priority=
+
     def footer_position
       @footer_position || 'bottom_left'
     end

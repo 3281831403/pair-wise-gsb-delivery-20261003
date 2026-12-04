@@ -1,5 +1,7 @@
 ## Unreleased
 
+* Share the HTTP diagnostic header budget across footer and console output by encoded byte size, keep the priority channel, and report per-channel omitted entry counts.
+
 ## 8.3.1 (10/24/2026)
 
 * Avoid redefining the `footer_position` getter

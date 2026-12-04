@@ -358,6 +358,47 @@ module Bullet
         expected_res = (['a' * 1_024] * 7).to_json
         expect(middleware.send(:set_header, {}, 'Dummy-Header', long_header)).to eq(expected_res)
       end
+
+      it 'shares the byte budget across debug headers and keeps the first channel' do
+        headers = {}
+        rows = ['字' * 1_510]
+
+        middleware.send(:set_header, headers, 'X-bullet-footer-text', rows)
+        middleware.send(:set_header, headers, 'X-bullet-console-text', rows)
+
+        expect(JSON.parse(headers['X-bullet-footer-text'])).to eq(rows)
+        expect(JSON.parse(headers['X-bullet-console-text'])).to eq([])
+        expect(headers['X-bullet-console-text-omitted']).to eq('1')
+        expect(headers.values.sum(&:bytesize)).to be <= 8 * 1024
+      end
+
+      it 'does not mutate the supplied rows or count ordinary response headers' do
+        headers = { 'X-Trace' => 'a' * 5_000 }
+        rows = ['字' * 1_510]
+
+        middleware.send(:set_header, headers, 'X-bullet-console-text', rows)
+
+        expect(rows).to eq(['字' * 1_510])
+        expect(headers['X-Trace']).to eq('a' * 5_000)
+        expect(JSON.parse(headers['X-bullet-console-text'])).to eq(rows)
+      end
+
+      it 'uses the configured shared budget' do
+        previous_budget = Bullet.http_headers_budget
+        Bullet.http_headers_budget = 4 * 1024
+
+        begin
+          headers = {}
+          rows = ['字' * 1_510]
+
+          middleware.send(:set_header, headers, 'X-bullet-footer-text', rows)
+          middleware.send(:set_header, headers, 'X-bullet-console-text', rows)
+
+          expect(headers.values.sum(&:bytesize)).to be <= 4 * 1024
+        ensure
+          Bullet.http_headers_budget = previous_budget
+        end
+      end
     end
 
     describe '#response_body' do
