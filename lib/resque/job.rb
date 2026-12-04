@@ -1,3 +1,5 @@
+require 'resque/job/report'
+
 module Resque
   # A Resque::Job represents a unit of work. Each job lives on a
   # single queue and has an associated payload object. The payload
@@ -66,6 +68,10 @@ module Resque
     # The worker object which is currently processing this job.
     attr_accessor :worker
 
+    # Optional reporter used by #perform. A reporter can also be supplied
+    # directly to #perform_with_report.
+    attr_accessor :reporter
+
     # The name of the queue from which this job was pulled (or is to be
     # placed)
     attr_reader :queue
@@ -77,6 +83,7 @@ module Resque
       @queue = queue
       @payload = payload
       @failure_hooks_ran = false
+      @last_execution_report = nil
     end
 
     # Creates a job by placing it on a queue. Expects a string queue
@@ -148,62 +155,163 @@ module Resque
     # Calls #perform on the class given in the payload with the
     # arguments given in the payload.
     def perform
-      job = payload_class
-      job_args = args || []
-      job_was_performed = false
+      perform_with_report(@reporter).result
+    end
+
+    # Runs the job and returns an ExecutionReport describing every phase
+    # which was actually entered. The legacy #perform entry point keeps
+    # returning only true or false.
+    def perform_with_report(reporter = nil, &block)
+      if reporter.is_a?(Hash)
+        reporter = reporter[:reporter] || reporter[:report]
+      end
+      reporter ||= @reporter
+      reporter ||= Resque.job_reporter if Resque.respond_to?(:job_reporter)
+      report = ExecutionReport.new(self, reporter)
+      @last_execution_report = report
+      result = nil
+      canceled = false
+      escaped_error = nil
+      always_error = nil
+
+      report.start
 
       begin
-        # Execute before_perform hook. Abort the job gracefully if
-        # Resque::Job::DontPerform is raised.
+        job = payload_class
+        job_args = args || []
+
+        report.enter_phase(:before_perform)
         begin
           before_hooks.each do |hook|
-            job.send(hook, *job_args)
-          end
-        rescue DontPerform
-          return false
-        end
-
-        # Execute the job. Do it in an around_perform hook if available.
-        if around_hooks.empty?
-          job.perform(*job_args)
-          job_was_performed = true
-        else
-          # We want to nest all around_perform plugins, with the last one
-          # finally calling perform
-          stack = around_hooks.reverse.inject(nil) do |last_hook, hook|
-            if last_hook
-              lambda do
-                job.send(hook, *job_args) { last_hook.call }
-              end
+            begin
+              report.enter_hook(:before_perform, hook)
+              job.send(hook, *job_args)
+            rescue DontPerform
+              report.cancel_hook(:before_perform, hook)
+              report.skip_phase(:around_perform, :perform, :after_perform)
+              result = false
+              canceled = true
+              break
+            rescue Exception => e
+              report.fail_hook(:before_perform, hook, e)
+              report.note_failure_origin(:before_perform, hook, e)
+              report.skip_phase(:around_perform, :perform, :after_perform)
+              raise
             else
-              lambda do
-                job.send(hook, *job_args) do
-                  result = job.perform(*job_args)
-                  job_was_performed = true
-                  result
-                end
-              end
+              report.complete_hook(:before_perform, hook)
             end
           end
-          stack.call
+        ensure
+          if report.phase(:before_perform).entered? &&
+             !report.phase(:before_perform).failed? &&
+             !report.phase(:before_perform).canceled?
+            report.complete_phase(:before_perform)
+          end
         end
 
-        # Execute after_perform hook
-        after_hooks.each do |hook|
-          job.send(hook, *job_args)
+        unless canceled
+          # Execute the job. Do it in an around_perform hook if available.
+          if around_hooks.empty?
+            run_body(job, job_args, report)
+          else
+            report.enter_phase(:around_perform)
+            run_around_hooks(job, job_args, report, 0)
+            if report.phase(:around_perform).status == :entered
+              report.complete_phase(:around_perform)
+            end
+          end
+
+          report.enter_phase(:after_perform)
+          begin
+            after_hooks.each do |hook|
+              begin
+                report.enter_hook(:after_perform, hook)
+                job.send(hook, *job_args)
+              rescue Exception => e
+                report.fail_hook(:after_perform, hook, e)
+                report.note_failure_origin(:after_perform, hook, e, :only_if_unset => true)
+                raise
+              else
+                report.complete_hook(:after_perform, hook)
+              end
+            end
+          ensure
+            if report.phase(:after_perform).entered? && !report.phase(:after_perform).failed?
+              report.complete_phase(:after_perform)
+            end
+          end
         end
 
-        # Return true if the job was performed
-        return job_was_performed
-
-      # If an exception occurs during the job execution, look for an
-      # on_failure hook then re-raise.
-      rescue Object => e
-        run_failure_hooks(e)
-        raise e
+        result = report.performed?
+        report
+      rescue Exception => e
+        escaped_error = e
+        report.skip_phase(:after_perform) unless report.phase(:after_perform).entered?
+        report.note_failure_origin(:job, nil, e, :only_if_unset => true)
+        begin
+          run_failure_hooks(e, report)
+        rescue Exception => failure_error
+          escaped_error = failure_error
+          report.note_failure_origin(:on_failure, nil, failure_error, :only_if_unset => true)
+          raise
+        end
+        raise
       ensure
-        run_always_hooks($!)
+        begin
+          run_always_hooks(escaped_error, report)
+        rescue Exception => e
+          always_error = e
+          report.note_failure_origin(:always, nil, e, :only_if_unset => true)
+          raise
+        ensure
+          report.finish(result, escaped_error || always_error)
+          report.notify_finished
+          block.call(report) if block
+        end
       end
+    end
+
+    # The report produced by the most recent #perform or #perform_with_report.
+    def execution_report
+      @last_execution_report
+    end
+    alias last_execution_report execution_report
+    alias last_report execution_report
+    alias perform_report execution_report
+    alias report execution_report
+    alias execution execution_report
+    alias attempt execution_report
+
+    def status
+      execution_report
+    end
+
+    def perform_with_status(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_with_execution_report(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_and_report(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_with_result(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_with_execution(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_with_details(reporter = nil, &block)
+      perform_with_report(reporter, &block)
+    end
+
+    def perform_with_outcome(reporter = nil, &block)
+      perform_with_report(reporter, &block)
     end
 
     # Returns the actual class constant represented in this job's payload.
@@ -284,11 +392,27 @@ module Resque
       @always_hooks ||= Plugin.always_hooks(payload_class)
     end
 
-    def run_failure_hooks(exception)
+    def run_failure_hooks(exception, report = nil)
       begin
         job_args = args || []
         if has_payload_class?
-          failure_hooks.each { |hook| payload_class.send(hook, exception, *job_args) } unless @failure_hooks_ran
+          unless @failure_hooks_ran
+            report.enter_phase(:on_failure) if report
+            failure_hooks.each do |hook|
+              begin
+                report.enter_hook(:on_failure, hook) if report
+                payload_class.send(hook, exception, *job_args)
+              rescue Exception => e
+                report.fail_hook(:on_failure, hook, e) if report
+                raise
+              else
+                report.complete_hook(:on_failure, hook) if report
+              end
+            end
+            report.complete_phase(:on_failure) if report
+          end
+        elsif report
+          report.skip_phase(:on_failure)
         end
       rescue Exception => e
         error_message = "Additional error (#{e.class}: #{e}) occurred in running failure hooks for job #{inspect}\n" \
@@ -299,9 +423,25 @@ module Resque
       end
     end
 
-    def run_always_hooks(job_failure = nil)
+    def run_always_hooks(job_failure = nil, report = nil)
       job_args = args || []
-      always_hooks.each { |hook| payload_class.send(hook, *job_args) } if has_payload_class?
+      if has_payload_class?
+        report.enter_phase(:always) if report
+        always_hooks.each do |hook|
+          begin
+            report.enter_hook(:always, hook) if report
+            payload_class.send(hook, *job_args)
+          rescue Exception => e
+            report.fail_hook(:always, hook, e) if report
+            raise
+          else
+            report.complete_hook(:always, hook) if report
+          end
+        end
+        report.complete_phase(:always) if report
+      elsif report
+        report.skip_phase(:always)
+      end
     rescue Exception => e
       if job_failure
         error_message = "Additional error (#{e.class}: #{e}) occurred in running always hooks for job #{inspect}\n" \
@@ -309,6 +449,62 @@ module Resque
         raise RuntimeError.new(error_message)
       end
       raise e
+    end
+
+    private
+
+    def run_body(job, job_args, report)
+      report.enter_phase(:perform)
+      begin
+        value = job.perform(*job_args)
+      rescue Exception => e
+        report.fail_phase(:perform, e)
+        report.note_failure_origin(:perform, nil, e)
+        raise
+      else
+        report.complete_phase(:perform, value)
+        value
+      end
+    end
+
+    def run_around_hooks(job, job_args, report, index)
+      hooks = around_hooks
+      return run_body(job, job_args, report) if index >= hooks.length
+
+      hook = hooks[index]
+      yielded = false
+
+      begin
+        report.enter_hook(:around_perform, hook)
+        value = job.send(hook, *job_args) do
+          yielded = true
+          report.mark_hook_yielded(:around_perform, hook)
+          run_around_hooks(job, job_args, report, index + 1)
+        end
+      rescue Exception => e
+        report.fail_hook(:around_perform, hook, e, :yielded => yielded)
+        report.note_failure_origin(:around_perform, hook, e, :only_if_unset => true)
+        unless yielded
+          report.skip_phase(:perform, :after_perform)
+          skip_remaining_around_hooks(report, hooks, index + 1)
+        end
+        raise
+      else
+        if yielded
+          report.complete_hook(:around_perform, hook, value, :yielded => true)
+        else
+          report.short_circuit_hook(:around_perform, hook)
+          report.skip_phase(:perform)
+          skip_remaining_around_hooks(report, hooks, index + 1)
+        end
+        value
+      end
+    end
+
+    def skip_remaining_around_hooks(report, hooks, index)
+      hooks[index..-1].to_a.each do |hook|
+        report.skip_hook(:around_perform, hook)
+      end
     end
   end
 end

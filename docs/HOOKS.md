@@ -223,3 +223,50 @@ class MyJob
   end
 end
 ```
+
+Execution Reports
+-----------------
+
+`Job#perform` keeps its existing contract: it returns `true` when the job
+body completed, `false` when a `before_perform` hook canceled the attempt or
+an `around_perform` hook returned without yielding, and raises when an error
+escaped the attempt.
+
+When callers need to know *why* an attempt ended, use
+`Job#perform_with_report`. It accepts an optional reporter and returns a
+`Resque::Job::ExecutionReport`; if an exception escapes, the same report is
+available through `Job#execution_report`.
+
+``` ruby
+job = Resque::Job.new(:mailers, 'class' => 'SendEmail', 'args' => [42])
+report = job.perform_with_report
+
+report.performed?          # body completed
+report.body_entered?       # body was actually invoked
+report.decision            # :performed, :canceled, :short_circuited or :failed
+report.deciding_phase      # e.g. :before_perform, :around_perform, :perform
+report.decision_hook       # the specific hook, when one made the decision
+report.entered_phases      # phases reached by this attempt
+report.skipped_phases      # phases never reached
+report.phase(:always)      # per-phase status and hook records
+report.summary.to_h        # counters and classification, including
+                           # perform_failure: true only when the body failed
+```
+
+`Resque::Job::ExecutionSummary.combine(reports)` (also
+`ExecutionReport.summarize(reports)`) returns the same classification over
+several attempts without counting a before cancel or an around short circuit
+as a body failure.
+
+An error in `after_perform` or `always` does not erase the fact that the
+body ran: the report keeps `body_entered?` and `body_completed?` true while
+`deciding_phase` identifies the hook which actually ended the attempt. The
+`ExecutionReport#entered_path` and `#entered_hooks` collections show what
+really happened; `#skipped_phases` and `#skipped_hooks` show what did not.
+
+A reporter can be passed directly or assigned with `Job#reporter`,
+`Worker#job_reporter`, or the `Resque.job_reporter` default.
+`Resque::Job::Reporter` provides callbacks such as
+`started`, `phase_entered`, `hook_failed`, `decision`, and `finished`. A
+worker exposes the most recent report as `Worker#last_job_report` and
+continues to use its normal processed/failed statistics.

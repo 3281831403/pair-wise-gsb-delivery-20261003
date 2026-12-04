@@ -62,6 +62,19 @@ module Resque
     # registered in the application. Otherwise, forked workers exit with `exit!`
     attr_accessor :run_at_exit_hooks
 
+    # Optional reporter which receives an ExecutionReport for each job.
+    attr_writer :job_reporter
+
+    def job_reporter
+      return @job_reporter if defined?(@job_reporter)
+      Resque.job_reporter if Resque.respond_to?(:job_reporter)
+    end
+
+    # The ExecutionReport for the most recently processed job, when available.
+    attr_reader :last_job_report
+    alias last_execution_report last_job_report
+    alias execution_report last_job_report
+
     attr_writer :fork_per_job
     attr_writer :hostname
     attr_writer :to_s
@@ -339,6 +352,8 @@ module Resque
 
     # Processes a given job in the child.
     def perform(job)
+      @last_job_report = nil
+      job.reporter ||= job_reporter if job.respond_to?(:reporter) && job.respond_to?(:reporter=)
       begin
         if fork_per_job?
           reconnect
@@ -350,6 +365,7 @@ module Resque
       else
         log_with_severity :info, "done: #{job.inspect}"
       ensure
+        @last_job_report = job.execution_report if job.respond_to?(:execution_report)
         yield job if block_given?
       end
     end

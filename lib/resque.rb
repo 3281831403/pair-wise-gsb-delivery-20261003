@@ -195,6 +195,9 @@ module Resque
   # Set or retrieve the current logger object
   attr_accessor :logger
 
+  # Optional default reporter used by Job#perform_with_report and workers.
+  attr_accessor :job_reporter
+
   DEFAULT_HEARTBEAT_INTERVAL = 60
   DEFAULT_PRUNE_INTERVAL = DEFAULT_HEARTBEAT_INTERVAL * 5
 
