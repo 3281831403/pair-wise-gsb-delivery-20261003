@@ -47,6 +47,7 @@ class Net::LDAP::Entry
   def initialize(dn = nil) #:nodoc:
     @myhash = {}
     @myhash[:dn] = [dn]
+    @attribute_provenance = {}
   end
 
   ##
@@ -87,6 +88,16 @@ class Net::LDAP::Entry
       name = name[0..-2] if name[-1] == ?=
       name.to_sym
     end
+
+    ##
+    # Returns the canonical identity of an LDAP attribute description. The
+    # attribute type and every option are case-insensitive, and options are
+    # unordered. For example, +cn;LANG-en;phonetic+ and
+    # +CN;phonetic;lang-en+ have the same identity:
+    # +cn;lang-en;phonetic+.
+    def attribute_description(name)
+      Net::LDAP::Dataset.attribute_description(name)
+    end
   end
 
   ##
@@ -101,7 +112,7 @@ class Net::LDAP::Entry
   #   entry["foo"] = 12345  # => [12345]
   #   entry.foo             # => [12345]
   def []=(name, value)
-    @myhash[self.class.attribute_name(name)] = Kernel::Array(value)
+    assign_attribute(name, Kernel::Array(value))
   end
 
   ##
@@ -109,8 +120,26 @@ class Net::LDAP::Entry
   # is canonicalized prior to reading. Returns an empty array if the
   # attribute does not exist.
   def [](name)
-    name = self.class.attribute_name(name)
-    @myhash[name] || []
+    description = self.class.attribute_description(name)
+    exact = self.class.attribute_name(name)
+    matches = []
+
+    @myhash.each do |attribute, attribute_values|
+      if self.class.attribute_description(attribute) == description
+        matches << [attribute, attribute_values]
+      end
+    end
+
+    if matches.size == 1 && matches.first[0] == exact
+      return matches.first[1]
+    end
+
+    values = []
+    matches.each do |_attribute, attribute_values|
+      values.concat(attribute_values)
+    end
+
+    values
   end
 
   ##
@@ -119,6 +148,12 @@ class Net::LDAP::Entry
   # not exist.
   def first(name)
     self[name].first
+  end
+
+  ##
+  # Returns the canonical identity for an attribute description.
+  def attribute_description(name)
+    self.class.attribute_description(name)
   end
 
   ##
@@ -132,6 +167,47 @@ class Net::LDAP::Entry
   def attribute_names
     @myhash.keys
   end
+
+  ##
+  # Returns the original spelling and source line for every value selected by
+  # the provided attribute description. Values from attributes whose options
+  # differ only in case or order are returned in the order in which those
+  # attributes occur in the entry.
+  def attribute_provenance(name)
+    description = self.class.attribute_description(name)
+    result = []
+
+    @myhash.each do |attribute, values|
+      next unless self.class.attribute_description(attribute) == description
+
+      records = @attribute_provenance[attribute] || []
+      values.each_with_index do |_value, index|
+        record = records[index]
+        result << (record ? [record[0], record[1]] : [attribute.to_s, nil])
+      end
+    end
+
+    result
+  end
+  alias_method :provenance, :attribute_provenance
+
+  ##
+  # Returns each selected value together with its original spelling and
+  # source line.
+  def values_with_provenance(name)
+    values = self[name]
+    records = attribute_provenance(name)
+
+    values.each_with_index.map do |value, index|
+      record = records[index] || [name.to_s, nil]
+      {
+        :value => value,
+        :attribute_name => record[0],
+        :line => record[1]
+      }
+    end
+  end
+  alias_method :attribute_values_with_provenance, :values_with_provenance
 
   ##
   # Creates a duplicate of the internal Hash containing the attributes
@@ -149,16 +225,35 @@ class Net::LDAP::Entry
   def each # :yields: attribute-name, data-values-array
     return unless block_given?
     attribute_names.each do|a|
-      attr_name, values = a, self[a]
+      attr_name, values = a, @myhash[a]
       yield attr_name, values
     end
   end
   alias_method :each_attribute, :each
 
   ##
-  # Converts the Entry to an LDIF-formatted String
-  def to_ldif
-    Net::LDAP::Dataset.from_entry(self).to_ldif_string
+  # Converts the Entry to an LDIF-formatted String.
+  #
+  # With no arguments the historical output is preserved. Pass
+  # <tt>:canonical</tt> (or <tt>:attribute_names => :canonical</tt>) to
+  # normalize option case and order, or pass <tt>:source</tt> (or
+  # <tt>:preserve_source => true</tt>) to write values under the spelling
+  # that was read from the source record.
+  def to_ldif(options = nil, **keyword_options)
+    Net::LDAP::Dataset.from_entry(self).
+      to_ldif_string(options, **keyword_options)
+  end
+
+  ##
+  # Converts the Entry to LDIF using canonical attribute descriptions.
+  def to_ldif_canonical
+    to_ldif(:canonical)
+  end
+
+  ##
+  # Converts the Entry to LDIF using the source spelling of each value.
+  def to_ldif_with_source_names
+    to_ldif(:source)
   end
 
   def respond_to?(sym, include_all = false) #:nodoc:
@@ -188,6 +283,25 @@ class Net::LDAP::Entry
     attribute_names.include?(attr_name)
   end
   private :valid_attribute?
+
+  ##
+  # Assigns values and records where each value came from. Used internally by
+  # Dataset when converting an LDIF record to an Entry.
+  def assign_attribute(name, values, provenance = nil) #:nodoc:
+    attribute = self.class.attribute_name(name)
+    values = Kernel::Array(values)
+    @myhash[attribute] = values
+    @attribute_provenance[attribute] =
+      provenance || values.map { [name.to_s, nil] }
+    values
+  end
+
+  ##
+  # Returns provenance for one stored attribute key, not for an equivalently
+  # described group of keys.
+  def provenance_for_key(attribute) #:nodoc:
+    @attribute_provenance[attribute] || []
+  end
 
   # Returns true if the symbol ends with an equal sign.
   def setter?(sym)
