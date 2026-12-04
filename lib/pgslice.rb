@@ -12,6 +12,16 @@ require_relative "pgslice/helpers"
 require_relative "pgslice/table"
 require_relative "pgslice/version"
 
+# fill engine
+require_relative "pgslice/fill/key"
+require_relative "pgslice/fill/conditions"
+require_relative "pgslice/fill/statement"
+require_relative "pgslice/fill/progress"
+require_relative "pgslice/fill/executor"
+require_relative "pgslice/fill/plan"
+require_relative "pgslice/fill/numeric_plan"
+require_relative "pgslice/fill/composite_plan"
+
 # commands
 require_relative "pgslice/cli"
 require_relative "pgslice/cli/add_partitions"

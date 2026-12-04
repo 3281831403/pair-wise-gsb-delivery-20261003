@@ -135,6 +135,50 @@ module PgSlice
       (execute(query)[0]["min"] || 1).to_i
     end
 
+    # Smallest and largest composite key matching the current conditions.
+    # Returns [nil, nil] when the source has no candidate rows.
+    def composite_key_bounds(primary_key, conditions)
+      key_cols = primary_key.map { |c| quote_ident(c) }.join(", ")
+      query = "SELECT (#{key_cols}) AS key FROM #{quote_table}"
+      query = apply_fill_conditions(query, conditions)
+      query << " ORDER BY (#{key_cols}) ASC LIMIT 1"
+      min_row = execute(query)[0]
+
+      return [nil, nil] unless min_row
+
+      max_query = "SELECT (#{key_cols}) AS key FROM #{quote_table}"
+      max_query = apply_fill_conditions(max_query, conditions)
+      max_query << " ORDER BY (#{key_cols}) DESC LIMIT 1"
+      max_row = execute(max_query)[0]
+
+      [Fill::Key.cast(parse_row_value(min_row["key"])), Fill::Key.cast(parse_row_value(max_row["key"]))]
+    end
+
+    # Next batch of distinct composite keys strictly after +after+,
+    # never crossing the snapshot upper bound.
+    def composite_key_window(primary_key, conditions, after:, limit:, upper_bound:)
+      key_cols = primary_key.map { |c| quote_ident(c) }.join(", ")
+      key_row = "(#{key_cols})"
+      query = "SELECT DISTINCT #{key_row} AS key FROM #{quote_table}"
+      query = apply_fill_conditions(query, conditions)
+
+      params = []
+      extra = []
+      if after
+        extra << "#{key_row} > (#{primary_key.map.with_index { |_, i| "$#{params.length + i + 1}" }.join(", ")})"
+        params.concat(after.to_a)
+      end
+      if upper_bound
+        extra << "#{key_row} <= (#{primary_key.map.with_index { |_, i| "$#{params.length + i + 1}" }.join(", ")})"
+        params.concat(upper_bound.to_a)
+      end
+      query << " WHERE #{extra.join(" AND ")}" if extra.any?
+      query << " ORDER BY #{key_row} ASC LIMIT $#{params.length + 1}"
+      params << limit
+
+      execute(query, params).map { |row| Fill::Key.cast(parse_row_value(row["key"])) }
+    end
+
     # ensure this returns partitions in the correct order
     def partitions
       query = <<~SQL
@@ -204,6 +248,36 @@ module PgSlice
     end
 
     protected
+
+    def apply_fill_conditions(query, conditions)
+      parts = conditions.parts(method(:quote_ident), method(:sql_date))
+      return query if parts.empty?
+
+      "#{query} WHERE #{parts.map(&:sql).join(" AND ")}"
+    end
+
+    # Row constructors come back from the pg driver as strings like "(1,2)"
+    # when the whole tuple is selected.
+    def parse_row_value(value)
+      if value.is_a?(String) && value.start_with?("(") && value.end_with?(")")
+        value[1..-2].split(",").map { |part| cast_key_part(part) }
+      elsif value.is_a?(Array)
+        value.map { |part| cast_key_part(part) }
+      else
+        cast_key_part(value)
+      end
+    end
+
+    def cast_key_part(part)
+      return part if part.nil?
+      return part unless part.is_a?(String)
+
+      if /\A-?\d+\z/.match?(part)
+        part.to_i
+      else
+        part
+      end
+    end
 
     def abort(message)
       PgSlice::CLI.instance.send(:abort, message)

@@ -1,3 +1,10 @@
+## 0.8.0 (unreleased)
+
+- Added composite primary key support to `fill` with keyset pagination
+- Added `--resume` to continue a fill from the last confirmed key
+- Added `--progress` to print snapshot, batch ranges and resume key as JSON
+- Fill progress is no longer inferred from the destination max key for composite keys
+
 ## 0.7.2 (2026-01-05)
 
 - Added support for Ruby 4.0

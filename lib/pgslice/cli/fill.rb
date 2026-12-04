@@ -6,6 +6,8 @@ module PgSlice
     option :source_table, desc: "Source table"
     option :dest_table, desc: "Destination table"
     option :start, type: :numeric, desc: "Primary key to start"
+    option :resume, type: :string, desc: "Composite resume key, e.g. tenant_id,record_id"
+    option :progress, type: :boolean, default: false, desc: "Print fill progress as JSON"
     option :where, desc: "Conditions to filter"
     option :sleep, type: :numeric, default: 0, desc: "Seconds to sleep between batches"
     def fill(table)
@@ -48,65 +50,66 @@ module PgSlice
       schema_table = period && declarative ? partitions.last : table
       abort "No partitions to fill" unless schema_table
 
-      primary_key = schema_table.primary_key[0]
-      abort "No primary key" unless primary_key
+      primary_key = schema_table.primary_key
+      abort "No primary key" unless primary_key.any?
 
-      max_source_id = nil
+      conditions = PgSlice::Fill::Conditions.new(
+        time_field: starting_time ? field : nil,
+        time_cast: cast,
+        starting_time: starting_time,
+        ending_time: ending_time,
+        where: options[:where]
+      )
+
+      executor = PgSlice::Fill::Executor.new(self)
+      columns = source_table.columns
+      common = {
+        source: source_table,
+        dest: dest_table,
+        columns: columns,
+        primary_key: primary_key,
+        conditions: conditions,
+        batch_size: batch_size,
+        sleep_time: options[:sleep],
+        executor: executor
+      }
+
+      progress =
+        if primary_key.length == 1
+          numeric_fill_plan(common)
+        else
+          composite_fill_plan(common)
+        end
+
+      log_sql progress.marker if progress.marker && !options[:dry_run]
+      log_sql progress.to_json if options[:progress]
+    end
+
+    private
+
+    def numeric_fill_plan(common)
       begin
-        max_source_id = source_table.max_id(primary_key)
+        PgSlice::Fill::NumericPlan.new(
+          **common,
+          start_id: options[:start],
+          swapped: options[:swapped]
+        ).run
       rescue PG::UndefinedFunction
         abort "Only numeric primary keys are supported"
       end
+    end
 
-      max_dest_id =
-        if options[:start]
-          options[:start]
-        elsif options[:swapped]
-          dest_table.max_id(primary_key, where: options[:where], below: max_source_id)
-        else
-          dest_table.max_id(primary_key, where: options[:where])
+    def composite_fill_plan(common)
+      abort "--start only supports numeric primary keys" if options[:start]
+
+      resume_key =
+        if options[:resume]
+          parts = options[:resume].split(",").map(&:strip)
+          abort "Resume key must have #{common[:primary_key].length} parts" unless parts.length == common[:primary_key].length
+          PgSlice::Fill::Key.new(parts)
         end
 
-      if max_dest_id == 0 && !options[:swapped]
-        min_source_id = source_table.min_id(primary_key, field, cast, starting_time, options[:where])
-        max_dest_id = min_source_id - 1 if min_source_id
-      end
-
-      starting_id = max_dest_id
-      fields = source_table.columns.map { |c| quote_ident(c) }.join(", ")
-
-      i = 1
-      batch_count = ((max_source_id - starting_id) / batch_size.to_f).ceil
-
-      if batch_count == 0
-        log_sql "/* nothing to fill */"
-      end
-
-      while starting_id < max_source_id
-        where = "#{quote_ident(primary_key)} > #{quote(starting_id)} AND #{quote_ident(primary_key)} <= #{quote(starting_id + batch_size)}"
-        if starting_time
-          where << " AND #{quote_ident(field)} >= #{sql_date(starting_time, cast)} AND #{quote_ident(field)} < #{sql_date(ending_time, cast)}"
-        end
-        if options[:where]
-          where << " AND #{options[:where]}"
-        end
-
-        query = <<~SQL
-          /* #{i} of #{batch_count} */
-          INSERT INTO #{quote_table(dest_table)} (#{fields})
-              SELECT #{fields} FROM #{quote_table(source_table)}
-              WHERE #{where}
-        SQL
-
-        run_query(query)
-
-        starting_id += batch_size
-        i += 1
-
-        if options[:sleep] > 0 && starting_id <= max_source_id
-          sleep(options[:sleep])
-        end
-      end
+      PgSlice::Fill::CompositePlan.new(**common, resume_key: resume_key).run
     end
   end
 end

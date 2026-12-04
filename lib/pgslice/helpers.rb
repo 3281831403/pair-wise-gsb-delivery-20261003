@@ -83,6 +83,18 @@ module PgSlice
       log_sql
     end
 
+    def dry_run?
+      options[:dry_run]
+    end
+
+    def escape_literal(value)
+      quote(value)
+    end
+
+    def log_nothing
+      log_sql "/* nothing to fill */"
+    end
+
     def run_queries_without_transaction(queries)
       queries.each do |query|
         run_query(query)

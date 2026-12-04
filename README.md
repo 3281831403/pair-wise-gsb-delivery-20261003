@@ -247,6 +247,38 @@ To undo swap, use:
 pgslice unswap <table>
 ```
 
+## Composite Primary Keys
+
+For tables whose primary key has more than one column (such as a tenant id
+plus a local record id), `fill` uses keyset pagination instead of numeric
+ranges. Each run:
+
+1. Takes a snapshot of the smallest and largest key that match the current
+   `--where` filter and the predeclared partition time boundary
+2. Pages the source in key order, comparing the full row value with
+   `("tenant_id", "record_id") > ($1, $2)` so keys that share a prefix are
+   ordered correctly
+3. Confirms each key after its row is persisted, which gives a resumable
+   checkpoint even when a batch fails partway through
+
+The destination `MAX(primary key)` is never used to infer progress, so rows
+that exist only in the destination do not cause source rows to be skipped.
+
+Resume a failed run from the last confirmed key:
+
+```sh
+pgslice fill <table> --resume 42,107
+```
+
+The single-column numeric options are unchanged. `--start` only applies to
+tables with a numeric primary key and keeps its original behavior.
+
+Print the snapshot, batch ranges and resume key for a run as JSON:
+
+```sh
+pgslice fill <table> --progress
+```
+
 ## Additional Options
 
 Set the tablespace when adding partitions
