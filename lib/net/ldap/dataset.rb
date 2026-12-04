@@ -164,3 +164,5 @@ class Net::LDAP::Dataset < Hash
     end
   end
 end
+
+require_relative 'ldif/reader'
