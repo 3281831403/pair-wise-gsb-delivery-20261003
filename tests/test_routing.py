@@ -3,6 +3,7 @@ from __future__ import annotations
 import collections.abc as cabc
 import gc
 import sys
+import threading
 import typing as t
 import uuid
 
@@ -705,6 +706,102 @@ def test_rule_emptying():
 def test_rule_unhashable():
     rule = r.Rule("/foo", {"meh": "muh"}, "x", ["POST"], False, "x", True, None)
     pytest.raises(TypeError, hash, rule)
+
+
+def test_rule_factory_add_is_atomic():
+    class Family(r.RuleFactory):
+        def __init__(self, invalid):
+            self.invalid = invalid
+
+        def get_rules(self, map):
+            yield r.Rule("/ok", endpoint="early")
+            yield r.Rule(
+                "/bad/<missing:id>" if self.invalid else "/valid/<int:id>",
+                endpoint="late",
+            )
+
+    url_map = r.Map()
+
+    with pytest.raises(r.RuleFactoryError, match="rule 2.*'late'.*missing"):
+        url_map.add(Family(True))
+
+    assert list(url_map.iter_rules()) == []
+    adapter = url_map.bind("example.com")
+    pytest.raises(NotFound, adapter.match, "/ok")
+
+    url_map.add_batch(Family(False))
+    rules = sorted(url_map.iter_rules(), key=lambda rule: rule.endpoint)
+    assert [rule.endpoint for rule in rules] == ["early", "late"]
+    assert adapter.match("/ok") == ("early", {})
+    assert adapter.match("/valid/2") == ("late", {"id": 2})
+    assert adapter.build("early") == "/ok"
+    assert adapter.build("late", {"id": 2}) == "/valid/2"
+
+
+def test_rule_factory_error_preserves_existing_rules():
+    class InvalidFamily(r.RuleFactory):
+        def get_rules(self, map):
+            yield r.Rule("/new", endpoint="new")
+            yield r.Rule("/bad/<missing:id>", endpoint="bad")
+
+    url_map = r.Map(
+        [
+            r.Rule("/old", endpoint="old", alias=True),
+            r.Rule("/generated", endpoint="generated", build_only=True),
+        ]
+    )
+
+    with pytest.raises(r.RuleFactoryError):
+        url_map.add(InvalidFamily())
+
+    assert [rule.endpoint for rule in url_map.iter_rules()] == [
+        "old",
+        "generated",
+    ]
+    adapter = url_map.bind("example.com")
+    pytest.raises(r.RequestRedirect, adapter.match, "/old")
+    assert adapter.build("generated") == "/generated"
+
+
+def test_rule_factory_add_keeps_concurrent_publication():
+    class SlowFamily(r.RuleFactory):
+        def __init__(self):
+            self.first_rule = threading.Event()
+            self.resume = threading.Event()
+
+        def get_rules(self, map):
+            yield r.Rule("/a1", endpoint="a")
+            self.first_rule.set()
+            assert self.resume.wait(5)
+            yield r.Rule("/a2", endpoint="a2")
+
+    url_map = r.Map()
+    family = SlowFamily()
+    errors = []
+
+    def add_family():
+        try:
+            url_map.add(family)
+        except Exception as e:
+            errors.append(e)
+
+    thread = threading.Thread(target=add_family)
+    thread.start()
+    assert family.first_rule.wait(5)
+
+    try:
+        url_map.add(r.Rule("/b", endpoint="b"))
+    finally:
+        family.resume.set()
+        thread.join(5)
+
+    assert not errors
+    assert not thread.is_alive()
+    assert [rule.endpoint for rule in url_map.iter_rules()] == ["a", "a2", "b"]
+    adapter = url_map.bind("example.com")
+    assert adapter.match("/a1") == ("a", {})
+    assert adapter.match("/a2") == ("a2", {})
+    assert adapter.match("/b") == ("b", {})
 
 
 def test_rule_templates():

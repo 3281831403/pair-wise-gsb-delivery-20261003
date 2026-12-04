@@ -171,6 +171,9 @@ Maps, Rules and Adapters
 .. autoclass:: DuplicateRuleError
     :members:
 
+.. autoclass:: RuleFactoryError
+    :members:
+
 
 Rule Factories
 ==============

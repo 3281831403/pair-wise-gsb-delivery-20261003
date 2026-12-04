@@ -36,6 +36,29 @@ class StateMachineMatcher:
         self._root = State()
         self.merge_slashes = merge_slashes
 
+    def copy(self) -> StateMachineMatcher:
+        """Return a copy of the matcher that can be modified independently."""
+        matcher = type(self)(self.merge_slashes)
+        matcher._root.rules = list(self._root.rules)
+        stack = [(self._root, matcher._root)]
+
+        while stack:
+            source, target = stack.pop()
+
+            for part, source_state in source.static.items():
+                target_state = State()
+                target.static[part] = target_state
+                target_state.rules = list(source_state.rules)
+                stack.append((source_state, target_state))
+
+            for part, source_state in source.dynamic:
+                target_state = State()
+                target.dynamic.append((part, target_state))
+                target_state.rules = list(source_state.rules)
+                stack.append((source_state, target_state))
+
+        return matcher
+
     def add(self, rule: Rule) -> None:
         state = self._root
         for part in rule._parts:

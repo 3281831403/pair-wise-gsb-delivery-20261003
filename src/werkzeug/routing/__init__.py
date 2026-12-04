@@ -119,6 +119,7 @@ from .exceptions import NoMatch as NoMatch
 from .exceptions import RequestAliasRedirect as RequestAliasRedirect
 from .exceptions import RequestPath as RequestPath
 from .exceptions import RequestRedirect as RequestRedirect
+from .exceptions import RuleFactoryError as RuleFactoryError
 from .exceptions import RoutingException as RoutingException
 from .exceptions import WebsocketMismatch as WebsocketMismatch
 from .map import Map as Map

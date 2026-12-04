@@ -26,6 +26,7 @@ from .exceptions import NoMatch
 from .exceptions import RequestAliasRedirect
 from .exceptions import RequestPath
 from .exceptions import RequestRedirect
+from .exceptions import RuleFactoryError
 from .exceptions import WebsocketMismatch
 from .matcher import StateMachineMatcher
 from .rules import _simple_rule_re
@@ -126,6 +127,10 @@ class Map:
         self._rules_by_endpoint: dict[t.Any, list[Rule]] = {}
         self._remap = True
         self._remap_lock = self.lock_class()
+        self._add_lock = self.lock_class()
+        self._add_order_lock = self.lock_class()
+        self._next_add_order = 0
+        self._rule_order: dict[int, tuple[int, int]] = {}
 
         self.default_subdomain = default_subdomain
         self.strict_slashes = strict_slashes
@@ -192,14 +197,137 @@ class Map:
         """Add a new rule or factory to the map and bind it.  Requires that the
         rule is not bound to another map.
 
+        Rules produced by a factory are published together. All of them are
+        expanded, bound, and checked before either the matcher or the endpoint
+        index is changed. If any rule fails, none of the rules from this call
+        are published.
+
         :param rulefactory: a :class:`Rule` or :class:`RuleFactory`
+
+        .. versionchanged:: 3.2
+            Rules from a factory are published atomically. A binding error
+            leaves the matcher and endpoint indexes unchanged.
         """
-        for rule in rulefactory.get_rules(self):
-            rule.bind(self)
-            if not rule.build_only:
-                self._matcher.add(rule)
-            self._rules_by_endpoint.setdefault(rule.endpoint, []).append(rule)
-        self._remap = True
+        with self._add_order_lock:
+            add_order = self._next_add_order
+            self._next_add_order += 1
+
+        rules: list[Rule] = []
+        rule_states: dict[int, tuple[Rule, dict[str, t.Any]]] = {}
+
+        try:
+            candidate_rules = list(rulefactory.get_rules(self))
+
+            for index, rule in enumerate(candidate_rules):
+                rule_id = id(rule)
+
+                if rule_id not in rule_states:
+                    state = dict(rule.__dict__)
+                    state["arguments"] = set(state["arguments"])
+                    rule_states[rule_id] = (rule, state)
+
+                try:
+                    rule.bind(self)
+                except LookupError as e:
+                    raise RuleFactoryError(rulefactory, rule, index, e) from e
+                except Exception as e:
+                    e.add_note(
+                        f"While adding rule {index + 1} for endpoint"
+                        f" {getattr(rule, 'endpoint', None)!r} from"
+                        f" {type(rulefactory).__name__}."
+                    )
+                    raise
+
+                self._rule_order[rule_id] = (add_order, index)
+                rules.append(rule)
+
+            self._publish(rules)
+        except Exception:
+            for rule in rules:
+                self._rule_order.pop(id(rule), None)
+
+            for rule, state in rule_states.values():
+                rule.__dict__.clear()
+                rule.__dict__.update(state)
+
+            raise
+
+    def add_batch(self, rulefactory: RuleFactory) -> None:
+        """Add all rules from a factory as one atomic publication.
+
+        This is the explicit form of :meth:`add` for callers that want to
+        emphasize that a factory may produce several rules. It has the same
+        all-or-nothing behavior.
+
+        .. versionadded:: 3.2
+        """
+        self.add(rulefactory)
+
+    add_all = add_batch
+
+    def _publish(self, rules: list[Rule]) -> None:
+        """Publish fully bound rules against the state at commit time.
+
+        The snapshot is taken while holding the publication lock, after the
+        candidates have been bound. This includes rules published by other
+        calls while these candidates were being prepared.
+        """
+        with self._add_lock:
+            if not rules:
+                self._remap = True
+                return
+
+            staged_matcher = self._matcher.copy()
+
+            for rule in rules:
+                if not rule.build_only:
+                    staged_matcher.add(rule)
+
+            staged_rules_by_endpoint = {
+                endpoint: list(endpoint_rules)
+                for endpoint, endpoint_rules in self._rules_by_endpoint.items()
+            }
+
+            for rule in rules:
+                staged_rules_by_endpoint.setdefault(rule.endpoint, []).append(rule)
+
+            for endpoint_rules in staged_rules_by_endpoint.values():
+                endpoint_rules.sort(key=self._rule_sort_key)
+
+            staged_rules_by_endpoint = dict(
+                sorted(
+                    staged_rules_by_endpoint.items(),
+                    key=lambda item: self._rule_sort_key(item[1][0]),
+                )
+            )
+
+            current_order = max(
+                (self._rule_sort_key(rule) for rule in self._rules),
+                default=(-1, -1),
+            )
+
+            if any(self._rule_sort_key(rule) < current_order for rule in rules):
+                staged_matcher = StateMachineMatcher(self._matcher.merge_slashes)
+
+                for rule in sorted(
+                    (
+                        rule
+                        for endpoint_rules in staged_rules_by_endpoint.values()
+                        for rule in endpoint_rules
+                    ),
+                    key=self._rule_sort_key,
+                ):
+                    if not rule.build_only:
+                        staged_matcher.add(rule)
+
+            self.__dict__.update(
+                _matcher=staged_matcher,
+                _rules_by_endpoint=staged_rules_by_endpoint,
+                _remap=True,
+            )
+
+    def _rule_sort_key(self, rule: Rule) -> tuple[int, int]:
+        return self._rule_order.get(id(rule), (2**63, 0))
 
     def bind(
         self,
@@ -442,17 +570,18 @@ class Map:
         """Called before matching and building to keep the compiled rules
         in the correct order after things changed.
         """
-        if not self._remap:
-            return
-
-        with self._remap_lock:
+        with self._add_lock:
             if not self._remap:
                 return
 
-            self._matcher.update()
-            for rules in self._rules_by_endpoint.values():
-                rules.sort(key=lambda x: x.build_compare_key())
-            self._remap = False
+            with self._remap_lock:
+                if not self._remap:
+                    return
+
+                self._matcher.update()
+                for rules in self._rules_by_endpoint.values():
+                    rules.sort(key=lambda x: x.build_compare_key())
+                self._remap = False
 
     def __repr__(self) -> str:
         rules = self.iter_rules()

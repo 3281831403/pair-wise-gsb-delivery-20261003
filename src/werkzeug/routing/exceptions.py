@@ -12,6 +12,7 @@ if t.TYPE_CHECKING:
     from ..wrappers.response import Response
     from .map import MapAdapter
     from .rules import Rule
+    from .rules import RuleFactory
 
 
 class DuplicateRuleError(Exception):
@@ -35,6 +36,49 @@ class DuplicateRuleError(Exception):
 
     def __str__(self) -> str:
         return repr(self.existing)
+
+
+class RuleFactoryError(LookupError):
+    """Raised when a rule in a factory cannot be bound.
+
+    The exception includes the factory, the failed rule, and its position in
+    the factory's output so the caller can report which declaration failed.
+
+    :param factory: The factory being added.
+    :param rule: The rule that could not be bound.
+    :param index: The zero-based position of the rule in the factory output.
+    :param error: The original binding error.
+
+    .. versionadded:: 3.2
+    """
+
+    def __init__(
+        self,
+        factory: RuleFactory,
+        rule: Rule,
+        index: int,
+        error: Exception,
+    ) -> None:
+        super().__init__(index, rule, error)
+        self.factory = factory
+        """The factory that produced the rule."""
+
+        self.rule = rule
+        """The rule that could not be bound."""
+
+        self.index = index
+        """The zero-based position of the rule in the factory output."""
+
+        self.error = error
+        """The original binding error."""
+
+    def __str__(self) -> str:
+        endpoint = getattr(self.rule, "endpoint", None)
+        rule_string = getattr(self.rule, "rule", None)
+        return (
+            f"Failed to add rule {self.index + 1} for endpoint {endpoint!r}"
+            f" ({rule_string!r}) from {type(self.factory).__name__}: {self.error}"
+        )
 
 
 class RoutingException(Exception):
