@@ -1,5 +1,34 @@
 module PgSlice
   class Table
+    # Reports the columns that make up the identity of a primary key,
+    # separately from any extra values stored by the index via INCLUDE.
+    #
+    # `columns`          - columns that participate in the key identity,
+    #                      in indkey order
+    # `included_columns` - columns only carried along by the index
+    # `determinable`     - whether the catalog made it possible to tell
+    #                      the two groups apart
+    PrimaryKeyInfo = Struct.new(:index_name, :indexdef, :columns, :included_columns, :determinable) do
+      def [](key)
+        case key.to_sym
+        when :index_name then index_name
+        when :indexdef, :index_def then indexdef
+        when :columns, :key_columns then columns
+        when :included_columns, :include_columns, :includes then included_columns
+        when :determinable, :determined then determinable
+        else nil
+        end
+      end
+
+      def determinable?
+        !!determinable
+      end
+
+      def to_a
+        columns
+      end
+    end
+
     attr_reader :schema, :name
 
     def initialize(schema, name)
@@ -58,13 +87,22 @@ module PgSlice
 
     # https://stackoverflow.com/a/20537829
     # TODO can simplify with array_position in Postgres 9.5+
-    def primary_key
+    #
+    # indkey lists every indexed position, including INCLUDE columns.
+    # indnkeyatts says how many of the leading positions are actual key
+    # columns; the remaining ones are payload only stored by the index.
+    # Catalog results without indnkeyatts (older Postgres) fall back to
+    # treating every position as a key column.
+    def primary_key_info
       query = <<~SQL
         SELECT
           pg_attribute.attname,
           format_type(pg_attribute.atttypid, pg_attribute.atttypmod),
           pg_attribute.attnum,
-          pg_index.indkey
+          pg_index.indkey,
+          pg_index.indnkeyatts,
+          pg_index.indexrelid::regclass::text AS index_name,
+          pg_get_indexdef(pg_index.indexrelid) AS indexdef
         FROM
           pg_index, pg_class, pg_attribute, pg_namespace
         WHERE
@@ -77,7 +115,48 @@ module PgSlice
           indisprimary
       SQL
       rows = execute(query, [schema, name])
-      rows.sort_by { |r| r["indkey"].split(" ").index(r["attnum"]) }.map { |r| r["attname"] }
+      return empty_primary_key_info if rows.empty?
+
+      ordered = rows.sort_by { |r| r["indkey"].split(" ").index(r["attnum"].to_s) }
+      names = ordered.map { |r| r["attname"] }
+
+      key_counts = rows.map { |r| r["indnkeyatts"] }.reject { |v| v.nil? || v.to_s.empty? }.uniq
+
+      # older catalogs do not expose indnkeyatts, so every indkey
+      # position is assumed to participate in the key identity
+      if key_counts.empty?
+        build_primary_key_info(ordered, names, [], true)
+      elsif key_counts.length == 1 && valid_key_count?(key_counts.first, names.length)
+        key_count = key_counts.first.to_i
+        build_primary_key_info(ordered, names.first(key_count), names.last(names.length - key_count), true)
+      else
+        # contradictory or out-of-range catalog data: do not guess
+        # which positions belong to the key identity
+        build_primary_key_info(ordered, [], names, false)
+      end
+    end
+
+    # Backwards-compatible view of the discovery: only the real key
+    # columns, in indkey order, never the INCLUDE-only payload columns.
+    def primary_key
+      primary_key_info.columns
+    end
+
+    # One-line, human-readable description of which part of the primary
+    # index is treated as key identity versus stored-only payload, so the
+    # same discovery backs constraint creation, backfilling and diagnostics.
+    def primary_key_diagnostic(info = primary_key_info)
+      location = info.index_name || quote_table
+      if info.columns.empty? && !info.determinable?
+        "/* primary key index #{location} (#{info.indexdef}): cannot distinguish key columns from included columns in #{info.included_columns.join(", ")}; not treating extra fields as the key */"
+      else
+        parts = ["/* primary key index #{location} (#{info.indexdef}): key columns (#{info.columns.join(", ")})"]
+        if info.included_columns.any?
+          parts << "included columns (#{info.included_columns.join(", ")})"
+        end
+        parts << "not determinable" unless info.determinable?
+        "#{parts.join("; ")} */"
+      end
     end
 
     def index_defs
@@ -204,6 +283,20 @@ module PgSlice
     end
 
     protected
+
+    def empty_primary_key_info
+      PrimaryKeyInfo.new(nil, nil, [], [], true)
+    end
+
+    def build_primary_key_info(rows, columns, included_columns, determinable)
+      first = rows.first
+      PrimaryKeyInfo.new(first["index_name"], first["indexdef"], columns, included_columns, determinable)
+    end
+
+    def valid_key_count?(count, total)
+      value = count.to_i
+      value >= 1 && value <= total
+    end
 
     def abort(message)
       PgSlice::CLI.instance.send(:abort, message)

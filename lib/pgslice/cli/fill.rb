@@ -48,8 +48,7 @@ module PgSlice
       schema_table = period && declarative ? partitions.last : table
       abort "No partitions to fill" unless schema_table
 
-      primary_key = schema_table.primary_key[0]
-      abort "No primary key" unless primary_key
+      primary_key = fill_primary_key(schema_table)
 
       max_source_id = nil
       begin
@@ -106,6 +105,21 @@ module PgSlice
         if options[:sleep] > 0 && starting_id <= max_source_id
           sleep(options[:sleep])
         end
+      end
+    end
+
+    no_commands do
+      # Resolve the column used to drive backfill batching from a single
+      # primary key discovery, so included-only payload columns are never
+      # silently treated as the primary key.
+      def fill_primary_key(schema_table)
+        primary_key_info = schema_table.primary_key_info
+        log_sql schema_table.primary_key_diagnostic(primary_key_info)
+
+        abort "Primary key columns cannot be determined for #{schema_table}" unless primary_key_info.determinable?
+        primary_key = primary_key_info.columns[0]
+        abort "No primary key" unless primary_key
+        primary_key
       end
     end
   end

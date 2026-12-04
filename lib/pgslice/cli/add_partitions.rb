@@ -55,7 +55,7 @@ module PgSlice
         fk_defs = []
       end
 
-      primary_key = schema_table.primary_key
+      primary_key = partition_primary_key(schema_table)
       tablespace_str = tablespace.empty? ? "" : " TABLESPACE #{quote_ident(tablespace)}"
 
       added_partitions = []
@@ -78,7 +78,9 @@ module PgSlice
           SQL
         end
 
-        queries << "ALTER TABLE #{quote_table(partition)} ADD PRIMARY KEY (#{primary_key.map { |k| quote_ident(k) }.join(", ")});" if primary_key.any?
+        if primary_key.any?
+          queries << "ALTER TABLE #{quote_table(partition)} ADD PRIMARY KEY (#{primary_key.map { |k| quote_ident(k) }.join(", ")});"
+        end
 
         index_defs.each do |index_def|
           queries << make_index_def(index_def, partition)
@@ -135,6 +137,17 @@ module PgSlice
       end
 
       run_queries(queries) if queries.any?
+    end
+
+    no_commands do
+      # Discover the primary key once and keep the INCLUDE-only payload
+      # out of the constraint created on every new partition.
+      def partition_primary_key(schema_table)
+        primary_key_info = schema_table.primary_key_info
+        log_sql schema_table.primary_key_diagnostic(primary_key_info)
+        abort "Primary key columns cannot be determined for #{schema_table}" unless primary_key_info.determinable?
+        primary_key_info.columns
+      end
     end
   end
 end
