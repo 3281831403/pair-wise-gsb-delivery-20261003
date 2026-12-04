@@ -6,5 +6,6 @@ module Bullet
     autoload :Object, 'bullet/registry/object'
     autoload :Association, 'bullet/registry/association'
     autoload :CallStack, 'bullet/registry/call_stack'
+    autoload :PreloadBatch, 'bullet/registry/preload_batch'
   end
 end

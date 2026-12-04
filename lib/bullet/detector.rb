@@ -7,5 +7,6 @@ module Bullet
     autoload :NPlusOneQuery, 'bullet/detector/n_plus_one_query'
     autoload :UnusedEagerLoading, 'bullet/detector/unused_eager_loading'
     autoload :CounterCache, 'bullet/detector/counter_cache'
+    autoload :BatchUsage, 'bullet/detector/batch_usage'
   end
 end

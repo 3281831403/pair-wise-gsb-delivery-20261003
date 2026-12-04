@@ -175,6 +175,7 @@ module Bullet
       Bullet.state[:bullet_inversed_objects] = Bullet::Registry::Base.new
       Bullet.state[:bullet_eager_loadings] = Bullet::Registry::Association.new
       Bullet.state[:bullet_call_stacks] = Bullet::Registry::CallStack.new
+      Bullet.state[:bullet_preload_batches] = Bullet::Registry::PreloadBatch.new
 
       unless Bullet.state[:bullet_counter_possible_objects]
         Bullet.state[:bullet_counter_possible_objects] = Bullet::Registry::Object.new
@@ -195,6 +196,7 @@ module Bullet
       Bullet.state[:bullet_impossible_objects] = nil
       Bullet.state[:bullet_inversed_objects] = nil
       Bullet.state[:bullet_eager_loadings] = nil
+      Bullet.state[:bullet_preload_batches] = nil
 
       Bullet.state[:bullet_counter_possible_objects] = nil
       Bullet.state[:bullet_counter_impossible_objects] = nil
