@@ -19,7 +19,7 @@ import zipfile
 from ._functools import none_as, save_method_args
 from .glob import Translator
 
-__all__ = ['Path']
+__all__ = ['Path', 'Projection']
 
 
 def _parents(path):
@@ -176,18 +176,158 @@ class FastLookup(CompleteDirs):
     """
 
     def namelist(self):
+        self._refresh_lookup_cache()
         return self._namelist
+
+    def _refresh_lookup_cache(self):
+        revision = _archive_revision(self)
+        if getattr(self, '_lookup_revision', None) == revision:
+            return
+        self.__dict__.pop('_namelist', None)
+        self.__dict__.pop('_name_set_prop', None)
+        self._lookup_revision = revision
 
     @functools.cached_property
     def _namelist(self):
         return super().namelist()
 
     def _name_set(self):
+        self._refresh_lookup_cache()
         return self._name_set_prop
 
     @functools.cached_property
     def _name_set_prop(self):
         return super()._name_set()
+
+
+def _archive_revision(archive):
+    """
+    Return a cheap token that changes when an archive's member list grows.
+
+    ``ZipFile`` has no public change counter. The central-directory list is
+    mutated in place when members are appended, so its identity and length
+    are sufficient for the borrowed, single-owner archives supported here.
+    """
+    filelist = getattr(archive, 'filelist', None)
+    if filelist is None:
+        return None
+    return id(filelist), len(filelist)
+
+
+class Projection:
+    """
+    A live directory projection over a borrowed :class:`zipfile.ZipFile`.
+
+    The source archive remains the owner of its class and real member list.
+    This view adds implied parent directories to the projected names without
+    copying the archive or mutating the source. Its lookup cache is refreshed
+    when the source's central directory gains members.
+    """
+
+    def __init__(self, source: zipfile.ZipFile):
+        self._source = source
+        self._revision = None
+        self._names = None
+        self._name_set_cache = None
+
+    @property
+    def source(self) -> zipfile.ZipFile:
+        return self._source
+
+    @property
+    def filename(self):
+        return self._source.filename
+
+    @filename.setter
+    def filename(self, value):
+        self._source.filename = value
+
+    @property
+    def closed(self):
+        return self._source.fp is None
+
+    def _refresh(self):
+        revision = _archive_revision(self._source)
+        if revision == self._revision and self._names is not None:
+            return
+
+        names = self._source.namelist()
+        self._names = [*names, *CompleteDirs._implied_dirs(names)]
+        self._name_set_cache = set(self._names)
+        self._revision = revision
+
+    def namelist(self):
+        self._refresh()
+        return self._names.copy()
+
+    def _name_set(self):
+        self._refresh()
+        return self._name_set_cache
+
+    def resolve_dir(self, name):
+        """
+        If the name represents a directory, return that name
+        as a directory (with the trailing slash).
+        """
+        names = self._name_set()
+        dirname = name + '/'
+        dir_match = name not in names and dirname in names
+        return dirname if dir_match else name
+
+    def getinfo(self, name):
+        """
+        Supplement getinfo for implied dirs.
+        """
+        try:
+            return self._source.getinfo(name)
+        except KeyError:
+            if not name.endswith('/') or name not in self._name_set():
+                raise
+            return zipfile.ZipInfo(filename=name)
+
+    def open(self, name, mode='r', *args, **kwargs):
+        return self._source.open(name, mode, *args, **kwargs)
+
+    def close(self):
+        try:
+            return self._source.close()
+        finally:
+            self._names = None
+            self._name_set_cache = None
+            self._revision = None
+
+    def __enter__(self):
+        return self._source.__enter__()
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self._source.__exit__(exc_type, exc_value, traceback)
+
+    def __eq__(self, other):
+        if isinstance(other, Projection):
+            return self._source is other._source
+        if isinstance(other, zipfile.ZipFile):
+            return self._source is other
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(self._source)
+
+    def __getattr__(self, name):
+        try:
+            source = self.__dict__['_source']
+        except KeyError:
+            raise AttributeError(name) from None
+        return getattr(source, name)
+
+
+def _make_root(root):
+    if isinstance(root, Projection):
+        return root
+    if isinstance(root, CompleteDirs):
+        return root
+    if isinstance(root, zipfile.ZipFile):
+        return Projection(root)
+    return FastLookup.make(root)
 
 
 def _extract_text_encoding(encoding=None, *args, **kwargs):
@@ -304,13 +444,14 @@ class Path:
         """
         Construct a Path from a ZipFile or filename.
 
-        Note: When the source is an existing ZipFile object,
-        its type (__class__) will be mutated to a
-        specialized type. If the caller wishes to retain the
-        original type, the caller should either create a
-        separate ZipFile object or pass a filename.
+        When ``root`` is an existing ZipFile object, Path uses an
+        independent :class:`Projection` over that live object. The source's
+        class and ``namelist()`` remain unchanged, while the projection still
+        exposes implied directories and members appended later. Existing
+        callers that require the same specialized ZipFile object can continue
+        to use :meth:`FastLookup.make` directly.
         """
-        self.root = FastLookup.make(root)
+        self.root = _make_root(root)
         self.at = at
 
     def __eq__(self, other):

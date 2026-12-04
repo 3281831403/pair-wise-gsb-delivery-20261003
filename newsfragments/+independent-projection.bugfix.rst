@@ -1,0 +1,1 @@
+``zipp.Path`` now wraps an existing ``ZipFile`` in a live ``Projection`` instead of mutating the source object's class. The source keeps reporting only stored members, while the projection exposes implied directories and members appended through the same source; ``FastLookup.make`` retains the previous same-object specialization behavior.
