@@ -136,7 +136,7 @@ _jsonloads = functools.partial(json.loads, object_pairs_hook=multidict)
 
 
 def apply_patch(doc, patch, in_place=False, pointer_cls=JsonPointer,
-                atomic=False):
+                atomic=False, undo=None):
     """Apply patch operations to the specified JSON document.
 
     :param doc: JSON document, including arrays and scalar values.
@@ -157,6 +157,12 @@ def apply_patch(doc, patch, in_place=False, pointer_cls=JsonPointer,
                    either fully patched or left unchanged. See
                    :meth:`JsonPatch.apply`.
     :type atomic: bool
+
+    :param undo: An empty :class:`UndoRecord` that receives the changes
+                 that are actually made, for a later rollback. Requires
+                 ``in_place=True``; see :meth:`JsonPatch.apply`. With it, a
+                 ``(document, record)`` pair is returned.
+    :type undo: UndoRecord or None
 
     :return: Resulting document, which may have a different type from ``doc``.
     :rtype: object
@@ -179,7 +185,7 @@ def apply_patch(doc, patch, in_place=False, pointer_cls=JsonPointer,
         patch = JsonPatch.from_string(patch, pointer_cls=pointer_cls)
     else:
         patch = JsonPatch(patch, pointer_cls=pointer_cls)
-    return patch.apply(doc, in_place, atomic=atomic)
+    return patch.apply(doc, in_place, atomic=atomic, undo=undo)
 
 
 def make_patch(src, dst, pointer_cls=JsonPointer, generate_test_ops=False):
@@ -301,34 +307,248 @@ class _NullJournal:
     """Performs the changes of patch operations without recording them."""
 
     @staticmethod
-    def setitem(container, key, value):
+    def setitem(container, key, value, path=None):
         container[key] = value
 
     @staticmethod
-    def delitem(container, key):
+    def delitem(container, key, path=None):
         del container[key]
 
     @staticmethod
-    def insert(container, index, value):
+    def insert(container, index, value, path=None):
         container.insert(index, value)
 
     @staticmethod
-    def append(container, value):
+    def append(container, value, path=None):
         container.append(value)
 
 
 _NO_JOURNAL = _NullJournal()
 
 
+# Kinds of the steps an :class:`UndoStep` can undo.
+_ST_SET_ITEM = 'set item'
+_ST_ADD_ITEM = 'add item'
+_ST_DELETE_ITEM = 'delete item'
+_ST_INSERT_ITEM = 'insert item'
+_ST_REMOVE_ELEMENT = 'remove element'
+_ST_DROPPING_APPEND = 'dropping append'
+
+
+class UndoStep:
+    """One recorded change of a patch application, and how to undo it.
+
+    A step refers to the container it changed and to the key or index the
+    change acted on, the :attr:`location`, so it can explain where the
+    change happened even after later operations moved other items. Steps
+    are undone in reverse order, at which point every container is in the
+    same state as right after its change, so recorded list indices still
+    refer to the same items.
+
+    Steps are not created directly; an :class:`UndoRecord` creates them.
+    """
+
+    def __init__(self, kind, container, key, location, old=None):
+        #: What kind of change this is, one of ``'set item'`` (a member or
+        #: element was replaced), ``'add item'`` (one was added),
+        #: ``'delete item'`` (a mapping member was removed),
+        #: ``'insert item'`` (an element was inserted into a sequence),
+        #: ``'remove element'`` (an element was removed from a sequence)
+        #: and ``'dropping append'`` (an append to a full bounded
+        #: :class:`collections.deque` dropped its first element).
+        self.kind = kind
+        #: The mapping or sequence the change was made on, as the same
+        #: object that the document contains. It is kept by reference, so
+        #: undoing a step puts values back into this very container.
+        self.container = container
+        #: The member name or sequence index the change acted on.
+        self.key = key
+        #: The JSON Pointer of the changed member or element, including
+        #: array indices as they were when the change was made.
+        self.location = location
+        #: For a replacement or a removal, the value that was there before;
+        #: the detached original object, not a copy. ``None`` for an
+        #: insertion or an addition.
+        self.old = old
+        #: A snapshot of :attr:`old` as it was when the change happened, for
+        #: steps whose old value can keep changing afterwards because it is
+        #: still part of the document, such as a value that is moved and
+        #: then edited. :meth:`UndoRecord.to_patch` restores this snapshot;
+        #: :meth:`UndoRecord.rollback` uses the live :attr:`old` instead to
+        #: keep object identity. ``None`` when no snapshot is needed.
+        self.old_snapshot = None
+
+    def __repr__(self):
+        return 'UndoStep({0!r}, {1!r})'.format(self.kind, self.location)
+
+    @property
+    def inverse_operation(self):
+        """The RFC 6902 operation that undoes this step on a document of
+        plain JSON values.
+
+        This only describes the change; see :meth:`UndoRecord.to_patch`
+        for the order in which the inverse operations have to be applied.
+        Containers outside JSON, such as a bounded
+        :class:`collections.deque`, have no inverse JSON Patch operation.
+        """
+        if self.kind == _ST_SET_ITEM or self.kind == _ST_DELETE_ITEM:
+            value = (self.old_snapshot if self.old_snapshot is not None
+                     else self.old)
+            return {'op': 'replace' if self.kind == _ST_SET_ITEM
+                    else 'add', 'path': self.location, 'value': value}
+        if self.kind == _ST_REMOVE_ELEMENT:
+            value = (self.old_snapshot if self.old_snapshot is not None
+                     else self.old)
+            return {'op': 'add', 'path': self.location, 'value': value}
+        if self.kind == _ST_ADD_ITEM or self.kind == _ST_INSERT_ITEM:
+            return {'op': 'remove', 'path': self.location}
+        raise TypeError(
+            "a {0} has no inverse JSON Patch operation".format(self.kind))
+
+    def _undo(self):
+        """Undoes this single change on its container."""
+        if self.kind == _ST_SET_ITEM:
+            self.container[self.key] = self.old
+        elif self.kind == _ST_ADD_ITEM:
+            del self.container[self.key]
+        elif self.kind == _ST_DELETE_ITEM:
+            self.container[self.key] = self.old
+        elif self.kind == _ST_REMOVE_ELEMENT:
+            self.container.insert(self.key, self.old)
+        elif self.kind == _ST_INSERT_ITEM:
+            del self.container[self.key]
+        else:  # _ST_DROPPING_APPEND
+            self.container.pop()
+            self.container.appendleft(self.old)
+
+
+class UndoRecord:
+    """The changes a patch actually made, and how to undo them.
+
+    Returned by :meth:`JsonPatch.apply` (and :func:`apply_patch`) when an
+    ``undo`` argument is given. It contains one :class:`UndoStep` per
+    item-level change that was really made, in the order in which it
+    happened; operations that were never reached because an earlier one
+    failed add no steps, and changes that the same operation undid itself
+    do not appear either.
+
+    Two ways of undoing are supported:
+
+    * :meth:`rollback` works on the same live objects, in the same Python
+      process. The steps hold the original containers and the removed
+      values by reference, so the original container objects and the
+      values moved out of the document keep their identity, and external
+      references into the document stay valid. This works with every
+      container the operations support, including subclasses of ``dict``
+      and ``list``, ``OrderedDict`` and bounded ``deque`` objects.
+    * :meth:`to_patch` returns an ordinary, JSON-serializable JSON Patch
+      that restores the values of a document made of plain JSON values
+      (``dict``, ``list`` and the JSON scalar types). It can be stored and
+      applied later, in another process, but it restores equal values
+      rather than the original objects, so object identity is not kept,
+      and containers outside JSON can't be represented.
+
+    Reading a record, including iterating over it or building its inverse
+    patch, never changes the document; only :meth:`rollback` does.
+    """
+
+    def __init__(self):
+        self._steps = []
+        # id of a mapping -> (mapping, its keys before the first removal)
+        self._orders = {}
+        self._rolled_back = False
+
+    def __iter__(self):
+        return iter(self._steps)
+
+    def __len__(self):
+        return len(self._steps)
+
+    def __bool__(self):
+        return bool(self._steps)
+
+    def __repr__(self):
+        return 'UndoRecord({0!r})'.format(self._steps)
+
+    @property
+    def steps(self):
+        """The recorded :class:`UndoStep` objects, oldest first."""
+        return tuple(self._steps)
+
+    def _append(self, kind, container, key, path, old=None):
+        location = _to_pointer(tuple(path) + (key,))
+        step = UndoStep(kind, container, key, location, old)
+        if old is not None and kind in (
+                _ST_SET_ITEM, _ST_DELETE_ITEM, _ST_REMOVE_ELEMENT):
+            step.old_snapshot = copy.deepcopy(old)
+        self._steps.append(step)
+
+    def _remember_order(self, container):
+        if isinstance(container, dict) and id(container) not in self._orders:
+            self._orders[id(container)] = (container, list(container))
+
+    def rollback(self):
+        """Undoes all recorded changes on the live document objects.
+
+        The most recent change is undone first. The original containers are
+        modified in place and removed values are put back as the very
+        objects they were, so references held by other readers keep
+        pointing at the same items. A record can only be rolled back once.
+        """
+        if self._rolled_back:
+            raise ValueError('this undo record has already been rolled back')
+        self._undo_all()
+        self._rolled_back = True
+
+    def _undo_all(self):
+        for step in reversed(self._steps):
+            step._undo()
+        for mapping, keys in self._orders.values():
+            _reorder(mapping, keys)
+        self._orders.clear()
+
+    def discard(self):
+        """Undoes the changes and empties the record.
+
+        Used when a patch application fails after some operations were
+        already recorded: the document is left unchanged and the record
+        contains no steps, as no change was applied successfully.
+        """
+        self._undo_all()
+        self._steps.clear()
+
+    def to_patch(self):
+        """Returns the JSON Patch that restores the document's values.
+
+        The operations undo the recorded changes in reverse order. Each
+        inverse operation restores the state the document was in right
+        before its change, so the locations, including array indices as
+        they were when the change was made, resolve to the same items even
+        when earlier operations shifted them; a value edited after its
+        container was moved is restored while the container is still at the
+        edited location, before the move is undone. The result can be
+        applied to the patched document with an ordinary
+        :meth:`JsonPatch.apply`; it is JSON-serializable and can be stored
+        or sent elsewhere, which :meth:`rollback` can't, as it relies on
+        the live objects.
+
+        :raises TypeError: if a step has no inverse JSON Patch operation,
+                           e.g. an append to a full bounded
+                           :class:`collections.deque`.
+        """
+        return [step.inverse_operation for step in reversed(self._steps)]
+
+
 class _Journal:
     """Performs the changes of patch operations and records how to undo them.
 
-    Each undo step refers to the changed container itself rather than to a
-    path. As :meth:`rollback` undoes the steps in reverse order, every
-    container is in the same state as right after its change when the step is
-    undone, so list indices still refer to the same items. Removed and
-    replaced values are kept as they are; they are detached from the
-    document, so restoring them needs no copy.
+    Every change is made on the container itself and recorded in an
+    :class:`UndoRecord`, together with the JSON Pointer of the location it
+    acted on. As the record is undone in reverse order, every container is
+    in the same state as right after its change when the step is undone, so
+    list indices still refer to the same items. Removed and replaced values
+    are kept as they are; they are detached from the document, so restoring
+    them needs no copy.
 
     Restoring a removed member adds it at the end of its mapping, so the
     order of the members of each dict that loses one is recorded once, and
@@ -338,47 +558,43 @@ class _Journal:
     ChainMap, to the end can add it to a different underlying mapping.
     """
 
-    def __init__(self):
-        self._undo = []
-        # id of a mapping -> (mapping, its keys before the first removal)
-        self._orders = {}
+    def __init__(self, record=None):
+        self.record = record if record is not None else UndoRecord()
 
-    def setitem(self, container, key, value):
+    def setitem(self, container, key, value, path):
         if (isinstance(container, MutableMapping) and key not in container or
                 # a ChainMap adds the members of its other mappings that are
                 # set to its first one
                 isinstance(container, collections.ChainMap) and
                 key not in container.maps[0]):
             container[key] = value
-            self._undo.append((_undo_delitem, container, key))
+            self.record._append(_ST_ADD_ITEM, container, key, path)
         else:
             old = container[key]
             container[key] = value
-            self._undo.append((_undo_setitem, container, key, old))
+            self.record._append(_ST_SET_ITEM, container, key, path, old)
 
-    def delitem(self, container, key):
+    def delitem(self, container, key, path):
         # reading a missing member can create it, e.g. in a defaultdict
         if isinstance(container, Mapping) and key not in container:
             raise KeyError(key)
         old = container[key]
         if isinstance(container, MutableSequence):
             del container[key]
-            self._undo.append((_undo_insert, container, key, old))
+            self.record._append(_ST_REMOVE_ELEMENT, container, key, path, old)
         elif isinstance(container, MutableMapping):
-            if (isinstance(container, dict) and
-                    id(container) not in self._orders):
-                self._orders[id(container)] = (container, list(container))
+            self.record._remember_order(container)
             del container[key]
-            self._undo.append((_undo_setitem, container, key, old))
+            self.record._append(_ST_DELETE_ITEM, container, key, path, old)
         else:
             del container[key]
-            self._undo.append((_undo_setitem, container, key, old))
+            self.record._append(_ST_SET_ITEM, container, key, path, old)
 
-    def insert(self, container, index, value):
+    def insert(self, container, index, value, path):
         container.insert(index, value)
-        self._undo.append((_undo_delitem, container, index))
+        self.record._append(_ST_INSERT_ITEM, container, index, path)
 
-    def append(self, container, value):
+    def append(self, container, value, path):
         if (isinstance(container, collections.deque) and
                 container.maxlen is not None and
                 len(container) == container.maxlen):
@@ -386,40 +602,16 @@ class _Journal:
             if container.maxlen:
                 dropped = container[0]
                 container.append(value)
-                self._undo.append((_undo_dropping_append, container, dropped))
+                self.record._append(_ST_DROPPING_APPEND, container, 0,
+                                    path, dropped)
             else:
                 container.append(value)  # it stays empty
             return
         container.append(value)
         # the list may shrink again before this step is undone, but by then
         # it has the same length as right after the append
-        self._undo.append((_undo_delitem, container, len(container) - 1))
-
-    def rollback(self):
-        """Undoes all recorded changes, the most recent one first."""
-        while self._undo:
-            step = self._undo.pop()
-            step[0](*step[1:])
-        for mapping, keys in self._orders.values():
-            _reorder(mapping, keys)
-        self._orders.clear()
-
-
-def _undo_setitem(container, key, value):
-    container[key] = value
-
-
-def _undo_delitem(container, key):
-    del container[key]
-
-
-def _undo_insert(container, index, value):
-    container.insert(index, value)
-
-
-def _undo_dropping_append(deque, dropped):
-    del deque[-1]
-    deque.appendleft(dropped)
+        self.record._append(_ST_INSERT_ITEM, container,
+                            len(container) - 1, path)
 
 
 def _reorder(mapping, keys):
@@ -584,7 +776,7 @@ class RemoveOperation(PatchOperation):
             raise JsonPointerException("invalid array index '{0}'".format(part))
 
         try:
-            journal.delitem(subobj, part)
+            journal.delitem(subobj, part, self.pointer.parts[:-1])
         except (KeyError, IndexError):
             msg = "can't remove a non-existent object '{0}'".format(part)
             raise JsonPatchPathNotFound(msg, op=self)
@@ -620,16 +812,18 @@ class AddOperation(PatchOperation):
 
         if isinstance(subobj, MutableSequence):
             if part == '-':
-                journal.append(subobj, value)
+                journal.append(subobj, value, self.pointer.parts[:-1])
 
             elif part > len(subobj) or part < 0:
                 raise JsonPatchConflict("can't insert outside of list", op=self)
 
             else:
-                journal.insert(subobj, part, value)
+                journal.insert(subobj, part, value,
+                               self.pointer.parts[:-1])
 
         elif isinstance(subobj, MutableMapping):
-            journal.setitem(subobj, part, value)
+            journal.setitem(subobj, part, value,
+                            self.pointer.parts[:-1])
 
         else:
             raise JsonPatchConflict("unable to fully resolve json pointer {0}, part {1}".format(self.location, part), op=self)
@@ -670,7 +864,7 @@ class ReplaceOperation(PatchOperation):
         else:
             raise JsonPatchConflict("unable to fully resolve json pointer {0}, part {1}".format(self.location, part), op=self)
 
-        journal.setitem(subobj, part, value)
+        journal.setitem(subobj, part, value, self.pointer.parts[:-1])
         return obj
 
 
@@ -837,7 +1031,8 @@ class AppendOperation(PatchOperation):
 
         if not isinstance(subobj[part], str):
             raise JsonPatchConflict("Cannot append to a non-string value", op=self)
-        journal.setitem(subobj, part, subobj[part] + value)
+        journal.setitem(subobj, part, subobj[part] + value,
+                        self.pointer.parts[:-1])
         return obj
 
 
@@ -870,7 +1065,7 @@ def _restore(obj, saved):
 
 _JOURNALED_OPERATIONS = (
     RemoveOperation, AddOperation, ReplaceOperation, MoveOperation,
-    TestOperation, CopyOperation,
+    TestOperation, CopyOperation, AppendOperation,
 )
 
 
@@ -1097,7 +1292,7 @@ class JsonPatch:
     def _ops(self):
         return tuple(map(self._get_operation, self.patch))
 
-    def apply(self, obj, in_place=False, atomic=False):
+    def apply(self, obj, in_place=False, atomic=False, undo=None):
         """Applies the patch to a given object.
 
         :param obj: JSON document, including arrays and scalar values.
@@ -1122,10 +1317,36 @@ class JsonPatch:
                        has no effect.
         :type atomic: bool
 
+        :param undo: Records the changes that are actually made, so they
+                     can be undone afterwards. Pass an empty
+                     :class:`UndoRecord`; after a successful application it
+                     holds one step per item-level change, referring to the
+                     live containers and to the values that were removed or
+                     replaced, and is returned together with the document.
+                     This requires ``in_place=True`` and built-in
+                     operations, whose changes can be recorded; it raises
+                     :class:`InvalidJsonPatch` otherwise. If an operation
+                     fails, the changes made so far are undone and the
+                     record stays empty. Without it, nothing is recorded.
+        :type undo: UndoRecord or None
+
         :return: Resulting document. Use this return value even with
                  ``in_place=True``, because a root replacement returns a new
-                 value rather than modifying the original container.
+                 value rather than modifying the original container. With an
+                 ``undo`` record, a ``(document, record)`` pair is returned
+                 instead.
         """
+
+        if undo is not None:
+            if not in_place:
+                raise InvalidJsonPatch(
+                    "an undo record requires in_place=True, otherwise the "
+                    "original document is not changed")
+            if not isinstance(undo, UndoRecord):
+                raise TypeError(
+                    "undo must be an UndoRecord, got {0}".format(type(undo)))
+            if undo._steps or undo._rolled_back:
+                raise ValueError("the undo record has already been used")
 
         if not in_place:
             obj = copy.deepcopy(obj)
@@ -1133,12 +1354,24 @@ class JsonPatch:
 
         ops = self._ops
 
-        if not atomic:
+        if undo is not None and not all(map(_supports_journal, ops)):
+            raise InvalidJsonPatch(
+                "the patch contains custom operations, whose changes can't "
+                "be recorded for undo")
+
+        if undo is not None and any(
+                isinstance(operation, (AddOperation, ReplaceOperation)) and
+                operation.pointer.parts == [] for operation in ops):
+            raise InvalidJsonPatch(
+                "replacing the whole document can't be recorded for undo, "
+                "as there is no container to restore it into")
+
+        if not atomic and undo is None:
             for operation in ops:
                 obj = operation.apply(obj)
             return obj
 
-        if not all(map(_supports_journal, ops)):
+        if atomic and not all(map(_supports_journal, ops)):
             # The changes of custom operations can't be undone, so restore
             # the document from a copy instead
             saved = copy.deepcopy(obj)
@@ -1151,14 +1384,19 @@ class JsonPatch:
                 raise
             return obj
 
-        journal = _Journal()
+        journal = _Journal(undo)
         try:
             for operation in ops:
                 obj = operation._apply(obj, journal)
         except BaseException:
-            journal.rollback()
+            if undo is not None:
+                journal.record.discard()
+            else:
+                journal.record.rollback()
             raise
 
+        if undo is not None:
+            return obj, undo
         return obj
 
     def _get_operation(self, operation):

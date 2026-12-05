@@ -3382,6 +3382,201 @@ class AtomicApplyTests(unittest.TestCase):
                 self.assertFalse(jsonpatch._supports_journal(op))
 
 
+class UndoRecordTests(unittest.TestCase):
+
+    def apply_with_record(self, doc, operations):
+        record = jsonpatch.UndoRecord()
+        result, record = jsonpatch.apply_patch(
+            doc, operations, in_place=True, undo=record)
+        return result, record
+
+    def test_move_out_then_edit_rolls_back_with_identity(self):
+        doc = {'items': [{'x': 1}], 'saved': {}}
+        held = doc['items'][0]
+        patch = [
+            {'op': 'move', 'from': '/items/0', 'path': '/saved/one'},
+            {'op': 'replace', 'path': '/saved/one/x', 'value': 2},
+        ]
+        result, record = self.apply_with_record(doc, patch)
+
+        self.assertEqual(result, {'items': [], 'saved': {'one': {'x': 2}}})
+        # the moved value is still the very object a local reader holds
+        self.assertIs(result['saved']['one'], held)
+
+        record.rollback()
+        self.assertEqual(result, {'items': [{'x': 1}], 'saved': {}})
+        self.assertIs(result['items'][0], held)
+        self.assertEqual(result['items'][0]['x'], 1)
+
+    def test_steps_explain_where_each_change_acted(self):
+        doc = {'items': [{'x': 1}], 'saved': {}}
+        moved = doc['items'][0]
+        _, record = self.apply_with_record(doc, [
+            {'op': 'move', 'from': '/items/0', 'path': '/saved/one'},
+            {'op': 'replace', 'path': '/saved/one/x', 'value': 2},
+        ])
+        locations = [step.location for step in record.steps]
+        self.assertEqual(locations,
+                         ['/items/0', '/saved/one', '/saved/one/x'])
+        kinds = [step.kind for step in record.steps]
+        self.assertEqual(kinds,
+                         ['remove element', 'add item', 'set item'])
+        # the removed element is kept as the detached original object
+        self.assertIs(record.steps[0].old, moved)
+
+    def test_only_steps_actually_made_are_recorded(self):
+        doc = {'a': 1}
+        record = jsonpatch.UndoRecord()
+        with self.assertRaises(jsonpatch.JsonPatchPathNotFound):
+            jsonpatch.apply_patch(
+                doc,
+                [{'op': 'replace', 'path': '/a', 'value': 2},
+                 {'op': 'remove', 'path': '/missing'}],
+                in_place=True, undo=record)
+        # the failed application leaves both document and record untouched
+        self.assertEqual(doc, {'a': 1})
+        self.assertEqual(len(record), 0)
+        self.assertEqual(list(record), [])
+
+    def test_reading_a_record_does_not_change_the_document(self):
+        doc = {'a': [1, 2]}
+        result, record = self.apply_with_record(
+            doc, [{'op': 'remove', 'path': '/a/0'}])
+        saved = copy.deepcopy(result)
+        _ = record.steps
+        _ = list(record)
+        _ = len(record)
+        _ = bool(record)
+        repr(record)
+        _ = record.to_patch()
+        self.assertEqual(result, saved)
+
+    def test_saved_inverse_patch_restores_values(self):
+        original = {'items': [{'x': 1}], 'saved': {}}
+        doc = copy.deepcopy(original)
+        result, record = self.apply_with_record(doc, [
+            {'op': 'move', 'from': '/items/0', 'path': '/saved/one'},
+            {'op': 'replace', 'path': '/saved/one/x', 'value': 2},
+        ])
+        inverse = jsonpatch.JsonPatch(record.to_patch())
+        # serializable and applicable in another place, on equal values
+        restored = inverse.apply(copy.deepcopy(result))
+        self.assertEqual(restored, original)
+        self.assertEqual(json.loads(json.dumps(record.to_patch())),
+                         record.to_patch())
+
+    def test_saved_inverse_uses_a_snapshot_not_the_live_object(self):
+        doc = {'items': [{'x': 1}], 'saved': {}}
+        result, record = self.apply_with_record(doc, [
+            {'op': 'move', 'from': '/items/0', 'path': '/saved/one'},
+            {'op': 'replace', 'path': '/saved/one/x', 'value': 2},
+        ])
+        add_back = [step for step in record.to_patch()
+                    if step['op'] == 'add' and step['path'] == '/items/0']
+        self.assertEqual(add_back, [{'op': 'add', 'path': '/items/0',
+                                     'value': {'x': 1}}])
+
+    def test_array_indices_follow_the_shifts(self):
+        original = {'l': [1, 2, 3]}
+        doc = copy.deepcopy(original)
+        operations = [
+            {'op': 'add', 'path': '/l/0', 'value': 9},
+            {'op': 'remove', 'path': '/l/2'},
+            {'op': 'add', 'path': '/l/-', 'value': 5},
+        ]
+        result, record = self.apply_with_record(doc, operations)
+        self.assertEqual(result, {'l': [9, 1, 3, 5]})
+        inverse = jsonpatch.JsonPatch(record.to_patch())
+        self.assertEqual(inverse.apply(copy.deepcopy(result)), original)
+
+    def test_rollback_restores_mapping_order(self):
+        doc = {'m': collections.OrderedDict([('a', 1), ('b', 2),
+                                              ('c', 3)])}
+        result, record = self.apply_with_record(doc, [
+            {'op': 'remove', 'path': '/m/a'},
+            {'op': 'add', 'path': '/m/d', 'value': 4},
+        ])
+        record.rollback()
+        self.assertEqual(list(result['m'].items()),
+                         [('a', 1), ('b', 2), ('c', 3)])
+
+    def test_rollback_can_only_run_once(self):
+        _, record = self.apply_with_record(
+            {'a': 1}, [{'op': 'add', 'path': '/b', 'value': 2}])
+        record.rollback()
+        with self.assertRaises(ValueError):
+            record.rollback()
+
+    def test_record_must_be_empty_and_not_reused(self):
+        doc = {'a': 1}
+        record = jsonpatch.UndoRecord()
+        jsonpatch.apply_patch(doc, [{'op': 'add', 'path': '/b',
+                                     'value': 2}],
+                              in_place=True, undo=record)
+        with self.assertRaises(ValueError):
+            jsonpatch.apply_patch(doc, [], in_place=True, undo=record)
+        record.rollback()
+        with self.assertRaises(ValueError):
+            jsonpatch.apply_patch(doc, [], in_place=True, undo=record)
+
+    def test_requires_in_place(self):
+        with self.assertRaises(jsonpatch.InvalidJsonPatch):
+            jsonpatch.apply_patch({'a': 1},
+                                  [{'op': 'add', 'path': '/b',
+                                    'value': 2}],
+                                  undo=jsonpatch.UndoRecord())
+
+    def test_rejects_non_undo_record(self):
+        with self.assertRaises(TypeError):
+            jsonpatch.apply_patch({'a': 1}, [], in_place=True, undo=[])
+
+    def test_rejects_custom_operations(self):
+        class Noop(jsonpatch.PatchOperation):
+            def _apply(self, obj, journal):
+                return obj
+
+        class CustomPatch(jsonpatch.JsonPatch):
+            operations = MappingProxyType(dict(
+                jsonpatch.JsonPatch.operations, noop=Noop))
+
+        with self.assertRaises(jsonpatch.InvalidJsonPatch):
+            CustomPatch([{'op': 'noop', 'path': ''}]).apply(
+                {}, in_place=True, undo=jsonpatch.UndoRecord())
+
+    def test_rejects_root_replacement(self):
+        with self.assertRaises(jsonpatch.InvalidJsonPatch):
+            jsonpatch.JsonPatch(
+                [{'op': 'replace', 'path': '', 'value': 1}]).apply(
+                {'a': 1}, in_place=True, undo=jsonpatch.UndoRecord())
+
+    def test_returns_document_without_record_by_default(self):
+        result = jsonpatch.JsonPatch(
+            [{'op': 'add', 'path': '/b', 'value': 2}]).apply(
+            {'a': 1}, in_place=True)
+        self.assertEqual(result, {'a': 1, 'b': 2})
+
+    def test_empty_patch_gives_empty_record(self):
+        result, record = jsonpatch.JsonPatch([]).apply(
+            {'a': 1}, in_place=True, undo=jsonpatch.UndoRecord())
+        self.assertEqual(result, {'a': 1})
+        self.assertEqual(len(record), 0)
+        self.assertFalse(bool(record))
+
+    def test_bounded_deque_rollback(self):
+        doc = {'d': collections.deque([1, 2, 3], maxlen=3)}
+        result, record = self.apply_with_record(
+            doc, [{'op': 'add', 'path': '/d/-', 'value': 4}])
+        self.assertEqual(list(result['d']), [2, 3, 4])
+        record.rollback()
+        self.assertEqual(result['d'],
+                         collections.deque([1, 2, 3], maxlen=3))
+        # a dropping append has no inverse JSON Patch operation
+        with self.assertRaises(TypeError):
+            self.apply_with_record(
+                {'d': collections.deque([1, 2, 3], maxlen=3)},
+                [{'op': 'add', 'path': '/d/-', 'value': 4}])[1].to_patch()
+
+
 class ScriptRunner:
     """ Runs the command line programs of this checkout """
 

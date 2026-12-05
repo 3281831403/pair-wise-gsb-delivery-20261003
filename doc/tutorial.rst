@@ -195,6 +195,93 @@ given:
   document or the ``maps`` of a ``collections.ChainMap``.
 
 
+Undoing an Applied Patch
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``atomic=True`` only undoes a patch when an operation fails. To undo a patch
+that was applied successfully, pass an empty :class:`jsonpatch.UndoRecord`
+as the ``undo`` argument, together with ``in_place=True``. The document is
+returned together with the record, which holds one step per change that was
+really made:
+
+.. code-block:: python
+
+    >>> doc = {'items': [{'x': 1}], 'saved': {}}
+    >>> held = doc['items'][0]
+    >>> patch = [
+    ...     {'op': 'move', 'from': '/items/0', 'path': '/saved/one'},
+    ...     {'op': 'replace', 'path': '/saved/one/x', 'value': 2},
+    ... ]
+    >>> record = jsonpatch.UndoRecord()
+    >>> result, record = jsonpatch.apply_patch(
+    ...     doc, patch, in_place=True, undo=record)
+    >>> result
+    {'items': [], 'saved': {'one': {'x': 2}}}
+    >>> result['saved']['one'] is held
+    True
+    >>> [(step.kind, step.location) for step in record.steps]
+    [('remove element', '/items/0'), ('add item', '/saved/one'), ('set item', '/saved/one/x')]
+
+Each step names the location its change acted on, including array indices as
+they were when the change happened; earlier steps of an undo restore the state
+these indices belong to, so they keep referring to the same items even when
+the patch shifted them. Operations that were never reached because an earlier
+one failed are not recorded, and on failure the changes made so far are undone
+and the record stays empty.
+
+Rolling back in the same process
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:meth:`jsonpatch.UndoRecord.rollback` undoes the recorded changes on the live
+objects, most recent first. The original containers are modified in place and
+removed values are put back as the very objects they were, so the identity of
+containers and values is kept and other readers' references stay valid:
+
+.. code-block:: python
+
+    >>> record.rollback()
+    >>> result
+    {'items': [{'x': 1}], 'saved': {}}
+    >>> result['items'][0] is held
+    True
+
+This works with every container the operations accept, including subclasses
+of ``dict`` and ``list``, ``OrderedDict`` and bounded ``collections.deque``
+objects, and the order of object members is restored. A record can be rolled
+back only once; reading it, including iterating over its steps, never changes
+the document.
+
+Saving the undo as a JSON Patch
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:meth:`jsonpatch.UndoRecord.to_patch` returns an ordinary, JSON-serializable
+JSON Patch that restores the document's values. It can be stored and applied
+later, in another process:
+
+.. code-block:: python
+
+    >>> doc = {'items': [{'x': 1}], 'saved': {}}
+    >>> record = jsonpatch.UndoRecord()
+    >>> result, record = jsonpatch.apply_patch(
+    ...     doc, patch, in_place=True, undo=record)
+    >>> inverse = record.to_patch()
+    >>> inverse
+    [{'op': 'replace', 'path': '/saved/one/x', 'value': 1}, {'op': 'remove', 'path': '/saved/one'}, {'op': 'add', 'path': '/items/0', 'value': {'x': 1}}]
+    >>> jsonpatch.apply_patch(result, inverse)
+    {'items': [{'x': 1}], 'saved': {}}
+
+Because it only contains JSON values, this restores equal values rather than
+the original Python objects, so object identity is not kept, and changes that
+have no inverse JSON Patch operation, such as an append to a full bounded
+``deque``, raise ``TypeError``. Use ``rollback()`` when identity matters and
+the objects stay in the same process; use ``to_patch()`` when the undo has to
+be saved or sent elsewhere.
+
+Recording requires ``in_place=True`` and the built-in operations; patches
+with custom operations and patches that replace the whole document raise
+:class:`jsonpatch.InvalidJsonPatch`.
+
+
 Ignoring Missing Locations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -562,5 +649,6 @@ Automatic suffix detection applies to object members, including objects
 nested in arrays. Root strings and scalar array elements retain the standard
 diff behavior. ``optimization=False`` disables moves but retains suffix
 detection. ``generate_test_ops=True`` also tests the original string before
-appending. As with custom operations, ``in_place=True, atomic=True`` uses
-the existing copy-based rollback fallback.
+appending. Its changes go through the same journal as the standard
+operations, so ``in_place=True, atomic=True`` restores the original
+containers and an :class:`jsonpatch.UndoRecord` can record them.
