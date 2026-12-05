@@ -127,6 +127,35 @@ end
 Parallel.map([1, 2, 3]) { |i| raise Parallel::Break, i if i == 2 } == 2
 ```
 
+#### Break report
+
+Use `on_break` to get a `Parallel::BreakReport` of what happened instead of just the break value.
+No new items are started after the break;
+`:wait` lets in-flight items deliver their results, `:cancel` cancels them
+(only use `:cancel` if whatever is executing is safe to interrupt at any point, same as `Parallel::Kill`).
+Items that were never started stay pending and keep their original indexes, so they can be picked up later.
+
+```Ruby
+report = Parallel.map([1, 2, 3, 4], in_threads: 2, on_break: :wait) do |i|
+  sleep 0.1 # let all workers pick up their item first
+  raise Parallel::Break, :stopped if i == 1
+  sleep 1
+  i * 2
+end
+report.value           # => :stopped, value of the break that stopped the run
+report.results         # => [nil, 4, nil, nil], results keep their original positions
+report.status(0)       # => :broken, raised Parallel::Break
+report.status(1)       # => :completed
+report.status(2)       # => :pending, never started
+report.next_index      # => 2, resume with `items[report.next_index..]`
+report.pending_indexes # => [2, 3], nil for producer/lambda sources
+```
+
+Statuses are `:completed`, `:cancelled` (only with `on_break: :cancel`), `:pending`, and `:broken`;
+a `nil` in `results` always means the item returned nil, use `status` to know if it ran.
+If multiple workers raise `Parallel::Break`, the first one wins and its value is `report.value`,
+all of them are in `report.breaks` in the order they arrived.
+
 ### Kill
 
 Only use if whatever is executing in the sub-command is safe to kill at any point

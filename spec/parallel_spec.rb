@@ -315,6 +315,30 @@ describe Parallel do
         out.should match(/^\d{4} Parallel::Break raised - result "hi"$/)
       end
 
+      it "reports finished and pending work when one raises Break with on_break: :wait in #{type}" do
+        out = ruby("spec/cases/with_break_report.rb 2>&1", "METHOD=map WORKER_TYPE=#{type} ON_BREAK=wait")
+        out.should == "value=:first results=[nil, 1] " \
+          "statuses=broken,completed,pending,pending,pending,pending,pending,pending,pending,pending " \
+          "next=2 pending=[2, 3, 4, 5, 6, 7, 8, 9] cancelled=[] breaks=[:first]"
+      end
+
+      it "reports cancelled work when one raises Break with on_break: :cancel in #{type}" do
+        out = ruby("spec/cases/with_break_report.rb 2>&1", "METHOD=map WORKER_TYPE=#{type} ON_BREAK=cancel")
+        out.should == "value=:first results=[] " \
+          "statuses=broken,cancelled,pending,pending,pending,pending,pending,pending,pending,pending " \
+          "next=2 pending=[2, 3, 4, 5, 6, 7, 8, 9] cancelled=[1] breaks=[:first]"
+      end
+
+      it "lets the first break win and keeps later breaks when one raises during wrap-up in #{type}" do
+        out = ruby(
+          "spec/cases/with_break_report.rb 2>&1",
+          "METHOD=map WORKER_TYPE=#{type} ON_BREAK=wait SECOND_BREAK=true"
+        )
+        out.should == "value=:first results=[] " \
+          "statuses=broken,broken,pending,pending,pending,pending,pending,pending,pending,pending " \
+          "next=2 pending=[2, 3, 4, 5, 6, 7, 8, 9] cancelled=[] breaks=[:first, :second]"
+      end
+
       it "sets Parallel.worker_number with 4 #{type}" do
         skip if type == "ractors" # not supported
         out = ruby("spec/cases/with_worker_number.rb 2>&1", "METHOD=map WORKER_TYPE=#{type}")
@@ -654,6 +678,13 @@ describe Parallel do
     it "handles Break in work_direct" do
       ruby("spec/cases/with_break.rb 2>&1", "METHOD=each WORKER_TYPE=threads WORKER_SIZE=0")
         .should match(/^1 Parallel::Break raised - result nil$/)
+    end
+
+    it "reports Break in work_direct" do
+      ruby("spec/cases/with_break_report.rb 2>&1", "METHOD=map WORKER_TYPE=threads WORKER_SIZE=0 ON_BREAK=wait")
+        .should == "value=:first results=[] " \
+          "statuses=broken,pending,pending,pending,pending,pending,pending,pending,pending,pending " \
+          "next=1 pending=[1, 2, 3, 4, 5, 6, 7, 8, 9] cancelled=[] breaks=[:first]"
     end
   end
 

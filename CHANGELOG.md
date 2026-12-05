@@ -4,6 +4,9 @@
 
 ### Added / Fixed / Changed
 
+- `on_break: :wait/:cancel` option that returns a `Parallel::BreakReport` with per-item
+  status (`:completed`/`:cancelled`/`:pending`/`:broken`) when `Parallel::Break` is raised
+
 ## 2.3.0
 
 ### Added

@@ -32,6 +32,96 @@ module Parallel
   class Kill < Break
   end
 
+  # Report returned instead of the break value when using `on_break: :wait` or `on_break: :cancel`
+  # and a worker raises Parallel::Break.
+  # After the break no new items are claimed; with :wait in-flight items still deliver their
+  # results, with :cancel they are cancelled. Items that were never started stay pending,
+  # so the remaining work can be picked up later without guessing.
+  class BreakReport
+    # item was executed and delivered a result, see #results
+    COMPLETED = :completed
+    # item was handed to a worker but cancelled before delivering a result (on_break: :cancel)
+    CANCELLED = :cancelled
+    # item was never handed to a worker and can be picked up again, see #next_index/#pending_indexes
+    PENDING = :pending
+    # item raised Parallel::Break instead of delivering a result, see #breaks
+    BROKEN = :broken
+
+    attr_reader :strategy, :results, :breaks
+
+    def initialize(strategy:, size:)
+      @strategy = strategy
+      @size = size
+      @results = []
+      @breaks = [] # all raised Breaks in the order they arrived, the first one stopped the run
+      @statuses = []
+      @claimed = 0 # items are claimed in order, so everything below this was handed to a worker
+      @mutex = Mutex.new
+    end
+
+    # value of the Break that stopped the run (the first one that was raised),
+    # values of later breaks are in #breaks
+    def value
+      @breaks.first&.value
+    end
+
+    # index the next unclaimed item would have had,
+    # useful to resume with `items[report.next_index..]`
+    def next_index
+      @claimed
+    end
+
+    # COMPLETED, CANCELLED, PENDING, or BROKEN for the given index;
+    # a nil in #results always means the item returned nil, use this to know if it ran
+    def status(index)
+      @statuses[index] || (index < @claimed ? CANCELLED : PENDING)
+    end
+
+    def completed_indexes
+      indexes_with_status(COMPLETED)
+    end
+
+    def cancelled_indexes
+      (0...@claimed).select { |i| @statuses[i].nil? }
+    end
+
+    def broken_indexes
+      indexes_with_status(BROKEN)
+    end
+
+    # indexes that were never handed to a worker, with their original positions;
+    # nil for producer/lambda sources where the remaining items are unknown
+    def pending_indexes
+      (@claimed...@size).to_a unless @size == Float::INFINITY
+    end
+
+    def cancel?
+      @strategy == :cancel
+    end
+
+    # internal: called by the worker loops to record what happened to each item
+    def track_claim(index)
+      @mutex.synchronize { @claimed = index + 1 if index >= @claimed }
+    end
+
+    def track_complete(index)
+      @mutex.synchronize { @statuses[index] = COMPLETED }
+    end
+
+    def track_break(exception, index)
+      @mutex.synchronize do
+        @breaks << exception
+        @statuses[index] = BROKEN if index
+      end
+    end
+
+    private
+
+    def indexes_with_status(status)
+      @statuses.each_index.select { |i| @statuses[i] == status }
+    end
+  end
+
   class UndumpableException < StandardError
     attr_reader :backtrace
 
@@ -305,6 +395,13 @@ module Parallel
 
       add_progress_bar!(job_factory, options)
 
+      if (on_break = options[:on_break])
+        unless [:wait, :cancel].include?(on_break)
+          raise ArgumentError, "on_break must be :wait or :cancel"
+        end
+        options[:break_report] = BreakReport.new(strategy: on_break, size: job_factory.size)
+      end
+
       result =
         if size == 0
           block = ractor_block(options) if method == :in_ractors
@@ -317,7 +414,12 @@ module Parallel
           work_in_processes(job_factory, options.merge(count: size), &block)
         end
 
-      return result.value if result.is_a?(Break)
+      if result.is_a?(Break)
+        # with on_break the caller gets a report of what finished, what was cancelled, and what is left
+        report = options[:break_report]
+        return report if report
+        return result.value
+      end
       raise result if result.is_a?(Exception)
       discard_results ? source : result
     end
@@ -435,18 +537,22 @@ module Parallel
     def work_direct(job_factory, options, &block)
       previous_worker_number = worker_number
       self.worker_number = 0
-      results = []
+      report = options[:break_report]
+      results = report ? report.results : []
       exception = nil
       begin
         while (set = job_factory.next)
           item, index = set
+          report&.track_claim(index)
           result = with_instrumentation(item, index, options) do
             call_with_index(item, index, options, &block)
           end
           results << result unless options[:discard_results]
+          report&.track_complete(index)
         end
       rescue StandardError
         exception = $!
+        report&.track_break(exception, index) if exception.is_a?(Break)
       end
       exception || results
     ensure
@@ -455,22 +561,34 @@ module Parallel
 
     def work_in_threads(job_factory, options, &block)
       raise "interrupt_signal is no longer supported for threads" if options[:interrupt_signal]
-      results = []
+      report = options[:break_report]
+      results = report ? report.results : []
       results_mutex = Mutex.new # arrays are not thread-safe on jRuby
       exception = nil
+      threads = [] # worker threads, needed to cancel in-flight work
 
       in_threads(options) do |worker_num|
         self.worker_number = worker_num
+        results_mutex.synchronize { threads[worker_num] = Thread.current } if report
         # as long as there are more jobs, work on one of them
         while !exception && (set = job_factory.next)
           begin
             item, index = set
+            report&.track_claim(index)
             result = with_instrumentation item, index, options do
               call_with_index(item, index, options, &block)
             end
             results_mutex.synchronize { results[index] = result } unless options[:discard_results]
+            report&.track_complete(index)
           rescue StandardError
             exception = $!
+            if report
+              report.track_break(exception, index) if exception.is_a?(Break)
+              # cancel in-flight work on the other threads instead of waiting for it
+              if exception.is_a?(Kill) || (exception.is_a?(Break) && report.cancel?)
+                threads.each { |thread| thread&.kill unless thread.equal?(Thread.current) }
+              end
+            end
           end
         end
       end
@@ -480,7 +598,8 @@ module Parallel
 
     def work_in_ractors(job_factory, options)
       exception = nil
-      results = []
+      report = options[:break_report]
+      results = report ? report.results : []
       results_mutex = Mutex.new # arrays are not thread-safe on jRuby
 
       callback = options[:ractor]
@@ -509,28 +628,41 @@ module Parallel
         end
 
         # receive result and send new items
+        drain = true
         while (job = job_factory.next)
           # receive result
-          done_port, (exception, result, item_prev, index_prev) = Ractor.select(*ports.keys)
+          done_port, (new_exception, result, item_prev, index_prev) = Ractor.select(*ports.keys)
           done_ractor = ports[done_port]
-          if exception
+          if new_exception
+            exception = new_exception
+            report.track_break(exception, index_prev) if report && exception.is_a?(Break)
             ractor_stop done_ractor
             ports.delete done_port
+            # hard-cancel discards in-flight results, everything else drains them below
+            drain = false if report && exception.is_a?(Break) && (report.cancel? || exception.is_a?(Kill))
             break
           end
           ractor_result item_prev, index_prev, result, results, results_mutex, options
+          report&.track_complete(index_prev)
 
           # send new
           ractor_send done_ractor, callback, job, options
         end
 
         # finish by receiving the last results
-        ports.dup.each do |port, ractor|
-          (new_exception, result, item, index) = use_port ? port.receive : ractor.take
-          exception ||= new_exception
-          ractor_result item, index, result, results, results_mutex, options unless new_exception
-          ractor_stop ractor
-          ports.delete port
+        if drain
+          ports.dup.each do |port, ractor|
+            (new_exception, result, item, index) = use_port ? port.receive : ractor.take
+            exception ||= new_exception
+            if new_exception
+              report.track_break(new_exception, index) if report && new_exception.is_a?(Break)
+            else
+              ractor_result item, index, result, results, results_mutex, options
+              report&.track_complete(index)
+            end
+            ractor_stop ractor
+            ports.delete port
+          end
         end
       ensure # close any ports that remained open in case something blew up
         ports.each_value do |ractor|
@@ -581,6 +713,7 @@ module Parallel
 
     def ractor_send(ractor, callback, job, options)
       item, index = job
+      options[:break_report]&.track_claim(index)
       instrument_start item, index, options
       ractor.send [callback, item, index, options[:with_index], options[:discard_results]]
     end
@@ -593,7 +726,8 @@ module Parallel
 
     def work_in_processes(job_factory, options, &blk)
       workers = create_workers(job_factory, options, &blk)
-      results = []
+      report = options[:break_report]
+      results = report ? report.results : []
       results_mutex = Mutex.new # arrays are not thread-safe
       exception = nil
 
@@ -608,6 +742,7 @@ module Parallel
               break if exception
               item, index = job_factory.next
               break unless index
+              report&.track_claim(index)
 
               if options[:isolation]
                 worker = replace_worker(job_factory, workers, i, options, blk) if worked
@@ -621,9 +756,12 @@ module Parallel
                 end
                 # arrays are not threads safe on jRuby
                 results_mutex.synchronize { results[index] = result } unless options[:discard_results]
+                report&.track_complete(index)
               rescue StandardError => e
                 exception = e
-                if exception.is_a?(Kill)
+                report.track_break(e, index) if report && e.is_a?(Break)
+                # cancel in-flight work on the other workers instead of waiting for it
+                if e.is_a?(Kill) || (report && e.is_a?(Break) && report.cancel?)
                   (workers - [worker]).each do |w|
                     w.thread&.kill
                     UserInterruptHandler.kill(w.pid)
