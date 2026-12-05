@@ -114,7 +114,7 @@ module HTTP
     def default_options=: (Hash[Symbol, untyped] | Options opts) -> Options
     def nodelay: (?bool enabled) -> Session
     def use: (*(Symbol | Hash[Symbol, Hash[Symbol, untyped]]) features) -> Session
-    def retriable: (?tries: Integer?, ?delay: (Numeric | ^(Integer) -> Numeric)?, ?exceptions: Array[singleton(Exception)]?, ?retry_statuses: untyped, ?on_retry: (^(Request, Exception?, Response?) -> void)?, ?max_delay: Numeric?, ?should_retry: (^(Request, Exception?, Response?, Integer) -> bool)?) -> Session
+    def retriable: (?tries: Integer?, ?delay: (Numeric | ^(Integer) -> Numeric)?, ?exceptions: Array[singleton(Exception)]?, ?retry_statuses: untyped, ?on_retry: (^(Request, Exception?, Response?) -> void)?, ?max_delay: Numeric?, ?should_retry: (^(Request, Exception?, Response?, Integer) -> bool)?, ?deadline: (Numeric | Time | ^() -> Numeric)?, ?deadline_at: (Numeric | Time | ^() -> Numeric)?, ?expires_at: (Numeric | Time | ^() -> Numeric)?, ?max_time: (Numeric | Time)?, ?max_duration: (Numeric | Time)?, ?total_timeout: (Numeric | Time)?, ?total_deadline: (Numeric | Time)?, ?overall_deadline: (Numeric | Time)?, ?timeout: (Numeric | Time)?, ?max_elapsed_time: (Numeric | Time)?, ?total_time: (Numeric | Time)?, ?time_budget: (Numeric | Time)?, ?clock: untyped, ?timer: untyped, ?cancel: untyped, ?cancel_if: untyped, ?cancellation: untyped, ?cancel_reason: untyped, ?on_cancel: untyped, ?should_cancel: untyped, ?cancelled: untyped, ?canceled: untyped, ?cancel_token: untyped, ?abort_if: untyped, ?abort: untyped) -> Session
 
     private
 
@@ -1499,6 +1499,25 @@ module HTTP
 
   class OutOfRetriesError < Error
     attr_accessor response: Response?
+    attr_accessor attempts: Integer?
+    attr_accessor reason: Symbol?
+    attr_accessor cancel_reason: untyped
+    attr_accessor elapsed: Numeric?
+    attr_accessor waited: Numeric?
+    attr_accessor deadline: Numeric?
+    alias last_response response
+    alias attempt attempts
+    alias attempts_made attempts
+    alias attempt_count attempts
+    alias stop_reason reason
+    alias retry_reason reason
+    alias cancellation_reason cancel_reason
+    def status: () -> Response::Status?
+    alias last_status status
+    def deadline_exceeded?: () -> bool
+    def out_of_retries?: () -> bool
+    def cancelled?: () -> bool
+    alias canceled? cancelled?
     attr_writer cause: Exception?
     def cause: () -> Exception?
   end
@@ -1598,13 +1617,39 @@ module HTTP
       @on_retry: ^(Request, Exception?, Response?) -> void
       @should_retry_proc: untyped
       @delay_calculator: DelayCalculator
+      @deadline: untyped
+      @absolute_deadline: untyped
+      @deadline_at: Numeric?
+      @clock: untyped
+      @cancel_proc: untyped
+      @cancel_classes: Array[singleton(Exception)]
+      @cancel_reason: untyped
+      @started_at: Numeric
+      @attempts: Integer
+      @waited: Float
+      @last_error: Exception?
+      @last_response: Response?
 
-      def initialize: (?tries: Integer, ?delay: (Numeric | ^(Integer) -> Numeric)?, ?exceptions: Array[singleton(Exception)], ?retry_statuses: untyped, ?on_retry: ^(Request, Exception?, Response?) -> void, ?max_delay: Numeric, ?should_retry: (^(Request, Exception?, Response?, Integer) -> bool)?) -> void
+      def initialize: (?tries: Integer, ?delay: (Numeric | ^(Integer) -> Numeric)?, ?exceptions: Array[singleton(Exception)], ?retry_statuses: untyped, ?on_retry: ^(Request, Exception?, Response?) -> void, ?max_delay: Numeric, ?should_retry: (^(Request, Exception?, Response?, Integer) -> bool)?, ?deadline: (Numeric | Time | ^() -> Numeric)?, ?deadline_at: (Numeric | Time | ^() -> Numeric)?, ?expires_at: (Numeric | Time | ^() -> Numeric)?, ?max_time: (Numeric | Time)?, ?max_duration: (Numeric | Time)?, ?total_timeout: (Numeric | Time)?, ?total_deadline: (Numeric | Time)?, ?overall_deadline: (Numeric | Time)?, ?timeout: (Numeric | Time)?, ?max_elapsed_time: (Numeric | Time)?, ?total_time: (Numeric | Time)?, ?time_budget: (Numeric | Time)?, ?clock: untyped, ?timer: untyped, ?cancel: untyped, ?cancel_if: untyped, ?cancellation: untyped, ?cancel_reason: untyped, ?on_cancel: untyped, ?should_cancel: untyped, ?cancelled: untyped, ?canceled: untyped, ?cancel_token: untyped, ?abort_if: untyped, ?abort: untyped) -> void
       def perform: (Client client, Request req) { () -> Response? } -> untyped
       def calculate_delay: (Integer iteration, Response? response) -> Float
 
       private
 
+      def first_present: (*untyped values) -> untyped
+      def now: () -> Numeric
+      def resolve_deadline: (Numeric started_at) -> Numeric?
+      def resolve_absolute_deadline: (Numeric | Time value) -> Numeric?
+      def deadline_exhausted?: () -> bool
+      def remaining_time: () -> Numeric?
+      def raise_if_deadline_exhausted!: (Request req) -> void
+      def build_cancel_proc: (untyped value) -> untyped
+      def build_cancel_classes: (untyped value) -> Array[singleton(Exception)]
+      def check_cancellation!: (Request req, Exception? err, Response? res, Integer attempt) -> void
+      def raise_cancellation: (Request req, Exception? err, Response? res, Integer attempt, untyped signal) -> void
+      def cancellation_exception?: (Exception exception) -> bool
+      def wait: (Numeric delay) -> void
+      def wait_for_delay: (Numeric delay, Request req, Exception? err, Response? res, Integer attempt) -> void
       def retry_attempt: (Client client, Request req, Exception? err, Response? res, Integer attempt) -> void
       def finish_attempt: (Client client, Exception err) -> void
       def try_request: () { () -> Response? } -> [Exception?, Response?]
@@ -1612,7 +1657,12 @@ module HTTP
       def retry_exception?: (Exception err) -> bool
       def retry_response?: (untyped res) -> bool
       def wait_for_retry_or_raise: (Request req, Exception? err, Response? res, Integer attempt) -> void
-      def out_of_retries_error: (Request request, Response? response, Exception? exception) -> OutOfRetriesError
+      def ensure_attempts_remaining!: (Request req, Exception? err, Response? res, Integer attempt) -> void
+      def ensure_deadline_allows_delay!: (Request req, Exception? err, Response? res, Integer attempt, Numeric delay) -> void
+      def invoke_on_retry!: (Request req, Exception? err, Response? res, Integer attempt) -> void
+      def wait_for_retry_delay!: (Numeric delay, Request req, Exception? err, Response? res, Integer attempt) -> void
+      def check_callback_cancellation!: (Request req, Exception? err, Response? res, Integer attempt, untyped callback_result) -> void
+      def out_of_retries_error: (Request request, Response? response, Exception? exception, ?Integer? attempts, ?Symbol reason, ?untyped cancel_reason, ?Exception? cause) -> OutOfRetriesError
     end
 
     class DelayCalculator

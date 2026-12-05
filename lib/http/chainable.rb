@@ -351,13 +351,34 @@ module HTTP
     #   # Retry max 3 times with geometrically progressed delay between retries
     #   HTTP.retriable(tries: 3, delay: proc { |i| 1 + i*i }).get(url)
     #
+    #   # Retry only while the total elapsed retry time stays within 5 seconds.
+    #   # A Retry-After longer than the remaining budget stops immediately
+    #   # instead of shortening the server-requested wait.
+    #   HTTP.retriable(deadline: 5).get(url)
+    #
     # @param (see Performer#initialize)
     # @return [HTTP::Session]
     # @api public
     def retriable(tries: nil, delay: nil, exceptions: nil, retry_statuses: nil,
-                  on_retry: nil, max_delay: nil, should_retry: nil)
+                  on_retry: nil, max_delay: nil, should_retry: nil,
+                  deadline: nil, deadline_at: nil, expires_at: nil, max_time: nil,
+                  max_duration: nil, total_timeout: nil, total_deadline: nil,
+                  overall_deadline: nil, timeout: nil, max_elapsed_time: nil,
+                  total_time: nil, time_budget: nil, clock: nil, timer: nil,
+                  cancel: nil, cancel_if: nil, cancellation: nil, cancel_reason: nil,
+                  on_cancel: nil, should_cancel: nil, cancelled: nil, canceled: nil,
+                  cancel_token: nil, abort_if: nil, abort: nil)
       opts = { tries: tries, delay: delay, exceptions: exceptions, retry_statuses: retry_statuses,
-               on_retry: on_retry, max_delay: max_delay, should_retry: should_retry }.compact
+               on_retry: on_retry, max_delay: max_delay, should_retry: should_retry,
+               deadline: deadline, deadline_at: deadline_at, expires_at: expires_at,
+               max_time: max_time, max_duration: max_duration, total_timeout: total_timeout,
+               total_deadline: total_deadline, overall_deadline: overall_deadline,
+               timeout: timeout, max_elapsed_time: max_elapsed_time, total_time: total_time,
+               time_budget: time_budget, clock: clock, timer: timer, cancel: cancel,
+               cancel_if: cancel_if, cancellation: cancellation,
+               cancel_reason: cancel_reason, on_cancel: on_cancel,
+               should_cancel: should_cancel, cancelled: cancelled, canceled: canceled,
+               cancel_token: cancel_token, abort_if: abort_if, abort: abort }.compact
       branch default_options.with_retriable(opts.empty? || opts)
     end
 
