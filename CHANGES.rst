@@ -3,6 +3,12 @@ Version 1.10.0
 
 Unreleased
 
+-   Add ``Namespace.plan_migration`` to preview and confirm a group of
+    signal renames as one atomic migration. Confirmed aliases share the
+    original signal's receivers, conflicts are reported without applying
+    partial changes, and the readable receipts can be undone without
+    disturbing names that were re-registered later.
+
 
 Version 1.9.0
 -------------

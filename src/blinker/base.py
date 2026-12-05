@@ -495,6 +495,214 @@ class Namespace(dict[str, NamedSignal]):
 
         return self[name]
 
+    def plan_migration(self, renames: dict[str, str]) -> MigrationPlan:
+        """Preview a group of name bindings as a single migration. For each
+        ``old_name: new_name`` entry in ``renames``, confirming the plan will
+        bind ``new_name`` to the signal registered as ``old_name``, so the
+        alias shares the original signal's receivers.
+
+        Nothing is changed until :meth:`MigrationPlan.confirm` is called.
+        Confirming is atomic: if any new name is already registered to a
+        different signal, no names are bound and the returned receipt reports
+        the conflicts.
+
+        :param renames: Map of existing names to the new compatible names
+            that should also resolve to the same signals.
+
+        .. versionadded:: 1.10
+        """
+        return MigrationPlan(self, renames)
+
+
+class MigrationPlan:
+    """A preview of a group of name bindings in a :class:`Namespace`, created
+    by :meth:`Namespace.plan_migration`. Inspect :attr:`renames` and
+    :attr:`conflicts`, then call :meth:`confirm` to apply the whole group.
+
+    .. versionadded:: 1.10
+    """
+
+    def __init__(self, namespace: Namespace, renames: dict[str, str]) -> None:
+        #: The namespace this plan applies to.
+        self.namespace: Namespace = namespace
+        #: A snapshot of the planned ``{old_name: new_name}`` bindings.
+        self.renames: dict[str, str] = dict(renames)
+        self._receipt: MigrationReceipt | None = None
+
+    @property
+    def conflicts(self) -> dict[str, NamedSignal]:
+        """The planned new names that are currently registered to a different
+        signal than the one this plan would bind. This reflects the current
+        state of the namespace; :meth:`confirm` re-checks before applying.
+        """
+        out: dict[str, NamedSignal] = {}
+
+        for old_name, new_name in self.renames.items():
+            existing = self.namespace.get(new_name)
+
+            if existing is not None and existing is not self.namespace.get(old_name):
+                out[new_name] = existing
+
+        return out
+
+    def confirm(self) -> MigrationReceipt:
+        """Apply the whole group of bindings. If any new name is already
+        registered to a different signal, no names are bound and the returned
+        :class:`MigrationReceipt` reports the conflicts.
+
+        Confirming the same plan again does not re-apply anything; the
+        returned receipt refers to the original result, so names that have
+        been reused since are left alone.
+        """
+        if self._receipt is not None:
+            return MigrationReceipt(self, original=self._receipt)
+
+        targets = {
+            old_name: self.namespace.signal(old_name) for old_name in self.renames
+        }
+        conflicts: dict[str, NamedSignal] = {}
+
+        for old_name, new_name in self.renames.items():
+            existing = self.namespace.get(new_name)
+
+            if existing is not None and existing is not targets[old_name]:
+                conflicts[new_name] = existing
+
+        if conflicts:
+            receipt = MigrationReceipt(self, conflicts=conflicts)
+        else:
+            bindings: dict[str, str] = {}
+
+            for old_name, new_name in self.renames.items():
+                self.namespace[new_name] = targets[old_name]
+                bindings[new_name] = old_name
+
+            receipt = MigrationReceipt(self, bindings=bindings, signals=targets)
+
+        self._receipt = receipt
+        return receipt
+
+    def __repr__(self) -> str:
+        return f"<MigrationPlan {self.renames!r}>"
+
+
+class MigrationReceipt:
+    """The readable result of confirming a :class:`MigrationPlan`. The
+    recorded names are a snapshot taken when the plan was confirmed; they do
+    not change if the namespace is modified later.
+
+    .. versionadded:: 1.10
+    """
+
+    def __init__(
+        self,
+        plan: MigrationPlan,
+        bindings: dict[str, str] | None = None,
+        conflicts: dict[str, NamedSignal] | None = None,
+        signals: dict[str, NamedSignal] | None = None,
+        original: MigrationReceipt | None = None,
+    ) -> None:
+        #: The plan that was confirmed.
+        self.plan: MigrationPlan = plan
+        #: The ``{new_name: old_name}`` bindings that were applied. Empty if
+        #: the confirm failed or was a repeat.
+        self.bindings: dict[str, str] = dict(bindings) if bindings else {}
+        #: The ``{new_name: occupying_signal}`` conflicts that prevented the
+        #: confirm from applying.
+        self.conflicts: dict[str, NamedSignal] = dict(conflicts) if conflicts else {}
+        #: If this receipt is for a repeated confirm, the receipt from the
+        #: original confirm, which describes what actually happened.
+        self.original: MigrationReceipt | None = original
+        self._signals = dict(signals) if signals else {}
+        self._undo: UndoReceipt | None = None
+
+    @property
+    def applied(self) -> bool:
+        """Whether the confirm bound the planned names."""
+        return bool(self.bindings) and not self.conflicts
+
+    def undo(self) -> UndoReceipt:
+        """Remove the aliases this confirm bound. A name is only removed if
+        it still refers to the signal this confirm bound it to; names that
+        have been independently re-registered since are left alone and
+        reported as skipped.
+
+        Undoing the same receipt again does nothing; the returned
+        :class:`UndoReceipt` refers to the original undo result.
+        """
+        if self._undo is not None:
+            return UndoReceipt(self, original=self._undo)
+
+        if not self.applied:
+            self._undo = UndoReceipt(self)
+            return self._undo
+
+        removed: dict[str, str] = {}
+        skipped: dict[str, str] = {}
+
+        for new_name, old_name in self.bindings.items():
+            if self.plan.namespace.get(new_name) is self._signals[old_name]:
+                del self.plan.namespace[new_name]
+                removed[new_name] = old_name
+            else:
+                skipped[new_name] = old_name
+
+        self._undo = UndoReceipt(self, removed=removed, skipped=skipped)
+        return self._undo
+
+    def __repr__(self) -> str:
+        if self.original is not None:
+            return f"<MigrationReceipt repeated; original: {self.original!r}>"
+
+        if self.conflicts:
+            return f"<MigrationReceipt conflict; occupied: {sorted(self.conflicts)!r}>"
+
+        return f"<MigrationReceipt applied; {self.bindings!r}>"
+
+
+class UndoReceipt:
+    """The readable result of undoing a :class:`MigrationReceipt`. The
+    recorded names are a snapshot taken when the undo ran; they do not change
+    if the namespace is modified later.
+
+    .. versionadded:: 1.10
+    """
+
+    def __init__(
+        self,
+        receipt: MigrationReceipt,
+        removed: dict[str, str] | None = None,
+        skipped: dict[str, str] | None = None,
+        original: UndoReceipt | None = None,
+    ) -> None:
+        #: The migration receipt this undo applies to.
+        self.receipt: MigrationReceipt = receipt
+        #: The ``{new_name: old_name}`` aliases that were removed.
+        self.removed: dict[str, str] = dict(removed) if removed else {}
+        #: The ``{new_name: old_name}`` aliases that were left in place
+        #: because the names had been re-registered to other signals.
+        self.skipped: dict[str, str] = dict(skipped) if skipped else {}
+        #: If this receipt is for a repeated undo, the receipt from the
+        #: original undo, which describes what actually happened.
+        self.original: UndoReceipt | None = original
+
+    @property
+    def undone(self) -> bool:
+        """Whether this undo ran against an applied migration."""
+        if self.original is not None:
+            return self.original.undone
+
+        return self.receipt.applied
+
+    def __repr__(self) -> str:
+        if self.original is not None:
+            return f"<UndoReceipt repeated; original: {self.original!r}>"
+
+        if not self.receipt.applied:
+            return "<UndoReceipt nothing to undo>"
+
+        return f"<UndoReceipt removed: {self.removed!r}; skipped: {self.skipped!r}>"
+
 
 class _PNamespaceSignal(t.Protocol):
     def __call__(self, name: str, doc: str | None = None) -> NamedSignal: ...
