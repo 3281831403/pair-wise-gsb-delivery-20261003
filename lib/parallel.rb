@@ -60,6 +60,149 @@ module Parallel
     end
   end
 
+  # Index-ordered buffer with a byte limit for produced-but-undelivered results.
+  # Results are stored per request-time index, so nil and "" are valid values
+  # and never confused with a missing position.
+  class OrderedByteWindow
+    attr_reader :exception
+
+    def initialize(limit)
+      @limit = limit
+      @slots = {}
+      @bytes = 0
+      @next_index = 0
+      @closed = false
+      @finished = false
+      @exception = nil
+      @mutex = Mutex.new
+      @condition = ConditionVariable.new
+    end
+
+    # position that will be published next, can be checked while streaming
+    def next_index
+      @mutex.synchronize { @next_index }
+    end
+
+    def buffered_bytes
+      @mutex.synchronize { @bytes }
+    end
+
+    def closed?
+      @mutex.synchronize { @closed }
+    end
+
+    # Blocks until the result fits the limit or becomes the next deliverable
+    # position (head-of-line results always pass so a slow first item and an
+    # oversized single result cannot deadlock producer, consumer, and workers).
+    # Returns false when the window was closed first: the result is discarded.
+    def push(index, value, bytes)
+      @mutex.synchronize do
+        until @closed
+          fits = @bytes + bytes <= @limit
+          if fits || index == @next_index
+            if !fits && bytes > @limit
+              warn "parallel: stream result at index #{index} is #{bytes} bytes " \
+                "which exceeds stream_limit #{@limit}, delivering anyway"
+            end
+            @slots[index] = [value, bytes]
+            @bytes += bytes
+            @condition.broadcast
+            return true
+          end
+          @condition.wait(@mutex)
+        end
+        false
+      end
+    end
+
+    # Blocks until the next in-order result is available.
+    # Returns [index, value] or nil when finished or closed.
+    def pop
+      @mutex.synchronize do
+        until @closed
+          if @slots.key?(@next_index)
+            value, bytes = @slots.delete(@next_index)
+            @bytes -= bytes
+            @next_index += 1
+            @condition.broadcast
+            return [@next_index - 1, value]
+          end
+          return nil if @finished
+          @condition.wait(@mutex)
+        end
+        nil
+      end
+    end
+
+    # no more results will be pushed
+    def finish
+      @mutex.synchronize do
+        @finished = true
+        @condition.broadcast
+      end
+    end
+
+    # discard buffered results and unblock all waiters
+    def close
+      @mutex.synchronize do
+        @closed = true
+        @slots.clear
+        @bytes = 0
+        @condition.broadcast
+      end
+    end
+
+    def abort(exception)
+      @mutex.synchronize do
+        @exception ||= exception
+        @closed = true
+        @slots.clear
+        @bytes = 0
+        @condition.broadcast
+      end
+    end
+  end
+
+  # Lazy, single-use, in-order result stream returned by Parallel.map_stream.
+  # Use the block form of #each so breaking out stops production
+  # deterministically instead of relying on garbage collection.
+  class Stream
+    include Enumerable
+
+    attr_reader :source, :work, :options, :remaining_mutex
+    attr_accessor :window, :sizer, :threads, :remaining, :started
+
+    def initialize(source, options, work)
+      @source = source
+      @options = options
+      @work = work
+      @started = false
+      @remaining_mutex = Mutex.new
+    end
+
+    def each(&block)
+      return enum_for(:each) unless block
+      Parallel.send(:stream_each, self, &block)
+    end
+
+    # position that will be published next, 0 before the stream started
+    def next_index
+      @window ? @window.next_index : 0
+    end
+
+    # bytes of produced-but-undelivered results currently held back
+    def buffered_bytes
+      @window ? @window.buffered_bytes : 0
+    end
+
+    # stop production, discard buffered and in-flight results, join workers
+    def close
+      @window&.close
+      @threads&.each(&:join)
+      self
+    end
+  end
+
   class Worker
     attr_reader :pid, :read, :write
     attr_accessor :thread
@@ -326,6 +469,16 @@ module Parallel
       map(array, options.merge(with_index: true), &block)
     end
 
+    # Like map, but instead of returning one big array at the end it returns a
+    # lazy Stream that yields [result, index] pairs in input order as soon as
+    # all previous positions are delivered. Results that finish ahead of a slow
+    # first item are buffered up to `stream_limit` bytes, then workers are
+    # slowed down (backpressure) instead of piling up more results.
+    def map_stream(source, options = {}, &block)
+      raise ArgumentError, "map_stream requires a block" unless block
+      Stream.new(source, options, block)
+    end
+
     def flat_map(...)
       map(...).flatten(1)
     end
@@ -449,6 +602,153 @@ module Parallel
         exception = $!
       end
       exception || results
+    ensure
+      self.worker_number = previous_worker_number
+    end
+
+    def stream_each(stream)
+      raise "Parallel::Stream can only be consumed once" if stream.started
+      stream.started = true
+      job_factory, options, size, method = stream_setup(stream)
+
+      if size == 0
+        stream_work_direct(stream, job_factory, options) { |result, index| yield result, index }
+      else
+        if method == :in_processes
+          workers = create_workers(job_factory, options.merge(count: size), &stream.work)
+          UserInterruptHandler.kill_on_ctrl_c(workers.map(&:pid), options) do
+            stream_start_workers(stream, job_factory, options, size, workers)
+            stream_deliver(stream) { |result, index| yield result, index }
+          end
+        else
+          stream_start_workers(stream, job_factory, options, size, nil)
+          stream_deliver(stream) { |result, index| yield result, index }
+        end
+        raise stream.window.exception if stream.window.exception
+      end
+      stream.source
+    end
+
+    def stream_setup(stream)
+      options = stream.options.dup
+      options[:mutex] = Mutex.new
+
+      if options.slice(:in_processes, :in_threads, :in_ractors).size > 1
+        raise ArgumentError, "Use only one of `in_processes`, `in_threads`, or `in_ractors`."
+      end
+      if options[:in_ractors] || options[:ractor]
+        raise ArgumentError, "map_stream does not support `in_ractors`"
+      end
+
+      limit = options.delete(:stream_limit) || 1_048_576
+      stream.sizer = options.delete(:stream_size) || method(:stream_result_size)
+      stream.window = OrderedByteWindow.new(limit)
+
+      if RUBY_PLATFORM.include?('java') && !options[:in_processes]
+        method = :in_threads
+        size = options[method] || processor_count
+      elsif options[:in_threads]
+        method = :in_threads
+        size = options[method]
+      else
+        method = :in_processes
+        if Process.respond_to?(:fork)
+          size = options[method] || processor_count
+        else
+          warn "parallel: Process.fork is not supported by this Ruby"
+          size = 0
+        end
+      end
+
+      raise ArgumentError, "worker count must be a non-negative Integer" unless size.is_a?(Integer) && size >= 0
+
+      job_factory = JobFactory.new(stream.source, options[:mutex])
+      size = [job_factory.size, size].min
+      [job_factory, options, size, method]
+    end
+
+    def stream_result_size(result)
+      if result.respond_to?(:bytesize)
+        result.bytesize
+      else
+        begin
+          Marshal.dump(result).bytesize
+        rescue StandardError
+          result.to_s.bytesize
+        end
+      end
+    end
+
+    def stream_start_workers(stream, job_factory, options, size, workers)
+      stream.remaining = size
+      stream.threads = Array.new(size) do |i|
+        Thread.new do
+          begin
+            if workers
+              worker = workers[i]
+              begin
+                stream_consume_jobs(stream, job_factory, options, worker)
+              ensure
+                worker.stop
+              end
+            else
+              self.worker_number = i
+              stream_consume_jobs(stream, job_factory, options, nil)
+            end
+          ensure
+            stream_worker_done(stream)
+          end
+        end
+      end
+    end
+
+    # workers stop pulling new jobs while their results wait for delivery,
+    # which is what limits produced-but-undelivered bytes
+    def stream_consume_jobs(stream, job_factory, options, worker)
+      while !stream.window.closed? && (set = job_factory.next)
+        item, index = set
+        result =
+          begin
+            with_instrumentation(item, index, options) do
+              if worker
+                worker.work(job_factory.pack(item, index))
+              else
+                call_with_index(item, index, options, &stream.work)
+              end
+            end
+          rescue StandardError => e
+            stream.window.abort(e)
+            break
+          end
+        break unless stream.window.push(index, result, stream.sizer.call(result))
+      end
+    end
+
+    def stream_worker_done(stream)
+      done = stream.remaining_mutex.synchronize { stream.remaining -= 1 }
+      stream.window.finish if done == 0
+    end
+
+    def stream_deliver(stream)
+      while (pair = stream.window.pop)
+        yield pair[1], pair[0]
+      end
+    ensure
+      stream.close
+    end
+
+    def stream_work_direct(stream, job_factory, options)
+      previous_worker_number = worker_number
+      self.worker_number = 0
+      while (set = job_factory.next)
+        item, index = set
+        result = with_instrumentation(item, index, options) do
+          call_with_index(item, index, options, &stream.work)
+        end
+        stream.window.push(index, result, stream.sizer.call(result))
+        pair = stream.window.pop
+        yield pair[1], pair[0]
+      end
     ensure
       self.worker_number = previous_worker_number
     end

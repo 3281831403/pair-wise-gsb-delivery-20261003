@@ -482,6 +482,133 @@ describe Parallel do
     end
   end
 
+  describe ".map_stream" do
+    it "requires a block" do
+      -> { Parallel.map_stream([1, 2, 3]) }.should raise_error(ArgumentError)
+    end
+
+    it "rejects ractors" do
+      -> do
+        Parallel.map_stream([1], in_ractors: 1, ractor: [Object, :to_s]).each { }
+      end.should raise_error(ArgumentError)
+    end
+
+    it "yields results with their request-time index in input order" do
+      stream = Parallel.map_stream([3, 1, 2], in_threads: 3) { |i| sleep(0.01 * (3 - i)); i }
+      delivered = []
+      stream.each { |result, index| delivered << [index, result] }
+      delivered.should == [[0, 3], [1, 1], [2, 2]]
+    end
+
+    it "treats nil and empty string as results, not missing positions" do
+      stream = Parallel.map_stream([0, 1, 2], in_threads: 2, stream_limit: 4) do |i|
+        [nil, "", "x"][i]
+      end
+      delivered = []
+      stream.each { |result, index| delivered << [index, result] }
+      delivered.should == [[0, nil], [1, ""], [2, "x"]]
+    end
+
+    it "keeps request-time indexes for producer sources" do
+      items = ["a", "b", "c"]
+      stream = Parallel.map_stream(-> { items.shift || Parallel::Stop }, in_threads: 2, &:upcase)
+      delivered = []
+      stream.each { |result, index| delivered << [index, result] }
+      delivered.should == [[0, "A"], [1, "B"], [2, "C"]]
+    end
+
+    it "is enumerable" do
+      Parallel.map_stream([1, 2, 3], in_threads: 2) { |i| i * 2 }.to_a.should == [[2, 0], [4, 1], [6, 2]]
+    end
+
+    it "can only be consumed once" do
+      stream = Parallel.map_stream([1], in_threads: 1) { |i| i }
+      stream.each { }
+      -> { stream.each { } }.should raise_error(/consumed once/)
+    end
+
+    it "backpressures produced-but-undelivered bytes behind a slow first item" do
+      release = Queue.new
+      computed = Queue.new
+      stream = Parallel.map_stream([0, 1, 2], in_threads: 3, stream_limit: 8) do |i|
+        release.pop if i == 0 # item 0 artificially hung
+        computed << i
+        "x" * 6 # 6 bytes each, 2 of them exceed the limit of 8
+      end
+
+      delivered = []
+      consumer = Thread.new do
+        stream.each { |result, index| delivered << [index, result] }
+      end
+
+      2.times { computed.pop } # items 1 and 2 finished computing
+      sleep 0.3 # let pushes settle: one is buffered, the other is blocked by backpressure
+      stream.buffered_bytes.should == 6
+      stream.next_index.should == 0
+      delivered.should == []
+
+      release << true # item 0 recovers and unblocks the window
+      consumer.join(5).should_not be_nil
+      delivered.should == [[0, "xxxxxx"], [1, "xxxxxx"], [2, "xxxxxx"]]
+      stream.next_index.should == 3
+    end
+
+    it "delivers an oversized single result with a warning instead of deadlocking" do
+      stream = Parallel.map_stream([0, 1, 2], in_threads: 2, stream_limit: 4) do |i|
+        i == 0 ? "x" * 10 : "ab"
+      end
+      delivered = []
+      -> { stream.each { |result, index| delivered << [index, result] } }
+        .should output(/exceeds stream_limit 4/).to_stderr
+      delivered.map(&:first).should == [0, 1, 2]
+      delivered[0][1].should == "x" * 10
+    end
+
+    it "stops producing and discards in-flight results when the consumer breaks" do
+      computed = []
+      mutex = Mutex.new
+      stream = Parallel.map_stream((0..9).to_a, in_threads: 2, stream_limit: 100) do |i|
+        sleep 0.01
+        mutex.synchronize { computed << i }
+        "r#{i}"
+      end
+      delivered = []
+      stream.each do |result, index|
+        delivered << [index, result]
+        break if delivered.size == 2
+      end
+      delivered.map(&:first).should == [0, 1]
+      stream.next_index.should == 2
+      stream.buffered_bytes.should == 0
+      frozen = mutex.synchronize { computed.size }
+      sleep 0.3
+      mutex.synchronize { computed.size }.should == frozen
+    end
+
+    it "raises worker exceptions in the consumer" do
+      stream = Parallel.map_stream([1, 2, 3], in_threads: 2) do |i|
+        raise "boom" if i == 2
+        i
+      end
+      -> { stream.each { } }.should raise_error("boom")
+    end
+
+    it "still fires start and finish hooks" do
+      started = []
+      finished = []
+      mutex = Mutex.new
+      stream = Parallel.map_stream(
+        [1, 2],
+        in_threads: 2,
+        start: ->(_item, i) { mutex.synchronize { started << i } },
+        finish: ->(_item, i, _result) { mutex.synchronize { finished << i } }
+      ) { |i| i }
+      stream.each { }
+      started.sort.should == [0, 1]
+      finished.sort.should == [0, 1]
+    end
+  end
+
   describe ".map_with_index" do
     worker_types.each do |type|
       it "yields object and index in #{type}" do

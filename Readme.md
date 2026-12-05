@@ -46,6 +46,23 @@ items = [1,2,3]
 Parallel.each( -> { items.pop || Parallel::Stop }) { |number| ... }
 ```
 
+Stream results in input order with `map_stream` instead of getting one big array at the end.
+Results that finish ahead of a slow first item are buffered up to `stream_limit` bytes,
+then workers are slowed down instead of piling up more results.
+
+```Ruby
+stream = Parallel.map_stream(items, in_threads: 4, stream_limit: 1_000_000) { |item| render(item) }
+stream.each do |result, index| # use the block form so breaking out cleans up deterministically
+  report.write(result)
+  break if report.full? # stops production, in-flight results are discarded
+end
+stream.next_index # position that will be published next
+```
+
+ - `nil` and `""` are valid results and are delivered like everything else
+ - a single result bigger than `stream_limit` is delivered anyway (with a warning) so nothing deadlocks
+ - measure custom result sizes with `stream_size: ->(result) { ... }` (default: `bytesize` or marshaled size)
+
 Also supports `any?` or `all?`
 
 ```Ruby
