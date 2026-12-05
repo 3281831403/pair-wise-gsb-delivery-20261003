@@ -404,21 +404,180 @@ class HTTPSessionTest < Minitest::Test
     end
   end
 
-  def test_cross_origin_closes_all_pooled_connections_with_block_form_of_get
-    closed_origins = []
+  def test_cross_origin_block_form_releases_only_its_own_borrows
+    closed = []
     session = HTTP.persistent(dummy.endpoint).follow
 
     target = "#{dummy2.endpoint}/"
     session.get("#{dummy.endpoint}/cross-origin-redirect?target=#{target}") do |_res|
       session.instance_variable_get(:@clients).each_value do |client|
         original_close = client.method(:close)
-        client.define_singleton_method(:close) do
-          closed_origins << default_options.persistent
-          original_close.call
+        client.define_singleton_method(:close) do |reason = nil|
+          closed << [default_options.persistent, reason]
+          original_close.call(reason)
         end
       end
     end
 
-    assert_equal 2, closed_origins.size
+    # only the client that produced the unread final response is retired;
+    # the intermediate redirect hop's client returns to the pool
+    assert_equal [[URI.parse(dummy2.endpoint).origin, :response_incomplete]], closed
+
+    clients = session.instance_variable_get(:@clients)
+
+    assert_equal [URI.parse(dummy.endpoint).origin], clients.keys
+  ensure
+    session&.close
+  end
+
+  # request-level borrows
+
+  # A connection-like stream that has unread data until fully drained
+  class FakeStream
+    def initialize(chunks)
+      @chunks = chunks.dup
+    end
+
+    def readpartial(*)
+      raise EOFError if @chunks.empty?
+
+      @chunks.shift
+    end
+
+    def finished_request?
+      @chunks.empty?
+    end
+  end
+
+  # A stand-in client recording which responses it performed and
+  # which closes (with reasons) it received
+  class FakeClient
+    attr_reader :closes, :performed
+    attr_accessor :close_error
+
+    def initialize(*responses)
+      @responses = responses
+      @closes    = []
+      @performed = 0
+    end
+
+    def perform(_req, _opts)
+      @performed += 1
+      @responses.shift
+    end
+
+    def close(reason = nil)
+      @closes << reason
+      raise @close_error if @close_error
+    end
+  end
+
+  def fake_response(*chunks)
+    HTTP::Response.new(
+      status:     200,
+      version:    "1.1",
+      connection: FakeStream.new(chunks),
+      request:    HTTP::Request.new(uri: "http://example.com/", verb: :get)
+    )
+  end
+
+  def fake_persistent_session(clients_by_origin)
+    session = HTTP.persistent("http://a.test")
+    session.define_singleton_method(:make_client) do |opts|
+      clients_by_origin.fetch(opts.persistent)
+    end
+    session
+  end
+
+  def test_block_borrow_retires_only_its_own_connection_after_the_last_borrow
+    res_b = fake_response("b1")
+    res_a = fake_response("a1", "a2")
+    res_c = fake_response("c1")
+    client_ab = FakeClient.new(res_b, res_a)
+    client_c  = FakeClient.new(res_c)
+    session   = fake_persistent_session("http://a.test" => client_ab, "http://b.test" => client_c)
+    pool      = session.instance_variable_get(:@clients)
+
+    session.get("http://b.test/c") do |got_c|
+      session.get("http://a.test/b") do |got_b|
+        session.get("http://a.test/a") { |_got_a| nil } # leaves A's body unread
+
+        # A's borrow ended with unread data: its client leaves the pool,
+        # but is not closed while B still borrows it
+        assert_nil pool["http://a.test"]
+        assert_empty client_ab.closes
+
+        # B and C bodies are still readable
+        assert_equal "b1", got_b.body.readpartial
+        assert_equal "c1", got_c.body.readpartial
+      end
+
+      # B's borrow was the last one: the shared client is closed once,
+      # with the reason it was retired
+      assert_equal %i[response_incomplete], client_ab.closes
+      assert_empty client_c.closes
+    end
+
+    # C's body was fully consumed: its client returns to the pool unclosed
+    assert_empty client_c.closes
+    assert_same client_c, pool["http://b.test"]
+  end
+
+  def test_block_borrow_returns_fully_consumed_client_to_the_pool
+    client = FakeClient.new(fake_response("one"), fake_response("two"))
+    session = fake_persistent_session("http://a.test" => client)
+
+    session.get("http://a.test/1") { |res| res.body.readpartial }
+
+    assert_empty client.closes
+    assert_same client, session.instance_variable_get(:@clients)["http://a.test"]
+
+    # the same-origin client stays reusable for ordinary requests
+    session.get("http://a.test/2") { |res| res.body.readpartial }
+
+    assert_equal 2, client.performed
+    assert_empty client.closes
+  end
+
+  def test_block_exception_is_not_masked_by_unrelated_borrow_cleanup
+    client_ab = FakeClient.new(fake_response("b1"), fake_response("a1"))
+    client_ab.close_error = "cleanup exploded"
+    session = fake_persistent_session("http://a.test" => client_ab)
+
+    error = assert_raises(RuntimeError) do
+      session.get("http://a.test/b") do |_got_b|
+        session.get("http://a.test/a") { |_got_a| raise "boom" }
+      end
+    end
+
+    assert_equal "boom", error.message
+
+    # the shared client's deferred close was attempted (and failed) while
+    # unwinding, without masking the block's own exception
+    assert_equal %i[response_incomplete], client_ab.closes
+  end
+
+  def test_explicit_close_defers_clients_with_active_borrows
+    client_a = FakeClient.new(fake_response("a1"))
+    client_c = FakeClient.new(fake_response("c1"))
+    session  = fake_persistent_session("http://a.test" => client_a, "http://b.test" => client_c)
+    pool     = session.instance_variable_get(:@clients)
+
+    session.get("http://b.test/c") # no block: pooled without borrowing
+
+    session.get("http://a.test/a") do |got_a|
+      session.close
+
+      # idle clients are released immediately; the borrowed one is not
+      assert_equal %i[session_close], client_c.closes
+      assert_empty client_a.closes
+      assert_empty pool
+
+      # the in-flight response can still finish safely
+      assert_equal "a1", got_a.body.readpartial
+    end
+
+    # once the last borrow ends, the deferred close happens exactly once
+    assert_equal %i[session_close], client_a.closes
   end
 end

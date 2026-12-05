@@ -9,10 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `HTTP::Client#close` accepts an optional reason, exposed as
+  `HTTP::Client#close_reason`. Persistent session pooling passes why a
+  pooled connection was retired (`:response_incomplete` or
+  `:session_close`).
+
 - `HTTP.nodelay` (and `HTTP::Session#nodelay`) now accepts an optional boolean,
   so `HTTP.nodelay(false)` disables `TCP_NODELAY` for a session. ([#863])
 
 ### Changed
+
+- Block-form requests on persistent sessions (`HTTP.persistent`) now release
+  only the connections the request itself borrowed, instead of closing every
+  pooled connection. When the block ends, a client whose response was fully
+  consumed returns to the pool for reuse, while a client whose response still
+  has unread data is retired and closed once no other in-flight borrows of
+  it remain, so other branches streaming from the same pool are no longer
+  torn down. `HTTP::Session#close` still releases every pooled connection,
+  but now waits for connections with active borrows to finish their
+  in-flight responses before closing them.
 
 - `TCP_NODELAY` is now enabled by default, matching `Net::HTTP`, curl, and
   most other HTTP clients. With Nagle's algorithm left on, the request sent

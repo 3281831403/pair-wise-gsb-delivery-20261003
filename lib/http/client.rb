@@ -76,6 +76,15 @@ module HTTP
     #   @api public
     def_delegator :default_options, :persistent?
 
+    # The reason the client was closed, if a reason was given
+    #
+    # @example
+    #   client.close_reason
+    #
+    # @return [Symbol, nil] the reason passed to {#close}
+    # @api public
+    attr_reader :close_reason
+
     # Perform a single (no follow) HTTP request
     #
     # @example
@@ -98,9 +107,13 @@ module HTTP
     # @example
     #   client.close
     #
+    # @param reason [Symbol, nil] why the client is being closed
+    #   (recorded as {#close_reason}; session pooling passes the reason
+    #   a pooled connection was retired)
     # @return [void]
     # @api public
-    def close
+    def close(reason = nil)
+      @close_reason = reason
       @connection&.close
       @connection = nil
       @state = :clean

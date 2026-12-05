@@ -6,6 +6,7 @@ require "http/cookie"
 require "http/headers"
 require "http/redirector"
 require "http/request/builder"
+require "http/session/pool"
 
 module HTTP
   # Thread-safe options builder for configuring HTTP requests.
@@ -56,19 +57,22 @@ module HTTP
     #   session = HTTP::Session.new(headers: {"Accept" => "application/json"})
     #
     # @param default_options [HTTP::Options, nil] existing options instance
-    # @param clients [Hash, nil] shared connection pool (internal use)
+    # @param clients [HTTP::Session::Pool, nil] shared connection pool (internal use)
     # @param options [Hash] keyword options (see HTTP::Options#initialize)
     # @return [HTTP::Session] a new session instance
     # @api public
     def initialize(default_options = nil, clients: nil, **)
       @default_options = HTTP::Options.new(default_options, **)
-      @clients = clients || {}
+      @clients = clients || Pool.new
     end
 
     # Close all persistent connections held by this session
     #
-    # When the session is persistent, this closes every pooled {Client}
-    # and clears the pool. Safe to call on non-persistent sessions (no-op).
+    # When the session is persistent, every pooled {Client} is retired and
+    # the pool is cleared. Clients without active request-level borrows are
+    # closed immediately; clients still borrowed by an in-flight block-form
+    # request are closed once that borrow ends, so their response streams
+    # can finish safely. Safe to call on non-persistent sessions (no-op).
     #
     # @example
     #   session = HTTP.persistent("https://example.com")
@@ -78,8 +82,7 @@ module HTTP
     # @return [void]
     # @api public
     def close
-      @clients.each_value(&:close)
-      @clients.clear
+      @clients.retire_all
     end
 
     # Make an HTTP request
@@ -94,9 +97,16 @@ module HTTP
     #   session = HTTP::Session.new
     #   session.request(:get, "https://example.com")
     #
-    # @example With a block (auto-closes connection)
+    # @example With a block (releases the request's connections afterwards)
     #   session = HTTP::Session.new
     #   session.request(:get, "https://example.com") { |res| res.status }
+    #
+    # For persistent sessions the block form borrows the pooled clients it
+    # uses for the duration of the block. When the block ends, only those
+    # borrows are released: a client whose response was fully consumed is
+    # returned to the pool for reuse, while a client whose response still
+    # has unread data is retired and closed once no other borrows of it
+    # remain. Other pooled clients are left untouched.
     #
     # @param verb [Symbol] the HTTP method
     # @param uri [#to_s] the URI to request
@@ -118,14 +128,15 @@ module HTTP
           keep_alive_timeout: keep_alive_timeout, base_uri: base_uri, persistent: persistent }.compact
       )
       client = persistent? ? nil : make_client(default_options)
-      res    = perform_request(client, verb, uri, merged)
+      lease  = @clients.lease if persistent? && block
+      res    = perform_request(client, verb, uri, merged, lease)
 
       return res unless block
 
       yield res
     ensure
       if block
-        persistent? ? close : client&.close
+        persistent? ? lease&.release : client&.close
       end
     end
 
@@ -154,20 +165,35 @@ module HTTP
     # @param verb [Symbol] the HTTP method
     # @param uri [#to_s] the URI to request
     # @param merged [HTTP::Options] the merged options
+    # @param lease [HTTP::Session::Pool::Lease, nil] request-level borrow scope
     # @return [HTTP::Response] the response
     # @api private
-    def perform_request(client, verb, uri, merged)
+    def perform_request(client, verb, uri, merged, lease = nil)
       cookie_jar = CookieJar.new
       builder = Request::Builder.new(merged)
       req = builder.build(verb, uri)
-      client ||= client_for_origin(req.uri.origin)
+      client ||= client_for_origin(req.uri.origin, lease)
       load_cookies(cookie_jar, req)
-      res = client.perform(req, merged)
+      res = perform_and_record(client, req, merged, lease)
       store_cookies(cookie_jar, res)
 
       return res unless merged.follow
 
-      perform_redirects(cookie_jar, client, req, res, merged)
+      perform_redirects(cookie_jar, client, req, res, merged, lease)
+    end
+
+    # Perform a request, recording the response on the borrow lease
+    #
+    # @param client [HTTP::Client] the client to perform the request
+    # @param req [HTTP::Request] the request to perform
+    # @param opts [HTTP::Options] request options
+    # @param lease [HTTP::Session::Pool::Lease, nil] request-level borrow scope
+    # @return [HTTP::Response] the response
+    # @api private
+    def perform_and_record(client, req, opts, lease)
+      res = client.perform(req, opts)
+      lease&.record(client, res)
+      res
     end
 
     # Follow redirects with cookie management
@@ -182,16 +208,17 @@ module HTTP
     # @param req [HTTP::Request] the original request
     # @param res [HTTP::Response] the initial redirect response
     # @param opts [HTTP::Options] the merged options
+    # @param lease [HTTP::Session::Pool::Lease, nil] request-level borrow scope
     # @return [HTTP::Response] the final non-redirect response
     # @api private
-    def perform_redirects(jar, client, req, res, opts)
+    def perform_redirects(jar, client, req, res, opts, lease = nil)
       builder = Request::Builder.new(opts)
       follow = opts.follow || {} #: Hash[untyped, untyped]
       Redirector.new(**follow).perform(req, res) do |redirect_req|
         wrapped = builder.wrap(redirect_req)
         apply_cookies(jar, wrapped)
         apply_cookies(jar, redirect_req)
-        response = redirect_client(client, wrapped).perform(wrapped, opts)
+        response = perform_and_record(redirect_client(client, wrapped, lease), wrapped, opts, lease)
         store_cookies(jar, response)
         response
       end
@@ -201,10 +228,11 @@ module HTTP
     #
     # @param client [HTTP::Client] the client for the original request
     # @param request [HTTP::Request] the redirect request
+    # @param lease [HTTP::Session::Pool::Lease, nil] request-level borrow scope
     # @return [HTTP::Client] the client for the redirect target
     # @api private
-    def redirect_client(client, request)
-      persistent? ? client_for_origin(request.uri.origin) : client
+    def redirect_client(client, request, lease = nil)
+      persistent? ? client_for_origin(request.uri.origin, lease) : client
     end
 
     # Return a pooled persistent {Client} for the given origin
@@ -215,10 +243,13 @@ module HTTP
     # persistent origin is overridden and base_uri is cleared.
     #
     # @param origin [String] the URI origin (scheme + host + port)
+    # @param lease [HTTP::Session::Pool::Lease, nil] request-level borrow scope
     # @return [HTTP::Client] a persistent client for the origin
     # @api private
-    def client_for_origin(origin)
-      @clients[origin] ||= make_client(options_for_origin(origin))
+    def client_for_origin(origin, lease = nil)
+      client = @clients.fetch(origin) { make_client(options_for_origin(origin)) }
+      lease&.borrow(client)
+      client
     end
 
     # Build {Options} for a persistent client targeting the given origin

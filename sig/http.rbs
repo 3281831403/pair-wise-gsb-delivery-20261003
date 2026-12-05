@@ -132,6 +132,7 @@ module HTTP
     @default_options: Options
     @connection: untyped
     @state: Symbol
+    @close_reason: Symbol?
 
     def initialize: (?Options? default_options, **untyped) -> void
     def request: (
@@ -161,7 +162,8 @@ module HTTP
     ) -> Response
     def persistent?: () -> bool
     def perform: (Request req, Options options) -> Response
-    def close: () -> void
+    def close_reason: () -> Symbol?
+    def close: (?Symbol? reason) -> void
 
     private
 
@@ -181,9 +183,9 @@ module HTTP
     include Chainable
 
     @default_options: Options
-    @clients: Hash[String, Client]
+    @clients: Pool
 
-    def initialize: (?Options? default_options, ?clients: Hash[String, Client]?, **untyped) -> void
+    def initialize: (?Options? default_options, ?clients: Pool?, **untyped) -> void
     def close: () -> void
     def request: (
       verb verb,
@@ -240,14 +242,75 @@ module HTTP
     private
 
     def branch: (Options options) -> Session
-    def perform_request: (Client? client, verb verb, untyped uri, Options merged) -> Response
-    def perform_redirects: (CookieJar jar, Client client, Request req, Response res, Options opts) -> Response
-    def redirect_client: (Client client, Request request) -> Client
-    def client_for_origin: (String origin) -> Client
+    def perform_request: (Client? client, verb verb, untyped uri, Options merged, ?Pool::Lease? lease) -> Response
+    def perform_and_record: (Client client, Request req, Options opts, Pool::Lease? lease) -> Response
+    def perform_redirects: (CookieJar jar, Client client, Request req, Response res, Options opts, ?Pool::Lease? lease) -> Response
+    def redirect_client: (Client client, Request request, ?Pool::Lease? lease) -> Client
+    def client_for_origin: (String origin, ?Pool::Lease? lease) -> Client
     def options_for_origin: (String origin) -> Options
     def load_cookies: (CookieJar jar, Request request) -> void
     def store_cookies: (CookieJar jar, Response response) -> void
     def apply_cookies: (CookieJar jar, Request request) -> void
+
+    class Pool
+      RETIRE_RESPONSE_INCOMPLETE: Symbol
+      RETIRE_SESSION_CLOSE: Symbol
+
+      @entries: Hash[Client, Entry]
+      @idle: Hash[String, Client]
+      @mutex: Mutex
+
+      def initialize: () -> void
+      def []: (String origin) -> Client?
+      def size: () -> Integer
+      def keys: () -> Array[String]
+      def empty?: () -> bool
+      def each_value: () { (Client) -> void } -> void
+      def fetch: (String origin) { () -> Client } -> Client
+      def lease: () -> Lease
+      def borrow: (Client client) -> void
+      def release: (Client client, Response? response) -> void
+      def retire_all: (?Symbol reason) -> void
+
+      private
+
+      def retire: (Entry entry, Symbol reason) -> void
+      def close_entry: (Entry entry) -> void
+      def unread?: (Response response) -> bool
+
+      class Entry
+        @origin: String
+        @client: Client
+        @borrows: Integer
+        @retired_reason: Symbol?
+        @closed: bool
+
+        def initialize: (String origin, Client client) -> void
+        def origin: () -> String
+        def client: () -> Client
+        def retired_reason: () -> Symbol?
+        def active?: () -> bool
+        def retired?: () -> bool
+        def borrow: () -> void
+        def release: () -> void
+        def retire: (Symbol reason) -> void
+        def close_if_idle: () -> bool
+      end
+
+      class Lease
+        @pool: Pool
+        @responses: Hash[Client, Response?]
+
+        def initialize: (Pool pool) -> void
+        def borrow: (Client client) -> Client
+        def record: (Client client, Response response) -> void
+        def release: () -> void
+
+        private
+
+        def release_safely: (Client client, Response? response) -> void
+      end
+    end
   end
 
   class Headers
