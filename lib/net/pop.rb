@@ -42,6 +42,37 @@ module Net
   # Unexpected response from the server.
   class POPBadResponse < POPError; end
 
+  # A command queued behind a multiline response could not be sent because
+  # the connection failed before the current response was complete.
+  class POPCommandNotSentError < POPError
+    attr_reader :command_name, :original_error
+
+    def initialize(command_name, original_error = nil)
+      @command_name = command_name
+      @original_error = original_error
+      detail = if original_error
+                 "#{original_error.class}: #{original_error.message}"
+               else
+                 'connection is no longer usable'
+               end
+      super("#{command_name} was not sent because the previous POP command failed (#{detail})")
+    end
+  end
+
+  # A queued command was cancelled before it was written to the connection.
+  class POPCommandCancelledError < POPError
+    attr_reader :command_name
+
+    def initialize(command_name)
+      @command_name = command_name
+      super("#{command_name} was cancelled before it was sent")
+    end
+  end
+
+  # Waiting synchronously for a command from the callback of a prior command
+  # would deadlock the connection.
+  class POPDeferredError < POPError; end
+
   #
   # == What is This Library?
   #
@@ -623,15 +654,33 @@ module Net
     # Returns the number of messages on the POP server.
     def n_mails
       return @n_mails if @n_mails
-      @n_mails, @n_bytes = command().stat
-      @n_mails
+      result = command().stat
+      if deferred?(result)
+        result.chain do |n_mails, n_bytes|
+          @n_mails = n_mails
+          @n_bytes = n_bytes
+          n_mails
+        end
+      else
+        @n_mails, @n_bytes = result
+        @n_mails
+      end
     end
 
     # Returns the total size in bytes of all the messages on the POP server.
     def n_bytes
       return @n_bytes if @n_bytes
-      @n_mails, @n_bytes = command().stat
-      @n_bytes
+      result = command().stat
+      if deferred?(result)
+        result.chain do |n_mails, n_bytes|
+          @n_mails = n_mails
+          @n_bytes = n_bytes
+          n_bytes
+        end
+      else
+        @n_mails, @n_bytes = result
+        @n_bytes
+      end
     end
 
     # Returns an array of Net::POPMail objects, representing all the
@@ -642,16 +691,29 @@ module Net
     # This method raises a POPError if an error occurs.
     def mails
       return @mails.dup if @mails
-      if n_mails() == 0
+      n_mails_result = n_mails()
+      if deferred?(n_mails_result)
+        return n_mails_result.chain do |n_mails_value|
+          if n_mails_value == 0
+            @mails = []
+          else
+            list_result = command().list
+            if deferred?(list_result)
+              list_result.chain {|list| set_mails_from_list(list) }
+            else
+              set_mails_from_list(list_result)
+            end
+          end
+        end
+      end
+
+      if n_mails_result == 0
         # some popd raises error for LIST on the empty mailbox.
         @mails = []
         return []
       end
 
-      @mails = command().list.map {|num, size|
-        POPMail.new(num, size, self, command())
-      }
-      @mails.dup
+      set_mails_from_list(command().list)
     end
 
     # Yields each message to the passed-in block in turn.
@@ -695,22 +757,58 @@ module Net
     #
     # This method raises a POPError if an error occurs.
     def reset
-      command().rset
-      mails().each do |m|
-        m.instance_eval {
-          @deleted = false
-        }
+      result = command().rset
+      if deferred?(result)
+        return result.chain { reset_cached_mails }
       end
+      reset_cached_mails
     end
 
     def set_all_uids   #:nodoc: internal use only (called from POPMail#uidl)
       uidl = command().uidl
-      @mails.each {|m| m.uid = uidl[m.number] }
+      if deferred?(uidl)
+        return uidl.chain {|table| assign_uids(table) }
+      end
+      assign_uids(uidl)
     end
 
     # debugging output for +msg+
     def logging(msg)
       @debug_output << msg + "\n" if @debug_output
+    end
+
+    private
+
+    def deferred?(value)
+      value.is_a?(POP3Command::DeferredResult)
+    end
+
+    def set_mails_from_list(list)
+      @mails = list.map {|num, size|
+        POPMail.new(num, size, self, command())
+      }
+      @mails.dup
+    end
+
+    def assign_uids(table)
+      @mails.each {|m| m.uid = table[m.number] }
+    end
+
+    def reset_cached_mails
+      mails_result = mails()
+      if deferred?(mails_result)
+        mails_result.chain {|mails| mark_mails_undeleted(mails) }
+      else
+        mark_mails_undeleted(mails_result)
+      end
+    end
+
+    def mark_mails_undeleted(mails)
+      mails.each do |m|
+        m.instance_eval {
+          @deleted = false
+        }
+      end
     end
 
   end   # class POP3
@@ -801,13 +899,13 @@ module Net
     #
     def pop( dest = +'', &block ) # :yield: message_chunk
       if block_given?
-        @command.retr(@number, &block)
-        nil
+        result = @command.retr(@number, &block)
+        deferred?(result) ? result : nil
       else
-        @command.retr(@number) do |chunk|
+        result = @command.retr(@number) do |chunk|
           dest << chunk
         end
-        dest
+        deferred?(result) ? result.chain { dest } : dest
       end
     end
 
@@ -820,10 +918,10 @@ module Net
     #
     # This method raises a POPError if an error occurs.
     def top(lines, dest = +'')
-      @command.top(@number, lines) do |chunk|
+      result = @command.top(@number, lines) do |chunk|
         dest << chunk
       end
-      dest
+      deferred?(result) ? result.chain { dest } : dest
     end
 
     # Fetches the message header.
@@ -856,8 +954,14 @@ module Net
     #     end
     #
     def delete
-      @command.dele @number
-      @deleted = true
+      result = @command.dele @number
+      if deferred?(result)
+        result.chain do
+          @deleted = true
+        end
+      else
+        @deleted = true
+      end
     end
 
     alias delete! delete    #:nodoc: obsolete
@@ -873,8 +977,8 @@ module Net
     # This method raises a POPError if an error occurs.
     def unique_id
       return @uid if @uid
-      @pop.set_all_uids
-      @uid
+      result = @pop.set_all_uids
+      deferred?(result) ? result.chain { @uid } : @uid
     end
 
     alias uidl unique_id
@@ -883,14 +987,279 @@ module Net
       @uid = uid
     end
 
+    private
+
+    def deferred?(value)
+      value.is_a?(POP3Command::DeferredResult)
+    end
+
   end   # class POPMail
 
 
   class POP3Command   #:nodoc: internal use only
 
+    # Result of a command registered while another multiline response is in
+    # progress. The command is written only after the current response is
+    # complete. Use #value after the outer call returns, or cancel while the
+    # command is still queued.
+    class DeferredResult
+      attr_reader :command_name
+
+      def initialize(command_name, command, cancel_root = nil)
+        @command_name = command_name
+        @command = command
+        @cancel_root = cancel_root
+        @mutex = Mutex.new
+        @condition = ConditionVariable.new
+        @state = :pending
+        @value = nil
+        @error = nil
+        @callbacks = []
+      end
+
+      def status
+        @mutex.synchronize { [@state, @value, @error] }
+      end
+
+      def pending?
+        state = @mutex.synchronize { @state }
+        state == :pending || state == :sending
+      end
+
+      def fulfilled?
+        @mutex.synchronize { @state == :fulfilled }
+      end
+
+      def cancelled?
+        @mutex.synchronize { @state == :cancelled }
+      end
+
+      def failed?
+        @mutex.synchronize { @state == :failed }
+      end
+
+      def ready?
+        fulfilled? || cancelled? || failed?
+      end
+
+      def begin_send
+        @mutex.synchronize do
+          return false unless @state == :pending
+          @state = :sending
+          true
+        end
+      end
+
+      def cancel
+        if @cancel_root && @cancel_root.pending?
+          return @cancel_root.cancel
+        end
+
+        handlers = nil
+        error = nil
+        @mutex.synchronize do
+          return false unless @state == :pending
+          @state = :cancelled
+          error = POPCommandCancelledError.new(@command_name)
+          @error = error
+          @condition.broadcast
+          handlers = @callbacks
+          @callbacks = []
+        end
+        handlers.each {|handler| handler.call(:cancelled, nil, error) }
+        true
+      end
+
+      def fulfill(value)
+        handlers = nil
+        @mutex.synchronize do
+          return false if [:fulfilled, :failed, :cancelled].include?(@state)
+          @state = :fulfilled
+          @value = value
+          @error = nil
+          @condition.broadcast
+          handlers = @callbacks
+          @callbacks = []
+        end
+        handlers.each {|handler| handler.call(:fulfilled, value, nil) }
+        true
+      end
+
+      def reject(error)
+        handlers = nil
+        next_state = error.is_a?(POPCommandCancelledError) ? :cancelled : :failed
+        @mutex.synchronize do
+          return false if [:fulfilled, :failed, :cancelled].include?(@state)
+          @state = next_state
+          @value = nil
+          @error = error
+          @condition.broadcast
+          handlers = @callbacks
+          @callbacks = []
+        end
+        handlers.each {|handler| handler.call(next_state, nil, error) }
+        true
+      end
+
+      def resolve_from(state, value, error)
+        if state == :fulfilled
+          fulfill(value)
+        else
+          reject(error)
+        end
+      end
+
+      def attach(&handler)
+        registered = false
+        @mutex.synchronize do
+          if @state == :pending || @state == :sending
+            @callbacks << handler
+            registered = true
+          end
+        end
+        handler.call(*status) unless registered
+      end
+
+      def chain(&block)
+        raise ArgumentError, 'a block is required' unless block
+        child = DeferredResult.new(@command_name, @command, @cancel_root || self)
+        attach do |state, value, error|
+          if state == :fulfilled
+            begin
+              mapped = block.call(value)
+              if mapped.is_a?(DeferredResult)
+                mapped.attach {|mapped_state, mapped_value, mapped_error|
+                  child.resolve_from(mapped_state, mapped_value, mapped_error)
+                }
+              else
+                child.fulfill(mapped)
+              end
+            rescue Exception => callback_error
+              child.reject(callback_error)
+            end
+          else
+            child.reject(error)
+          end
+        end
+        child
+      end
+      alias_method :then, :chain
+
+      def value
+        @mutex.synchronize do
+          while @state == :pending || @state == :sending
+            if @command.waiting_in_driver_thread?
+              raise POPDeferredError,
+                    "cannot synchronously wait for #{@command_name} inside a POP callback; " \
+                    'the command is queued behind the current command'
+            end
+            @condition.wait(@mutex)
+          end
+          raise @error if @error
+          @value
+        end
+      end
+      alias result value
+      alias value! value
+
+      def error
+        @mutex.synchronize { @error }
+      end
+      alias reason error
+
+      def to_ary
+        load_value
+      end
+
+      def to_i
+        load_value.to_i
+      end
+
+      def to_str
+        load_value.to_str
+      end
+
+      def to_s
+        state, value, = status
+        return value.to_s if state == :fulfilled
+        return inspect unless state == :pending || state == :sending
+        "#<#{self.class} #{@command_name} pending>"
+      end
+
+      def inspect
+        state, value, error = status
+        if state == :fulfilled
+          "#<#{self.class} #{@command_name} fulfilled=#{value.inspect}>"
+        elsif state == :failed || state == :cancelled
+          "#<#{self.class} #{@command_name} #{state}: #{error.message}>"
+        else
+          "#<#{self.class} #{@command_name} #{state}>"
+        end
+      end
+
+      def to_json(*args)
+        load_value.to_json(*args)
+      end
+
+      def ==(other)
+        load_value == other
+      end
+
+      def eql?(other)
+        load_value.eql?(other)
+      end
+
+      def hash
+        load_value.hash
+      end
+
+      def method_missing(name, *args, &block)
+        state, value, error = status
+        if state == :fulfilled
+          value.public_send(name, *args, &block)
+        elsif state == :failed || state == :cancelled
+          raise error
+        else
+          chain {|resolved| resolved.public_send(name, *args, &block) }
+        end
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        state, value = status
+        if state == :fulfilled
+          value.respond_to?(name, include_private)
+        else
+          ![:failed, :cancelled].include?(state) || super
+        end
+      end
+
+      private
+
+      def load_value
+        @mutex.synchronize do
+          raise pending_error if @state == :pending || @state == :sending
+          raise @error if @error
+          @value
+        end
+      end
+
+      def pending_error
+        POPDeferredError.new(
+          "#{@command_name} is still queued; retrieve its result after the current POP command returns"
+        )
+      end
+    end
+
+    Command = Struct.new(:name, :deferred, :action)
+
     def initialize(sock)
       @socket = sock
       @error_occurred = false
+      @queue = []
+      @queue_mutex = Mutex.new
+      @busy = false
+      @driver_thread = nil
+      @fatal_error = nil
       res = check_response(critical { recv_response() })
       @apop_stamp = res.slice(/<[!-~]+@[!-~]+>/)
     end
@@ -919,7 +1288,7 @@ module Net
     end
 
     def list
-      critical {
+      perform(:list) do
         getok 'LIST'
         list = []
         @socket.each_list_item do |line|
@@ -927,61 +1296,187 @@ module Net
                   raise POPBadResponse, "bad response: #{line}"
           list.push  [m[1].to_i, m[2].to_i]
         end
-        return list
-      }
+        list
+      end
     end
 
     def stat
-      res = check_response(critical { get_response('STAT') })
-      m = /\A\+OK\s+(\d+)\s+(\d+)/.match(res) or
-              raise POPBadResponse, "wrong response format: #{res}"
-      [m[1].to_i, m[2].to_i]
+      perform(:stat) do
+        res = check_response(get_response('STAT'))
+        m = /\A\+OK\s+(\d+)\s+(\d+)/.match(res) or
+                raise POPBadResponse, "wrong response format: #{res}"
+        [m[1].to_i, m[2].to_i]
+      end
     end
 
     def rset
-      check_response(critical { get_response('RSET') })
+      perform(:rset) do
+        check_response(get_response('RSET'))
+      end
     end
 
     def top(num, lines = 0, &block)
-      critical {
+      perform(:top) do
         getok('TOP %d %d', num, lines)
         @socket.each_message_chunk(&block)
-      }
+      end
     end
 
     def retr(num, &block)
-      critical {
+      perform(:retr) do
         getok('RETR %d', num)
         @socket.each_message_chunk(&block)
-      }
+      end
     end
 
     def dele(num)
-      check_response(critical { get_response('DELE %d', num) })
+      perform(:dele) do
+        check_response(get_response('DELE %d', num))
+      end
     end
 
     def uidl(num = nil)
       if num
-        res = check_response(critical { get_response('UIDL %d', num) })
-        return res.split(/ /)[1]
+        perform(:uidl) do
+          res = check_response(get_response('UIDL %d', num))
+          res.split(/ /)[1]
+        end
       else
-        critical {
+        perform(:uidl) do
           getok('UIDL')
           table = {}
           @socket.each_list_item do |line|
             num, uid = line.split(' ')
             table[num.to_i] = uid
           end
-          return table
-        }
+          table
+        end
       end
     end
 
     def quit
-      check_response(critical { get_response('QUIT') })
+      return '+OK dummy ok response' if @fatal_error
+      perform(:quit) do
+        check_response(get_response('QUIT'))
+      end
+    end
+
+    def waiting_in_driver_thread?
+      @queue_mutex.synchronize { @busy && @driver_thread == Thread.current }
     end
 
     private
+
+    def perform(name, &action)
+      deferred = DeferredResult.new(name.to_s.upcase, self)
+      task = Command.new(name, deferred, action)
+      owner = false
+      rejection = nil
+      while_busy = false
+      @queue_mutex.synchronize do
+        if @fatal_error
+          rejection = POPCommandNotSentError.new(deferred.command_name, @fatal_error)
+          while_busy = @busy
+        elsif @busy
+          @queue << task
+        else
+          @busy = true
+          @driver_thread = Thread.current
+          owner = true
+        end
+      end
+      if rejection
+        deferred.reject(rejection)
+        raise rejection unless while_busy
+        return deferred
+      end
+      return deferred unless owner
+
+      drive(task)
+    end
+
+    def drive(task)
+      first_error = run_task(task)
+      if first_error && connection_failure?(first_error)
+        refuse_pending(first_error)
+        finish_driver_if_idle
+      else
+        drain
+      end
+      task.deferred.value
+    ensure
+      finish_driver_if_idle
+    end
+
+    def drain
+      loop do
+        task = @queue_mutex.synchronize do
+          if @queue.empty?
+            @busy = false
+            @driver_thread = nil
+            nil
+          else
+            @queue.shift
+          end
+        end
+        break unless task
+
+        error = run_task(task)
+        next unless error && connection_failure?(error)
+
+        refuse_pending(error)
+        finish_driver_if_idle
+        break
+      end
+    end
+
+    def run_task(task)
+      return nil unless task.deferred.begin_send
+      value = task.action.call
+      task.deferred.fulfill(value)
+      nil
+    rescue Exception => error
+      task.deferred.reject(error)
+      @error_occurred = true if connection_failure?(error)
+      error
+    end
+
+    def refuse_pending(cause)
+      pending = nil
+      @queue_mutex.synchronize do
+        @fatal_error ||= cause
+        pending = @queue
+        @queue = []
+      end
+      pending.each do |task|
+        next if task.deferred.cancelled? || !task.deferred.pending?
+        task.deferred.reject(POPCommandNotSentError.new(task.deferred.command_name, cause))
+      end
+    end
+
+    def finish_driver_if_idle
+      @queue_mutex.synchronize do
+        if @queue.empty?
+          @busy = false
+          @driver_thread = nil
+        end
+      end
+    end
+
+    def connection_failure?(error)
+      return true if error.is_a?(IOError) || error.is_a?(SystemCallError)
+      return true if error.is_a?(Timeout::Error)
+      return true if defined?(SocketError) && error.is_a?(SocketError)
+      if defined?(OpenSSL::SSL::SSLError) && error.is_a?(OpenSSL::SSL::SSLError)
+        return true
+      end
+      closed = begin
+                 @socket.closed?
+               rescue Exception
+                 true
+               end
+      closed
+    end
 
     def getok(fmt, *fargs)
       @socket.writeline validate_line(sprintf(fmt, *fargs))

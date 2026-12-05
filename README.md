@@ -55,6 +55,33 @@ pop.finish                                           # (3)
 2. Access messages by using POP3#each_mail and/or POP3#mails.
 3. Close POP session by calling POP3#finish or use the block form of #start.
 
+## Commands Registered While Streaming
+
+While a message is being streamed by `POPMail#pop`, `POPMail#top`, or another
+multiline command, a call to the same `Net::POP3` connection cannot be written
+immediately. Such calls are queued behind the current multiline response and
+return a deferred result. The next command is written only after the current
+response has reached its terminating dot.
+
+```ruby
+summary = nil
+pop.mails.first.pop do |chunk|
+  # This TOP is queued and is sent after the RETR response is complete.
+  summary ||= pop.mails.last.header
+end
+puts summary.value
+```
+
+Call `value` on the deferred result after the outer call returns. Calling it
+inside the same callback raises `Net::POPDeferredError` because the command is
+queued behind the callback and cannot make progress. Call `cancel` before the
+deferred command is sent to remove it from the queue. If the current multiline
+response fails before its end, queued commands fail with
+`Net::POPCommandNotSentError` rather than pretending they were sent.
+
+Ordinary sequential calls outside a streaming callback still return their
+values directly and raise their errors in the caller.
+
 ## Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake test` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.
