@@ -6,3 +6,5 @@ dist/
 htmlcov/
 .tox/
 docs/_build/
+.pytest_cache/
+pytest-cache-files-*/

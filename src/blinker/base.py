@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import collections.abc as c
+import enum
 import sys
 import typing as t
 import weakref
 from collections import defaultdict
 from contextlib import contextmanager
+from contextvars import ContextVar
+from contextvars import Token
 from functools import cached_property
 from inspect import iscoroutinefunction
 
@@ -19,6 +22,25 @@ ANY = Symbol("ANY")
 """Symbol for "any sender"."""
 
 ANY_ID = 0
+
+
+class MuteReason(enum.Enum):
+    """Why a :meth:`Signal.send` call did not dispatch to receivers.
+
+    Returned by :meth:`Signal.mute_reason` to distinguish a process-wide
+    :meth:`~Signal.muted` pause from a context-local :meth:`~Signal.muted_context`
+    pause.
+
+    .. versionadded:: 1.10
+    """
+
+    GLOBAL = "global"
+    """The signal is paused for every context through :meth:`Signal.muted`."""
+
+    LOCAL = "local"
+    """The signal is paused only for the current calling context through
+    :meth:`Signal.muted_context`.
+    """
 
 
 class Signal:
@@ -84,6 +106,21 @@ class Signal:
         """
 
         self.is_muted: bool = False
+        """Whether the signal is globally muted. When ``True``, the signal is
+        paused for every calling context. Prefer :meth:`muted` and
+        :meth:`mute_reason` over reading this directly, since a context-local
+        :meth:`muted_context` pause is not reflected here.
+        """
+
+        self._local_mute_depth: ContextVar[int] = ContextVar(
+            f"blinker_mute_depth_{id(self)}", default=0
+        )
+        """Depth of the active :meth:`muted_context` layers in the current
+        :class:`contextvars.Context`. A value above zero means the signal is
+        muted only for this context and the contexts (such as asyncio tasks)
+        that copy it.
+        """
+
         self._by_receiver: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._by_sender: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._weak_senders: dict[t.Any, weakref.ref[t.Any]] = {}
@@ -192,14 +229,97 @@ class Signal:
     def muted(self) -> c.Generator[None, None, None]:
         """A context manager that temporarily disables the signal. No receivers
         will be called if the signal is sent, until the ``with`` block exits.
-        Useful for tests.
+
+        This is a *global* pause: while active, the signal is muted for every
+        calling context, including concurrently running asyncio tasks. To pause
+        the signal only for the current calling context while leaving other
+        tasks audible, use :meth:`muted_context` instead.
+
+        Nested uses are supported. Exiting restores the previous global state,
+        so an outer pause is never forcibly cleared when an inner block exits.
+
+        .. versionchanged:: 1.10
+           Made reentrant: nesting ``muted`` no longer clears an outer pause
+           when the inner block exits.
         """
+        was_muted = self.is_muted
         self.is_muted = True
 
         try:
             yield None
         finally:
-            self.is_muted = False
+            self.is_muted = was_muted
+
+    @contextmanager
+    def muted_context(
+        self, *, inherit: bool = True
+    ) -> c.Generator[None, None, None]:
+        """Mute the signal for the current calling context only.
+
+        Other contexts, such as a concurrently running asyncio task that did not
+        enter this context manager, continue to receive the signal. The pause
+        is tracked with :mod:`contextvars`, so it is isolated per context and
+        is never shared with a task created outside of it.
+
+        :param inherit: Whether the new local layer builds on the context's
+            existing local pause. Subtasks created inside the block always copy
+            the current context and therefore inherit the pause while they run.
+            When ``False``, this layer starts from an unmuted local state and
+            does not accumulate outer local layers; exiting restores whatever
+            local state belonged to this context before the block.
+
+        Layers may be nested. Exiting a layer restores the previous local
+        state, so it never touches a pause established by another context or by
+        an outer layer, and never unmutes a layer that is still active. The
+        same restoration runs if the block is cancelled or raises.
+
+        A global :meth:`muted` pause always takes precedence and is reported as
+        :attr:`MuteReason.GLOBAL`; leaving a local context while the global
+        pause remains active never produces a delivery.
+
+        .. versionadded:: 1.10
+        """
+        depth = self._local_mute_depth.get()
+        token: Token[int] = self._local_mute_depth.set(depth + 1 if inherit else 1)
+
+        try:
+            yield None
+        finally:
+            self._local_mute_depth.reset(token)
+
+    @property
+    def is_context_muted(self) -> bool:
+        """Whether the signal is muted within the current calling context by
+        :meth:`muted_context`. This does not consider the global
+        :attr:`is_muted` state; use :meth:`mute_reason` for the effective
+        decision shared by :meth:`send` and :meth:`send_async`.
+
+        .. versionadded:: 1.10
+        """
+        return self._local_mute_depth.get() > 0
+
+    def mute_reason(self) -> MuteReason | None:
+        """Return why the signal would not deliver in the current context.
+
+        :return: :attr:`MuteReason.GLOBAL` if the process-wide :meth:`muted`
+            pause is active, otherwise :attr:`MuteReason.LOCAL` if a
+            context-local :meth:`muted_context` pause is active, otherwise
+            ``None`` when the signal would deliver normally.
+
+        The global check wins so that a send blocked while both are active is
+        attributed to the global pause. This is the single source of truth used
+        by :meth:`send` and :meth:`send_async`, including when a sync send is
+        driven through an ``_async_wrapper``.
+
+        .. versionadded:: 1.10
+        """
+        if self.is_muted:
+            return MuteReason.GLOBAL
+
+        if self.is_context_muted:
+            return MuteReason.LOCAL
+
+        return None
 
     def send(
         self,
@@ -234,7 +354,7 @@ class Signal:
         .. versionchanged:: 1.7
             Added the ``_async_wrapper`` argument.
         """
-        if self.is_muted:
+        if self.mute_reason() is not None:
             return []
 
         results = []
@@ -284,7 +404,7 @@ class Signal:
 
         .. versionadded:: 1.7
         """
-        if self.is_muted:
+        if self.mute_reason() is not None:
             return []
 
         results = []

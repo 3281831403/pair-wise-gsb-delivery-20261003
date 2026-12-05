@@ -162,14 +162,57 @@ value``) pairs:
 Muting signals
 --------------
 
-To mute a signal, as may be required when testing, the
-:meth:`~Signal.muted` can be used as a context decorator:
+There are two ways to mute a signal. A *global* mute affects every caller,
+while a *context-local* mute only affects the calling context (such as one
+asyncio task) and leaves other callers audible.
+
+To mute a signal globally, as may be required when testing, the
+:meth:`~Signal.muted` context manager can be used:
 
 .. code-block:: python
 
   sig = signal('send-data')
   with sig.muted():
        ...
+
+While :meth:`~Signal.muted` is active, no receiver is called from any
+context, including concurrently running asyncio tasks.
+
+To mute a signal only for the current calling context, use
+:meth:`~Signal.muted_context`. It is backed by :mod:`contextvars`, so another
+task that did not enter the context keeps receiving the signal:
+
+.. code-block:: python
+
+   sig = signal('send-data')
+
+   async def muted_branch():
+       with sig.muted_context():
+           sig.send("ignored in this task only")
+
+   async def audible_branch():
+       sig.send("still delivered")
+
+Local mute layers may be nested. Exiting a layer restores the previous local
+state, so it never changes a mute established by another context or an outer
+layer. Subtasks created inside the context copy it and therefore inherit the
+pause while they run. Pass ``inherit=False`` to start a local layer that does
+not accumulate the context's existing local layers:
+
+.. code-block:: python
+
+   with sig.muted_context():
+       with sig.muted_context(inherit=False):
+           ...
+
+Use :meth:`~Signal.mute_reason` to find out why a send did not dispatch. It
+returns :attr:`~blinker.MuteReason.GLOBAL` for a global :meth:`~Signal.muted`
+pause, :attr:`~blinker.MuteReason.LOCAL` for a context-local
+:meth:`~Signal.muted_context` pause, or ``None`` when the signal would
+deliver. The global check takes precedence, so leaving a local context while a
+global mute is active never produces a delivery. Both :meth:`~Signal.send` and
+:meth:`~Signal.send_async` use this same decision, including when a sync send
+runs an async receiver through ``_async_wrapper``.
 
 
 Anonymous Signals

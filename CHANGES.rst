@@ -3,6 +3,19 @@ Version 1.10.0
 
 Unreleased
 
+-   Add context-local muting with ``Signal.muted_context``. Unlike the global
+    ``Signal.muted`` pause, it mutes the signal only for the current
+    ``contextvars`` context, so concurrent asyncio tasks keep receiving it.
+    Local layers are nestable, restore their previous state on exit (including
+    cancellation), and can opt out of inheriting outer local layers with
+    ``inherit=False``. Subtasks created inside the context inherit the pause.
+-   Add ``Signal.mute_reason`` and the ``MuteReason`` enum to report whether a
+    non-delivering send was blocked by a global or a context-local pause.
+    ``send`` and ``send_async`` (including a sync ``send`` using
+    ``_async_wrapper``) share this single decision.
+-   Make the global ``Signal.muted`` context manager reentrant, so exiting an
+    inner mute no longer clears an outer mute.
+
 
 Version 1.9.0
 -------------
