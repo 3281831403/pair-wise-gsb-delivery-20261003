@@ -1202,24 +1202,93 @@ module HTTP
     STRICT_SENSITIVE_CODES: Set[Integer]
     UNSAFE_VERBS: Set[Symbol]
     SEE_OTHER_ALLOWED_VERBS: Set[Symbol]
+    PAUSE: Symbol
 
-    @on_redirect: (^(Response, Request) -> void)?
+    class Hop
+      @request: Request
+      @visit_key: String
+      @state: Symbol
+
+      attr_reader request: Request
+      attr_reader visit_key: String
+      attr_reader state: Symbol
+
+      def initialize: (Request request, Symbol state) -> void
+      def committed?: () -> bool
+      def pending?: () -> bool
+      def rejected?: () -> bool
+      def transition!: (Symbol state) -> Symbol
+    end
+
+    class Decision
+      @token: untyped
+      @verdict: Symbol
+      @performed: bool
+      @response: Response?
+      @error: StandardError?
+
+      attr_reader token: untyped
+      attr_reader verdict: Symbol
+      attr_reader response: Response?
+      attr_reader error: StandardError?
+
+      def initialize: (token: untyped, verdict: Symbol, performed: bool, ?response: Response?, ?error: StandardError?) -> void
+      def approved?: () -> bool
+      def rejected?: () -> bool
+      def performed?: () -> bool
+      def replay: () -> Decision
+    end
+
+    class Continuation
+      @redirector: Redirector
+      @request: Request
+      @response: Response
+      @hop: Hop
+      @decision: Decision?
+
+      attr_reader request: Request
+      attr_reader response: Response
+      attr_reader decision: Decision?
+
+      def initialize: (Redirector redirector, Request request, Response response, Hop hop) -> void
+      def pending?: () -> bool
+      def approve: (untyped token) -> Decision
+      def reject: (untyped token) -> Decision
+      def close!: (Decision decision) -> Decision?
+    end
+
+    @on_redirect: (^(Response, Request) -> untyped)?
     @request: Request
     @response: Response
+    @performer: ^(Request) -> Response
     @visited: Array[String]
+    @hops: Array[Hop]
+    @pending: Continuation?
+    @decisions: Hash[untyped, Decision]
+    @decision_mutex: Thread::Mutex
 
     attr_reader strict: bool
     attr_reader max_hops: Integer
 
-    def initialize: (?strict: bool, ?max_hops: Integer, ?on_redirect: (^(Response, Request) -> void)?) -> void
+    def initialize: (?strict: bool, ?max_hops: Integer, ?on_redirect: (^(Response, Request) -> untyped)?) -> void
     def perform: (Request request, Response response) { (Request) -> Response } -> Response
+    def pending_redirect: () -> Continuation?
+    def pending?: () -> bool
+    def hops: () -> Array[Hop]
+    def last_committed: () -> Hop?
+    def self.visit_key: (Request request) -> String
 
     private
 
-    def follow_redirects: () { (Request) -> Response } -> void
+    def follow_redirects: () -> void
+    def commit: () -> void
+    def pause_requested?: (Request next_request) -> bool
+    def pause: (Request next_request) -> void
+    def resolve: (Continuation continuation, untyped token, Symbol verdict) -> Decision
+    def decide: (Continuation continuation, untyped token, Symbol verdict) -> Decision
+    def resume: (Continuation continuation, Symbol verdict) -> Response?
     def too_many_hops?: () -> bool
     def endless_loop?: () -> bool
-    def visit_key: () -> String
     def redirect_uri: () -> String?
     def redirect_to: (String? uri) -> Request
   end

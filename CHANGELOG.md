@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `HTTP::Redirector` can now pause a redirect chain for manual review and
+  resume it later on the original chain. When the `on_redirect` callback
+  returns `:pause` (`HTTP::Redirector::PAUSE`), `#perform` returns the
+  already received response as usual and the pending next request is exposed
+  via `#pending_redirect` for review. `HTTP::Redirector::Continuation#approve`
+  and `#reject` resume or abort the chain within the original hops budget and
+  loop record, and every review decision is recorded under a single-use audit
+  credential: presenting the same credential again (even concurrently)
+  replays the recorded decision instead of performing it twice. The
+  processing state of every hop is available via `#hops` and
+  `#last_committed`.
+
 - `HTTP.nodelay` (and `HTTP::Session#nodelay`) now accepts an optional boolean,
   so `HTTP.nodelay(false)` disables `TCP_NODELAY` for a session. ([#863])
 

@@ -636,4 +636,388 @@ class HTTPRedirectorTest < Minitest::Test
 
     assert_equal "done", res.to_s
   end
+
+  # visit_key loop identity
+
+  def test_visit_key_is_equal_for_requests_with_same_verb_uri_and_cookies
+    req  = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    same = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+
+    assert_equal HTTP::Redirector.visit_key(req), HTTP::Redirector.visit_key(same)
+  end
+
+  def test_visit_key_differs_for_different_verb_uri_or_cookies
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+
+    other_verb = HTTP::Request.new verb: :head, uri: "http://example.com/a"
+    other_uri  = HTTP::Request.new verb: :get, uri: "http://example.com/b"
+    with_cookies = HTTP::Request.new(
+      verb: :get, uri: "http://example.com/a", headers: { "Cookie" => "auth=ok" }
+    )
+
+    refute_equal HTTP::Redirector.visit_key(req), HTTP::Redirector.visit_key(other_verb)
+    refute_equal HTTP::Redirector.visit_key(req), HTTP::Redirector.visit_key(other_uri)
+    refute_equal HTTP::Redirector.visit_key(req), HTTP::Redirector.visit_key(with_cookies)
+  end
+
+  # pausing before a redirect hop
+
+  def pausing_redirector(pause_at)
+    HTTP::Redirector.new(
+      on_redirect: proc { |_, request| request.uri.to_s == pause_at ? :pause : nil }
+    )
+  end
+
+  def test_perform_pauses_before_sending_the_next_request_when_on_redirect_returns_pause
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = []
+    result = redirector.perform(req, res) { |request| sent << request; simple_response(200) }
+
+    assert_same res, result
+    assert_empty sent
+    assert redirector.pending?
+
+    continuation = redirector.pending_redirect
+    assert_same res, continuation.response
+    assert_equal "http://example.com/b", continuation.request.uri.to_s
+    assert continuation.pending?
+  end
+
+  def test_perform_returns_the_paused_response_unflushed_per_the_final_response_contract
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    flushed = false
+    original_flush = res.method(:flush)
+    res.define_singleton_method(:flush) do
+      flushed = true
+      original_flush.call
+    end
+
+    redirector.perform(req, res) { simple_response(200) }
+
+    refute flushed, "expected response.flush not to be called while paused"
+  end
+
+  def test_perform_records_processing_state_of_every_hop
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { simple_response(200) }
+
+    states = redirector.hops.map { |hop| [hop.request.uri.to_s, hop.state] }
+    assert_equal [["http://example.com/a", :committed], ["http://example.com/b", :pending]], states
+    assert_equal "http://example.com/a", redirector.last_committed.request.uri.to_s
+  end
+
+  # resuming a paused redirect chain
+
+  def test_approve_resumes_the_original_chain_and_returns_the_final_response
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = []
+    redirector.perform(req, res) do |request|
+      sent << request
+      simple_response(200, "approved")
+    end
+
+    decision = redirector.pending_redirect.approve("ticket-1")
+
+    assert_equal ["http://example.com/b"], sent.map { |request| request.uri.to_s }
+    assert decision.approved?
+    assert decision.performed?
+    assert_nil decision.error
+    assert_equal "approved", decision.response.to_s
+    refute redirector.pending?
+    assert_equal "http://example.com/b", redirector.last_committed.request.uri.to_s
+  end
+
+  def test_approve_flushes_the_paused_response_like_any_intermediate_response
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    flushed = false
+    original_flush = res.method(:flush)
+    res.define_singleton_method(:flush) do
+      flushed = true
+      original_flush.call
+    end
+
+    redirector.perform(req, res) { simple_response(200) }
+    redirector.pending_redirect.approve("ticket-1")
+
+    assert flushed, "expected response.flush to be called once the chain resumes"
+  end
+
+  def test_approve_resumes_within_the_original_hops_budget
+    redirector = HTTP::Redirector.new(
+      max_hops:    1,
+      on_redirect: proc { |_, request| request.uri.to_s == "http://example.com/b" ? :pause : nil }
+    )
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { redirect_response(301, "http://example.com/c") }
+
+    assert_raises(HTTP::Redirector::TooManyRedirectsError) do
+      redirector.pending_redirect.approve("ticket-1")
+    end
+  end
+
+  def test_approve_reports_endless_loop_against_the_original_chain
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { redirect_response(301, "http://example.com/a") }
+    continuation = redirector.pending_redirect
+
+    err = assert_raises(HTTP::Redirector::EndlessRedirectError) do
+      continuation.approve("ticket-1")
+    end
+    assert_kind_of HTTP::Redirector::TooManyRedirectsError, err
+
+    visited = redirector.hops.map { |hop| [hop.request.uri.to_s, hop.state] }
+    assert_equal [
+      ["http://example.com/a", :committed],
+      ["http://example.com/b", :committed],
+      ["http://example.com/a", :committed]
+    ], visited
+    assert_equal "http://example.com/a", redirector.last_committed.request.uri.to_s
+  end
+
+  def test_approve_does_not_falsely_detect_endless_loop_when_identity_changes
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    calls = 0
+    redirector.perform(req, res) do |request|
+      calls += 1
+      case calls
+      when 1
+        redirect_response(301, "http://example.com/a")
+      when 2
+        request.headers.set("Cookie", "auth=ok")
+        redirect_response(301, "http://example.com/a")
+      else
+        simple_response(200, "authenticated")
+      end
+    end
+
+    decision = redirector.pending_redirect.approve("ticket-1")
+
+    assert_equal 3, calls
+    assert_equal "authenticated", decision.response.to_s
+  end
+
+  def test_reject_never_sends_the_pending_request
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = []
+    redirector.perform(req, res) { |request| sent << request; simple_response(200) }
+
+    decision = redirector.pending_redirect.reject("ticket-1")
+
+    assert_empty sent
+    assert decision.rejected?
+    assert decision.performed?
+    assert_nil decision.response
+    refute redirector.pending?
+
+    states = redirector.hops.map { |hop| [hop.request.uri.to_s, hop.state] }
+    assert_equal [["http://example.com/a", :committed], ["http://example.com/b", :rejected]], states
+    assert_equal "http://example.com/a", redirector.last_committed.request.uri.to_s
+  end
+
+  # audit credentials
+
+  def test_same_credential_is_recognized_as_already_used
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = []
+    redirector.perform(req, res) do |request|
+      sent << request
+      simple_response(200, "approved")
+    end
+
+    continuation = redirector.pending_redirect
+    first  = continuation.approve("ticket-1")
+    replay = continuation.approve("ticket-1")
+
+    assert first.performed?
+    refute replay.performed?
+    assert replay.approved?
+    assert_equal "approved", replay.response.to_s
+    assert_equal 1, sent.length
+  end
+
+  def test_replay_reads_the_recorded_rejection_without_sending_anything
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = []
+    redirector.perform(req, res) { |request| sent << request; simple_response(200) }
+
+    continuation = redirector.pending_redirect
+    continuation.reject("ticket-1")
+    replay = continuation.approve("ticket-1")
+
+    assert replay.rejected?
+    refute replay.performed?
+    assert_empty sent
+  end
+
+  def test_replay_reads_the_recorded_approval_for_a_later_reject
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { simple_response(200, "approved") }
+
+    continuation = redirector.pending_redirect
+    continuation.approve("ticket-1")
+    replay = continuation.reject("ticket-1")
+
+    assert replay.approved?
+    refute replay.performed?
+    assert_equal "approved", replay.response.to_s
+  end
+
+  def test_replay_reads_the_recorded_error_without_raising
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { redirect_response(301, "http://example.com/a") }
+
+    continuation = redirector.pending_redirect
+    assert_raises(HTTP::Redirector::EndlessRedirectError) { continuation.approve("ticket-1") }
+
+    replay = continuation.approve("ticket-1")
+
+    refute replay.performed?
+    assert_kind_of HTTP::Redirector::EndlessRedirectError, replay.error
+  end
+
+  def test_concurrent_approvals_with_the_same_credential_perform_exactly_once
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    sent = Queue.new
+    redirector.perform(req, res) do |request|
+      sent << request
+      simple_response(200, "approved")
+    end
+
+    continuation = redirector.pending_redirect
+    latch = Queue.new
+    ready = Queue.new
+    threads = Array.new(2) do
+      Thread.new do
+        ready << true
+        latch.pop
+        continuation.approve("ticket-1")
+      end
+    end
+    2.times { ready.pop }
+    2.times { latch << true }
+    decisions = threads.map(&:value)
+
+    assert_equal 1, sent.size
+    assert_equal 1, decisions.count(&:performed?)
+    assert_equal ["approved", "approved"], decisions.map { |decision| decision.response.to_s }.sort
+  end
+
+  def test_nil_credential_is_rejected
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { simple_response(200) }
+
+    assert_raises(ArgumentError) { redirector.pending_redirect.approve(nil) }
+  end
+
+  def test_decided_continuation_cannot_be_decided_again_with_a_new_credential
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { simple_response(200) }
+
+    continuation = redirector.pending_redirect
+    continuation.approve("ticket-1")
+
+    assert_raises(HTTP::StateError) { continuation.approve("ticket-2") }
+  end
+
+  def test_stale_continuation_cannot_be_resumed_after_a_new_perform
+    redirector = pausing_redirector("http://example.com/b")
+    req = HTTP::Request.new verb: :get, uri: "http://example.com/a"
+    res = redirect_response(301, "http://example.com/b")
+
+    redirector.perform(req, res) { simple_response(200) }
+    stale = redirector.pending_redirect
+
+    redirector.perform(req, simple_response(200, "fresh")) { simple_response(200) }
+
+    assert_raises(HTTP::StateError) { stale.approve("ticket-1") }
+  end
+
+  # automatic following without review
+
+  def test_on_redirect_returning_non_pause_values_keeps_automatic_following
+    redirector = HTTP::Redirector.new(on_redirect: proc { |_, _| nil })
+    req = HTTP::Request.new verb: :get, uri: "http://example.com"
+    hops = [
+      redirect_response(301, "http://example.com/1"),
+      simple_response(200, "done")
+    ]
+
+    res = redirector.perform(req, hops.shift) { hops.shift }
+
+    assert_equal "done", res.to_s
+    refute redirector.pending?
+    assert_equal %i[committed committed], redirector.hops.map(&:state)
+  end
+
+  def test_on_redirect_without_pause_still_enforces_max_hops
+    redirector = HTTP::Redirector.new(max_hops: 1, on_redirect: proc { |_, _| :follow })
+    req = HTTP::Request.new verb: :head, uri: "http://example.com"
+    hops = [
+      redirect_response(301, "http://example.com/1"),
+      redirect_response(301, "http://example.com/2"),
+      simple_response(200, "unreachable")
+    ]
+
+    assert_raises(HTTP::Redirector::TooManyRedirectsError) do
+      redirector.perform(req, hops.shift) { hops.shift }
+    end
+  end
+
+  def test_on_redirect_without_pause_still_applies_verb_selection
+    redirector = HTTP::Redirector.new(on_redirect: proc { |_, _| nil })
+    req = HTTP::Request.new verb: :post, uri: "http://example.com"
+    res = redirect_response 303, "http://example.com/1"
+
+    redirector.perform(req, res) do |prev_req, _|
+      assert_equal :get, prev_req.verb
+      simple_response 200
+    end
+  end
 end
