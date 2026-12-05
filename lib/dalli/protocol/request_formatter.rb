@@ -100,8 +100,11 @@ module Dalli
           terminate ? buffer << 'mn' << TERMINATOR : buffer
         end
 
+        # opaque (the O flag) is copied into the reply, naming the request it
+        # answers; a quiet block's receipt uses it to place a failure. Only
+        # failures get a reply, so a success's opaque never comes back.
         def meta_set(key:, value:, bitflags: nil, cas: nil, ttl: nil, mode: :set, quiet: false,
-                     p_token: nil, l_token: nil)
+                     opaque: nil, p_token: nil, l_token: nil)
           base64 = KeyRegularizer.required?(key)
           key = KeyRegularizer.encode(key) if base64
           cmd = "ms #{key} #{value.bytesize}"
@@ -114,6 +117,7 @@ module Dalli
           cmd << " T#{ttl_flag(:ttl, ttl)}" if ttl
           cmd << " M#{mode_to_token(mode)}"
           cmd << ' q' if quiet
+          cmd << " O#{opaque}" if opaque
           cmd << routing_tokens(p_token: p_token, l_token: l_token)
           cmd << TERMINATOR
         end
@@ -157,7 +161,7 @@ module Dalli
         # - drop_value (x flag): remove the item's value but leave the item, so a
         #   tombstone can be left without retaining the old payload.
         def meta_delete(key:, cas: nil, ttl: nil, quiet: false, stale: false, drop_value: false,
-                        p_token: nil, l_token: nil)
+                        opaque: nil, p_token: nil, l_token: nil)
           # Message uses this method's own parameter names (ttl/stale), not the
           # client-facing tombstone_ttl/invalidate names Dalli::Client validates
           # against -- this guard is also reachable by internal callers (tests,
@@ -170,6 +174,7 @@ module Dalli
           cmd << " T#{ttl_flag(:ttl, ttl)}" if ttl
           cmd << ' x' if drop_value # Drop the value but keep the item
           cmd << ' q' if quiet
+          cmd << " O#{opaque}" if opaque
           cmd << routing_tokens(p_token: p_token, l_token: l_token)
           cmd << TERMINATOR
         end
@@ -200,7 +205,7 @@ module Dalli
         end
 
         def meta_arithmetic(key:, delta:, initial:, incr: true, cas: nil, ttl: nil, quiet: false,
-                            p_token: nil, l_token: nil)
+                            opaque: nil, p_token: nil, l_token: nil)
           cmd = "ma #{encoded_key(key)} v"
           cmd << " D#{parse_to_64_bit_int(:delta, delta)}" if delta
           cmd << " J#{parse_to_64_bit_int(:initial, initial)}" if initial
@@ -209,6 +214,7 @@ module Dalli
           cmd << cas_string(cas)
           cmd << ' q' if quiet
           cmd << " M#{incr ? 'I' : 'D'}"
+          cmd << " O#{opaque}" if opaque
           cmd << routing_tokens(p_token: p_token, l_token: l_token)
           cmd << TERMINATOR
         end

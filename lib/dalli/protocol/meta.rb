@@ -160,20 +160,23 @@ module Dalli
         response_processor.meta_set_with_cas unless quiet?
       end
 
-      def write_storage_req(mode, key, raw_value, ttl = nil, cas = nil, options = {}, quiet: quiet?)
+      # receipt: false leaves the request out of the quiet block's receipt;
+      # see quiet_decr_incr_with_add
+      def write_storage_req(mode, key, raw_value, ttl = nil, cas = nil, options = {}, quiet: quiet?, receipt: true)
         (value, bitflags) = @value_marshaller.store(key, raw_value, options)
         # An Integer TTL of up to 30 days, the usual case, is left as it is by
         # TtlSanitizer, so the call is skipped
         ttl = TtlSanitizer.sanitize(ttl) unless ttl.nil? ||
                                                 (ttl.is_a?(Integer) &&
                                                  ttl <= TtlSanitizer::MAX_ACCEPTABLE_EXPIRATION_INTERVAL)
+        opaque = receipt_opaque(key) if quiet && receipt
         # eql?(0): only Integer 0 means "no CAS" here; anything else takes the general path
         req = if mode == :set && !quiet && (cas.nil? || cas.eql?(0)) && !routing_tokens?(options)
                 RequestFormatter.plain_meta_set(key, value.bytesize, bitflags, ttl)
               else
                 RequestFormatter.meta_set(key: key, value: value,
                                           bitflags: bitflags, cas: cas,
-                                          ttl: ttl, mode: mode, quiet: quiet,
+                                          ttl: ttl, mode: mode, quiet: quiet, opaque: opaque,
                                           **routing_token_kwargs(options))
               end
         write(request_with_value(req, value))
@@ -196,6 +199,7 @@ module Dalli
         ttl = TtlSanitizer.sanitize(ttl) if ttl
         req = RequestFormatter.meta_set(key: key, value: value,
                                         cas: cas, ttl: ttl, mode: mode, quiet: quiet?,
+                                        opaque: (receipt_opaque(key) if quiet?),
                                         **routing_token_kwargs(options))
         write(request_with_value(req, value))
         finish_write(quiet?)
@@ -221,6 +225,7 @@ module Dalli
                 RequestFormatter.plain_meta_delete(key)
               else
                 RequestFormatter.meta_delete(key: key, cas: cas, quiet: quiet?,
+                                             opaque: (receipt_opaque(key) if quiet?),
                                              **tombstone_kwargs(options), **routing_token_kwargs(options))
               end
         write(req)
@@ -261,7 +266,8 @@ module Dalli
         return decr_incr_with_add(incr, key, delta, ttl, initial, options) if initial && KeyRegularizer.required?(key)
 
         write(RequestFormatter.meta_arithmetic(key: key, delta: delta, initial: initial, incr: incr, ttl: ttl,
-                                               quiet: quiet?, **routing_token_kwargs(options)))
+                                               quiet: quiet?, opaque: (receipt_opaque(key) if quiet?),
+                                               **routing_token_kwargs(options)))
         finish_write(quiet?)
         response_processor.decr_incr unless quiet?
       end
@@ -288,9 +294,12 @@ module Dalli
 
       # rubocop:disable-next Metrics/ParameterLists
       def quiet_decr_incr_with_add(incr, key, delta, ttl, initial, add_options)
+        # Not registered with a quiet receipt: the composite's two requests
+        # can't be truthfully represented as one operation -- exactly one of
+        # them is meant to fail, so neither one's reply is the operation's
         write(RequestFormatter.meta_arithmetic(key: key, delta: delta, initial: nil, incr: incr, ttl: nil,
                                                quiet: true, **routing_token_kwargs(add_options)))
-        write_storage_req(:add, key, initial.to_s, ttl, nil, add_options, quiet: true)
+        write_storage_req(:add, key, initial.to_s, ttl, nil, add_options, quiet: true, receipt: false)
         finish_write(true)
       end
 

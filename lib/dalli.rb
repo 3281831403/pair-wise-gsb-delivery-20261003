@@ -57,6 +57,13 @@ module Dalli
 
   QUIET = :dalli_multi
 
+  # Thread.current keys for the innermost quiet block's receipt (a
+  # Dalli::QuietReceipt, when the block asked for one) and for each client's
+  # quiet-block nesting depth (a Hash of client => depth). Both are
+  # fiber-local, as QUIET is.
+  RECEIPT = :dalli_receipt
+  QUIET_DEPTHS = :dalli_quiet_depths
+
   def self.logger
     @logger ||= rails_logger || default_logger # rubocop:disable ThreadSafety/ClassInstanceVariable
   end
@@ -92,6 +99,7 @@ require_relative 'dalli/key_grouping'
 require_relative 'dalli/pipelined_getter'
 require_relative 'dalli/pipelined_setter'
 require_relative 'dalli/pipelined_deleter'
+require_relative 'dalli/quiet_receipt'
 require_relative 'dalli/ring'
 require_relative 'dalli/protocol'
 require_relative 'dalli/protocol/base'

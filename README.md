@@ -98,6 +98,26 @@ end
 
 `drain_deferred_responses` only sends a `noop` to servers that were sent quiet requests since they were last drained, so calling it when nothing is pending costs nothing.
 
+### Quiet Receipts
+
+A quiet write's success sends no reply, so by default a failed operation in a `quiet` block goes unnoticed. Pass `receipt:` to find out what became of each operation:
+
+```ruby
+receipt = Dalli::QuietReceipt.new
+dc.quiet(receipt: receipt) do
+  dc.set('a', 1)
+  dc.add('existing', 2)
+  dc.delete('missing')
+end
+
+receipt.confirmed    # => ['a'] -- the batch's replies were read to their end with no error for it
+receipt.failed       # => { 'existing' => #<Dalli::QuietReceipt::Failure NS>, 'missing' => #<Dalli::QuietReceipt::Failure NF> }
+receipt.inconclusive # => [] -- the connection closed before the batch's end, so these may or may not be applied
+receipt.pending      # => [] -- replies not read yet (possible with defer_drain)
+```
+
+`dc.quiet(receipt: true) { |receipt| ... }` builds the receipt for you and yields it. Nested `quiet` blocks each see the operations of their own scope, and the replies are drained once, when the outermost block ends. Reading a receipt is local: it never waits on or reads the connection, so inspecting one batch's receipt can't consume the next batch's replies. A failure the server reported (`failed`) is distinct from a wait that was cut short locally, such as a `with_deadline` deadline expiring (`inconclusive`).
+
 ## Network Errors and Retries
 
 When a request fails with a network error (a refused connection, a reset, or a read that times out), Dalli reconnects and retries it. A server that fails `socket_max_failures` times in a row is marked down, and requests to it raise `Dalli::NetworkError` (or, with `failover`, go to another server).

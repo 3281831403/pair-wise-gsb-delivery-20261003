@@ -271,6 +271,18 @@ module Dalli
 
       private
 
+      # The opaque token for a quiet request when the quiet block asked for
+      # a receipt (see Client#quiet): registers the key with the receipt, so
+      # a failure reply -- the only reply a quiet command gets -- can be
+      # matched to this operation. nil without a receipt, which keeps the
+      # request's bytes unchanged.
+      def receipt_opaque(key)
+        receipt = Thread.current[::Dalli::RECEIPT]
+        return nil unless receipt
+
+        @connection_manager.register_receipt_op(receipt, key)
+      end
+
       # Dalli::Client strips credentials before a server is built, so this is
       # only for a server built directly from a URI with them
       def warn_uri_credentials(user_creds)

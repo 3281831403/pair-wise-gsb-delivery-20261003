@@ -58,6 +58,11 @@ module Dalli
         @held_replies = nil
         @held = false
         @unanswered_bytes = 0
+        # Receipt entries of the quiet requests written on this connection
+        # and not yet settled, by the opaque token each request carried.
+        # Created only when a quiet block asks for a receipt
+        @receipt_ops = nil
+        @receipt_op_seq = 0
 
         @fail_count = 0
         # Where the client's with_deadline keeps its deadline (see
@@ -199,6 +204,10 @@ module Dalli
           @sock = nil
           @pid = nil
           @quiet_responses_pending = false
+          # The batch's end never arrived, so what became of these requests
+          # is unknown; they must not be taken for confirmed
+          @receipt_ops&.each_value(&:inconclusive!)
+          @receipt_ops&.clear
           discard_write_buffer
           discard_held
           @held_replies&.reset_accounting
@@ -224,6 +233,43 @@ module Dalli
       # consumed by a noop yet.
       def quiet_responses_pending?
         @quiet_responses_pending
+      end
+
+      # Registers a quiet request's key with the quiet block's receipt and
+      # returns the opaque token the request carries, so its reply -- a quiet
+      # command gets one only when it fails -- can be matched to it. The
+      # token is unique on this connection, whose replies arrive in request
+      # order.
+      def register_receipt_op(receipt, key)
+        @receipt_ops ||= {}
+        token = "q#{@receipt_op_seq += 1}"
+        @receipt_ops[token] = receipt.register(key)
+        token
+      end
+
+      # An error reply from a drained quiet batch. memcached copied the
+      # request's opaque token into it, naming the failed operation; a reply
+      # without one can't be placed (a success has no reply of its own, so
+      # its position in the batch says nothing) and settles nothing.
+      def receipt_reply(tokens)
+        return if @receipt_ops.nil? || @receipt_ops.empty?
+
+        tokens.each do |token|
+          next unless token.start_with?('O')
+
+          entry = @receipt_ops.delete(token[1..])
+          entry&.fail!(tokens.first)
+        end
+      end
+
+      # The noop ending the batch was answered: memcached had answered
+      # everything sent before it, so every quiet request with no error
+      # reply was applied
+      def confirm_receipt_ops!
+        return if @receipt_ops.nil? || @receipt_ops.empty?
+
+        @receipt_ops.each_value(&:confirm!)
+        @receipt_ops.clear
       end
 
       def mark_quiet_responses_pending!

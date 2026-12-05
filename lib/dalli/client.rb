@@ -466,13 +466,49 @@ module Dalli
     # thread or fiber sharing this client can make requests meanwhile; a
     # non-quiet one first sends the block's buffered requests and discards
     # their replies, so it reads only its own.
-    def quiet
+    #
+    # Pass +receipt:+ to find out what became of the block's operations
+    # (see Dalli::QuietReceipt): a Dalli::QuietReceipt to fill in, or true
+    # to build one and yield it. A quiet write's success sends no reply, so
+    # without a receipt a failed operation goes unnoticed. With one, each
+    # operation is confirmed once the batch's replies are read to their end,
+    # reported failed with the status memcached rejected it with, or left
+    # inconclusive when the connection closed before the batch's end.
+    #
+    #   client.quiet(receipt: true) do |receipt|
+    #     client.set('a', 1)
+    #     client.add('existing', 2)
+    #   end
+    #   receipt.confirmed # => ['a']
+    #   receipt.failed    # => { 'existing' => #<Dalli::QuietReceipt::Failure NS> }
+    #
+    # Nested blocks each see the operations registered in their own scope,
+    # and the replies are drained once, when the outermost block ends.
+    def quiet(receipt: nil)
+      receipt = receipt == true ? QuietReceipt.new : validate_receipt!(receipt)
       old = Thread.current[::Dalli::QUIET]
+      old_receipt = Thread.current[::Dalli::RECEIPT]
+      depths = (Thread.current[::Dalli::QUIET_DEPTHS] ||= {})
+      depth = depths[self] || 0
+      depths[self] = depth + 1
       Thread.current[::Dalli::QUIET] = true
-      yield
+      Thread.current[::Dalli::RECEIPT] = receipt if receipt
+      receipt ? yield(receipt) : yield
     ensure
-      @ring&.pipeline_consume_and_ignore_responses unless @options[:defer_drain]
-      Thread.current[::Dalli::QUIET] = old
+      # depth is nil only when validation raised before anything was set;
+      # then there is nothing of this block's to restore
+      unless depth.nil?
+        if depth.zero?
+          depths.delete(self)
+          # The batch's replies are drained once, when the outermost block
+          # ends; a nested block's operations settle at that same boundary
+          @ring&.pipeline_consume_and_ignore_responses unless @options[:defer_drain]
+        else
+          depths[self] = depth
+        end
+        Thread.current[::Dalli::QUIET] = old
+        Thread.current[::Dalli::RECEIPT] = old_receipt
+      end
     end
     alias multi quiet
 
@@ -1057,6 +1093,13 @@ module Dalli
 
       validate_routing_token!(:p_token, req_options[:p_token])
       validate_routing_token!(:l_token, req_options[:l_token])
+    end
+
+    def validate_receipt!(receipt)
+      return nil if receipt.nil? || receipt == false
+      return receipt if receipt.is_a?(Dalli::QuietReceipt)
+
+      raise ArgumentError, "receipt must be true or a Dalli::QuietReceipt, got #{receipt.class}"
     end
 
     def validate_routing_token!(name, value)

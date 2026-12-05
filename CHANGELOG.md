@@ -6,6 +6,8 @@ Unreleased
 
 New features:
 
+- `Client#quiet` (and `multi`) accept `receipt:` to report what became of each operation in the block: a `Dalli::QuietReceipt` to fill in, or `true` to build one and yield it. Each quiet request carries an opaque token that memcached copies into a failure reply, so the receipt can name the failed operation exactly -- a success sends no reply, so a failure's position in the batch says nothing. An operation is `confirmed` once the batch's replies are read to their end, reported in `failed` with the status memcached rejected it with, and left `inconclusive` -- never confirmed -- when the connection closed before the batch's end. Nested quiet blocks each see the operations of their own scope, and the replies are now drained once, when the outermost block ends
+
 - TCP keepalive timing can be set per client with `keepalive_idle`, `keepalive_interval` and `keepalive_count`, which set `TCP_KEEPIDLE` (`TCP_KEEPALIVE` on macOS), `TCP_KEEPINTVL` and `TCP_KEEPCNT` where the platform supports them. By default Dalli now lowers the idle time before the first probe to 120 seconds, leaving a lower host setting alone; Linux and macOS wait 7200 seconds, longer than EC2 Nitro v6 connection tracking (350 seconds by default) and many firewalls keep an idle connection, so pooled connections were dropped silently and the next request waited out `socket_timeout`. `keepalive_idle: false` keeps the kernel's idle time (#1341, proposed by @KieranP in #1340)
 
 5.4.0

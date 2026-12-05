@@ -206,16 +206,23 @@ module Dalli
           tokens.last
         end
 
+        # Reads the replies to a batch of quiet requests, up to and including
+        # the terminating noop's MN. Error replies -- the only ones a quiet
+        # command gets -- are reported to the connection, which matches them
+        # to any registered receipt operations by their opaque token; the MN
+        # confirms the rest.
         def consume_all_responses_until_mn(max_responses = MAX_QUIET_RESPONSES)
-          tokens = next_line_to_tokens
-
           replies = 0
-          while tokens.first != MN
+          loop do
+            tokens = next_line_to_tokens
+            break if tokens.first == MN
+
             replies += 1
             raise Dalli::DalliError, 'Too many quiet replies' if replies > max_responses
 
-            tokens = next_line_to_tokens
+            @io_source.receipt_reply(tokens)
           end
+          @io_source.confirm_receipt_ops!
           true
         end
 
