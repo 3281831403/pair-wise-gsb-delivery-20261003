@@ -6,6 +6,44 @@ module HTTP
   module FormData
     # Provides IO interface across multiple IO objects.
     class CompositeIO
+      # Raised when a logical position cannot be saved or restored because at
+      # least one of the component IOs does not support positioning.
+      class CheckpointError < StandardError; end
+
+      # Immutable snapshot of the logical read position of a {CompositeIO}.
+      #
+      # It borrows (and never closes) the component IOs, remembering the
+      # physical position of every one of them along with the active cursor.
+      class Checkpoint
+        # @return [Array<IO>] component IOs borrowed from the {CompositeIO}
+        attr_reader :ios
+
+        # @return [Integer] index of the component IO to read from next
+        attr_reader :index
+
+        # @return [Array<Integer>] physical position recorded for each IO
+        attr_reader :positions
+
+        # @api private
+        # @param [Array<IO>] ios component IOs, borrowed (never closed)
+        # @param [Array<Integer>] positions physical position of every IO
+        # @param [Integer] index active component cursor
+        def initialize(ios, positions, index)
+          @ios       = ios
+          @positions = positions
+          @index     = index
+          freeze
+        end
+
+        # Restores every borrowed IO to its recorded position
+        #
+        # @api private
+        # @return [void]
+        def apply
+          @ios.each_with_index { |io, idx| io.seek(@positions.fetch(idx)) }
+        end
+      end
+
       # Creates a new CompositeIO from an array of IOs
       #
       # @example
@@ -69,7 +107,88 @@ module HTTP
         @index = 0
       end
 
+      # Captures the current logical read position across all component IOs
+      #
+      # Unlike {#rewind}, which moves every component back to its physical
+      # beginning, a checkpoint remembers the actual position of each IO, so
+      # restoring it resumes exactly where the body was reading even after a
+      # component boundary has been crossed.
+      #
+      # @example
+      #   checkpoint = composite_io.checkpoint
+      #   composite_io.read
+      #   composite_io.restore(checkpoint)
+      #
+      # @api public
+      # @raise [CheckpointError] when a component IO cannot be positioned
+      # @return [Checkpoint]
+      def checkpoint
+        ensure_restorable!
+
+        positions = @ios.map do |io|
+          io.tell
+        rescue StandardError => cause
+          raise CheckpointError, position_error_message(io), cause: cause
+        end
+
+        Checkpoint.new(@ios, positions, @index)
+      end
+
+      # Restores a logical read position previously captured by {#checkpoint}
+      #
+      # The restore is atomic: every component is validated before any of
+      # them is moved, so a failure never leaves the body half-restored.
+      # Borrowed component IOs are repositioned but never closed.
+      #
+      # @example
+      #   checkpoint = composite_io.checkpoint
+      #   composite_io.restore(checkpoint)
+      #
+      # @api public
+      # @param [Checkpoint] checkpoint checkpoint returned by {#checkpoint}
+      # @raise [CheckpointError] when restore is unavailable or the
+      #   checkpoint belongs to another {CompositeIO}
+      # @return [void]
+      def restore(checkpoint)
+        unless checkpoint.is_a?(Checkpoint) && checkpoint.ios.equal?(@ios)
+          raise CheckpointError, "checkpoint does not belong to this CompositeIO"
+        end
+
+        ensure_restorable!
+
+        checkpoint.apply
+        @index = checkpoint.index
+      end
+
       private
+
+      # Raises unless every component IO supports saving and restoring a
+      # physical position (`#tell` and `#seek`).
+      #
+      # @api private
+      # @raise [CheckpointError] identifying the unsupported component
+      # @return [void]
+      def ensure_restorable!
+        unsupported = @ios.find { |io| !restorable?(io) }
+
+        raise CheckpointError, position_error_message(unsupported) if unsupported
+      end
+
+      # @api private
+      # @param [IO] io
+      # @return [Boolean]
+      def restorable?(io)
+        io.respond_to?(:tell) && io.respond_to?(:seek)
+      end
+
+      # @api private
+      # @param [IO] io
+      # @return [String]
+      def position_error_message(io)
+        index = @ios.index(io)
+        "component IO at index #{index} (#{io.inspect}) does not support " \
+          "positioning: it must respond to both #tell and #seek"
+      end
 
       # Yields chunks with total length up to `length`
       #

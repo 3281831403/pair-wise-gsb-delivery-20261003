@@ -1328,6 +1328,19 @@ module HTTP
       @ios: Array[untyped]
       @size: Integer?
 
+      class CheckpointError < StandardError
+      end
+
+      class Checkpoint
+        attr_reader ios: Array[untyped]
+        attr_reader index: Integer
+        attr_reader positions: Array[Integer]
+
+        def initialize: (Array[untyped] ios, Array[Integer] positions, Integer index) -> void
+
+        def apply: () -> void
+      end
+
       # Creates a new CompositeIO from an array of IO-like objects
       def initialize: (Array[untyped] ios) -> void
 
@@ -1340,7 +1353,19 @@ module HTTP
       # Rewinds all IO objects and resets cursor
       def rewind: () -> void
 
+      # Captures the current logical read position across all component IOs
+      def checkpoint: () -> Checkpoint
+
+      # Restores a logical read position previously captured by #checkpoint
+      def restore: (Checkpoint checkpoint) -> void
+
       private
+
+      def ensure_restorable!: () -> void
+
+      def restorable?: (untyped io) -> bool
+
+      def position_error_message: (untyped io) -> String
 
       # Yields chunks with total length up to `length`
       def read_chunks: (Integer? length) { (String chunk) -> void } -> void

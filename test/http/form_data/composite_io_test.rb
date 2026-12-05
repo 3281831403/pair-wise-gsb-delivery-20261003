@@ -2,6 +2,33 @@
 
 require "test_helper"
 
+# Readable component that cannot be repositioned (no `#seek`/`#tell`).
+class UnseekableIO
+  def initialize(content)
+    @io = StringIO.new(content)
+  end
+
+  def read(length = nil, outbuf = nil)
+    @io.read(length, outbuf)
+  end
+
+  def size
+    @io.size
+  end
+end
+
+# Readable component whose position query always fails (e.g. a pipe).
+class TellFailingIO < UnseekableIO
+  # Claims positioning support, but actually cannot report a position.
+  def seek(...)
+    super
+  end
+
+  def tell
+    raise Errno::ESPIPE
+  end
+end
+
 class FormDataCompositeIOTest < Minitest::Test
   cover "HTTP::FormData::CompositeIO*"
 
@@ -116,6 +143,164 @@ class FormDataCompositeIOTest < Minitest::Test
     @composite_io.rewind
 
     assert_equal "Hello world!", @composite_io.read
+  end
+
+  def test_checkpoint_restore_resumes_mid_component_without_replaying_header
+    header1 = "HDR1"
+    header2 = "HDR2"
+    io1 = StringIO.new("#{header1}abcdef")
+    io2 = StringIO.new("#{header2}ghijkl")
+
+    # The caller already skipped the local header of each component.
+    io1.read(header1.bytesize)
+    io2.read(header2.bytesize)
+
+    composite = HTTP::FormData::CompositeIO.new([io1, io2])
+
+    assert_equal "ab", composite.read(2)
+    checkpoint = composite.checkpoint
+    original   = composite.read # => "cdefghijkl" across the boundary
+
+    assert_equal "cdefghijkl", original
+
+    composite.restore(checkpoint)
+
+    assert_equal original, composite.read
+
+    composite.restore(checkpoint)
+
+    assert_equal "cd", composite.read(2)
+    assert_equal "ef", composite.read(2)
+    assert_equal "gh", composite.read(2)
+    assert_equal "ij", composite.read(2)
+    assert_equal "kl", composite.read(2)
+    assert_nil composite.read(1)
+
+    # Skipped local headers stay skipped; nothing is replayed from offset 0.
+    assert_equal "HDR1", io1.string[0, 4]
+    assert_equal "HDR2", io2.string[0, 4]
+  end
+
+  def test_checkpoint_restores_positions_of_already_finished_components
+    io1 = StringIO.new("ab")
+    io2 = StringIO.new("cd")
+    composite = HTTP::FormData::CompositeIO.new([io1, io2])
+
+    assert_equal "ab", composite.read(2) # exhaust first component
+    checkpoint = composite.checkpoint
+    assert_equal "cd", composite.read    # move into and exhaust second
+
+    composite.restore(checkpoint)
+
+    assert_equal [2, 0], checkpoint.positions
+    assert_equal "cd", composite.read
+  end
+
+  def test_checkpoint_is_an_immutable_snapshot
+    composite = HTTP::FormData::CompositeIO.new(%w[abc def])
+    composite.read(2)
+
+    checkpoint = composite.checkpoint
+
+    assert_instance_of HTTP::FormData::CompositeIO::Checkpoint, checkpoint
+    assert_equal [2, 0], checkpoint.positions
+    assert_equal 0, checkpoint.index
+    assert checkpoint.frozen?
+    assert_raises(FrozenError) { checkpoint.instance_variable_set(:@index, 9) }
+  end
+
+  def test_reusing_checkpoint_keeps_borrowed_ios_open
+    io1 = StringIO.new("abc")
+    io2 = StringIO.new("def")
+    composite = HTTP::FormData::CompositeIO.new([io1, io2])
+    checkpoint = composite.checkpoint
+
+    3.times do
+      composite.restore(checkpoint)
+      assert_equal "abcdef", composite.read
+    end
+
+    refute io1.closed?
+    refute io2.closed?
+  end
+
+  def test_checkpoint_identifies_unseekable_component
+    good = StringIO.new("ab")
+    bad  = UnseekableIO.new("cd")
+    composite = HTTP::FormData::CompositeIO.new([good, bad])
+
+    error = assert_raises(HTTP::FormData::CompositeIO::CheckpointError) do
+      composite.checkpoint
+    end
+
+    assert_includes error.message, "index 1"
+    assert_includes error.message, "UnseekableIO"
+    assert_includes error.message, "#tell"
+    assert_includes error.message, "#seek"
+  end
+
+  def test_failed_checkpoint_leaves_read_components_in_place
+    first  = StringIO.new("ab")
+    middle = UnseekableIO.new("cd")
+    last   = StringIO.new("ef")
+    composite = HTTP::FormData::CompositeIO.new([first, middle, last])
+
+    assert_equal "ab", composite.read(2)
+
+    assert_raises(HTTP::FormData::CompositeIO::CheckpointError) do
+      composite.checkpoint
+    end
+
+    # Nothing moved: the consumed component stays consumed, the rest intact.
+    assert_equal 2, first.pos
+    assert_equal 0, last.pos
+    assert_equal "cdef", composite.read
+    assert_equal "ab", first.string
+  end
+
+  def test_checkpoint_reports_component_whose_tell_raises
+    bad = TellFailingIO.new("ab")
+    composite = HTTP::FormData::CompositeIO.new([bad])
+
+    error = assert_raises(HTTP::FormData::CompositeIO::CheckpointError) do
+      composite.checkpoint
+    end
+
+    assert_includes error.message, "index 0"
+    assert_instance_of Errno::ESPIPE, error.cause
+  end
+
+  def test_restore_rejects_checkpoint_from_another_composite
+    source = HTTP::FormData::CompositeIO.new(%w[abc])
+    foreign = HTTP::FormData::CompositeIO.new(%w[abc])
+    checkpoint = source.checkpoint
+
+    error = assert_raises(HTTP::FormData::CompositeIO::CheckpointError) do
+      foreign.restore(checkpoint)
+    end
+
+    assert_includes error.message, "does not belong to this CompositeIO"
+    assert_equal "abc", foreign.read
+  end
+
+  def test_restore_rejects_non_checkpoint
+    composite = HTTP::FormData::CompositeIO.new(%w[abc])
+
+    assert_raises(HTTP::FormData::CompositeIO::CheckpointError) do
+      composite.restore(Object.new)
+    end
+  end
+
+  def test_rewind_still_returns_every_component_to_physical_start
+    io = StringIO.new("header-body")
+    io.read(7)
+    composite = HTTP::FormData::CompositeIO.new([io, StringIO.new("tail")])
+    composite.read
+
+    composite.rewind
+
+    assert_equal 0, io.pos
+    assert_equal "header-bodytail", composite.read
   end
 
   def test_size_returns_sum_of_all_ios

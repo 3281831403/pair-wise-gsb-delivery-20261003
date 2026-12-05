@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `HTTP::FormData::CompositeIO#checkpoint` and `#restore` now save and
+  restore the actual logical read position across all component IOs, so a
+  request can be resumed from a checkpoint (e.g. after a transient send
+  failure) even once a component boundary has been crossed. Unlike `#rewind`,
+  restoring a checkpoint seeks each component back to its recorded position
+  instead of its physical beginning, leaving any pre-skipped local headers
+  skipped. `#checkpoint` raises `CompositeIO::CheckpointError` naming the
+  offending component when an input does not support `#seek`/`#tell`; the
+  check happens before any component is moved, so a failed checkpoint or
+  restore never leaves the body half-repositioned. Borrowed IOs are never
+  closed. `#rewind` continues to reset every component to its start.
 - `HTTP.nodelay` (and `HTTP::Session#nodelay`) now accepts an optional boolean,
   so `HTTP.nodelay(false)` disables `TCP_NODELAY` for a session. ([#863])
 
