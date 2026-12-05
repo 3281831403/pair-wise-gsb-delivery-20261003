@@ -14,6 +14,7 @@ import ibis.expr.schema as sch
 import ibis.expr.types as ir
 from ibis import util
 from ibis.backends import BaseBackend
+from ibis.backends.sql.binding import Bindings
 from ibis.backends.sql.compilers._compat import Drop
 
 if TYPE_CHECKING:
@@ -120,6 +121,7 @@ class SQLBackend(BaseBackend):
             Compiled expression
         """
         query = self.compiler.to_sqlglot(expr, limit=limit, params=params)
+        query = self.compiler.render_sql(query)
         try:
             sql = query.sql(
                 dialect=self.dialect,
@@ -133,6 +135,33 @@ class SQLBackend(BaseBackend):
             ) from e
         self._log(sql)
         return sql
+
+    def compile_with_bindings(
+        self,
+        expr: ir.Expr,
+        /,
+        *,
+        limit: int | None = None,
+        params: Mapping[ir.Expr, Any] | None = None,
+        pretty: bool = False,
+    ) -> tuple[str, Bindings]:
+        """Compile ``expr`` and return the SQL string plus its parameter layout.
+
+        The returned :class:`~ibis.backends.sql.binding.Bindings` describes the
+        stable position and display name of every scalar parameter, allowing the
+        same SQL to be re-bound to different values without recompiling.
+        """
+        query = self.compiler.to_sqlglot(expr, limit=limit, params=params)
+        bindings = self.compiler.bindings
+        query = self.compiler.render_sql(query)
+        sql = query.sql(
+            dialect=self.dialect,
+            pretty=pretty,
+            copy=False,
+            unsupported_level=sg.ErrorLevel.RAISE,
+        )
+        self._log(sql)
+        return sql, bindings
 
     def _log(self, sql: str) -> None:
         """Log `sql`.

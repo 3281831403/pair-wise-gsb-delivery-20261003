@@ -20,6 +20,10 @@ class SQLiteCompiler(SQLGlotCompiler):
     dialect = SQLite
     type_mapper = SQLiteType
 
+    # the sqlite3 driver's default ("qmark") style only accepts anonymous,
+    # positional placeholders, so names are stripped at SQL generation time
+    supports_named_placeholders = False
+
     # We could set `supports_order_by=True` for SQLite >= 3.44.0 (2023-11-01).
     agg = AggGen(supports_filter=True)
 

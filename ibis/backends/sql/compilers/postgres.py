@@ -58,6 +58,8 @@ class PostgresCompiler(SQLGlotCompiler):
 
     agg = AggGen(supports_filter=True, supports_order_by=True)
 
+    supports_named_placeholders = True
+
     NAN = sge.cast(sge.Literal.string("NaN"), _DOUBLE_PRECISION_TYPE)
     POS_INF = sge.cast(sge.Literal.string("Inf"), _DOUBLE_PRECISION_TYPE)
     NEG_INF = -POS_INF

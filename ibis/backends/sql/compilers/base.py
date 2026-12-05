@@ -18,6 +18,7 @@ import ibis.common.patterns as pats
 import ibis.expr.datatypes as dt
 import ibis.expr.operations as ops
 from ibis.backends.sql.compilers._compat import WITH_ARG
+from ibis.backends.sql.binding import Bindings
 from ibis.backends.sql.rewrites import (
     FirstValue,
     LastValue,
@@ -247,7 +248,7 @@ STAR = sge.Star()
 
 @public
 class SQLGlotCompiler(abc.ABC):
-    __slots__ = "f", "v"
+    __slots__ = ("f", "v", "bindings")
 
     agg = AggGen()
     """A generator for handling aggregate functions"""
@@ -274,6 +275,26 @@ class SQLGlotCompiler(abc.ABC):
 
     supports_qualify: bool = False
     """Whether the backend supports the QUALIFY clause."""
+
+    supports_inline_placeholders: bool = True
+    """Whether the backend's SQL can leave parameter placeholders unbound.
+
+    When ``True`` (the default) a call to :meth:`to_sqlglot` without a value for
+    every scalar parameter emits a placeholder in the generated SQL instead of
+    raising. Dialects that cannot represent placeholders should set this to
+    ``False`` to preserve the previous contract of requiring all parameters up
+    front.
+    """
+
+    supports_named_placeholders: bool = False
+    """Whether the backend's driver supports named parameter placeholders.
+
+    When ``False`` (the default) only anonymous, positional placeholders
+    (e.g. ``?``) are emitted and the placeholder names are stripped when the
+    SQL string is generated. Dialects whose driver supports name based binding
+    should set this to ``True`` so that each placeholder keeps the unique
+    display name of its parameter.
+    """
 
     NAN: ClassVar[sge.Expression] = sge.Cast(
         this=sge.convert("NaN"), to=sge.DataType(this=sge.DataType.Type.DOUBLE)
@@ -455,6 +476,7 @@ class SQLGlotCompiler(abc.ABC):
             dialect=self.__class__.dialect, copy=self.__class__.copy_func_args
         )
         self.v = VarGen()
+        self.bindings = Bindings(())
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -571,11 +593,30 @@ class SQLGlotCompiler(abc.ABC):
     def _prepare_params(self, params):
         result = {}
         for param, value in params.items():
-            node = param.op()
+            node = param.op() if hasattr(param, "op") else param
             if isinstance(node, ops.Alias):
                 node = node.arg
             result[node] = value
         return result
+
+    def _placeholder(self, name: str) -> sge.Expression:
+        """Build a named sqlglot placeholder for a parameter.
+
+        The placeholder always carries the parameter's stable display name so
+        that occurrences can be mapped back to a layout entry. For dialects
+        whose drivers only support positional placeholders the name is stripped
+        when the SQL string is generated.
+        """
+        return sge.Placeholder(this=name)
+
+    def visit_ScalarParameter(self, op, *, dtype, counter):
+        """Compile an unbound scalar parameter as a SQL placeholder.
+
+        The placeholder is looked up in the per-compilation layout so that a
+        single parameter referenced several times reuses one slot, while two
+        distinct parameters never share one.
+        """
+        return self._placeholder(self.bindings.name_of(op))
 
     def to_sqlglot(
         self,
@@ -596,7 +637,22 @@ class SQLGlotCompiler(abc.ABC):
         if params is None:
             params = {}
 
-        sql = self.translate(table_expr.op(), params=params)
+        prepared = self._prepare_params(params)
+        table_op = table_expr.op()
+        unbound = [
+            param
+            for param in table_op.find(ops.ScalarParameter, ordered=True)
+            if param not in prepared
+        ]
+        if unbound and not self.supports_inline_placeholders:
+            raise com.UnboundExpressionError(
+                "The following parameters have no value: "
+                + ", ".join(param.name for param in unbound)
+            )
+        sql, bindings = self.translate(
+            table_op, params=prepared, keep_params=bool(unbound)
+        )
+        self.bindings = bindings
         assert not isinstance(sql, sge.Subquery)
 
         if isinstance(sql, sge.Table):
@@ -605,7 +661,13 @@ class SQLGlotCompiler(abc.ABC):
         assert not isinstance(sql, sge.Subquery)
         return sql
 
-    def translate(self, op, *, params: Mapping[ir.Value, Any]) -> sge.Expression:
+    def translate(
+        self,
+        op,
+        *,
+        params: Mapping[ir.Value, Any],
+        keep_params: bool | None = None,
+    ) -> tuple[sge.Expression, Bindings]:
         """Translate an ibis operation to a sqlglot expression.
 
         Parameters
@@ -614,16 +676,38 @@ class SQLGlotCompiler(abc.ABC):
             An ibis operation
         params
             A mapping of expressions to concrete values
+        keep_params
+            Whether to leave unbound scalar parameters as placeholders. When
+            ``None`` this defaults to ``True`` if the dialect supports inline
+            placeholders, otherwise every parameter must have a concrete value.
 
         Returns
         -------
-        sqlglot.expressions.Expression
-            A sqlglot expression
+        tuple of sqlglot.expressions.Expression and Bindings
+            A sqlglot expression together with the stable parameter layout.
 
         """
-        # substitute parameters immediately to avoid having to define a
-        # ScalarParameter translation rule
+        # tolerate being called directly with expression-keyed params
         params = self._prepare_params(params)
+        if keep_params is None:
+            keep_params = self.supports_inline_placeholders
+
+        # capture every original parameter identity first so that the display
+        # names stay stable regardless of which ones get inlined below
+        original_bindings = Bindings.from_expr(op)
+        self.bindings = original_bindings
+
+        if not keep_params:
+            missing = [
+                p.name
+                for p in op.find(ops.ScalarParameter, ordered=True)
+                if p not in params
+            ]
+            if missing:
+                raise com.UnboundExpressionError(
+                    "The following parameters have no value: " + ", ".join(missing)
+                )
+
         if self.lowered_ops:
             op = op.replace(reduce(operator.or_, self.lowered_ops.values()))
         op, ctes = sqlize(
@@ -633,6 +717,16 @@ class SQLGlotCompiler(abc.ABC):
             post_rewrites=self.post_rewrites,
             fuse_selects=options.sql.fuse_selects,
         )
+
+        # only parameters that survived rewriting remain placeholders; the ones
+        # with a concrete value were inlined as literals. Keep their original
+        # display names so a partial binding stays identity-stable.
+        surviving = op.find(ops.ScalarParameter, ordered=True)
+        bindings = Bindings(
+            surviving,
+            names={p: original_bindings.name_of(p) for p in surviving},
+        )
+        self.bindings = bindings
 
         aliases = {}
         counter = itertools.count()
@@ -701,7 +795,33 @@ class SQLGlotCompiler(abc.ABC):
             out,
         )
 
-        return out
+        bindings = bindings.with_occurrences(
+            self._placeholder_occurrences(out, bindings)
+        )
+        self.bindings = bindings
+        return out, bindings
+
+    def _placeholder_occurrences(self, out, bindings):
+        """Return parameters in the order their placeholders appear in SQL."""
+        by_name = {bindings.name_of(p): p for p in bindings.params}
+        return [by_name[ph.this] for ph in out.find_all(sge.Placeholder)]
+
+    def render_sql(self, query: sge.Expression) -> sge.Expression:
+        """Strip placeholder names for positional-only dialects.
+
+        Named placeholders are preserved when the driver supports name based
+        binding, otherwise they are converted to anonymous ``?`` style
+        placeholders while keeping their textual order intact.
+        """
+        if self.supports_named_placeholders:
+            return query
+
+        def to_anonymous(node):
+            return sge.Placeholder() if isinstance(node, sge.Placeholder) else node
+
+        if isinstance(query, list):
+            return [item.transform(to_anonymous) for item in query]
+        return query.transform(to_anonymous)
 
     def visit_node(self, op: ops.Node, **kwargs):
         if isinstance(op, ops.ScalarUDF):

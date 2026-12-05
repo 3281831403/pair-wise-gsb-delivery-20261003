@@ -528,6 +528,7 @@ def to_sql(
         raise NotImplementedError(f"{compiler_provider} is not a SQL backend")
 
     out = compiler.to_sqlglot(expr.unbind(), **kwargs)
+    out = compiler.render_sql(out)
     queries = out if isinstance(out, list) else [out]
     dialect = compiler.dialect
     sql = ";\n".join(query.sql(dialect=dialect, pretty=pretty) for query in queries)

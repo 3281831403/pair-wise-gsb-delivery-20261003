@@ -49,6 +49,7 @@ class DuckDBCompiler(SQLGlotCompiler):
     rewrites = (subtract_one_from_array_map_filter_index, *SQLGlotCompiler.rewrites)
 
     supports_qualify = True
+    supports_named_placeholders = True
 
     LOWERED_OPS = {
         ops.Sample: lower_sample(),
