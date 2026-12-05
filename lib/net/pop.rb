@@ -43,6 +43,120 @@ module Net
   class POPBadResponse < POPError; end
 
   #
+  # Metadata attached to the String returned by POPMail#header.
+  #
+  # The header itself is still a plain String, so existing callers can keep
+  # treating the return value as the raw header bytes.  When a header limit is
+  # used, the metadata tells callers how much of the header was read, how much
+  # was retained, and whether the server response was drained to its end.
+  #
+  module POPHeaderInfo
+    # Number of header bytes read from the server, including the blank line
+    # that separates the header from the body.
+    def header_bytes_read
+      @pop_header_bytes_read
+    end
+    alias bytes_read header_bytes_read
+    alias offset header_bytes_read
+    alias stopped_at header_bytes_read
+    alias read_to header_bytes_read
+
+    # Number of header bytes retained in this String.
+    def header_bytes_retained
+      @pop_header_bytes_retained
+    end
+    alias bytes_retained header_bytes_retained
+
+    # The configured header byte limit, or nil when unlimited.
+    def header_limit
+      @pop_header_limit
+    end
+    alias max_bytes header_limit
+    alias limit header_limit
+
+    # :top or :retr.
+    def header_command
+      @pop_header_command
+    end
+    alias command header_command
+
+    # True when the blank line ending the header was observed.
+    def header_complete?
+      @pop_header_complete
+    end
+    alias complete? header_complete?
+    alias complete header_complete?
+    alias header_complete header_complete?
+
+    # True when part of the header was not retained because of the limit.
+    def header_truncated?
+      @pop_header_truncated
+    end
+    alias truncated? header_truncated?
+    alias truncated header_truncated?
+    alias header_truncated header_truncated?
+    alias partial? header_truncated?
+    alias partial header_truncated?
+    alias limited? header_truncated?
+
+    # True when the response was consumed through its terminating "." line.
+    def connection_usable?
+      @pop_header_connection_usable
+    end
+    alias usable? connection_usable?
+    alias usable connection_usable?
+    alias connection_usable connection_usable?
+    alias connection_ok? connection_usable?
+
+    # True when RETR was used after TOP reported that it was not implemented.
+    def fallback?
+      @pop_header_fallback
+    end
+    alias fallback fallback?
+    alias used_retr_fallback? fallback?
+    alias used_retr? fallback?
+
+    # Bytes of body discarded after the header, if any.
+    def body_bytes_discarded
+      @pop_body_bytes_discarded
+    end
+    alias discarded_bytes body_bytes_discarded
+    alias body_bytes body_bytes_discarded
+
+    # Header bytes plus body bytes read from the server.
+    def total_bytes_read
+      @pop_header_bytes_read.to_i + @pop_body_bytes_discarded.to_i
+    end
+    alias total_bytes total_bytes_read
+    alias consumed_bytes total_bytes_read
+
+    def data
+      self
+    end
+
+    def header
+      self
+    end
+
+    def header_info
+      {
+        bytes_read: header_bytes_read,
+        bytes_retained: header_bytes_retained,
+        limit: header_limit,
+        command: header_command,
+        complete: header_complete?,
+        truncated: header_truncated?,
+        connection_usable: connection_usable?,
+        fallback: fallback?,
+        body_bytes_discarded: body_bytes_discarded,
+        total_bytes_read: total_bytes_read
+      }
+    end
+    alias to_h header_info
+    alias metadata header_info
+  end
+
+  #
   # == What is This Library?
   #
   # This library provides functionality for retrieving
@@ -400,8 +514,8 @@ module Net
     #
     def POP3.start(address, port = nil,
                    account = nil, password = nil,
-                   isapop = false, &block)   # :yield: pop
-      new(address, port, isapop).start(account, password, &block)
+                   isapop = false, **options, &block)   # :yield: pop
+      new(address, port, isapop, **options).start(account, password, &block)
     end
 
     # Creates a new POP3 object.
@@ -414,11 +528,27 @@ module Net
     # to use APOP authentication; it defaults to +false+.
     #
     # This method does *not* open the TCP connection.
-    def initialize(addr, port = nil, isapop = false)
+    def initialize(addr, port = nil, isapop = false, **options)
       @address = addr
       @ssl_params = POP3.ssl_params
       @port = port
       @apop = isapop
+
+      @header_fallback = !!option_value(options, :header_fallback,
+                                            :retr_fallback,
+                                            :retr_header_fallback,
+                                            :allow_fallback,
+                                            :fallback_to_retr,
+                                            :fallback)
+      @header_limit = option_value(options, :max_header_bytes,
+                                         :header_limit,
+                                         :max_header_size,
+                                         :header_budget,
+                                         :header_byte_limit,
+                                         :max_bytes,
+                                         :limit)
+      @header_limit = Integer(@header_limit) unless @header_limit.nil?
+      raise ArgumentError, 'header limit must not be negative' if @header_limit && @header_limit < 0
 
       @command = nil
       @socket = nil
@@ -436,6 +566,70 @@ module Net
     def apop?
       @apop
     end
+
+    # When true, POPMail#header falls back to RETR if the server explicitly
+    # reports that the TOP command is not implemented.  The default is false.
+    #
+    # This is deliberately opt-in: other TOP errors (authentication,
+    # permission, temporary failures, or a disconnected connection) are
+    # raised unchanged and are never retried with RETR.
+    def header_fallback
+      @header_fallback
+    end
+
+    def header_fallback=(enabled)
+      @header_fallback = !!enabled
+    end
+
+    def header_fallback?
+      @header_fallback
+    end
+
+    # Explicitly enable/disable the RETR header fallback.
+    def enable_header_fallback
+      @header_fallback = true
+      self
+    end
+
+    def disable_header_fallback
+      @header_fallback = false
+      self
+    end
+
+    # Default maximum number of header bytes retained by POPMail#header.
+    # nil means unlimited.  A per-call limit can be supplied to POPMail#header.
+    def header_limit
+      @header_limit
+    end
+
+    def header_limit=(bytes)
+      @header_limit = bytes.nil? ? nil : Integer(bytes)
+      raise ArgumentError, 'header limit must not be negative' if @header_limit && @header_limit < 0
+      @header_limit
+    end
+
+    alias max_header_bytes header_limit
+    alias max_header_bytes= header_limit=
+    alias max_header_size header_limit
+    alias max_header_size= header_limit=
+    alias header_budget header_limit
+    alias header_budget= header_limit=
+
+    alias retr_fallback header_fallback
+    alias retr_fallback? header_fallback?
+    alias retr_fallback= header_fallback=
+    alias retr_header_fallback header_fallback
+    alias retr_header_fallback? header_fallback?
+    alias retr_header_fallback= header_fallback=
+    alias fallback_to_retr header_fallback
+    alias fallback_to_retr? header_fallback?
+    alias fallback_to_retr= header_fallback=
+    alias allow_header_fallback header_fallback
+    alias allow_header_fallback= header_fallback=
+    alias enable_retr_fallback enable_header_fallback
+    alias disable_retr_fallback disable_header_fallback
+    alias enable_retr_header_fallback enable_header_fallback
+    alias disable_retr_header_fallback disable_header_fallback
 
     # does this instance use SSL?
     def use_ssl?
@@ -713,6 +907,15 @@ module Net
       @debug_output << msg + "\n" if @debug_output
     end
 
+    private
+
+    def option_value(options, *names)
+      names.each do |name|
+        return options[name] if options.key?(name)
+      end
+      nil
+    end
+
   end   # class POP3
 
   # class aliases
@@ -747,6 +950,8 @@ module Net
       @command = cmd
       @deleted = false
       @uid = nil
+      @header_fallback = nil
+      @header_limit = nil
     end
 
     # The sequence number of the message on the server.
@@ -760,6 +965,59 @@ module Net
     def inspect
       +"#<#{self.class} #{@number}#{@deleted ? ' deleted' : ''}>"
     end
+
+    # Per-message override for the RETR header fallback.  When unset, the
+    # POP3 session's setting is used.
+    def header_fallback
+      return @header_fallback unless @header_fallback.nil?
+      @pop.respond_to?(:header_fallback?) ? @pop.header_fallback? : false
+    end
+
+    def header_fallback=(enabled)
+      @header_fallback = !!enabled
+    end
+
+    def header_fallback?
+      header_fallback
+    end
+
+    def enable_header_fallback
+      @header_fallback = true
+      self
+    end
+
+    def disable_header_fallback
+      @header_fallback = false
+      self
+    end
+
+    # Per-message override for the header byte limit.  When unset, the POP3
+    # session's setting is used.
+    def header_limit
+      return @header_limit unless @header_limit.nil?
+      @pop.respond_to?(:header_limit) ? @pop.header_limit : nil
+    end
+
+    def header_limit=(bytes)
+      @header_limit = bytes.nil? ? nil : Integer(bytes)
+      raise ArgumentError, 'header limit must not be negative' if @header_limit && @header_limit < 0
+      @header_limit
+    end
+
+    alias max_header_bytes header_limit
+    alias max_header_bytes= header_limit=
+    alias max_header_size header_limit
+    alias max_header_size= header_limit=
+    alias header_budget header_limit
+    alias header_budget= header_limit=
+    alias retr_fallback header_fallback
+    alias retr_fallback? header_fallback?
+    alias retr_fallback= header_fallback=
+    alias retr_header_fallback header_fallback
+    alias retr_header_fallback? header_fallback?
+    alias retr_header_fallback= header_fallback=
+    alias enable_retr_fallback enable_header_fallback
+    alias disable_retr_fallback disable_header_fallback
 
     #
     # This method fetches the message.  If called with a block, the
@@ -830,9 +1088,45 @@ module Net
     #
     # The optional +dest+ argument is obsolete.
     #
+    # With +fallback: true+, a server that explicitly reports TOP as not
+    # implemented is retried once with RETR.  Other errors are raised as-is.
+    #
+    # +max_bytes:+ (also +limit:+ / +budget:+) limits how much of the header is
+    # retained.  Even when the header is larger, the complete response is
+    # consumed and the body is discarded, leaving the connection usable.
+    #
+    # The returned String is extended with POPHeaderInfo metadata.
+    #
     # This method raises a POPError if an error occurs.
-    def header(dest = +'')
-      top(0, dest)
+    def header(dest = +'', **options)
+      header_with_options(dest, **options)
+    end
+
+    # Same as #header, but accepts keyword options explicitly.
+    def header_with_options(dest = +'', **options)
+      dest, options = normalize_header_arguments(dest, options)
+      fallback = header_fallback_option(options)
+      limit = header_limit_option(options)
+
+      if @command.respond_to?(:read_header)
+        result = @command.read_header(@number, fallback: fallback, limit: limit)
+        dest << result[:data]
+        attach_header_metadata(dest, result)
+      else
+        legacy_header_with_fallback(dest, fallback, limit)
+      end
+
+      @last_header = dest
+      dest
+    end
+
+    alias header_with_fallback header_with_options
+    alias fetch_header header_with_options
+    alias read_header header_with_options
+
+    # The last String returned by #header, including POPHeaderInfo metadata.
+    def last_header
+      @last_header
     end
 
     # Marks a message for deletion on the server.  Deletion does not
@@ -881,6 +1175,193 @@ module Net
 
     def uid=(uid)   #:nodoc: internal use only
       @uid = uid
+    end
+
+    private
+
+    def normalize_header_arguments(dest, options)
+      case dest
+      when Hash
+        options = dest.merge(options)
+        dest = +''
+      when nil
+        dest = +''
+      when true, false
+        options = options.dup
+        options[:fallback] = dest unless options.key?(:fallback)
+        dest = +''
+      when :retr, :retr_header
+        options = options.dup
+        options[:fallback] = true unless options.key?(:fallback)
+        dest = +''
+      when Integer
+        options = options.dup
+        unless options.key?(:max_bytes) || options.key?(:limit) ||
+               options.key?(:header_limit) || options.key?(:budget) ||
+               options.key?(:max_header_size) || options.key?(:header_budget) ||
+               options.key?(:header_byte_limit)
+          options[:max_bytes] = dest
+        end
+        dest = +''
+      end
+      [dest, options]
+    end
+
+    def header_fallback_option(options)
+      value = if options.key?(:fallback)
+                options[:fallback]
+              elsif options.key?(:retr_fallback)
+                options[:retr_fallback]
+              elsif options.key?(:retr_header_fallback)
+                options[:retr_header_fallback]
+              elsif options.key?(:allow_fallback)
+                options[:allow_fallback]
+              elsif options.key?(:fallback_to_retr)
+                options[:fallback_to_retr]
+              elsif options.key?(:use_retr)
+                options[:use_retr]
+              elsif respond_to?(:header_fallback?)
+                header_fallback?
+              else
+                false
+              end
+      value == :retr || value == :retr_header ? true : !!value
+    end
+
+    def header_limit_option(options)
+      value = if options.key?(:max_bytes)
+                options[:max_bytes]
+              elsif options.key?(:limit)
+                options[:limit]
+              elsif options.key?(:header_limit)
+                options[:header_limit]
+              elsif options.key?(:max_header_size)
+                options[:max_header_size]
+              elsif options.key?(:header_budget)
+                options[:header_budget]
+              elsif options.key?(:header_byte_limit)
+                options[:header_byte_limit]
+              elsif options.key?(:budget)
+                options[:budget]
+              elsif respond_to?(:header_limit)
+                header_limit
+              end
+      value = Integer(value) unless value.nil?
+      raise ArgumentError, 'header limit must not be negative' if value && value < 0
+      value
+    end
+
+    def attach_header_metadata(dest, result)
+      dest.extend(POPHeaderInfo)
+      dest.instance_variable_set(:@pop_header_bytes_read, result[:header_bytes_read])
+      dest.instance_variable_set(:@pop_header_bytes_retained, result[:header_bytes_retained])
+      dest.instance_variable_set(:@pop_header_limit, result[:header_limit])
+      dest.instance_variable_set(:@pop_header_command, result[:header_command])
+      dest.instance_variable_set(:@pop_header_complete, result[:header_complete])
+      dest.instance_variable_set(:@pop_header_truncated, result[:header_truncated])
+      dest.instance_variable_set(:@pop_header_connection_usable, result[:header_connection_usable])
+      dest.instance_variable_set(:@pop_header_fallback, result[:header_fallback])
+      dest.instance_variable_set(:@pop_body_bytes_discarded, result[:body_bytes_discarded])
+      dest
+    end
+
+    def legacy_header_with_fallback(dest, fallback, limit)
+      if @command.respond_to?(:top)
+        begin
+          full_header = +''.b
+          top(0, full_header)
+          retained = limit_header_bytes(full_header, limit)
+          result = {
+            data: retained,
+            header_bytes_read: full_header.bytesize,
+            header_bytes_retained: retained.bytesize,
+            header_limit: limit,
+            header_command: :top,
+            header_complete: true,
+            header_truncated: limit && full_header.bytesize > retained.bytesize,
+            header_connection_usable: true,
+            header_fallback: false,
+            body_bytes_discarded: 0
+          }
+          dest << retained
+          attach_header_metadata(dest, result)
+          return dest
+        rescue POPError => error
+          raise unless fallback &&
+                       POP3Command.top_not_implemented_response?(error.message) &&
+                       @command.respond_to?(:retr)
+        end
+      elsif !fallback || !@command.respond_to?(:retr)
+        raise POPError, 'TOP is not supported and RETR fallback is unavailable'
+      end
+
+      result = read_legacy_retr_header(limit)
+      dest << result[:data]
+      attach_header_metadata(dest, result)
+      dest
+    end
+
+    def read_legacy_retr_header(limit)
+      data = +''.b
+      line = +''.b
+      header_bytes = 0
+      body_bytes = 0
+      complete = false
+      body = false
+      terminated = false
+
+      @command.retr(@number) do |chunk|
+        chunk.each_byte do |byte|
+          next if terminated
+          line << byte.chr
+          next unless byte == 10 && line.end_with?("\r\n")
+
+          raw = line
+          line = +''.b
+          if raw == ".\r\n"
+            terminated = true
+            next
+          end
+
+          content = raw.delete_prefix('.')
+          if body
+            body_bytes += content.bytesize
+          else
+            header_bytes += content.bytesize
+            if content == "\r\n"
+              complete = true
+              body = true
+            end
+            append_header_bytes(data, content, limit)
+          end
+        end
+      end
+
+      {
+        data: data,
+        header_bytes_read: header_bytes,
+        header_bytes_retained: data.bytesize,
+        header_limit: limit,
+        header_command: :retr,
+        header_complete: complete,
+        header_truncated: limit && header_bytes > data.bytesize,
+        header_connection_usable: terminated,
+        header_fallback: true,
+        body_bytes_discarded: body_bytes
+      }
+    end
+
+    def limit_header_bytes(header, limit)
+      return header if limit.nil? || header.bytesize <= limit
+      header.byteslice(0, limit)
+    end
+
+    def append_header_bytes(data, bytes, limit)
+      return data << bytes if limit.nil?
+      room = limit - data.bytesize
+      return data if room <= 0
+      data << (bytes.bytesize <= room ? bytes : bytes.byteslice(0, room))
+      data
     end
 
   end   # class POPMail
@@ -956,6 +1437,38 @@ module Net
       }
     end
 
+    # Reads only the header of a message and consumes the rest of the
+    # multi-line response so another command can be issued afterwards.
+    #
+    # When +fallback+ is true and TOP returns an explicit "not implemented"
+    # response, RETR is sent once instead.  Any other TOP error, and any RETR
+    # error, is raised as-is.
+    def read_header(num, fallback: false, limit: nil)
+      limit = Integer(limit) unless limit.nil?
+      raise ArgumentError, 'header limit must not be negative' if limit && limit < 0
+
+      critical {
+        @socket.writeline validate_line("TOP #{num} 0")
+        res = recv_response()
+        if /\A\+OK/i =~ res
+          read_header_lines(:top, limit: limit, fallback: false)
+        elsif fallback && self.class.top_not_implemented_response?(res)
+          @socket.writeline validate_line("RETR #{num}")
+          retr_res = recv_response()
+          check_response(retr_res)
+          read_header_lines(:retr, limit: limit, fallback: true)
+        else
+          raise POPError, res
+        end
+      }
+    end
+
+    # True only for an explicit "TOP is not implemented" style -ERR reply.
+    def self.top_not_implemented_response?(response)
+      return false unless /\A-ERR/i =~ response
+      /not\s+implemented|unimplemented|not\s+supported|not\s+recognized|unsupported|unknown\s+command|unrecognized\s+command|command\s+not\s+recognized|command\s+unrecognized|invalid\s+command|\bTOP\b.*(?:not\s+available|disabled|no\s+support)/i.match?(response)
+    end
+
     def dele(num)
       check_response(critical { get_response('DELE %d', num) })
     end
@@ -1012,6 +1525,53 @@ module Net
     def check_response_auth(res)
       raise POPAuthenticationError, res unless /\A\+OK/i =~ res
       res
+    end
+
+    def read_header_lines(command, limit:, fallback:)
+      data = +''.b
+      header_bytes = 0
+      body_bytes = 0
+      complete = false
+      in_body = false
+
+      loop do
+        raw_line = @socket.readuntil("\n")
+        break if raw_line == ".\r\n" || raw_line == ".\n"
+
+        line = raw_line.delete_prefix('.')
+        if in_body
+          body_bytes += line.bytesize
+          next
+        end
+
+        header_bytes += line.bytesize
+        if line == "\r\n" || line == "\n"
+          complete = true
+          in_body = true
+        end
+        append_limited(data, line, limit)
+      end
+
+      {
+        data: data,
+        header_bytes_read: header_bytes,
+        header_bytes_retained: data.bytesize,
+        header_limit: limit,
+        header_command: command,
+        header_complete: complete,
+        header_truncated: !!limit && header_bytes > data.bytesize,
+        header_connection_usable: true,
+        header_fallback: fallback,
+        body_bytes_discarded: body_bytes
+      }
+    end
+
+    def append_limited(data, bytes, limit)
+      return data << bytes if limit.nil?
+      room = limit - data.bytesize
+      return data if room <= 0
+      data << (bytes.bytesize <= room ? bytes : bytes.byteslice(0, room))
+      data
     end
 
     def critical

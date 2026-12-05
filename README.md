@@ -55,6 +55,29 @@ pop.finish                                           # (3)
 2. Access messages by using POP3#each_mail and/or POP3#mails.
 3. Close POP session by calling POP3#finish or use the block form of #start.
 
+### Fetching headers from servers without TOP
+
+`POPMail#header` uses `TOP 1 0` by default.  Some old servers do not implement
+`TOP`; opt in to a single `RETR` fallback when the server explicitly reports
+that `TOP` is not implemented:
+
+```ruby
+pop = Net::POP3.new('pop.example.com', 110, false, header_fallback: true)
+pop.start('YourAccount', 'YourPassword')
+header = pop.mails.first.header(max_bytes: 64 * 1024)
+```
+
+Only an explicit "TOP not implemented" style `-ERR` triggers the fallback.
+Permission errors, temporary errors, and disconnects are raised unchanged and
+are never retried with another request.
+
+With `max_bytes:`, the returned String contains at most that many header bytes.
+The remainder of the header and the body are read and discarded through the
+terminating `.` line, so the session can continue with commands such as `STAT`.
+The returned String also responds to `bytes_read`, `header_complete?`,
+`header_truncated?`, and `connection_usable?` for callers that need to report
+how far the header was read.
+
 ## Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake test` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.
