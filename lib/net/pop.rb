@@ -430,7 +430,24 @@ module Net
       @mails = nil
       @n_mails = nil
       @n_bytes = nil
+
+      # Versioned, recomputable session observations (see MailboxSnapshot).
+      # The legacy @mails/@n_mails/@n_bytes caches above keep their
+      # first-read semantics and are never refreshed by the observation
+      # layer; these state arrays only back the new view.
+      @observations = []
+      @observation_seq = 0
+      @message_versions = {}
+      @deletion_marks = {}
+      @session_events = []
+      @event_cursor = 0
+      @session_generation = 0
+      @observation_clock = nil
     end
+
+    # A callable returning the current time used to stamp observations.
+    # Defaults to Time.now; tests inject a deterministic clock.
+    attr_accessor :observation_clock
 
     # Does this instance use APOP authentication?
     def apop?
@@ -540,6 +557,10 @@ module Net
 
     # internal method for Net::POP3.start
     def do_start(account, password) # :nodoc:
+      @session_generation += 1
+      @deletion_marks = {}
+      @session_events = []
+      @event_cursor = 0
       s = Timeout.timeout(@open_timeout, Net::OpenTimeout) do
         TCPSocket.open(@address, port)
       end
@@ -696,6 +717,20 @@ module Net
     # This method raises a POPError if an error occurs.
     def reset
       command().rset
+      trace = @command.respond_to?(:trace) ? @command.trace : nil
+      entry = trace&.last
+      rset_confirmed = !entry.nil? && entry[:command] == 'RSET' && entry[:ok]
+      # Only clear the observation ledger when a real RSET exchange was
+      # observed.  When the command critical section is latched after an
+      # earlier error it returns a dummy +OK without sending anything, in
+      # which case the marks must not be reported as restored.
+      @deletion_marks.clear if rset_confirmed
+      @session_events << {
+        type: :rset,
+        at: observation_now,
+        confirmed: rset_confirmed,
+        command_seq: entry&.fetch(:seq, nil)
+      }
       mails().each do |m|
         m.instance_eval {
           @deleted = false
@@ -711,6 +746,132 @@ module Net
     # debugging output for +msg+
     def logging(msg)
       @debug_output << msg + "\n" if @debug_output
+    end
+
+    #
+    # Session mailbox observation
+    #
+    # The legacy +mails+, +n_mails+ and +n_bytes+ accessors cache the first
+    # read of a session and keep serving that batch.  The methods below add
+    # a separate, versioned observation path: every call to {#observe} reads
+    # a fresh STAT/LIST pair, stamps when the values were read, labels the
+    # message-set version they correspond to, and merges the session's
+    # DELE/RSET ledger so pending-deletion items stay visible.  Snapshots
+    # are retained as independent read batches and can be shown side by
+    # side; a fresh STAT is never silently spliced onto an old LIST.
+
+    # Returns every {MailboxSnapshot} taken in this session, in read order.
+    def observations
+      @observations.dup
+    end
+
+    # Returns the DELE/RSET events recorded by the observation layer.
+    def session_events
+      @session_events.dup
+    end
+
+    # Returns the most recent {MailboxSnapshot}, or +nil+ before the first
+    # observation.
+    def last_observation
+      @observations.last
+    end
+
+    # Observes the mailbox afresh and returns a recomputable
+    # {MailboxSnapshot}.
+    #
+    # The snapshot records the read time (+read_at+), the monotonic
+    # +message_version+ of the message-set content, the protocol double's
+    # +server_revision+ when the socket exposes one, the raw STAT/LIST
+    # replies, the merged message rows (active plus pending-deletion), the
+    # +:consistent+/+:mismatch+ status and the command trace for this batch.
+    #
+    # +read_at+ may be supplied explicitly (useful with deterministic
+    # clocks in tests); otherwise {#observation_clock} is called when set
+    # and Time.now is used.
+    def observe(read_at = nil)
+      raise IOError, 'POP session not opened yet' if !@socket || @socket.closed?
+      cmd = command()
+      now = read_at || (@observation_clock && @observation_clock.call) || Time.now
+
+      trace_start = cmd.trace.size
+      stat = cmd.stat
+      list_rows = cmd.list
+      trace_entries = cmd.trace[trace_start..] || []
+
+      new_events = @session_events[@event_cursor..] || []
+      @event_cursor = @session_events.size
+      previous = @observations.last
+      server_revision = @socket.respond_to?(:mailbox_revision) ? @socket.mailbox_revision : nil
+      session_generation = @session_generation.zero? ? 1 : @session_generation
+
+      snapshot = MailboxSnapshot.build(
+        sequence: @observation_seq + 1,
+        session_generation: session_generation,
+        read_at: now,
+        version_for_key: ->(key) { @message_versions[key] ||= @message_versions.size + 1 },
+        server_revision: server_revision,
+        stat: stat,
+        list_rows: list_rows,
+        marks: @deletion_marks,
+        events: new_events,
+        command_trace: trace_entries,
+        previous_sequence: previous&.sequence
+      )
+      @observation_seq += 1
+      @observations << snapshot
+      snapshot
+    end
+
+    alias snapshot observe
+    alias mailbox_snapshot observe
+
+    # Side-by-side summary rows for every observation in this session.
+    def observation_table
+      MailboxSnapshot.table(@observations)
+    end
+
+    # Human-readable side-by-side report of all observations.  Each column
+    # group stays tied to its own read batch and version.
+    def format_observations
+      MailboxSnapshot.render_table(@observations)
+    end
+
+    # Change records between consecutive observations, explaining e.g. why
+    # the active count recovered after a confirmed RSET.
+    def compare_observations
+      @observations.each_cons(2).map { |previous, current| current.changes_from(previous) }
+    end
+
+    # Records a DELE exchange performed through {POPMail#delete}.  The mark
+    # is only treated as confirmed when the command trace shows the actual
+    # +DELE <number>+ exchange with a +OK+ reply; the critical-section dummy
+    # response after an earlier failure leaves no trace and is recorded as
+    # unconfirmed.
+    def record_deletion_mark(mail) # :nodoc:
+      trace = @command.respond_to?(:trace) ? @command.trace : nil
+      entry = trace&.last
+      confirmed = !entry.nil? && entry[:command] == "DELE #{mail.number}" && entry[:ok]
+      at = observation_now
+      @deletion_marks[mail.number] = {
+        number: mail.number,
+        bytes: mail.length,
+        marked_at: at,
+        command_seq: entry&.fetch(:seq, nil),
+        confirmed: confirmed
+      }
+      @session_events << {
+        type: :dele,
+        number: mail.number,
+        at: at,
+        confirmed: confirmed,
+        command_seq: entry&.fetch(:seq, nil)
+      }
+    end
+
+    private
+
+    def observation_now
+      @observation_clock && @observation_clock.call || Time.now
     end
 
   end   # class POP3
@@ -858,6 +1019,7 @@ module Net
     def delete
       @command.dele @number
       @deleted = true
+      @pop.record_deletion_mark(self) if @pop.respond_to?(:record_deletion_mark)
     end
 
     alias delete! delete    #:nodoc: obsolete
@@ -886,16 +1048,437 @@ module Net
   end   # class POPMail
 
 
+  #
+  # A recomputable, versioned observation of a POP3 mailbox for the current
+  # session.
+  #
+  # A snapshot is built from one fresh STAT/LIST read batch plus the
+  # session's DELE/RSET ledger.  The raw STAT tuple and LIST rows are kept
+  # verbatim and every total is derived from the merged {Message} rows, so
+  # the result can be recomputed independently from {#to_h}.  When the STAT
+  # counts/bytes disagree with the LIST rows the snapshot is marked
+  # +:mismatch+ with explicit {#discrepancies}; the two responses are never
+  # silently combined into a reconciled-looking table.
+  #
+  # Snapshots are immutable value records; {Net::POP3#observe} appends each
+  # one to {Net::POP3#observations} and {render_table} lays them out side by
+  # side without merging generations.
+  #
+  class MailboxSnapshot
+
+    # One message row in a snapshot.
+    class Message
+      # Present in the fresh server LIST, i.e. part of the server's active
+      # mailbox view.
+      ACTIVE = :active
+
+      # Absent from the fresh server LIST because this session marked it for
+      # deletion; the mark is still pending commit (QUIT) or was not cleared
+      # by a confirmed RSET.
+      PENDING_DELETION = :pending_deletion
+
+      attr_reader :number, :bytes, :state, :provenance, :mark_confirmed, :uid
+
+      def initialize(number:, bytes:, state:, provenance: :server_list,
+                     mark_confirmed: true, uid: nil, marked: false)
+        @number = number.to_i
+        @bytes = bytes.to_i
+        @state = state
+        @provenance = provenance
+        @mark_confirmed = mark_confirmed
+        @uid = uid
+        @marked = marked
+      end
+
+      def active?
+        @state == ACTIVE
+      end
+
+      def pending_deletion?
+        @state == PENDING_DELETION
+      end
+
+      # A pending-deletion row is the item carrying the session's delete
+      # mark, so this mirrors Net::POPMail#deleted?.
+      def deleted?
+        pending_deletion?
+      end
+
+      def marked?
+        @marked || pending_deletion?
+      end
+
+      def to_h
+        {
+          number: @number,
+          bytes: @bytes,
+          state: @state.to_s,
+          active: active?,
+          pending_deletion: pending_deletion?,
+          marked: marked?,
+          mark_confirmed: @mark_confirmed,
+          provenance: @provenance.to_s,
+          uid: @uid
+        }
+      end
+    end
+
+    CONSISTENT = :consistent
+    MISMATCH = :mismatch
+
+    attr_reader :sequence,
+                :session_generation,
+                :read_at,
+                :message_version,
+                :message_key,
+                :fingerprint,
+                :server_revision,
+                :status,
+                :discrepancies,
+                :warnings,
+                :stat_count,
+                :stat_bytes,
+                :list_rows,
+                :messages,
+                :command_trace,
+                :events,
+                :previous_sequence
+
+    def initialize(sequence:, session_generation:, read_at:, message_version:,
+                   message_key:, fingerprint:, server_revision:,
+                   stat_count:, stat_bytes:, list_rows:, messages:,
+                   discrepancies:, warnings:, command_trace:, events:,
+                   previous_sequence:)
+      @sequence = sequence
+      @session_generation = session_generation
+      @read_at = read_at
+      @message_version = message_version
+      @message_key = message_key
+      @fingerprint = fingerprint
+      @server_revision = server_revision
+      @stat_count = stat_count
+      @stat_bytes = stat_bytes
+      @list_rows = list_rows
+      @messages = messages
+      @discrepancies = discrepancies
+      @warnings = warnings
+      @command_trace = command_trace
+      @events = events
+      @previous_sequence = previous_sequence
+      @status = discrepancies.empty? ? CONSISTENT : MISMATCH
+    end
+
+    def consistent?
+      @status == CONSISTENT
+    end
+
+    def mismatch?
+      @status == MISMATCH
+    end
+
+    def active_messages
+      @messages.select(&:active?)
+    end
+
+    def pending_messages
+      @messages.select(&:pending_deletion?)
+    end
+
+    def active_count
+      active_messages.size
+    end
+
+    def active_bytes
+      sum_bytes(active_messages)
+    end
+
+    def pending_count
+      pending_messages.size
+    end
+
+    def pending_bytes
+      sum_bytes(pending_messages)
+    end
+
+    # All rows the session knows about: active server entries plus
+    # pending-deletion items still held by this session.
+    def total_count
+      @messages.size
+    end
+
+    def total_bytes
+      sum_bytes(@messages)
+    end
+
+    # Finds a row by message sequence number (1-based POP number).
+    def message(number)
+      @messages.find { |row| row.number == number.to_i }
+    end
+    alias [] message
+
+    # JSON-friendly, fully recomputable representation: raw STAT/LIST inputs,
+    # derived totals and every merged row are all present.
+    def to_h
+      {
+        sequence: @sequence,
+        session_generation: @session_generation,
+        read_at: iso_time(@read_at),
+        message_version: @message_version,
+        message_key: @message_key,
+        fingerprint: @fingerprint,
+        server_revision: @server_revision,
+        status: @status.to_s,
+        discrepancies: @discrepancies,
+        warnings: @warnings,
+        stat: { count: @stat_count, bytes: @stat_bytes },
+        list: @list_rows.map { |number, bytes| { number: number, bytes: bytes } },
+        totals: {
+          active_count: active_count,
+          active_bytes: active_bytes,
+          pending_deletion_count: pending_count,
+          pending_deletion_bytes: pending_bytes,
+          total_count: total_count,
+          total_bytes: total_bytes
+        },
+        messages: @messages.map(&:to_h),
+        command_trace: @command_trace,
+        events: @events.map do |event|
+          event.merge(at: event[:at].respond_to?(:utc) ? iso_time(event[:at]) : event[:at])
+        end,
+        previous_sequence: @previous_sequence
+      }
+    end
+
+    # One side-by-side summary row for this observation.
+    def row
+      {
+        sequence: @sequence,
+        read_at: iso_time(@read_at),
+        message_version: @message_version,
+        server_revision: @server_revision,
+        status: @status.to_s,
+        active_count: active_count,
+        active_bytes: active_bytes,
+        pending_count: pending_count,
+        pending_bytes: pending_bytes,
+        total_count: total_count,
+        total_bytes: total_bytes,
+        note: note
+      }
+    end
+
+    def note
+      if mismatch?
+        'STAT/LIST mismatch: ' + @discrepancies.map { |d| d[:code] }.join(',')
+      elsif pending_count.positive?
+        "#{pending_count} message(s) pending deletion"
+      elsif @events.any? { |event| event[:type] == :rset && event[:confirmed] }
+        'RSET cleared deletion marks; server view restored'
+      else
+        'server active view'
+      end
+    end
+
+    # Explains the change from +previous+ to this snapshot, including which
+    # numbers moved between the active and pending-deletion sets and the
+    # session event that caused it.
+    def changes_from(previous)
+      return nil unless previous
+      before_pending = previous.pending_messages.map(&:number)
+      after_pending = pending_messages.map(&:number)
+      {
+        from_sequence: previous.sequence,
+        to_sequence: @sequence,
+        read_at: iso_time(@read_at),
+        active_count: { before: previous.active_count, after: active_count },
+        active_bytes: { before: previous.active_bytes, after: active_bytes },
+        pending_count: { before: previous.pending_count, after: pending_count },
+        pending_bytes: { before: previous.pending_bytes, after: pending_bytes },
+        active_numbers_before: previous.active_messages.map(&:number),
+        active_numbers_after: active_messages.map(&:number),
+        newly_pending_numbers: after_pending - before_pending,
+        restored_numbers: before_pending - after_pending,
+        reason: reason_from_events
+      }
+    end
+
+    # Summary rows for many snapshots, suitable for side-by-side display.
+    def self.table(snapshots)
+      snapshots.map(&:row)
+    end
+
+    # Renders snapshots as an aligned ASCII table.  Rows are never merged:
+    # each line is one read batch with its own timestamp and version.
+    def self.render_table(snapshots)
+      return 'No mailbox observations yet.' if snapshots.empty?
+      headers = %w[seq read_at ver rev status active bytes pending pbytes note]
+      cell_sets = snapshots.map do |snapshot|
+        [
+          snapshot.sequence.to_s,
+          iso_time(snapshot.read_at),
+          snapshot.message_version.to_s,
+          snapshot.server_revision.nil? ? '-' : snapshot.server_revision.to_s,
+          snapshot.status.to_s,
+          snapshot.active_count.to_s,
+          snapshot.active_bytes.to_s,
+          snapshot.pending_count.to_s,
+          snapshot.pending_bytes.to_s,
+          snapshot.note
+        ]
+      end
+      widths = headers.each_with_index.map do |header, index|
+        [header.length, *cell_sets.map { |cells| cells[index].length }].max
+      end
+      render_line = lambda do |cells|
+        cells.each_with_index.map { |cell, index| cell.ljust(widths[index]) }.join('  ').rstrip
+      end
+      separator = widths.map { |width| '-' * width }.join('  ')
+      [render_line.call(headers), separator, *cell_sets.map { |cells| render_line.call(cells) }].join("\n")
+    end
+
+    # Recomputes active/pending totals from plain row data.  This is the
+    # pure function a caller can use to cross-check a snapshot.
+    def self.recompute_totals(messages)
+      rows = messages.map do |number, bytes, state|
+        { number: number.to_i, bytes: bytes.to_i, state: state.to_s }
+      end
+      active = rows.select { |row| row[:state] == Message::ACTIVE.to_s }
+      pending = rows.select { |row| row[:state] == Message::PENDING_DELETION.to_s }
+      {
+        active_count: active.size,
+        active_bytes: active.sum(0) { |row| row[:bytes] },
+        pending_deletion_count: pending.size,
+        pending_deletion_bytes: pending.sum(0) { |row| row[:bytes] },
+        total_count: rows.size,
+        total_bytes: rows.sum(0) { |row| row[:bytes] }
+      }
+    end
+
+    # Builds a snapshot from raw STAT/LIST replies and the session mark
+    # ledger.  All merge and consistency rules live here, making the result
+    # reproducible from the inputs recorded in {#to_h}.
+    def self.build(sequence:, session_generation:, read_at:, version_for_key:,
+                    server_revision:, stat:, list_rows:, marks:, events:,
+                    command_trace:, previous_sequence:)
+      stat_count, stat_bytes = stat
+      key = canonical_key(stat_count, stat_bytes, list_rows)
+      message_version = version_for_key.call(key)
+      fingerprint = Digest::MD5.hexdigest(key)[0, 12]
+
+      discrepancies = []
+      if stat_count != list_rows.size
+        discrepancies << {
+          code: 'stat_count_mismatch',
+          stat_count: stat_count,
+          list_count: list_rows.size
+        }
+      end
+      list_bytes = list_rows.sum(0) { |_number, size| size }
+      if stat_bytes != list_bytes
+        discrepancies << {
+          code: 'stat_bytes_mismatch',
+          stat_bytes: stat_bytes,
+          list_bytes: list_bytes
+        }
+      end
+
+      warnings = []
+      messages = []
+      listed_numbers = {}
+      list_rows.each do |number, size|
+        listed_numbers[number] = true
+        mark = marks[number]
+        if mark
+          warnings << { code: 'marked_still_listed', number: number }
+          messages << Message.new(
+            number: number, bytes: size, state: Message::ACTIVE,
+            provenance: :server_list, mark_confirmed: mark[:confirmed], marked: true
+          )
+        else
+          messages << Message.new(
+            number: number, bytes: size, state: Message::ACTIVE, provenance: :server_list
+          )
+        end
+      end
+
+      marks.each do |number, mark|
+        next if listed_numbers.key?(number)
+        unless mark[:confirmed]
+          warnings << { code: 'deletion_without_confirmed_reply', number: number }
+        end
+        messages << Message.new(
+          number: number,
+          bytes: mark[:bytes],
+          state: Message::PENDING_DELETION,
+          provenance: :session_deletion_ledger,
+          mark_confirmed: mark[:confirmed]
+        )
+      end
+      messages.sort_by!(&:number)
+
+      new(
+        sequence: sequence,
+        session_generation: session_generation,
+        read_at: read_at,
+        message_version: message_version,
+        message_key: key,
+        fingerprint: fingerprint,
+        server_revision: server_revision,
+        stat_count: stat_count,
+        stat_bytes: stat_bytes,
+        list_rows: list_rows.map { |number, size| [number.to_i, size.to_i] },
+        messages: messages,
+        discrepancies: discrepancies,
+        warnings: warnings,
+        command_trace: command_trace,
+        events: events,
+        previous_sequence: previous_sequence
+      )
+    end
+
+    def self.canonical_key(stat_count, stat_bytes, list_rows)
+      entries = list_rows.map { |number, size| "#{number}:#{size}" }.join(',')
+      "STAT #{stat_count} #{stat_bytes}|LIST #{entries}"
+    end
+
+    def self.iso_time(time)
+      return time.to_s unless time.respond_to?(:utc)
+      time.utc.strftime('%Y-%m-%dT%H:%M:%S.%L') + 'Z'
+    end
+
+    private
+
+    def sum_bytes(rows)
+      rows.sum(0) { |row| row.bytes }
+    end
+
+    def iso_time(time)
+      self.class.iso_time(time)
+    end
+
+    def reason_from_events
+      if @events.any? { |event| event[:type] == :rset && event[:confirmed] }
+        :rset_cleared_deletion_marks
+      elsif @events.any? { |event| event[:type] == :dele }
+        :dele_marked_messages
+      else
+        :fresh_server_observation
+      end
+    end
+  end
+
+
   class POP3Command   #:nodoc: internal use only
 
     def initialize(sock)
       @socket = sock
       @error_occurred = false
+      @trace = []
       res = check_response(critical { recv_response() })
       @apop_stamp = res.slice(/<[!-~]+@[!-~]+>/)
     end
 
-    attr_reader :socket
+    attr_reader :socket, :trace
 
     def inspect
       +"#<#{self.class} socket=#{@socket}>"
@@ -984,13 +1567,32 @@ module Net
     private
 
     def getok(fmt, *fargs)
-      @socket.writeline validate_line(sprintf(fmt, *fargs))
-      check_response(recv_response())
+      line = validate_line(sprintf(fmt, *fargs))
+      @socket.writeline line
+      res = check_response(recv_response())
+      record_exchange(line, res)
+      res
     end
 
     def get_response(fmt, *fargs)
-      @socket.writeline validate_line(sprintf(fmt, *fargs))
-      recv_response()
+      line = validate_line(sprintf(fmt, *fargs))
+      @socket.writeline line
+      res = recv_response()
+      record_exchange(line, res)
+      res
+    end
+
+    # Records one real command/response exchange.  Exchanges served by the
+    # critical-section dummy response after an earlier failure never reach
+    # this method, so the trace doubles as proof that a command was actually
+    # written and answered.
+    def record_exchange(command, response) # :nodoc:
+      @trace << {
+        seq: @trace.size + 1,
+        command: command,
+        response: response.to_s,
+        ok: /\A\+OK/i.match?(response.to_s)
+      }
     end
 
     def validate_line(line)
