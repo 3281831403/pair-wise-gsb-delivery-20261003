@@ -4,6 +4,10 @@
 
 ### Added / Fixed / Changed
 
+- optional `receipt: true` result receipts for process workers, so callers can
+  ignore late results from earlier jobs and identify which job is still missing
+  after a disconnect
+
 ## 2.3.0
 
 ### Added

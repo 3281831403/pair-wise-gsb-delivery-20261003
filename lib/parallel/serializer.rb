@@ -52,5 +52,45 @@ module Parallel
         @inner.load(payload)
       end
     end
+
+    # Optional, versioned result receipts. They are plain Hash values so they
+    # can travel over any serializer, including custom ones, without changing
+    # the serializer interface. Old peers keep exchanging bare values.
+    module ResultReceipt
+      VERSION = 1
+      ID_KEYS = [:id, 'id'].freeze
+      PAYLOAD_KEYS = [:value, 'value', :exception, 'exception', :error, 'error'].freeze
+
+      module_function
+
+      def result?(value)
+        value.is_a?(Hash) &&
+          ID_KEYS.any? { |key| value.key?(key) } &&
+          PAYLOAD_KEYS.any? { |key| value.key?(key) }
+      end
+
+      def id(value)
+        fetch(value, :id)
+      end
+
+      def version(value)
+        fetch(value, :version)
+      end
+
+      def payload(value)
+        PAYLOAD_KEYS.each { |key| return value[key] if value.key?(key) }
+        nil
+      end
+
+      def build(id, payload, version: VERSION)
+        { id: id, value: payload, version: version }
+      end
+
+      def fetch(value, key)
+        return value[key] if value.key?(key)
+        string_key = key.to_s
+        value[string_key] if value.key?(string_key)
+      end
+    end
   end
 end

@@ -9,6 +9,30 @@ module Parallel
   class DeadWorker < StandardError
   end
 
+  # Raised when a worker channel closes before the result for the job we just
+  # submitted was confirmed. It is a DeadWorker so existing rescue clauses keep
+  # working, but it also says which job is still outstanding.
+  class MissingResult < DeadWorker
+    attr_reader :job_id, :last_confirmed, :late_receipts, :write_sequence
+
+    def initialize(job_id, last_confirmed: nil, late_receipts: [], write_sequence: nil)
+      @job_id = job_id
+      @last_confirmed = last_confirmed
+      @late_receipts = late_receipts
+      @write_sequence = write_sequence
+      super(
+        "DEAD worker: result for job #{job_id.inspect} not received" \
+        "#{last_confirmed_id.nil? ? '' : " (last confirmed job #{last_confirmed_id.inspect})"}" \
+        "#{write_sequence.nil? ? '' : ", write ##{write_sequence}"}"
+      )
+    end
+
+    def last_confirmed_id
+      return unless Serializer::ResultReceipt.result?(last_confirmed)
+      Serializer::ResultReceipt.id(last_confirmed)
+    end
+  end
+
   class Break < StandardError
     attr_reader :value
 
@@ -61,14 +85,24 @@ module Parallel
   end
 
   class Worker
-    attr_reader :pid, :read, :write
+    AUTO_RECEIPTS = Object.new.freeze
+
+    attr_reader :pid, :read, :write, :pending_job_id, :last_confirmed,
+      :late_receipts, :write_sequence
+    attr_accessor :job_id
     attr_accessor :thread
 
-    def initialize(read, write, pid, serializer)
+    def initialize(read, write, pid, serializer, receipt: AUTO_RECEIPTS)
       @read = read
       @write = write
       @pid = pid
       @serializer = serializer
+      @receipt = receipt
+      @job_id = nil
+      @pending_job_id = nil
+      @last_confirmed = nil
+      @late_receipts = []
+      @write_sequence = 0
     end
 
     def stop
@@ -83,23 +117,67 @@ module Parallel
       write.close unless write.closed?
     end
 
-    def work(data)
+    def work(data, job_id: nil, receipt: nil)
+      receipt_mode = receipt.nil? ? !@receipt.equal?(false) : receipt
+      @pending_job_id = job_id.nil? ? (@job_id.nil? ? infer_job_id(data) : @job_id) : job_id
+      @write_sequence += 1
+
       begin
         @serializer.dump(data, write)
       rescue Errno::EPIPE
         raise DeadWorker
       end
 
-      result = begin
-        @serializer.load(read)
-      rescue EOFError
-        raise DeadWorker
+      loop do
+        result = begin
+          @serializer.load(read)
+        rescue EOFError
+          if receipt_mode && !@pending_job_id.nil?
+            raise MissingResult.new(
+              @pending_job_id,
+              last_confirmed: @last_confirmed,
+              late_receipts: @late_receipts,
+              write_sequence: @write_sequence
+            )
+          end
+          raise DeadWorker
+        end
+
+        if receipt_mode && Serializer::ResultReceipt.result?(result)
+          version = Serializer::ResultReceipt.version(result)
+          if version && version != Serializer::ResultReceipt::VERSION
+            raise SecurityError, "unsupported result receipt version #{version.inspect}"
+          end
+
+          @last_confirmed = result
+          if Serializer::ResultReceipt.id(result) != @pending_job_id
+            @late_receipts << result
+            next
+          end
+
+          payload = Serializer::ResultReceipt.payload(result)
+          raise payload.exception if payload.is_a?(ExceptionWrapper)
+          return result
+        end
+
+        @last_confirmed = result
+        raise result.exception if result.is_a?(ExceptionWrapper)
+        return result
       end
-      raise result.exception if result.is_a?(ExceptionWrapper)
-      result
+    end
+
+    def last_confirmed_id
+      return unless Serializer::ResultReceipt.result?(@last_confirmed)
+      Serializer::ResultReceipt.id(@last_confirmed)
     end
 
     private
+
+    def infer_job_id(data)
+      return data.job_id if data.respond_to?(:job_id)
+      return data.first if data.is_a?(Array) && !data.empty?
+      data
+    end
 
     def wait
       Process.wait(pid)
@@ -616,6 +694,7 @@ module Parallel
               end
 
               begin
+                worker.job_id = index
                 result = with_instrumentation item, index, options do
                   worker.work(job_factory.pack(item, index))
                 end
@@ -694,7 +773,13 @@ module Parallel
       child_read.close
       child_write.close
 
-      Worker.new(parent_read, parent_write, pid, options[:serializer])
+      Worker.new(
+        parent_read,
+        parent_write,
+        pid,
+        options[:serializer],
+        receipt: !!options[:receipt]
+      )
     rescue Exception # rubocop:disable Lint/RescueException
       [child_read, parent_write, parent_read, child_write].compact.each do |io|
         io.close unless io.closed?
@@ -725,6 +810,8 @@ module Parallel
           rescue Exception # rubocop:disable Lint/RescueException
             ExceptionWrapper.new($!)
           end
+
+        result = Serializer::ResultReceipt.build(index, result) if options[:receipt]
 
         begin
           serializer.dump(result, write)

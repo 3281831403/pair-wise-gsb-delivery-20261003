@@ -205,6 +205,28 @@ Raises `SecurityError` on mismatch (not a `StandardError`).
 Parallel.map(items, in_processes: 2, serializer: Parallel::Serializer::Hmac.new) { ... }
 ```
 
+### Result receipts
+
+Workers normally trust that the next value read from their pipe belongs to the
+job they just submitted. To confirm which job actually finished, and to ignore
+a late receipt for an earlier job, opt in:
+
+```ruby
+Parallel.map(items, in_processes: 2, receipt: true) { |item| ... }
+# => [{ id: 0, value: ..., version: 1 }, ...]
+```
+
+Receipts are ordinary serialized values, so custom serializers keep working.
+Only peers that both use the receipt protocol participate in confirmation. With
+an old peer or `receipt: false`, the old wire format is unchanged, but the
+reader cannot confirm the job id or the write sequence; a successful read is
+still the only evidence. A plain value, including a string that merely looks
+like a status code, is still data.
+
+If the pipe closes before the awaited receipt arrives,
+`Parallel::MissingResult` (a subclass of `Parallel::DeadWorker`) names the
+outstanding job and the last confirmed job.
+
 Tips
 ====
 
