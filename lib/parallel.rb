@@ -221,20 +221,128 @@ module Parallel
     end
   end
 
+  class ThreadBudget
+    class Lease
+      attr_reader :budget, :slot, :pid
+
+      def initialize(budget, slot)
+        @budget = budget
+        @slot = slot
+        @pid = Process.pid
+        @released = false
+        @claimed = false
+      end
+
+      def claim
+        @claimed = true
+      end
+
+      def claimed?
+        @claimed
+      end
+
+      def released?
+        @released
+      end
+
+      def release
+        return if @released
+        @released = true
+        budget.release(slot)
+      end
+    end
+
+    attr_reader :total
+
+    def initialize(total)
+      @total = total
+      @mutex = Mutex.new
+      @condition = ConditionVariable.new
+      @available = Array.new(total) { |slot| slot }
+    end
+
+    def acquire(preferred = nil)
+      @mutex.synchronize do
+        loop do
+          if preferred && (index = @available.index(preferred))
+            return Lease.new(self, @available.delete_at(index))
+          end
+          return Lease.new(self, @available.shift) unless @available.empty?
+          @condition.wait(@mutex)
+        end
+      end
+    end
+
+    def release(slot)
+      @mutex.synchronize do
+        @available << slot
+        @condition.signal
+      end
+    end
+  end
+
   class << self
     def in_threads(options = { count: 2 })
       threads = []
-      count, = extract_count_from_options(options)
+      count, options = extract_count_from_options(options)
+      thread_budget = options[:thread_budget]
+      parent_lease = Thread.current[:parallel_lease] unless options[:disable_thread_budget]
+      if parent_lease && parent_lease.pid != Process.pid
+        parent_lease = nil
+        Thread.current[:parallel_lease] = nil
+        Thread.current[:parallel_budget] = nil
+      end
+      budget = nil
+      worker_count = 0
+      first_lease = nil
+      nested = parent_lease && count > 0
+
+      if nested
+        budget = parent_lease.budget
+        worker_count = [count, budget.total].min
+        Thread.current[:parallel_lease] = nil
+        Thread.current[:parallel_budget] = nil
+        first_lease = parent_lease
+      elsif count > 0
+        total = thread_budget || count
+        budget = ThreadBudget.new(total)
+        worker_count = [count, total].min
+      end
 
       Thread.handle_interrupt(Exception => :never) do
         Thread.handle_interrupt(Exception => :immediate) do
-          count.times do |i|
-            threads << Thread.new { yield(i) }
+          worker_count.times do |i|
+            threads << Thread.new do
+              Thread.current[:parallel_budget] = budget
+              begin
+                lease = (i.zero? && nested) ? first_lease : budget.acquire
+                Thread.current[:parallel_lease] = lease
+                lease.claim
+                yield(i)
+              ensure
+                Thread.current[:parallel_lease]&.release
+                Thread.current[:parallel_lease] = nil
+                Thread.current[:parallel_budget] = nil
+              end
+            end
           end
           threads.map(&:value)
         end
       ensure
         threads.each(&:kill)
+        threads.each do |thread|
+          thread.join
+        rescue Exception # rubocop:disable Lint/RescueException
+          nil
+        end
+        if nested
+          Thread.current[:parallel_budget] = budget
+          if !first_lease.claimed? && !first_lease.released?
+            Thread.current[:parallel_lease] = first_lease
+          else
+            Thread.current[:parallel_lease] = budget.acquire(first_lease.slot)
+          end
+        end
       end
     end
 
@@ -295,6 +403,7 @@ module Parallel
 
       raise ArgumentError, "worker count must be a non-negative Integer" unless size.is_a?(Integer) && size >= 0
 
+      configured_size = size
       job_factory = JobFactory.new(source, options[:mutex])
       size = [job_factory.size, size].min
 
@@ -310,7 +419,11 @@ module Parallel
           block = ractor_block(options) if method == :in_ractors
           work_direct(job_factory, options, &block)
         elsif method == :in_threads
-          work_in_threads(job_factory, options.merge(count: size), &block)
+          work_in_threads(
+            job_factory,
+            options.merge(count: size, thread_budget: configured_size),
+            &block
+          )
         elsif method == :in_ractors
           work_in_ractors(job_factory, options.merge(count: size))
         else
@@ -598,7 +711,7 @@ module Parallel
       exception = nil
 
       UserInterruptHandler.kill_on_ctrl_c(workers.map(&:pid), options) do
-        in_threads(options) do |i|
+        in_threads(options.merge(disable_thread_budget: true)) do |i|
           worker = workers[i]
           worker.thread = Thread.current
           worked = false

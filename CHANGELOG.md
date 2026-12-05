@@ -4,6 +4,8 @@
 
 ### Added / Fixed / Changed
 
+- nested thread maps share their outer worker budget and lend idle parent slots
+
 ## 2.3.0
 
 ### Added

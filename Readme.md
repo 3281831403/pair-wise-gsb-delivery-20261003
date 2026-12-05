@@ -70,6 +70,11 @@ Processes/Threads are workers, they grab the next piece of work when they finish
  - Variables can be shared/modified
  - No extra memory used
 
+Nested `Parallel.map` calls made from a thread worker share the outer call's
+thread budget. The waiting parent lends its slot to its children, extra slots
+are used only while they are idle, and the parent takes a slot back before it
+continues. Independent top-level calls keep their own budget.
+
 ### Ractors
  - Ruby 3.0+ only
  - Speedup for blocking operations

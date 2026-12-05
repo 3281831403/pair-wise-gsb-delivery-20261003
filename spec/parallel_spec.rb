@@ -768,6 +768,170 @@ describe Parallel do
     Parallel.worker_number.should be_nil
   end
 
+  describe "nested thread budgets" do
+    it "lends unused outer capacity to an inner map" do
+      entered = Queue.new
+      release = Queue.new
+      mutex = Mutex.new
+      active = 0
+      max_active = 0
+      result = nil
+
+      outer = Thread.new do
+        result = Parallel.map([:outer], in_threads: 2) do
+          before = Parallel.worker_number
+          inner = Parallel.map([1, 2], in_threads: 2) do |item|
+            mutex.synchronize do
+              active += 1
+              max_active = [max_active, active].max
+            end
+            entered << item
+            release.pop
+            mutex.synchronize { active -= 1 }
+            item
+          end
+          [before, inner, Parallel.worker_number]
+        end
+      end
+
+      begin
+        2.times { Timeout.timeout(5) { entered.pop } }
+        2.times { release << true }
+        Timeout.timeout(5) { outer.value }
+      ensure
+        begin
+          2.times { release << true }
+          outer.kill if outer.alive?
+          outer.join
+        rescue StandardError
+          nil
+        end
+      end
+
+      result.should == [[0, [1, 2], 0]]
+      max_active.should == 2
+    end
+
+    it "reuses a failing sibling's capacity for the other inner map" do
+      events = Queue.new
+
+      outer = Thread.new do
+        begin
+          Parallel.map([:bad, :good], in_threads: 2) do |name|
+            items = name == :bad ? [1] : [1, 2]
+            Parallel.map(items, in_threads: 2) do |item|
+              gate = Queue.new
+              events << [name, item, gate]
+              gate.pop
+              raise "boom" if name == :bad
+              [name, item]
+            end
+          end
+        rescue StandardError => e
+          e
+        end
+      end
+
+      begin
+        seen = []
+        good_gate = nil
+        until seen.any? { |event| event[0] == :bad } && good_gate
+          event = Timeout.timeout(5) { events.pop }
+          seen << event
+          good_gate = event[2] if event[0] == :good && event[1] == 1
+          event[2] << true if event[0] == :bad
+        end
+
+        second_good = Timeout.timeout(5) { events.pop }
+        second_good[0].should == :good
+        second_good[1].should == 2
+        good_gate << true
+        second_good[2] << true
+
+        Timeout.timeout(5) { outer.value }
+      ensure
+        begin
+          seen&.each { |event| event[2] << true }
+          2.times do
+            begin
+              events.pop(true)
+            rescue ThreadError
+              nil
+            end
+          end
+          outer.kill if outer.alive?
+          outer.join
+        rescue StandardError
+          nil
+        end
+      end
+
+      result = outer.value
+      result.should be_a(RuntimeError)
+      result.message.should == "boom"
+      Parallel.map([1, 2], in_threads: 2) { |item| item }.should == [1, 2]
+    end
+
+    it "does not share the budget with an independent request" do
+      outer_entered = Queue.new
+      outer_release = Queue.new
+      independent_entered = Queue.new
+      independent_release = Queue.new
+      mutex = Mutex.new
+      active = 0
+      max_active = 0
+      outer_result = nil
+      independent_result = nil
+
+      outer = Thread.new do
+        outer_result = Parallel.map([:outer], in_threads: 2) do
+          Parallel.map([1], in_threads: 2) do
+            outer_entered << true
+            outer_release.pop
+            1
+          end
+        end
+      end
+
+      independent = Thread.new do
+        independent_result = Parallel.map([1, 2], in_threads: 2) do |item|
+          mutex.synchronize do
+            active += 1
+            max_active = [max_active, active].max
+          end
+          independent_entered << item
+          independent_release.pop
+          mutex.synchronize { active -= 1 }
+          item
+        end
+      end
+
+      begin
+        Timeout.timeout(5) { outer_entered.pop }
+        2.times { Timeout.timeout(5) { independent_entered.pop } }
+        2.times { independent_release << true }
+        Timeout.timeout(5) { independent.value }
+        outer_release << true
+        Timeout.timeout(5) { outer.value }
+      ensure
+        begin
+          2.times { independent_release << true }
+          outer_release << true
+          independent.kill if independent.alive?
+          outer.kill if outer.alive?
+          independent.join
+          outer.join
+        rescue StandardError
+          nil
+        end
+      end
+
+      outer_result.should == [[1]]
+      independent_result.should == [1, 2]
+      max_active.should == 2
+    end
+  end
+
   it "removes false results from filter_map" do
     result = Parallel.filter_map([nil, false, true, 0, ""], in_threads: 0) { |value| value }
     result.should == [true, 0, ""]
