@@ -21,6 +21,7 @@ from ..common.utils import elf_assert, struct_parse
 from ..dwarf.dwarf_util import _file_crc32
 from ..dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
 from ..ehabi.ehabiinfo import EHABIInfo
+from .addressmap import AddressIntervalView, build_address_intervals
 from .constants import SHN_INDICES
 from .dynamic import DynamicSection, DynamicSegment
 from .gnuversions import GNUVerDefSection, GNUVerNeedSection, GNUVerSymSection
@@ -273,6 +274,45 @@ class ELFFile:
             if (start >= seg['p_vaddr'] and
                 end <= seg['p_vaddr'] + seg['p_filesz']):
                 yield start - seg['p_vaddr'] + seg['p_offset']
+
+    def address_intervals(
+            self,
+            start: int,
+            size: int = 1,
+            *,
+            end: int | None = None) -> AddressIntervalView:
+        """ Return an address-sorted interval view for ``[start, end)``.
+
+        When ``end`` is omitted, the range is ``[start, start + size)``,
+        matching :meth:`address_offsets`. Pass ``end`` to query a half-open
+        range directly, for example ``address_intervals(103, end=108)``.
+
+        Unlike :meth:`address_offsets`, this does not require one PT_LOAD
+        segment to cover the entire request. The returned list is split at
+        segment and source boundaries. Each cell reports whether it is backed
+        by readable file bytes, loader zero fill, no mapping, or a declared
+        file source truncated by the underlying stream. Cells covered by
+        overlapping PT_LOAD segments retain every candidate with its segment
+        index and absolute file offset; the caller chooses which source to
+        use.
+
+        This metadata query does not read segment payloads and does not
+        allocate a buffer sized by the requested address range.
+        """
+        query_end = start + size if end is None else end
+        if query_end == start:
+            return AddressIntervalView((), ())
+
+        return build_address_intervals(
+            self.iter_segments(type='PT_LOAD'),
+            start,
+            query_end,
+            source_file_length=getattr(self, 'stream_len', None),
+        )
+
+    def address_interval_range(self, start: int, end: int) -> AddressIntervalView:
+        """ Return the interval view for the explicit half-open ``[start, end)``."""
+        return self.address_intervals(start, end=end)
 
     def has_dwarf_info(self, strict: bool = False) -> bool:
         """ Check whether this file appears to have debugging information.

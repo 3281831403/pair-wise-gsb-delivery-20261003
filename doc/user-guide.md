@@ -135,6 +135,37 @@ count and enumerate them. There are also some special segment classes
 that have more information about well-known segments. Take a look at
 `elftools/elf/segments.py` for more details.
 
+### Virtual address interval views
+
+`ELFFile.address_offsets()` keeps its existing narrow behavior: it yields a
+file offset only when one `PT_LOAD` segment contains the complete requested
+range. Use `ELFFile.address_intervals()` when a virtual-address range can
+cross file-backed bytes, loader zero fill, unmapped holes, overlapping
+`PT_LOAD` declarations, or a truncated file source:
+
+```python
+# The size form matches address_offsets(start, size).
+view = elf.address_intervals(103, 5)  # [103, 108)
+
+# The explicit endpoint form is also available.
+view = elf.address_interval_range(103, 108)
+
+for interval in view:
+    print(interval.start, interval.end, interval.kind, interval.file_offset)
+    for candidate in interval.candidates:
+        print(candidate.segment_index, candidate.kind,
+              candidate.file_offset, candidate.declared_file_offset)
+```
+
+The view is sorted by address and split at all relevant boundaries. A cell
+has kind `file`, `zero`, `unmapped`, or `truncated` when it has one source;
+cells covered by several `PT_LOAD` segments have kind `overlap` and retain
+one `AddressCandidate` per segment. File candidates carry the absolute file
+offset corresponding to the cell start; truncated candidates retain the
+declared offset even when that offset is beyond the stream length. The query
+only inspects segment metadata and stream length; it does not read payload
+bytes or allocate a zero-filled buffer for the requested address span.
+
 ### Structs and headers
 
 Most objects in ELF and DWARF have \"headers\", and such objects usually
