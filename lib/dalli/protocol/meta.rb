@@ -369,6 +369,123 @@ module Dalli
         read_multi_metadata_responses(is_raw, keys)
       end
 
+      # Positional bulk get. Like read_multi_with_metadata_req, but the
+      # requests aren't quiet: every key gets its own reply, VA for a hit
+      # and EN for a miss. The result therefore distinguishes a confirmed
+      # miss (present, with miss: true) from a key the server gave no
+      # conclusion for (absent from the hash). Tombstoned items answer VA
+      # with the X flag, as in read_multi_with_metadata_req.
+      def read_multi_with_status_req(keys, options = nil)
+        is_raw = raw_request?(options)
+        buffer = RequestFormatter.multi_meta_get(keys, skip_flags: is_raw, return_cas: true, quiet: false,
+                                                       **routing_token_kwargs(options))
+        flushed_write(buffer)
+        buffer.clear
+        read_multi_status_responses(is_raw, keys)
+      end
+
+      # The metadata hash for a confirmed miss in a positional bulk get.
+      # Frozen and shared: it carries no per-key state.
+      MULTI_STATUS_MISS = { value: nil, cas: 0, stale: false, miss: true }.freeze
+      private_constant :MULTI_STATUS_MISS
+
+      # Reads the replies to a read_multi_with_status_req: one per key, VA
+      # for a hit and EN for a miss, until the terminating MN. A hit parses
+      # as in read_multi_metadata_responses. A miss names its key when the
+      # server returns the requested k token with EN; a key still
+      # unanswered once MN closes a clean stream is a miss too, since an
+      # unquiet request is always answered. A line that can't be attributed
+      # to a key (an error reply, or a hit with no k token) makes the
+      # stream inconclusive: unanswered keys are then left out of the
+      # hash, indistinguishable from keys their server never answered.
+      def read_multi_status_responses(is_raw, keys)
+        expect_reply_keys(keys)
+        hash = {}
+        unmarshal_error = nil
+        replies = 0
+        conclusive = true
+        while (line = @connection_manager.read_line)
+          break if line.start_with?('MN')
+
+          replies += 1
+          raise Dalli::DalliError, 'Too many get_multi replies' if replies > keys.size
+
+          if line.start_with?('VA ')
+            # Parsed even once the stream is inconclusive: its value bytes
+            # must be read to keep the connection in step
+            conclusive = read_multi_status_hit(line, is_raw, hash) { |e| unmarshal_error ||= e } && conclusive
+          elsif line.start_with?('EN')
+            read_multi_status_miss(line, hash)
+          else
+            conclusive = false
+          end
+        end
+        infer_unanswered_misses(hash, keys) if conclusive
+        raise unmarshal_error if unmarshal_error
+
+        hash
+      end
+
+      # Parses a VA reply into hash, as in read_multi_metadata_responses.
+      # Returns false when the reply carried no key, which leaves its key
+      # unanswerable by inference too. Yields an UnmarshalError so it is
+      # raised once the rest of the replies are read, keeping the
+      # connection in step.
+      def read_multi_status_hit(line, is_raw, hash)
+        tokens = line.chomp!(TERMINATOR).split
+        size = tokens[1].to_i
+        response_processor.check_value_size!(size)
+        value = response_processor.strip_value_terminator!(@connection_manager.read(size + TERMINATOR.bytesize))
+        stale = response_processor.stale_from_tokens(tokens)
+        cas = response_processor.cas_from_tokens(tokens)
+        bitflags = is_raw ? 0 : response_processor.bitflags_from_tokens(tokens)
+        key = response_processor.key_from_tokens(tokens)
+        # key_from_tokens gives 0 for a reply without the k token
+        return false unless key.is_a?(String)
+
+        raise_unexpected_reply_key(key) if unexpected_reply_key?(key)
+
+        begin
+          hash[key] = { value: @value_marshaller.retrieve(value, bitflags), cas: cas, stale: stale, miss: false }
+        rescue Dalli::UnmarshalError => e
+          yield e
+        end
+        true
+      end
+
+      # Parses an EN reply: a confirmed miss for the key it names. An EN
+      # without the k token is answered by inference once MN closes the
+      # stream; see read_multi_status_responses.
+      def read_multi_status_miss(line, hash)
+        tokens = line.chomp!(TERMINATOR).split
+        key = response_processor.key_from_tokens(tokens)
+        # key_from_tokens gives 0 for a reply without the k token
+        return unless key.is_a?(String)
+
+        raise_unexpected_reply_key(key) if unexpected_reply_key?(key)
+
+        hash[key] = MULTI_STATUS_MISS
+      end
+
+      # Every key in an unquiet batch gets a reply, so once MN closes a
+      # clean stream a key without one is a miss: its EN arrived without
+      # the k token. Keys are compared as bytes, as KeyManager compares
+      # them, since a reply names a base64 key decoded as UTF-8.
+      def infer_unanswered_misses(hash, keys)
+        return if hash.size == keys.size
+
+        replied = {}
+        hash.each_key { |key| replied[status_reply_form(key)] = true }
+        keys.each do |key|
+          hash[key] = MULTI_STATUS_MISS unless replied[status_reply_form(key)]
+        end
+      end
+
+      # Keys compared as bytes; ASCII keys compare equal in any encoding as is
+      def status_reply_form(key)
+        key.ascii_only? ? key : key.b
+      end
+
       # Unlike read_multi_get_responses this locates tokens by flag rather than
       # by position, because the c flag shifts the key's index.
       def read_multi_metadata_responses(is_raw, keys)

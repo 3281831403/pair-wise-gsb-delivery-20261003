@@ -286,7 +286,8 @@ module Dalli
       # delete is in this group only without a CAS (see #resend_safe?). :cas
       # is the read behind get_cas.
       RESEND_SAFE_OPS = %i[get gat touch cas version stats reset_stats noop flush
-                           read_multi_req read_multi_with_metadata_req pipelined_get pipelined_get_interleaved
+                           read_multi_req read_multi_with_metadata_req read_multi_with_status_req
+                           pipelined_get pipelined_get_interleaved
                            write_multi_req pipelined_set delete_multi_req pipelined_delete
                            finish_pipelined_delete].freeze
       private_constant :RESEND_SAFE_OPS

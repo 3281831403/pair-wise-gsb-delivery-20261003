@@ -131,6 +131,8 @@ The multi-key operations (`get_multi`, `get_multi_cas`, `get_multi_with_metadata
 
 A retried `get_multi` or `get_multi_cas` starts the batch again, so a block passed to either can be yielded a key it was already yielded before the error. Make the block safe to call twice for a key, or call the method without a block and use the Hash it returns. `get_multi_with_metadata` yields only after every server has replied, so its block sees each key once.
 
+`get_multi_positional` is the positional member of the family: it returns one `Dalli::PositionalResult` per requested entry, in request order, rather than a Hash of the keys found. Each result's `status` is `:hit` (a stored nil is a hit, and a tombstoned item is a hit with `stale?` true), `:miss` (the server answered that the key does not exist) or `:unknown` (no server gave a conclusion). Entries naming the same key with the same routing tokens share one physical read but keep their own receipts; pass `[key, { p_token: ..., l_token: ... }]` pairs to attach per-entry tokens. A retry asks only for the entries still unconfirmed, and a server that stays unreachable doesn't raise here: its entries come back `:unknown`, never misreported as misses.
+
 ## Security Note
 
 By default, Dalli uses Ruby's Marshal for serialization. Deserializing untrusted data with Marshal can lead to remote code execution. If you cache user-controlled data, consider using a safer serializer:

@@ -6,6 +6,8 @@ Unreleased
 
 New features:
 
+- `Client#get_multi_positional` fetches multiple keys and returns one `Dalli::PositionalResult` per requested entry, in request order, where `get_multi` and `get_multi_with_metadata` return a Hash of the keys found. Each result's `status` tells a hit (a stored nil is one, and a tombstoned item is one with `stale?` true) from a confirmed miss and from `:unknown`, where no server gave a conclusion. Duplicate entries get their own receipts while sharing one physical read, and `[key, req_options]` pairs attach per-entry routing tokens. A retry asks only for the entries still unconfirmed, and a server that stays unreachable leaves its entries `:unknown` rather than raising `Dalli::NetworkError`
+
 - TCP keepalive timing can be set per client with `keepalive_idle`, `keepalive_interval` and `keepalive_count`, which set `TCP_KEEPIDLE` (`TCP_KEEPALIVE` on macOS), `TCP_KEEPINTVL` and `TCP_KEEPCNT` where the platform supports them. By default Dalli now lowers the idle time before the first probe to 120 seconds, leaving a lower host setting alone; Linux and macOS wait 7200 seconds, longer than EC2 Nitro v6 connection tracking (350 seconds by default) and many firewalls keep an idle connection, so pooled connections were dropped silently and the next request waited out `socket_timeout`. `keepalive_idle: false` keeps the kernel's idle time (#1341, proposed by @KieranP in #1340)
 
 5.4.0

@@ -319,6 +319,52 @@ module Dalli
     end
 
     ##
+    # Fetch multiple keys efficiently, returning one Dalli::PositionalResult
+    # per requested entry, in the order the entries were given.
+    #
+    # Where #get_multi and #get_multi_with_metadata omit missing keys and
+    # follow per-server response order, every entry here gets its own
+    # receipt, so a caller can check each position's status on its own:
+    #
+    #   client.get_multi_positional('a', 'b', 'a').map(&:status)
+    #   # => [:hit, :miss, :hit]
+    #
+    # Entries are keys, or [key, req_options] pairs to attach per-entry
+    # routing tokens (:p_token/:l_token); bare keys take the batch
+    # `req_options`. Entries naming the same key with the same tokens
+    # share one physical read -- the key crosses the wire once for them --
+    # but keep their own receipts. The same key with different tokens is
+    # read once per token set, with a receipt per entry.
+    #
+    # Each result's #status tells three states apart:
+    # - :hit -- the server returned the item. #value can be nil: a stored
+    #   nil is a hit, not a miss. A tombstoned item is a hit with #stale?
+    #   true, as in #get_multi_with_metadata.
+    # - :miss -- the server answered that the key does not exist.
+    # - :unknown -- no server gave a conclusion: its server stopped
+    #   answering and, with failover, no other server could be asked. An
+    #   unknown entry is never reported as a miss.
+    #
+    # A transient network error is retried automatically, asking only for
+    # the entries still unconfirmed; entries already confirmed keep their
+    # results. Unlike the rest of the get_multi family, a server that
+    # stays unreachable doesn't raise Dalli::NetworkError here: its
+    # entries come back :unknown.
+    #
+    # @param entries [Array] keys, or [key, req_options] pairs
+    # @param req_options [Hash, nil] routing-token options for bare keys
+    # @return [Array<Dalli::PositionalResult>] one result per entry
+    def get_multi_positional(*entries, req_options: nil)
+      return [] if entries.empty?
+
+      pairs = entries.map { |entry| positional_entry(entry, req_options) }
+      Instrumentation.trace('get_multi_positional',
+                            multi_trace_attrs('get_multi_positional', pairs.size, pairs.map(&:first))) do
+        positional_getter.process(pairs)
+      end
+    end
+
+    ##
     # Fetch multiple keys efficiently, including available metadata such as CAS.
     # If a block is given, yields key/data pairs one a time.  Data is an array:
     # [value, cas_id]
@@ -957,6 +1003,27 @@ module Dalli
       end
     end
 
+    # A get_multi_positional entry is a bare key, which takes the batch's
+    # req_options, or a [key, req_options] pair carrying its own routing
+    # tokens
+    def positional_entry(entry, req_options)
+      key, options = if entry.is_a?(Array)
+                       unless entry.size == 2
+                         raise ArgumentError, "a [key, req_options] entry must have exactly 2 elements, got #{entry.inspect}"
+                       end
+
+                       entry
+                     else
+                       [entry, req_options]
+                     end
+      unless options.nil? || options.is_a?(Hash)
+        raise ArgumentError, "a [key, req_options] entry's req_options must be a Hash, got #{options.inspect}"
+      end
+
+      validate_routing_tokens!(options)
+      [key, options]
+    end
+
     def single_server_set_multi(hash, ttl, req_options)
       retried ||= false
       pairs = hash.transform_keys { |k| @key_manager.validate_key(k.to_s) }
@@ -1239,6 +1306,10 @@ module Dalli
 
     def pipelined_getter
       PipelinedGetter.new(ring, @key_manager, @deadline_key)
+    end
+
+    def positional_getter
+      PositionalGetter.new(ring, @key_manager)
     end
 
     def pipelined_setter

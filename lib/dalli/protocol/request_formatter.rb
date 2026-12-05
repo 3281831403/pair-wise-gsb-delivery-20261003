@@ -78,7 +78,11 @@ module Dalli
 
         # Pass terminate: false to leave off the trailing noop, for callers
         # (the pipelined get) that send it separately.
-        def multi_meta_get(keys, skip_flags: false, return_cas: false, terminate: true, p_token: nil, l_token: nil)
+        # Pass quiet: false so every key gets its own reply -- VA for a hit,
+        # EN for a miss -- letting the caller tell a confirmed miss apart
+        # from a key the server never answered.
+        def multi_meta_get(keys, skip_flags: false, return_cas: false, terminate: true, quiet: true,
+                           p_token: nil, l_token: nil)
           # In raw mode: "mg <key> v k q s\r\n" (no f flag, key at index 2)
           # Normal mode: "mg <key> v f k q s\r\n" (key at index 3)
           # With return_cas a "c" flag follows, which shifts those indexes --
@@ -91,7 +95,7 @@ module Dalli
                        skip_flags ? ' v' : ' v f'
                      end
           post_get += routing_tokens(p_token: p_token, l_token: l_token)
-          post_get += " k q s#{TERMINATOR}"
+          post_get += (quiet ? " k q s#{TERMINATOR}" : " k s#{TERMINATOR}")
 
           buffer = ''.b
           keys.each do |key|
