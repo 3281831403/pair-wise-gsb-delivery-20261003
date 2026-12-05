@@ -8,15 +8,15 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Event, Lock, Thread
-from types import GeneratorType
+from types import GeneratorType, UnionType
 from enum import Enum
 from functools import partial
-from typing import Any, Self, TypeVar, cast, overload
+from typing import Any, Literal, Self, TypeVar, Union, cast, get_args, get_origin, overload
 import uuid
 from packaging.version import InvalidVersion, parse
 
@@ -60,6 +60,102 @@ DATETIME_STRING_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
 DEFAULT_MAXIMUM_TIMER_INTERVAL = timedelta(days=3)
 _STREAM_CLOSED_SENTINEL = object()
 _WorkItem = tuple[Callable[..., Any], Callable[..., Any], tuple[Any, ...], dict[str, Any]]
+
+
+def _event_mismatch_policy(
+        policy: task.EventMismatchPolicy | str | None,
+) -> task.EventMismatchPolicy:
+    """Normalize a wait's mismatch policy enum, string alias, or ``None``."""
+    if policy is None:
+        return task.DEFAULT_EVENT_MISMATCH_POLICY
+    if isinstance(policy, task.EventMismatchPolicy):
+        return policy
+    if isinstance(policy, str):
+        normalized = policy.casefold().replace("-", "_").replace(" ", "_")
+        aliases = {
+            "defer": task.EventMismatchPolicy.DEFER,
+            "skip": task.EventMismatchPolicy.DEFER,
+            "skip_unmatched": task.EventMismatchPolicy.DEFER,
+            "defer_unmatched": task.EventMismatchPolicy.DEFER,
+            "continue": task.EventMismatchPolicy.DEFER,
+            "strict": task.EventMismatchPolicy.STRICT,
+            "stop": task.EventMismatchPolicy.STRICT,
+            "stop_on_mismatch": task.EventMismatchPolicy.STRICT,
+            "fifo": task.EventMismatchPolicy.STRICT,
+            "fail": task.EventMismatchPolicy.STRICT,
+        }
+        try:
+            return aliases[normalized]
+        except KeyError:
+            try:
+                return task.EventMismatchPolicy(normalized)
+            except ValueError as ex:
+                choices = ", ".join(item.value for item in task.EventMismatchPolicy)
+                raise ValueError(
+                    f"Unknown external event mismatch policy {policy!r}; "
+                    f"expected one of: {choices}."
+                ) from ex
+    raise TypeError(
+        "mismatch_policy must be an EventMismatchPolicy, a policy name, or None."
+    )
+
+
+def _decoded_value_matches_type(value: Any, expected_type: Any) -> bool:
+    """Shape-check a value returned by a best-effort JSON converter.
+
+    The default :class:`~durabletask.serialization.JsonDataConverter` falls back
+    to the parsed JSON value when type-directed reconstruction fails, so a
+    typed wait can otherwise accept a payload whose shape never became the
+    requested type. Custom converters are authoritative: callers only invoke
+    this helper for the built-in converter family, and a converter that raises
+    on mismatch already reports the failure through the exception path.
+    """
+    if value is None or expected_type is None or expected_type is Any:
+        return True
+
+    origin = get_origin(expected_type)
+    args = get_args(expected_type)
+
+    if origin is Literal:
+        return value in args
+    if origin in (Union, UnionType):
+        return any(
+            _decoded_value_matches_type(value, arg)
+            for arg in args
+            if arg is not type(None)
+        )
+    if origin in (list, Sequence):
+        if not isinstance(value, list):
+            return False
+        return not args or all(
+            _decoded_value_matches_type(item, args[0]) for item in value
+        )
+    if origin in (dict, Mapping):
+        if not isinstance(value, Mapping):
+            return False
+        return len(args) != 2 or all(
+            _decoded_value_matches_type(item, args[1]) for item in value.values()
+        )
+    if origin is tuple:
+        if not isinstance(value, (list, tuple)):
+            return False
+        if not args:
+            return True
+        if len(args) == 2 and args[1] is Ellipsis:
+            return all(_decoded_value_matches_type(item, args[0]) for item in value)
+        return len(value) == len(args) and all(
+            _decoded_value_matches_type(item, item_type)
+            for item, item_type in zip(value, args, strict=False)
+        )
+    if isinstance(expected_type, type):
+        try:
+            return isinstance(value, expected_type)
+        except TypeError:
+            # Some annotations (for example non-runtime-checkable protocols)
+            # cannot be used with isinstance even though the converter returned
+            # a reconstructed value.
+            return True
+    return True
 
 
 def _is_control_flow_exception(error: BaseException) -> bool:
@@ -1658,7 +1754,14 @@ class _RuntimeOrchestrationContext(task.OrchestrationContext):
         # Keep arrival indexes separate from task IDs and retain raw payloads.
         self._received_events: dict[str, list[tuple[int, str | None]]] = {}
         self._received_event_sequence = 0
-        self._pending_events: dict[str, list[task.CancellableTask[Any]]] = {}
+        # Append-only ledger of event matching decisions and the decode failures
+        # attached to arrival sequences. Both are derived deterministically from
+        # the replayed history, not from wall-clock time or task IDs, so replay
+        # and continue-as-new rebuild the same order and decisions.
+        self._event_match_log: list[task.ExternalEventMatch] = []
+        self._event_match_sequence = 0
+        self._event_mismatches: dict[int, list[task.ExternalEventMismatch]] = {}
+        self._pending_events: dict[str, list[task.ExternalEventTask[Any]]] = {}
         self._new_input: Any | None = None
         self._new_version: str | None = None
         self._save_events = False
@@ -2226,49 +2329,309 @@ class _RuntimeOrchestrationContext(task.OrchestrationContext):
 
     @overload
     def wait_for_external_event(self, name: str, *,
-                                data_type: type[T]) -> task.CancellableTask[T]:
+                                data_type: type[T],
+                                mismatch_policy: task.EventMismatchPolicy | str | None = ...
+                                ) -> task.ExternalEventTask[T]:
         ...
 
     @overload
     def wait_for_external_event(self, name: str, *,
-                                data_type: None = ...) -> task.CancellableTask[Any]:
+                                data_type: None = ...,
+                                mismatch_policy: task.EventMismatchPolicy | str | None = ...
+                                ) -> task.ExternalEventTask[Any]:
         ...
 
-    def wait_for_external_event(self, name: str, *,
-                                data_type: type | None = None) -> task.CancellableTask[Any]:
-        # Check to see if this event has already been received, in which case we
-        # can return it immediately. Otherwise, record out intent to receive an
-        # event with the given name so that we can resume the generator when it
-        # arrives. If there are multiple events with the same name, we return
-        # them in the order they were received.
-        external_event_task: task.CancellableTask[Any] = task.CancellableTask(expected_type=data_type)
+    def _next_external_event_sequence(self) -> int:
+        """Return the next arrival/history position for an external event."""
+        sequence = self._received_event_sequence
+        self._received_event_sequence += 1
+        return sequence
+
+    def _buffer_external_event(
+            self, event_name: str, sequence: int, payload: str | None) -> None:
+        """Append one original raw event to the named FIFO buffer."""
+        event_list = self._received_events.get(event_name)
+        if not event_list:
+            event_list = []
+            self._received_events[event_name] = event_list
+        event_list.append((sequence, payload))
+
+    def _record_external_event_match(
+            self,
+            event_name: str,
+            sequence: int,
+            expected_type: Any,
+            decision: str,
+            reason: str | None = None,
+            error_type: str | None = None,
+    ) -> task.ExternalEventMatch:
+        match = task.ExternalEventMatch(
+            event_name=event_name,
+            sequence=sequence,
+            expected_type=expected_type,
+            decision=decision,
+            match_order=self._event_match_sequence,
+            reason=reason,
+            error_type=error_type,
+        )
+        self._event_match_sequence += 1
+        self._event_match_log.append(match)
+        return match
+
+    def _record_external_event_mismatch(
+            self,
+            event_name: str,
+            sequence: int,
+            payload: Any,
+            expected_type: Any,
+            error: Exception,
+            decision: str,
+    ) -> task.ExternalEventMismatch:
+        reason = f"{type(error).__name__}: {error}"
+        mismatch = task.ExternalEventMismatch(
+            event_name=event_name,
+            sequence=sequence,
+            expected_type=expected_type,
+            reason=reason,
+            error_type=type(error).__name__,
+            payload=payload,
+        )
+        self._event_mismatches.setdefault(sequence, []).append(mismatch)
+        self._record_external_event_match(
+            event_name, sequence, expected_type, decision, reason, type(error).__name__)
+        return mismatch
+
+    def _mark_external_event_decode_failure(
+            self,
+            event_name: str,
+            sequence: int,
+            payload: Any,
+            waiter: task.ExternalEventTask[Any],
+            error: Exception,
+    ) -> None:
+        decision = (
+            "stopped"
+            if waiter.mismatch_policy is task.EventMismatchPolicy.STRICT
+            else "deferred"
+        )
+        mismatch = self._record_external_event_mismatch(
+            event_name,
+            sequence,
+            payload,
+            waiter._expected_type,  # pyright: ignore[reportPrivateUsage]
+            error,
+            decision,
+        )
+        waiter._event_mismatches.append(mismatch)  # pyright: ignore[reportPrivateUsage]
+
+    def _decode_external_event(
+            self,
+            event_name: str,
+            sequence: int,
+            payload: Any,
+            waiter: task.ExternalEventTask[Any],
+    ) -> tuple[bool, Any, Exception | None]:
+        """Decode one raw entry for a waiter and record the decision.
+
+        Returns ``(matched, value, error)``. A decoder exception is a mismatch
+        and is recorded with its original error type and message. The SDK's
+        best-effort JSON converter can also return the parsed value after type
+        reconstruction fell back; for that converter family the returned shape
+        is checked so such a fallback is treated as a mismatch too. Custom
+        converters remain authoritative: returning a value means it matched.
+        """
+        expected_type = waiter._expected_type  # pyright: ignore[reportPrivateUsage]
+        try:
+            value = self._data_converter.deserialize(payload, expected_type)
+        except Exception as error:
+            self._mark_external_event_decode_failure(
+                event_name, sequence, payload, waiter, error)
+            return False, None, error
+
+        if isinstance(self._data_converter, JsonDataConverter) and not _decoded_value_matches_type(
+                value, expected_type):
+            error = TypeError(
+                f"Deserialized event payload is {type(value).__name__}, "
+                f"not {expected_type!r}."
+            )
+            self._mark_external_event_decode_failure(
+                event_name, sequence, payload, waiter, error)
+            return False, None, error
+
+        self._record_external_event_match(
+            event_name, sequence, expected_type, "consumed")
+        return True, value, None
+
+    def _consume_matching_buffered_event(
+            self,
+            event_name: str,
+            waiter: task.ExternalEventTask[Any],
+    ) -> tuple[bool, Exception | None]:
+        """Match a waiter against buffered same-name entries.
+
+        Under ``DEFER`` every entry is probed in arrival order: mismatches are
+        recorded and retained while the first decodable entry is formally
+        consumed. Under ``STRICT`` only the head entry is considered.
+        """
+        event_list = self._received_events.get(event_name)
+        if not event_list:
+            return False, None
+
+        head_only = waiter.mismatch_policy is task.EventMismatchPolicy.STRICT
+        candidates: list[tuple[int, tuple[int, str | None]]] = (
+            [(0, event_list[0])] if head_only else list(enumerate(event_list))
+        )
+        last_error: Exception | None = None
+
+        for index, (sequence, payload) in candidates:
+            if sequence in waiter._attempted_event_sequences:  # pyright: ignore[reportPrivateUsage]
+                continue
+            waiter._attempted_event_sequences.add(sequence)  # pyright: ignore[reportPrivateUsage]
+            matched, value, error = self._decode_external_event(
+                event_name, sequence, payload, waiter)
+            if matched:
+                event_list.pop(index)
+                if not event_list:
+                    self._received_events.pop(event_name, None)
+                waiter._consumed_event_sequence = sequence  # pyright: ignore[reportPrivateUsage]
+                waiter.complete(value)
+                return True, None
+            if head_only:
+                return False, error
+            last_error = error
+
+        return False, last_error
+
+    def _queue_external_event_wait(
+            self,
+            event_name: str,
+            external_event_task: task.ExternalEventTask[Any],
+    ) -> None:
+        task_list = self._pending_events.get(event_name, None)
+        if not task_list:
+            task_list = []
+            self._pending_events[event_name] = task_list
+        task_list.append(external_event_task)
+
+        def _cancel_wait() -> None:
+            waiting_tasks = self._pending_events.get(event_name)
+            if waiting_tasks is None:
+                return
+            try:
+                waiting_tasks.remove(external_event_task)
+            except ValueError:
+                return
+            if not waiting_tasks:
+                del self._pending_events[event_name]
+
+        external_event_task.set_cancel_handler(_cancel_wait)
+
+    def _deliver_live_external_event(
+            self,
+            event_name: str,
+            sequence: int,
+            payload: str | None,
+    ) -> tuple[bool, task.ExternalEventTask[Any] | None, Exception | None]:
+        """Match a freshly arrived event against active same-name waiters.
+
+        Returns ``(delivered, failed_strict_waiter, error)``. A successful match
+        completes the waiter and resumes the generator. A ``DEFER`` mismatch
+        leaves the waiter active and the caller retains the raw event in the
+        buffer for a later compatible reader. A ``STRICT`` head mismatch removes
+        and returns the waiter so the caller can fail it and resume the
+        generator for user-level recovery.
+        """
+        if self._is_complete:
+            return False, None, None
+
+        task_list = self._pending_events.get(event_name)
+        if not task_list:
+            return False, None, None
+
+        for index, waiter in enumerate(task_list):
+            # A given waiter probes each arrival sequence at most once; a new
+            # arrival has a new sequence and stays eligible.
+            if sequence in waiter._attempted_event_sequences:  # pyright: ignore[reportPrivateUsage]
+                continue
+            waiter._attempted_event_sequences.add(sequence)  # pyright: ignore[reportPrivateUsage]
+            matched, value, error = self._decode_external_event(
+                event_name, sequence, payload, waiter)
+            if matched:
+                del task_list[index]
+                if not task_list:
+                    self._pending_events.pop(event_name, None)
+                waiter._consumed_event_sequence = sequence  # pyright: ignore[reportPrivateUsage]
+                waiter.complete(value)
+                self.resume()
+                return True, None, None
+            if waiter.mismatch_policy is task.EventMismatchPolicy.STRICT:
+                del task_list[index]
+                if not task_list:
+                    self._pending_events.pop(event_name, None)
+                return False, waiter, error
+
+        return False, None, None
+
+    def wait_for_external_event(
+            self,
+            name: str,
+            *,
+            data_type: type | None = None,
+            mismatch_policy: task.EventMismatchPolicy | str | None = None,
+    ) -> task.ExternalEventTask[Any]:
+        # Events that arrived before this wait are still represented by their
+        # original raw payloads. A successful decode is the formal consumption
+        # boundary; a mismatch leaves the entry buffered and records why so a
+        # later wait with a compatible (e.g. legacy) type can read the original
+        # payload. If no buffered entry matches, register the wait for future
+        # arrivals; the buffered no-match path surfaces the last decoder error
+        # synchronously to preserve the historical typed-wait contract.
+        policy = _event_mismatch_policy(mismatch_policy)
         event_name = name.casefold()
-        event_list = self._received_events.get(event_name, None)
-        if event_list:
-            _, event_data = event_list.pop(0)
-            if not event_list:
-                del self._received_events[event_name]
-            external_event_task.complete(self._data_converter.deserialize(event_data, data_type))
-        else:
-            task_list = self._pending_events.get(event_name, None)
-            if not task_list:
-                task_list = []
-                self._pending_events[event_name] = task_list
-            task_list.append(external_event_task)
+        external_event_task: task.ExternalEventTask[Any] = task.ExternalEventTask(
+            expected_type=data_type, mismatch_policy=policy)
+        if self._received_events.get(event_name):
+            consumed, error = self._consume_matching_buffered_event(
+                event_name, external_event_task)
+            if consumed:
+                return external_event_task
+            if error is not None:
+                raise error
 
-            def _cancel_wait() -> None:
-                waiting_tasks = self._pending_events.get(event_name)
-                if waiting_tasks is None:
-                    return
-                try:
-                    waiting_tasks.remove(external_event_task)
-                except ValueError:
-                    return
-                if not waiting_tasks:
-                    del self._pending_events[event_name]
-
-            external_event_task.set_cancel_handler(_cancel_wait)
+        self._queue_external_event_wait(event_name, external_event_task)
         return external_event_task
+
+    def get_external_event_state(
+            self, name: str | None = None) -> task.ExternalEventState:
+        event_name = name.casefold() if name is not None else None
+        unconsumed: list[task.UnconsumedExternalEvent] = []
+        for buffered_name, values in self._received_events.items():
+            if event_name is not None and buffered_name != event_name:
+                continue
+            for sequence, payload in values:
+                unconsumed.append(task.UnconsumedExternalEvent(
+                    event_name=buffered_name,
+                    sequence=sequence,
+                    payload=payload,
+                    mismatches=tuple(self._event_mismatches.get(sequence, ())),
+                ))
+        unconsumed.sort(key=lambda entry: (entry.sequence, entry.event_name))
+
+        matches = tuple(
+            match for match in self._event_match_log
+            if event_name is None or match.event_name == event_name
+        )
+        mismatches = tuple(
+            mismatch
+            for entries in self._event_mismatches.values()
+            for mismatch in entries
+            if event_name is None or mismatch.event_name == event_name
+        )
+        return task.ExternalEventState(
+            unconsumed_events=tuple(unconsumed),
+            matches=matches,
+            mismatches=mismatches,
+        )
 
     def send_event(self, instance_id: str, event_name: str, *,
                    data: Any | None = None) -> None:
@@ -3063,39 +3426,33 @@ class _OrchestrationExecutor:
                     event_name = event.eventRaised.name.casefold()
                     if not ctx.is_replaying:
                         self._logger.info(f"{ctx.instance_id} Event raised: {event_name}")
-                    task_list = ctx._pending_events.get(event_name, None)  # pyright: ignore[reportPrivateUsage]
-                    decoded_result: Any | None = None
+                    sequence = ctx._next_external_event_sequence()  # pyright: ignore[reportPrivateUsage]
+                    payload: str | None = None
+                    if not ph.is_empty(event.eventRaised.input):
+                        payload = event.eventRaised.input.value
+
                     # Completed executions leave abandoned waits behind. Buffer
-                    # trailing events instead, so continue-as-new can carry them over.
-                    if task_list and not ctx._is_complete:  # pyright: ignore[reportPrivateUsage]
-                        event_task = task_list.pop(0)
-                        if not ph.is_empty(event.eventRaised.input):
-                            decoded_result = self._data_converter.deserialize(
-                                event.eventRaised.input.value, event_task._expected_type  # pyright: ignore[reportPrivateUsage]
-                            )
-                        event_task.complete(decoded_result)
-                        if not task_list:
-                            del ctx._pending_events[event_name]  # pyright: ignore[reportPrivateUsage]
-                        ctx.resume()
-                    else:
-                        # Buffer the raw event payload (the JSON string). It is
-                        # deserialized -- with the waiter's expected type, if any
-                        # -- when ``wait_for_external_event`` later consumes it,
-                        # so buffered and non-buffered events flow through the
-                        # same converter path.
-                        event_list = ctx._received_events.get(event_name, None)  # pyright: ignore[reportPrivateUsage]
-                        if not event_list:
-                            event_list = []
-                            ctx._received_events[event_name] = event_list  # pyright: ignore[reportPrivateUsage]
-                        buffered_payload: str | None = None
-                        if not ph.is_empty(event.eventRaised.input):
-                            buffered_payload = event.eventRaised.input.value
-                        event_list.append((ctx._received_event_sequence, buffered_payload))  # pyright: ignore[reportPrivateUsage]
-                        ctx._received_event_sequence += 1  # pyright: ignore[reportPrivateUsage]
-                        if not ctx.is_replaying:
+                    # trailing events instead, so continue-as-new can carry them
+                    # over. A DEFER mismatch likewise leaves the raw event in the
+                    # buffer for a later waiter with a compatible type, while a
+                    # STRICT head mismatch fails that waiter so the orchestrator
+                    # can observe and recover from the mismatch.
+                    delivered, failed_waiter, error = ctx._deliver_live_external_event(  # pyright: ignore[reportPrivateUsage]
+                        event_name, sequence, payload)
+                    if not delivered:
+                        ctx._buffer_external_event(event_name, sequence, payload)  # pyright: ignore[reportPrivateUsage]
+                        if not ctx.is_replaying:  # pyright: ignore[reportPrivateUsage]
                             self._logger.info(
-                                f"{ctx.instance_id}: Event '{event_name}' has been buffered as there are no active tasks waiting for it."
+                                f"{ctx.instance_id}: Event '{event_name}' has been buffered "
+                                "because no active waiter could formally consume it."
                             )
+                        if failed_waiter is not None:
+                            failed_waiter.fail(
+                                f"External event '{event_name}' did not match the "
+                                "waiter's expected type.",
+                                error or TypeError("External event type mismatch"),
+                            )
+                            ctx.resume()  # pyright: ignore[reportPrivateUsage]
             elif event.HasField("executionSuspended"):
                 if not self._is_suspended and not ctx.is_replaying:
                     self._logger.info(f"{ctx.instance_id}: Execution suspended.")

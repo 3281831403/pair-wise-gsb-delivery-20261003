@@ -182,6 +182,38 @@ side, supply the type — for example via the `data_type` argument to `wait_for_
 type, the payload is normally returned as plain JSON (a `dict` or `list`). See
 [serialization and replay](serialization.md) for supported types and compatibility guidance.
 
+Event names are delivered in arrival order. If an orchestration must coexist
+with older event payload versions, use the defer policy while waiting for the
+newer type so an undecodable old entry is retained instead of being consumed
+and lost:
+
+```python
+from durabletask import task
+
+new_event = yield ctx.wait_for_external_event(
+    "OrderUpdated", data_type=NewOrderEvent,
+    mismatch_policy=task.EventMismatchPolicy.DEFER)
+
+# The old-version entry is still in the buffer; a compatibility reader can
+# consume the original payload later in the same orchestration.
+old_event = yield ctx.wait_for_external_event(
+    "OrderUpdated", data_type=OldOrderEvent,
+    mismatch_policy=task.EventMismatchPolicy.DEFER)
+
+state = ctx.get_external_event_state("OrderUpdated")
+for entry in state.unconsumed_events:
+    ...  # original payloads not yet formally consumed, with mismatch reasons
+```
+
+A payload that cannot be decoded as the requested type stays buffered and is
+recorded in `ctx.get_external_event_state(name)`; later same-name payloads that
+do decode can still complete the wait, and a subsequent waiter with the older
+type can consume the retained original payload. Use
+`task.EventMismatchPolicy.STRICT` to stop at the oldest incompatible head
+instead of scanning past it. Replay and `continue_as_new(save_events=True)`
+rebuild the same arrival order and decisions from the retained raw events;
+the original event types are never rewritten.
+
 See the full [human interaction sample](../examples/human_interaction.py).
 
 ## Version-aware orchestrator

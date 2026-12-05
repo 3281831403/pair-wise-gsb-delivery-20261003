@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import Enum
 from typing import Any, Generic, TypeAlias, TypeVar, cast, overload
 
 from durabletask.entities import DurableEntity, EntityInstanceId, EntityLock, EntityContext
@@ -19,6 +20,134 @@ import durabletask.internal.orchestrator_service_pb2 as pb
 T = TypeVar('T')
 TInput = TypeVar('TInput')
 TOutput = TypeVar('TOutput')
+
+
+class EventMismatchPolicy(str, Enum):
+    """Policy for same-name events that a typed wait cannot decode.
+
+    ``DEFER`` keeps an incompatible entry in the original event buffer, records
+    the mismatch reason, and keeps probing later same-name entries so the wait
+    can still consume the first one it can decode. Entries that do match are
+    delivered in arrival order, so ordinary single-type waits keep their FIFO
+    contract.
+
+    ``STRICT`` preserves the head-of-queue contract: only the oldest buffered
+    entry is considered. When it cannot be decoded as the requested type the
+    wait stops, the decision and reason are recorded, the original payload stays
+    buffered, and the decoder error is raised to the orchestrator.
+    """
+
+    DEFER = "defer"
+    STRICT = "strict"
+
+    # Behavior-oriented aliases. Same values resolve to the canonical members.
+    SKIP = "defer"
+    SKIP_UNMATCHED = "defer"
+    DEFER_UNMATCHED = "defer"
+    CONTINUE = "defer"
+    STOP_ON_MISMATCH = "strict"
+    FIFO = "strict"
+    FAIL = "strict"
+
+
+#: Policy used when a caller does not specify one. The tolerant default lets
+#: version-compatible orchestrations route around payloads their current reader
+#: cannot decode while never destroying the original payload.
+DEFAULT_EVENT_MISMATCH_POLICY: EventMismatchPolicy = EventMismatchPolicy.DEFER
+
+#: Backwards-compatible descriptive alias.
+ExternalEventMismatchPolicy = EventMismatchPolicy
+
+
+@dataclass(frozen=True)
+class ExternalEventMismatch:
+    """A recorded attempt to decode one original event for a waiter's type."""
+
+    event_name: str
+    sequence: int
+    expected_type: Any
+    reason: str
+    error_type: str
+    payload: Any = None
+
+    @property
+    def expected_type_name(self) -> str:
+        expected_type = self.expected_type
+        return getattr(expected_type, "__name__", str(expected_type))
+
+    @property
+    def history_position(self) -> int:
+        """Arrival/history position of the original event entry."""
+        return self.sequence
+
+
+@dataclass(frozen=True)
+class ExternalEventMatch:
+    """One ordered decision made while matching an external event."""
+
+    event_name: str
+    sequence: int
+    expected_type: Any
+    decision: str
+    match_order: int
+    reason: str | None = None
+    error_type: str | None = None
+
+    @property
+    def consumed(self) -> bool:
+        return self.decision == "consumed"
+
+    @property
+    def deferred(self) -> bool:
+        return self.decision == "deferred"
+
+    @property
+    def stopped(self) -> bool:
+        return self.decision == "stopped"
+
+    @property
+    def history_position(self) -> int:
+        """Arrival/history position of the original event entry."""
+        return self.sequence
+
+
+@dataclass(frozen=True)
+class UnconsumedExternalEvent:
+    """An original external-event payload that no wait has formally consumed."""
+
+    event_name: str
+    sequence: int
+    payload: Any
+    mismatches: tuple[ExternalEventMismatch, ...] = ()
+
+    @property
+    def reason(self) -> str | None:
+        """Reason from the most recent failed match for this entry, if any."""
+        return self.mismatches[-1].reason if self.mismatches else None
+
+    @property
+    def error_type(self) -> str | None:
+        return self.mismatches[-1].error_type if self.mismatches else None
+
+    @property
+    def history_position(self) -> int:
+        """Arrival/history position of the original event entry."""
+        return self.sequence
+
+
+@dataclass(frozen=True)
+class ExternalEventState:
+    """Immutable snapshot of the event buffer and its matching ledger.
+
+    ``unconsumed_events`` lists every original entry still held in the buffer in
+    arrival order (with the reasons it has not been formally consumed).
+    ``matches`` is the append-only decision ledger in the order decisions were
+    made; ``mismatches`` is the subset of decode/shape failures.
+    """
+
+    unconsumed_events: tuple[UnconsumedExternalEvent, ...] = ()
+    matches: tuple[ExternalEventMatch, ...] = ()
+    mismatches: tuple[ExternalEventMismatch, ...] = ()
 
 
 class OrchestrationContext(ABC):
@@ -332,17 +461,23 @@ class OrchestrationContext(ABC):
     # not received within the specified timeout. This requires support for task cancellation.
     @overload
     def wait_for_external_event(self, name: str, *,
-                                data_type: type[T]) -> CancellableTask[T]:
+                                data_type: type[T],
+                                mismatch_policy: EventMismatchPolicy | str | None = ...
+                                ) -> ExternalEventTask[T]:
         ...
 
     @overload
     def wait_for_external_event(self, name: str, *,
-                                data_type: None = ...) -> CancellableTask[Any]:
+                                data_type: None = ...,
+                                mismatch_policy: EventMismatchPolicy | str | None = ...
+                                ) -> ExternalEventTask[Any]:
         ...
 
     @abstractmethod
     def wait_for_external_event(self, name: str, *,
-                                data_type: type | None = None) -> CancellableTask[Any]:
+                                data_type: type | None = None,
+                                mismatch_policy: EventMismatchPolicy | str | None = None
+                                ) -> ExternalEventTask[Any]:
         """Wait asynchronously for an event to be raised with the name `name`.
 
         Parameters
@@ -352,15 +487,68 @@ class OrchestrationContext(ABC):
         data_type : type | None
             Optional type used to deserialize the event payload. When provided,
             the payload is coerced to this type and the returned task is typed
-            as ``CancellableTask[data_type]``; when omitted, the raw
+            as ``ExternalEventTask[data_type]``; when omitted, the raw
             deserialized JSON is returned.
+        mismatch_policy : EventMismatchPolicy | str | None
+            Controls what happens when a same-name event cannot be decoded as
+            ``data_type``. ``DEFER`` (the default) keeps the original payload
+            buffered, records the failure with a reason, and continues with
+            later same-name entries that this wait can decode. ``STRICT`` only
+            attempts the oldest buffered entry and stops (raising the decoder
+            error) when that head does not match. The matching decisions and the
+            entries still unconsumed are available through
+            :meth:`get_external_event_state`.
 
         Returns
         -------
-        CancellableTask[Any]
-            A Durable Task that completes when the event is received.
+        ExternalEventTask[Any]
+            A cancellable Durable Task that completes when a matching event is
+            received and exposes the wait's mismatch tracking.
         """
         pass
+
+    def get_external_event_state(self, name: str | None = None) -> ExternalEventState:
+        """Return the buffered external events and their matching decisions.
+
+        ``name`` is compared case-insensitively, matching
+        :meth:`wait_for_external_event`; omit it to include every event name.
+        This is an inspection API: it never consumes an event or mutates the
+        ledger.
+        """
+        raise NotImplementedError(
+            "This OrchestrationContext implementation does not support "
+            "external event state inspection."
+        )
+
+    def get_unconsumed_external_events(
+            self, name: str | None = None) -> tuple[UnconsumedExternalEvent, ...]:
+        """Return original payloads that no waiter has formally consumed."""
+        return self.get_external_event_state(name).unconsumed_events
+
+    def get_external_event_matches(
+            self, name: str | None = None) -> tuple[ExternalEventMatch, ...]:
+        """Return the ordered ledger of external-event matching decisions."""
+        return self.get_external_event_state(name).matches
+
+    def get_external_event_mismatches(
+            self, name: str | None = None) -> tuple[ExternalEventMismatch, ...]:
+        """Return decode/shape failures recorded for external events."""
+        return self.get_external_event_state(name).mismatches
+
+    @property
+    def external_event_state(self) -> ExternalEventState:
+        """Snapshot of the current external-event buffer and matching ledger."""
+        return self.get_external_event_state()
+
+    @property
+    def unconsumed_external_events(self) -> tuple[UnconsumedExternalEvent, ...]:
+        """Buffered external events that have not been formally consumed."""
+        return self.get_unconsumed_external_events()
+
+    @property
+    def external_event_match_history(self) -> tuple[ExternalEventMatch, ...]:
+        """Ordered external-event matching decisions."""
+        return self.get_external_event_matches()
 
     def send_event(self, instance_id: str, event_name: str, *,
                    data: Any | None = None) -> None:
@@ -808,6 +996,42 @@ class CancellableTask(CompletableTask[T]):
         self._is_complete = True
         self._notify_parent()
         return True
+
+
+class ExternalEventTask(CancellableTask[T]):
+    """A cancellable external-event wait carrying its matching policy/state.
+
+    The runtime context uses the per-wait bookkeeping to probe each arrival
+    sequence at most once for this waiter and to retain the mismatch records
+    produced while matching. The public result contract is the same as
+    :class:`CancellableTask`.
+    """
+
+    def __init__(
+            self,
+            expected_type: type | None = None,
+            mismatch_policy: EventMismatchPolicy = DEFAULT_EVENT_MISMATCH_POLICY,
+    ) -> None:
+        super().__init__(expected_type)
+        self._mismatch_policy = mismatch_policy
+        self._attempted_event_sequences: set[int] = set()
+        self._event_mismatches: list[ExternalEventMismatch] = []
+        self._consumed_event_sequence: int | None = None
+
+    @property
+    def mismatch_policy(self) -> EventMismatchPolicy:
+        """The policy applied when same-name entries fail to decode."""
+        return self._mismatch_policy
+
+    @property
+    def mismatches(self) -> tuple[ExternalEventMismatch, ...]:
+        """Mismatch records produced by this specific wait."""
+        return tuple(self._event_mismatches)
+
+    @property
+    def consumed_event_sequence(self) -> int | None:
+        """Arrival sequence of the entry formally consumed by this wait."""
+        return self._consumed_event_sequence
 
 
 class RetryableTask(CompletableTask[T]):

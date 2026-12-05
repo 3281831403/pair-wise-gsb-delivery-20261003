@@ -263,6 +263,18 @@ Orchestrations can wait for external events using the `wait_for_external_event` 
 are useful for implementing human interaction patterns, such as waiting for a user to approve an
 order before continuing.
 
+Typed waits match same-name events in arrival order. When old and new payload
+versions may coexist, pass
+`mismatch_policy=task.EventMismatchPolicy.DEFER` (the default) to keep a
+payload that cannot be decoded as the requested type buffered, record the
+reason, and let a later same-name event that does decode complete the wait.
+A subsequent waiter that requests the older type can then consume the
+retained original payload. `ctx.get_external_event_state(name)` exposes the
+still-unconsumed entries and the ordered match/decision ledger, including
+reasons. Use `task.EventMismatchPolicy.STRICT` to preserve the head-of-queue
+contract: only the oldest entry is tried, and a mismatch stops the wait with
+the decoder error while keeping every original payload buffered.
+
 ### Continue-as-new
 
 Orchestrations can be continued as new using the `continue_as_new` API. This API allows an

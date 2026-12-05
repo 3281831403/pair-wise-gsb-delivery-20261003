@@ -13,6 +13,16 @@ ADDED
 synchronous and asynchronous orchestration scheduling, including legacy
 `OrchestrationStatus.CANCELED`. Omission preserves backend defaults; existing
 protobuf policies remain supported. See [ID reuse](docs/features.md#orchestration-id-reuse).
+- Added `mismatch_policy` to `OrchestrationContext.wait_for_external_event`
+ (`task.EventMismatchPolicy.DEFER` by default, plus `STRICT`) and
+ `OrchestrationContext.get_external_event_state()` with `ExternalEventState`,
+ `ExternalEventMatch`, `ExternalEventMismatch`, and `UnconsumedExternalEvent`
+ records. Same-name events that cannot be decoded as the requested type now
+ retain their original payload and arrival order with a recorded reason, while
+ later decodable events and subsequent compatible (e.g. legacy) readers can
+ consume the retained entries. Uniform-type waits keep the existing FIFO
+ contract; the ledger is rebuilt deterministically during replay and
+ `continue_as_new(save_events=True)`. See [external events](docs/features.md#external-events).
 
 FIXED
 

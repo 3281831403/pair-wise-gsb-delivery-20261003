@@ -163,9 +163,25 @@ class DurableOrchestrationContext:
 
     def wait_for_external_event(self,
                                 name: str,
-                                expected_type: Optional[type] = None) -> Task[Any]:
-        """Wait for an external event with the given name."""
-        return self._ctx.wait_for_external_event(name, data_type=expected_type)
+                                expected_type: Optional[type] = None,
+                                *,
+                                mismatch_policy: "task.EventMismatchPolicy | str | None" = None
+                                ) -> Task[Any]:
+        """Wait for an external event with the given name.
+
+        ``mismatch_policy`` is forwarded to the durabletask context: ``"defer"``
+        (the default) keeps undecodable same-name entries buffered for a later
+        compatible reader, while ``"strict"`` stops at a mismatching head.
+        """
+        kwargs: dict[str, Any] = {"data_type": expected_type}
+        if mismatch_policy is not None:
+            kwargs["mismatch_policy"] = mismatch_policy
+        return self._ctx.wait_for_external_event(name, **kwargs)
+
+    def get_external_event_state(
+            self, name: Optional[str] = None) -> "task.ExternalEventState":
+        """Return buffered external events and their ordered matching decisions."""
+        return self._ctx.get_external_event_state(name)
 
     # -- control -------------------------------------------------------------
     def continue_as_new(self, input_: Any) -> None:
