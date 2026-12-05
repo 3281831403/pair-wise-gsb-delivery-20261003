@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from enum import auto, Enum
 from time import time
 from urllib.parse import unquote
@@ -73,6 +73,7 @@ class HTTPStream:
         self.state = ASGIHTTPState.REQUEST
         self.stream_id = stream_id
         self.task_group = task_group
+        self._trailers: list[tuple[bytes, bytes]] = []
 
     @property
     def idle(self) -> bool:
@@ -126,18 +127,24 @@ class HTTPStream:
             await self.app_put({"type": "http.request", "body": b"", "more_body": False})
         elif isinstance(event, StreamClosed):
             self.closed = True
+            self._trailers.clear()
             if self.state != ASGIHTTPState.CLOSED:
                 await self.config.log.access(self.scope, None, time() - self.start_time)
             if self.app_put is not None:
                 await self.app_put({"type": "http.disconnect"})
 
     async def app_send(self, message: ASGISendEvent | None) -> None:
+        if self.closed:
+            return
+
         if message is None:  # ASGI App has finished sending messages
-            if not self.closed:
-                # Cleanup if required
-                if self.state == ASGIHTTPState.REQUEST:
-                    await self._send_error_response(500)
-                await self.send(StreamClosed(stream_id=self.stream_id))
+            self._trailers.clear()
+            if self.state == ASGIHTTPState.CLOSED:
+                return
+            # Cleanup if required
+            if self.state == ASGIHTTPState.REQUEST:
+                await self._send_error_response(500)
+            await self.send(StreamClosed(stream_id=self.stream_id))
         else:
             if message["type"] == "http.response.start" and self.state == ASGIHTTPState.REQUEST:
                 self.response = message
@@ -204,7 +211,7 @@ class HTTPStream:
                 and self.state == ASGIHTTPState.REQUEST
             ):
                 for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
+                    if self._accepts_trailers(name, value):
                         headers = build_and_validate_headers(message["headers"])
                         self.response = {
                             "type": "http.response.start",
@@ -229,22 +236,36 @@ class HTTPStream:
                 and self.scope["http_version"] in TRAILERS_VERSIONS
                 and self.state == ASGIHTTPState.TRAILERS
             ):
-                for name, value in self.scope["headers"]:
-                    if name == b"te" and value == b"trailers":
-                        headers = build_and_validate_headers(message["headers"])
-                        await self.send(Trailers(stream_id=self.stream_id, headers=headers))
-                        break
+                self._trailers.extend(build_and_validate_headers(message["headers"]))
 
                 if not message.get("more_trailers", False):
+                    trailer_headers = list(self._trailers)
+                    self._trailers.clear()
+                    if self._accepts_trailers_in_headers(self.scope["headers"]):
+                        await self.send(
+                            Trailers(stream_id=self.stream_id, headers=trailer_headers)
+                        )
                     await self._send_closed()
             else:
                 raise UnexpectedMessageError(self.state, message["type"])
 
     async def _send_closed(self) -> None:
+        if self.closed:
+            return
         await self.send(EndBody(stream_id=self.stream_id))
         self.state = ASGIHTTPState.CLOSED
         await self.config.log.access(self.scope, self.response, time() - self.start_time)
         await self.send(StreamClosed(stream_id=self.stream_id))
+
+    @staticmethod
+    def _accepts_trailers(name: bytes, value: bytes) -> bool:
+        return name.lower() == b"te" and any(
+            token.split(b";", 1)[0].strip().lower() == b"trailers"
+            for token in value.split(b",")
+        )
+
+    def _accepts_trailers_in_headers(self, headers: Iterable[tuple[bytes, bytes]]) -> bool:
+        return any(self._accepts_trailers(name, value) for name, value in headers)
 
     async def _send_error_response(self, status_code: int) -> None:
         await self.send(

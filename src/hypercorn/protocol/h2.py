@@ -170,14 +170,11 @@ class H2Protocol:
             if self.stream_buffers[stream_id].complete:
                 self.connection.end_stream(stream_id)
                 await self._flush()
-                del self.stream_buffers[stream_id]
-                self.priority.remove_stream(stream_id)
+                await self._close_stream_buffer(stream_id)
         except (h2.exceptions.StreamClosedError, KeyError, h2.exceptions.ProtocolError):
             # Stream or connection has closed whilst waiting to send
             # data, not a problem - just force close it.
-            await self.stream_buffers[stream_id].close()
-            del self.stream_buffers[stream_id]
-            self.priority.remove_stream(stream_id)
+            await self._close_stream_buffer(stream_id)
 
     async def handle(self, event: Event) -> None:
         if isinstance(event, RawData):
@@ -239,6 +236,8 @@ class H2Protocol:
         ):
             # Connection has closed whilst blocked on flow control or
             # connection has advanced ahead of the last emitted event.
+            if isinstance(event, Trailers):
+                await self._close_stream(event.stream_id)
             return
 
     async def _handle_events(self, events: list[h2.events.Event]) -> None:
@@ -398,3 +397,13 @@ class H2Protocol:
             stream = self.streams.pop(stream_id)
             await stream.handle(StreamClosed(stream_id=stream_id))
             await self.has_data.set()
+        await self._close_stream_buffer(stream_id)
+
+    async def _close_stream_buffer(self, stream_id: int) -> None:
+        stream_buffer = self.stream_buffers.pop(stream_id, None)
+        if stream_buffer is not None:
+            await stream_buffer.close()
+        try:
+            self.priority.remove_stream(stream_id)
+        except priority.MissingStreamError:
+            pass

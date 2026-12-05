@@ -270,6 +270,102 @@ async def test_send_trailers(stream: HTTPStream) -> None:
 
 
 @pytest.mark.asyncio
+async def test_send_multiple_trailers(stream: HTTPStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[(b"te", b"gzip, trailers")],
+            raw_path=b"/?a=b",
+            method="GET",
+            state=ConnectionState({}),
+        )
+    )
+    await stream.app_send(
+        cast(
+            HTTPResponseStartEvent,
+            {"type": "http.response.start", "status": 200, "trailers": True},
+        )
+    )
+    await stream.app_send(
+        cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
+    )
+    await stream.app_send(
+        {
+            "type": "http.response.trailers",
+            "headers": [(b"x-checksum", b"abc")],
+            "more_trailers": True,
+        }
+    )
+    await stream.app_send(
+        {
+            "type": "http.response.trailers",
+            "headers": [(b"x-stats", b"123")],
+            "more_trailers": False,
+        }
+    )
+    assert stream.send.call_args_list == [  # type: ignore
+        call(Response(stream_id=1, headers=[], status_code=200)),
+        call(Body(stream_id=1, data=b"Body")),
+        call(
+            Trailers(
+                stream_id=1,
+                headers=[(b"x-checksum", b"abc"), (b"x-stats", b"123")],
+            )
+        ),
+        call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_send_multiple_trailers_ignored(stream: HTTPStream) -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="2",
+            headers=[],
+            raw_path=b"/?a=b",
+            method="GET",
+            state=ConnectionState({}),
+        )
+    )
+    await stream.app_send(
+        cast(
+            HTTPResponseStartEvent,
+            {"type": "http.response.start", "status": 200, "trailers": True},
+        )
+    )
+    await stream.app_send(
+        cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"Body"})
+    )
+    await stream.app_send(
+        {
+            "type": "http.response.trailers",
+            "headers": [(b"x-checksum", b"abc")],
+            "more_trailers": True,
+        }
+    )
+    assert stream.send.call_args_list == [  # type: ignore
+        call(Response(stream_id=1, headers=[], status_code=200)),
+        call(Body(stream_id=1, data=b"Body")),
+    ]
+    await stream.app_send(
+        {
+            "type": "http.response.trailers",
+            "headers": [(b"x-stats", b"123")],
+            "more_trailers": False,
+        }
+    )
+    assert stream.send.call_args_list == [  # type: ignore
+        call(Response(stream_id=1, headers=[], status_code=200)),
+        call(Body(stream_id=1, data=b"Body")),
+        call(EndBody(stream_id=1)),
+        call(StreamClosed(stream_id=1)),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_send_trailers_ignored(stream: HTTPStream) -> None:
     await stream.handle(
         Request(
