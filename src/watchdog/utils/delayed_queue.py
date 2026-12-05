@@ -50,37 +50,72 @@ class DelayedQueue(Generic[T]):
         with self._lock:
             self._queue.clear()
 
-    def get(self) -> T | None:
-        """Remove and return an element from the queue, or this queue has been
-        closed raise the Closed exception.
+    def get(self, timeout: float | None = None) -> T | None:
+        """Remove and return an element from the queue.
+
+        Blocks until an element is available, the queue is closed, or
+        ``timeout`` expires (in which case ``None`` is returned).
         """
-        while True:
-            # wait for element to be added to queue
-            self._not_empty.acquire()
-            while len(self._queue) == 0 and not self._closed:
-                self._not_empty.wait()
+        if timeout is None:
+            while True:
+                # wait for element to be added to queue
+                self._not_empty.acquire()
+                while len(self._queue) == 0 and not self._closed:
+                    self._not_empty.wait()
 
-            if self._closed:
+                if self._closed:
+                    self._not_empty.release()
+                    return None
+                head, insert_time, delay = self._queue[0]
+                if not delay:
+                    self._queue.popleft()
+                    self._not_empty.release()
+                    return head
                 self._not_empty.release()
-                return None
-            head, insert_time, delay = self._queue[0]
-            if not delay:
-                self._queue.popleft()
-                self._not_empty.release()
-                return head
-            self._not_empty.release()
 
-            # wait for delay if required
-            time_left = insert_time + self.delay - time.monotonic()
-            while time_left > 0:
-                time.sleep(time_left)
+                # wait for delay if required
                 time_left = insert_time + self.delay - time.monotonic()
+                while time_left > 0:
+                    time.sleep(time_left)
+                    time_left = insert_time + self.delay - time.monotonic()
 
-            # return element if it's still in the queue
+                # return element if it's still in the queue
+                with self._lock:
+                    if len(self._queue) > 0 and self._queue[0][0] is head:
+                        self._queue.popleft()
+                        return head
+
+        deadline = time.monotonic() + timeout
+        while True:
             with self._lock:
-                if len(self._queue) > 0 and self._queue[0][0] is head:
+                while len(self._queue) == 0 and not self._closed:
+                    time_left = deadline - time.monotonic()
+                    if time_left <= 0:
+                        return None
+                    self._not_empty.wait(timeout=time_left)
+
+                if self._closed:
+                    return None
+
+                head, insert_time, delay = self._queue[0]
+                if not delay:
                     self._queue.popleft()
                     return head
+
+                ready_at = insert_time + self.delay
+                time_left = ready_at - time.monotonic()
+                if time_left <= 0:
+                    # Only pop if it is still the head; remove() may have run
+                    # while this thread was waiting.
+                    if self._queue[0][0] is head:
+                        self._queue.popleft()
+                        return head
+                    continue
+
+                time_left = min(time_left, max(deadline - time.monotonic(), 0.0))
+                if time_left <= 0:
+                    return None
+                self._not_empty.wait(timeout=time_left)
 
     def find(self, predicate: Callable[[T], bool]) -> T | None:
         """return the first item for which predicate is True,
@@ -98,6 +133,7 @@ class DelayedQueue(Generic[T]):
             i_item = self._index_and_item(predicate)
             if i_item is not None:
                 del self._queue[i_item[0]]
+                self._not_empty.notify()
                 return i_item[1]
         return None
 

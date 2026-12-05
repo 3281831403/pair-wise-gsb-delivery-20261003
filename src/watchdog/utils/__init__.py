@@ -59,6 +59,37 @@ def resolve_renamed_argument(
     return old
 
 
+_MERGER_EXPORT_NAMES = frozenset(
+    {
+        "EventMerger",
+        "MoveEventMerger",
+        "EventSourceMerger",
+        "SourceAwareEventMerger",
+        "ProvenanceMerger",
+        "MoveEventReconciler",
+        "EventReconciler",
+        "MoveEventCoalescer",
+        "SourceTracker",
+        "MergeCoordinator",
+        "EventMergeDiagnostic",
+        "MergeDiagnostic",
+        "EventMergerDiagnostic",
+        "EventMergeRecord",
+        "SourceReport",
+        "MergeReport",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _MERGER_EXPORT_NAMES:
+        from watchdog.utils import event_merger
+
+        return getattr(event_merger, name)
+    error = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(error)
+
+
 def renamed_attribute(old_name: str, new_name: str, *, removed_in: str | None = None) -> property:
     """Creates a read/write property keeping ``old_name`` as a deprecated alias of the attribute ``new_name``."""
     suffix = f" and will be removed in {removed_in}" if removed_in else ""

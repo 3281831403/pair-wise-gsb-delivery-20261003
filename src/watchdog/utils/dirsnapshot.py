@@ -38,6 +38,7 @@ import sys
 from stat import S_ISDIR
 from typing import TYPE_CHECKING
 
+from watchdog.events import EventGeneration
 from watchdog.utils import platform
 from watchdog.utils.statx import get_statx_birthtime_ns, is_statx_available
 
@@ -530,6 +531,16 @@ class DirectorySnapshot:
         self._birthtimes[path] = None
         return None
 
+    def generation(self, path: bytes | str) -> EventGeneration:
+        """Return the entry identity captured for ``path`` in this snapshot."""
+        st = self._stat_info[path]
+        return EventGeneration(
+            device=int(getattr(st, "st_dev", 0)),
+            inode=int(getattr(st, "st_ino", 0)),
+            is_directory=S_ISDIR(st.st_mode),
+            birthtime_ns=self.birthtime(path),
+        )
+
     def size(self, path: bytes | str) -> int:
         """Returns the size of the file identified by path."""
         return self._stat_info[path].st_size
@@ -602,3 +613,7 @@ class EmptyDirectorySnapshot(DirectorySnapshot):
         empty, it always returns None.
         """
         return None
+
+    def generation(self, path: bytes | str) -> EventGeneration:
+        """An empty snapshot knows no entries."""
+        raise KeyError(path)

@@ -174,12 +174,14 @@ class FSEventsEmitter(EventEmitter):
         dst_path: bytes | str,
         src_dirname: bytes | str,
         dst_dirname: bytes | str,
-    ) -> None:
+    ) -> FileSystemEvent:
         cls = DirMovedEvent if src_event.is_directory else FileMovedEvent
         dst_path = self._encode_path(dst_path)
-        self.queue_event(cls(src_path, dst_path))
+        moved_event = cls(src_path, dst_path)
+        self.queue_event(moved_event)
         self.queue_event(DirModifiedEvent(src_dirname))
         self.queue_event(DirModifiedEvent(dst_dirname))
+        return moved_event
 
     def _is_historic_created_event(self, event: _fsevents.NativeEvent) -> bool:
         # We only queue a created event if the item was created after we
@@ -310,10 +312,15 @@ class FSEventsEmitter(EventEmitter):
                         dst_path = self._encode_path(dst_event.path)
                         dst_dirname = os.path.dirname(dst_path)
 
-                        self._queue_renamed_event(event, src_path, dst_path, src_dirname, dst_dirname)
+                        moved_event = self._queue_renamed_event(event, src_path, dst_path, src_dirname, dst_dirname)
                         self._fs_view.add(event.inode)
 
-                        for sub_moved_event in generate_sub_moved_events(src_path, dst_path):
+                        for sub_moved_event in generate_sub_moved_events(
+                            src_path,
+                            dst_path,
+                            parent=moved_event,
+                            old_tree=self._starting_state,
+                        ):
                             self.queue_event(sub_moved_event)
 
                         # Process any coalesced flags for the dst_event.

@@ -582,9 +582,10 @@ class KqueueEmitter(EventEmitter):
         if dest_path is not None:
             dest_path = absolute_path(dest_path)
             if is_directory:
-                yield DirMovedEvent(src_path, dest_path)
+                parent_event = DirMovedEvent(src_path, dest_path)
             else:
-                yield FileMovedEvent(src_path, dest_path)
+                parent_event = FileMovedEvent(src_path, dest_path)
+            yield parent_event
             yield self._parent_dir_modified(src_path)
             yield self._parent_dir_modified(dest_path)
             if is_directory and self.watch.is_recursive:
@@ -593,7 +594,12 @@ class KqueueEmitter(EventEmitter):
                 # all by itself? Check this and then enable this code
                 # only if it doesn't already.
                 # A: It doesn't. So I've enabled this block.
-                yield from generate_sub_moved_events(src_path, dest_path)
+                yield from generate_sub_moved_events(
+                    src_path,
+                    dest_path,
+                    parent=parent_event,
+                    old_tree=self.trusted_tree,
+                )
         else:
             # If the new snapshot does not have an inode for the
             # old path, we haven't found the new name. Therefore,

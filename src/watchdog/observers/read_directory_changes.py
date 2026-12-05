@@ -52,8 +52,23 @@ class WindowsApiEmitter(EventEmitter):
         timeout: Seconds = DEFAULT_EMITTER_TIMEOUT,
         event_filter: list[type[FileSystemEvent]] | None = None,
         notify_filter: int = WATCHDOG_FILE_NOTIFY_FLAGS,
+        merge_window: Seconds | None = 0.5,
+        source_window: Seconds | None = None,
+        merge_synthetic_moves: bool = True,
+        old_tree: object | None = None,
+        trusted_tree: object | None = None,
     ) -> None:
-        super().__init__(event_queue, watch, timeout=timeout, event_filter=event_filter)
+        super().__init__(
+            event_queue,
+            watch,
+            timeout=timeout,
+            event_filter=event_filter,
+            merge_window=merge_window,
+            source_window=source_window,
+            merge_synthetic_moves=merge_synthetic_moves,
+            old_tree=old_tree,
+            trusted_tree=trusted_tree,
+        )
         self.notify_filter = _require_notify_filter(notify_filter)
         self._lock = threading.RLock()
         self._reader: DirectoryChangeReader | None = None
@@ -104,9 +119,15 @@ class WindowsApiEmitter(EventEmitter):
                 src_path = self._last_renamed_src_path
                 self._last_renamed_src_path = ""
                 if os.path.isdir(dest_path):
-                    self.queue_event(DirMovedEvent(src_path, dest_path))
+                    parent_event = DirMovedEvent(src_path, dest_path)
+                    self.queue_event(parent_event)
                     if self.watch.is_recursive:
-                        for sub_moved_event in generate_sub_moved_events(src_path, dest_path):
+                        for sub_moved_event in generate_sub_moved_events(
+                            src_path,
+                            dest_path,
+                            parent=parent_event,
+                            old_tree=self.trusted_tree,
+                        ):
                             self.queue_event(sub_moved_event)
                 else:
                     self.queue_event(FileMovedEvent(src_path, dest_path))
@@ -119,9 +140,14 @@ class WindowsApiEmitter(EventEmitter):
             elif winapi_event.is_added:
                 isdir = os.path.isdir(src_path)
                 cls = _select_event_type(DirCreatedEvent, FileCreatedEvent, is_directory=isdir)
-                self.queue_event(cls(src_path))
+                created_event = cls(src_path)
+                self.queue_event(created_event)
                 if isdir and self.watch.is_recursive:
-                    for sub_created_event in generate_sub_created_events(src_path):
+                    for sub_created_event in generate_sub_created_events(
+                        src_path,
+                        parent=created_event,
+                        old_tree=self.trusted_tree,
+                    ):
                         self.queue_event(sub_created_event)
             elif winapi_event.is_removed:
                 self.queue_event(FileDeletedEvent(src_path))
@@ -172,9 +198,19 @@ class WindowsApiObserver(BaseObserver):
         *,
         timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT,
         notify_filter: int = WATCHDOG_FILE_NOTIFY_FLAGS,
+        merge_window: Seconds | None = 0.5,
+        source_window: Seconds | None = None,
+        merge_synthetic_moves: bool = True,
+        old_tree: object | None = None,
+        trusted_tree: object | None = None,
     ) -> None:
         super().__init__(
             WindowsApiEmitter,
             timeout=timeout,
             notify_filter=_require_notify_filter(notify_filter),
+            merge_window=merge_window,
+            source_window=source_window,
+            merge_synthetic_moves=merge_synthetic_moves,
+            old_tree=old_tree,
+            trusted_tree=trusted_tree,
         )

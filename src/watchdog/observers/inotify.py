@@ -218,12 +218,11 @@ class InotifyWatchGroup(WatchCallback):
     def _callback(self) -> WatchCallback:
         return self
 
-    def read_event(self) -> GroupedInotifyEvent | None:
+    def read_event(self, timeout: Seconds | None = None) -> GroupedInotifyEvent | None:
         """Returns a single event or a tuple of from/to events in case of a
-        paired move event. If this buffer has been closed, raise the Closed
-        exception.
+        paired move event. Returns ``None`` when ``timeout`` expires.
         """
-        return self._move_event_grouper.read_event()
+        return self._move_event_grouper.read_event(timeout)
 
     def on_events_lost(self) -> None:
         """Queue the overflow behind the events read so far, once :meth:`on_queue_overflow` is done."""
@@ -529,8 +528,23 @@ class InotifyEmitter(EventEmitter):
         timeout: Seconds = DEFAULT_EMITTER_TIMEOUT,
         event_filter: list[type[FileSystemEvent]] | None = None,
         inotify_fd: InotifyFD | None = None,
+        merge_window: Seconds | None = 0.5,
+        source_window: Seconds | None = None,
+        merge_synthetic_moves: bool = True,
+        old_tree: object | None = None,
+        trusted_tree: object | None = None,
     ) -> None:
-        super().__init__(event_queue, watch, timeout=timeout, event_filter=event_filter)
+        super().__init__(
+            event_queue,
+            watch,
+            timeout=timeout,
+            event_filter=event_filter,
+            merge_window=merge_window,
+            source_window=source_window,
+            merge_synthetic_moves=merge_synthetic_moves,
+            old_tree=old_tree,
+            trusted_tree=trusted_tree,
+        )
         self._lock: threading.Lock = threading.Lock()
         self._inotify_fd: InotifyFD = inotify_fd if inotify_fd is not None else InotifyFD.get_instance()
         self._inotify: InotifyWatchGroup | None = None
@@ -565,7 +579,7 @@ class InotifyEmitter(EventEmitter):
         if inotify is None:
             logger.debug("InotifyEmitter.queue_events() called when the thread is inactive")
             return
-        event = inotify.read_event()
+        event = inotify.read_event(timeout)
         if event is None:
             return
         with self._lock:
@@ -585,10 +599,15 @@ class InotifyEmitter(EventEmitter):
             # Directory events of a recursive watch also concern the subtree below the directory.
             is_recursive_directory = event.ev.is_directory and self.watch.is_recursive
             if event.ev.is_moved_to:
-                self.queue_event(self._unmatched_moved_to_event(src_path, is_directory=event.ev.is_directory))
+                moved_in_event = self._unmatched_moved_to_event(src_path, is_directory=event.ev.is_directory)
+                self.queue_event(moved_in_event)
                 self.queue_event(DirModifiedEvent(os.path.dirname(src_path)))
                 if is_recursive_directory:
-                    for sub_created_event in generate_sub_created_events(src_path):
+                    for sub_created_event in generate_sub_created_events(
+                        src_path,
+                        parent=moved_in_event,
+                        old_tree=self.trusted_tree,
+                    ):
                         self.queue_event(sub_created_event)
             elif event.ev.is_attrib:
                 cls = _select_event_type(DirAttribEvent, FileAttribEvent, is_directory=event.ev.is_directory)
@@ -607,8 +626,16 @@ class InotifyEmitter(EventEmitter):
                     self._queue_removed_subdirectory_events(event.path, self._moved_out_subdirectory_event)
             elif event.ev.is_create:
                 cls = _select_event_type(DirCreatedEvent, FileCreatedEvent, is_directory=event.ev.is_directory)
-                self.queue_event(cls(src_path))
+                created_event = cls(src_path)
+                self.queue_event(created_event)
                 self.queue_event(DirModifiedEvent(os.path.dirname(src_path)))
+                if is_recursive_directory:
+                    for sub_created_event in generate_sub_created_events(
+                        src_path,
+                        parent=created_event,
+                        old_tree=self.trusted_tree,
+                    ):
+                        self.queue_event(sub_created_event)
             elif event.ev.is_delete_self and src_path == self.watch.path:
                 cls = _select_event_type(DirDeletedEvent, FileDeletedEvent, is_directory=event.ev.is_directory)
                 self.queue_event(cls(src_path))
@@ -651,11 +678,17 @@ class InotifyEmitter(EventEmitter):
         src_path = self._decode_path(move_from.path)
         dest_path = self._decode_path(move_to.path)
         cls = _select_event_type(DirMovedEvent, FileMovedEvent, is_directory=move_from.ev.is_directory)
-        self.queue_event(cls(src_path, dest_path))
+        parent_event = cls(src_path, dest_path)
+        self.queue_event(parent_event)
         self.queue_event(DirModifiedEvent(os.path.dirname(src_path)))
         self.queue_event(DirModifiedEvent(os.path.dirname(dest_path)))
         if move_from.ev.is_directory and self.watch.is_recursive:
-            for sub_moved_event in generate_sub_moved_events(src_path, dest_path):
+            for sub_moved_event in generate_sub_moved_events(
+                src_path,
+                dest_path,
+                parent=parent_event,
+                old_tree=self.trusted_tree,
+            ):
                 self.queue_event(sub_moved_event)
 
     def _queue_removed_subdirectory_events(
@@ -742,10 +775,28 @@ class InotifyObserver(BaseObserver):
     resource-limit errors are therefore raised by :meth:`schedule`.
     """
 
-    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT, generate_full_events: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT,
+        generate_full_events: bool = False,
+        merge_window: Seconds | None = 0.5,
+        source_window: Seconds | None = None,
+        merge_synthetic_moves: bool = True,
+        old_tree: object | None = None,
+        trusted_tree: object | None = None,
+    ) -> None:
         self._inotify_fd: InotifyFD | None = None
         cls = InotifyFullEmitter if generate_full_events else InotifyEmitter
-        super().__init__(cls, timeout=timeout)
+        super().__init__(
+            cls,
+            timeout=timeout,
+            merge_window=merge_window,
+            source_window=source_window,
+            merge_synthetic_moves=merge_synthetic_moves,
+            old_tree=old_tree,
+            trusted_tree=trusted_tree,
+        )
 
     def schedule(
         self,

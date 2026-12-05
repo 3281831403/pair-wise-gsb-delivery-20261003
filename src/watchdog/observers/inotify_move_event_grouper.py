@@ -44,12 +44,12 @@ class InotifyMoveEventGrouper:
     def __init__(self) -> None:
         self._queue: DelayedQueue[GroupedInotifyEvent] = DelayedQueue(self.delay)
 
-    def read_event(self) -> GroupedInotifyEvent | None:
+    def read_event(self, timeout: Seconds | None = None) -> GroupedInotifyEvent | None:
         """Returns a single event or a tuple of from/to events in case of a
-        paired move event. If this buffer has been closed, raise the Closed
-        exception.
+        paired move event. Returns ``None`` when ``timeout`` expires. If this
+        buffer has been closed, returns ``None`` as well.
         """
-        return self._queue.get()
+        return self._queue.get(timeout)
 
     def put_event(self, event: PathedInotifyEvent) -> None:
         """Add an event to the `queue`. When adding an IN_MOVE_TO event, remove
@@ -137,3 +137,34 @@ class InotifyMoveEventGrouper:
     def close(self) -> None:
         """closes the queue"""
         self._queue.close()
+
+
+_MERGER_EXPORT_NAMES = frozenset(
+    {
+        "EventMerger",
+        "MoveEventMerger",
+        "EventSourceMerger",
+        "SourceAwareEventMerger",
+        "ProvenanceMerger",
+        "MoveEventReconciler",
+        "EventReconciler",
+        "MoveEventCoalescer",
+        "SourceTracker",
+        "MergeCoordinator",
+        "EventMergeDiagnostic",
+        "MergeDiagnostic",
+        "EventMergerDiagnostic",
+        "EventMergeRecord",
+        "SourceReport",
+        "MergeReport",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    if name in _MERGER_EXPORT_NAMES:
+        from watchdog.utils import event_merger
+
+        return getattr(event_merger, name)
+    error = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(error)

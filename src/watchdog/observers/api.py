@@ -181,6 +181,11 @@ class EventEmitter(BaseThread):
         *,
         timeout: Seconds = DEFAULT_EMITTER_TIMEOUT,
         event_filter: list[type[FileSystemEvent]] | None = None,
+        merge_window: Seconds | None = 0.5,
+        source_window: Seconds | None = None,
+        merge_synthetic_moves: bool = True,
+        old_tree: object | None = None,
+        trusted_tree: object | None = None,
     ) -> None:
         super().__init__()
         # bool subclasses int; timeout=True would silently become 1.0s
@@ -191,6 +196,17 @@ class EventEmitter(BaseThread):
         self._watch = watch
         self._timeout = timeout
         self._event_filter = frozenset(event_filter) if event_filter is not None else None
+        self._trusted_tree = old_tree if old_tree is not None else trusted_tree
+        self._source_merger = None
+        self._merger_timer: threading.Timer | None = None
+        self._merger_timer_lock = threading.Lock()
+        if source_window is not None:
+            merge_window = source_window
+        self._merge_window = merge_window
+        if merge_synthetic_moves and merge_window is not None and merge_window > 0:
+            from watchdog.utils.event_merger import EventMerger
+
+            self._source_merger = EventMerger(window=merge_window, old_tree=self._trusted_tree)
         self._exception: Exception | None = None
         self._on_exit: Callable[[EventEmitter, Exception | None], None] | None = None
 
@@ -209,6 +225,47 @@ class EventEmitter(BaseThread):
         """The unhandled exception that terminated this emitter, if any."""
         return self._exception
 
+    @property
+    def trusted_tree(self) -> object | None:
+        """The pre-change tree used to confirm scan-discovered source paths."""
+        return self._trusted_tree
+
+    @property
+    def old_tree(self) -> object | None:
+        """Alias for :attr:`trusted_tree`."""
+        return self._trusted_tree
+
+    @property
+    def source_merger(self) -> object | None:
+        """The provenance merger used by this emitter, if enabled."""
+        return self._source_merger
+
+    @property
+    def merge_window(self) -> Seconds | None:
+        """How long scan-sourced moves wait for backend confirmation."""
+        return self._merge_window
+
+    @property
+    def merge_diagnostics(self) -> list[object]:
+        """Diagnostics for merged or suppressed events."""
+        merger = getattr(self, "_source_merger", None)
+        return list(merger.diagnostics) if merger is not None else []  # type: ignore[attr-defined]
+
+    @property
+    def event_diagnostics(self) -> list[object]:
+        return self.merge_diagnostics
+
+    @property
+    def provenance_report(self) -> list[object]:
+        return self.merge_diagnostics
+
+    def flush_source_events(self, *, force: bool = False) -> None:
+        """Emit scan-sourced events whose confirmation window has expired."""
+        self._flush_expired_source_events(force=force)
+
+    flush_merger = flush_source_events
+    drain_source_events = flush_source_events
+
     def _notify_exit(self, exc: Exception | None) -> None:
         callback = self._on_exit
         if callback is not None:
@@ -226,8 +283,63 @@ class EventEmitter(BaseThread):
             An instance of :class:`watchdog.events.FileSystemEvent`
             or a subclass.
         """
+        merger = getattr(self, "_source_merger", None)
+        if merger is None:
+            self._put_event(event)
+            return
+        ready = merger.feed(event, now=merger.clock())  # type: ignore[attr-defined]
+        for ready_event in ready:
+            self._put_event(ready_event)
+        self._schedule_merger_flush()
+
+    def _put_event(self, event: FileSystemEvent) -> None:
+        from watchdog.events import annotate_event
+
+        annotate_event(event)
         if self._event_filter is None or any(isinstance(event, cls) for cls in self._event_filter):
             self._event_queue.put((event, self.watch))
+
+    def _flush_expired_source_events(self, *, force: bool = False) -> None:
+        merger = getattr(self, "_source_merger", None)
+        if merger is None:
+            return
+        ready = merger.flush(now=merger.clock(), force=force)  # type: ignore[attr-defined]
+        for event in ready:
+            self._put_event(event)
+        self._schedule_merger_flush()
+
+    def _schedule_merger_flush(self) -> None:
+        merger = getattr(self, "_source_merger", None)
+        if merger is None:
+            return
+        with self._merger_timer_lock:
+            if self._merger_timer is not None:
+                self._merger_timer.cancel()
+                self._merger_timer = None
+            deadline = merger.next_deadline  # type: ignore[attr-defined]
+            if deadline is None or not self.should_keep_running():
+                return
+            delay = max(0.001, float(deadline) - float(merger.clock()))  # type: ignore[attr-defined]
+            timer = threading.Timer(delay, self._on_merger_timer)
+            timer.daemon = True
+            self._merger_timer = timer
+            timer.start()
+
+    def _on_merger_timer(self) -> None:
+        with self._merger_timer_lock:
+            self._merger_timer = None
+        if not self.should_keep_running():
+            return
+        try:
+            self._flush_expired_source_events()
+        except Exception:
+            logger.exception("Error flushing pending source-merge events")
+
+    def _cancel_merger_timer(self) -> None:
+        with self._merger_timer_lock:
+            if self._merger_timer is not None:
+                self._merger_timer.cancel()
+                self._merger_timer = None
 
     def queue_events(self, timeout: Seconds) -> None:
         """Override this method to populate the event queue with events
@@ -245,6 +357,7 @@ class EventEmitter(BaseThread):
         try:
             while self.should_keep_running():
                 self.queue_events(self.timeout)
+                self._flush_expired_source_events()
         except Exception as exc:
             # Record ordinary emitter failures for lifecycle hooks / future supervision
             # while letting process-control BaseExceptions propagate untouched.
@@ -252,6 +365,11 @@ class EventEmitter(BaseThread):
             self._exception = exc
             raise
         finally:
+            try:
+                self._flush_expired_source_events(force=True)
+            except Exception:
+                logger.exception("Error flushing pending source-merge events on exit")
+            self._cancel_merger_timer()
             self._notify_exit(exit_error)
 
 
@@ -728,3 +846,34 @@ class BaseObserver(EventDispatcher):
                     handler.dispatch(event)
         finally:
             event_queue.task_done()
+
+
+_MERGER_EXPORT_NAMES = frozenset(
+    {
+        "EventMerger",
+        "MoveEventMerger",
+        "EventSourceMerger",
+        "SourceAwareEventMerger",
+        "ProvenanceMerger",
+        "MoveEventReconciler",
+        "EventReconciler",
+        "MoveEventCoalescer",
+        "SourceTracker",
+        "MergeCoordinator",
+        "EventMergeDiagnostic",
+        "MergeDiagnostic",
+        "EventMergerDiagnostic",
+        "EventMergeRecord",
+        "SourceReport",
+        "MergeReport",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    if name in _MERGER_EXPORT_NAMES:
+        from watchdog.utils import event_merger
+
+        return getattr(event_merger, name)
+    error = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(error)
