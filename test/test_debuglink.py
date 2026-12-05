@@ -6,7 +6,10 @@
 #-------------------------------------------------------------------------------
 from __future__ import annotations
 
+import binascii
+import io
 import os
+import struct
 import tempfile
 import unittest
 from typing import IO
@@ -19,6 +22,38 @@ try:
 except ImportError:
     def suppress_type_checks(f):  # type: ignore[no-redef]
         return f
+
+
+FIXTURE_DIR = 'test/testfiles_for_unittests'
+MAIN_PATH = os.path.join(FIXTURE_DIR, 'debuglink')
+DEBUG_PATH = os.path.join(FIXTURE_DIR, 'debuglink.debug')
+EXPECTED_SUBPROGRAMS = {b'main': (0x1161, 0x52), b'addNumbers': (0x1149, 0x18)}
+MAIN_LINK_CHECKSUM = 0x29b7c5f1
+
+with open(MAIN_PATH, 'rb') as _f:
+    MAIN_BYTES = _f.read()
+with open(DEBUG_PATH, 'rb') as _f:
+    DEBUG_BYTES = _f.read()
+
+
+class RecordingLoader:
+    """ A stream_loader stand-in that replays the lookup of linked files
+        from a fixed filename -> bytes mapping, without touching any host
+        debug paths. Records every request and every stream it hands out.
+    """
+    def __init__(self, label: str, files: dict[str, bytes]) -> None:
+        self.label = label
+        self.files = files
+        self.requests: list[str] = []
+        self.streams: list[IO[bytes]] = []
+
+    def __call__(self, filename: str) -> IO[bytes]:
+        self.requests.append(filename)
+        if filename not in self.files:
+            raise FileNotFoundError(f'{self.label}: no such file: {filename}')
+        stream = io.BytesIO(self.files[filename])
+        self.streams.append(stream)
+        return stream
 
 
 class TestDebuglink(unittest.TestCase):
@@ -103,6 +138,144 @@ class TestDebuglink(unittest.TestCase):
         subprograms = self.subprograms_from_debuglink(elf)
         self.assertEqual(subprograms, {b'main': (0x1161, 0x52), b'addNumbers': (0x1149, 0x18)})
         elf.close()
+
+    def test_get_build_id(self):
+        with open(MAIN_PATH, 'rb') as elf_file:
+            elf = ELFFile(elf_file)
+            self.assertEqual(
+                elf.get_build_id(),
+                'f5d41d8cbc24e069c7e7a9f52cd8ab24a8f19900')
+
+    def test_resolve_debuglink_candidates(self):
+        # The same linked filename is offered by several caches: one does
+        # not have it, one has a readable ELF from another build round, and
+        # one has the object the link actually declares.
+        missing = RecordingLoader('cache-missing', {})
+        stale = RecordingLoader('cache-stale', {'debuglink.debug': MAIN_BYTES})
+        good = RecordingLoader('cache-good', {'debuglink.debug': DEBUG_BYTES})
+        with open(MAIN_PATH, 'rb') as main_stream:
+            elf = ELFFile(main_stream)
+            resolution = elf.resolve_debuglink([missing, stale, good])
+
+            self.assertEqual(
+                [attempt.status for attempt in resolution.attempts],
+                ['open_failed', 'identity_mismatch', 'selected'])
+            self.assertIn('checksum', resolution.attempts[1].detail)
+            # The rejected candidate's stream was closed.
+            self.assertTrue(stale.streams[0].closed)
+            # The last candidate was adopted and yields the DWARF info.
+            selected = resolution.selected
+            self.assertIsNotNone(selected)
+            self.assertFalse(good.streams[0].closed)
+            self.assertEqual(
+                self.subprograms_from_debuglink(selected), EXPECTED_SUBPROGRAMS)
+            explanation = resolution.explain()
+            self.assertIn('open_failed', explanation)
+            self.assertIn('identity_mismatch', explanation)
+            resolution.close()
+            self.assertTrue(good.streams[0].closed)
+
+    def test_resolve_debuglink_all_candidates_fail(self):
+        missing = RecordingLoader('cache-missing', {})
+        stale = RecordingLoader('cache-stale', {'debuglink.debug': MAIN_BYTES})
+        with open(MAIN_PATH, 'rb') as main_stream:
+            elf = ELFFile(main_stream)
+            resolution = elf.resolve_debuglink([missing, stale])
+
+            self.assertIsNone(resolution.selected)
+            self.assertEqual(
+                [attempt.status for attempt in resolution.attempts],
+                ['open_failed', 'identity_mismatch'])
+            # Everything that was opened was closed again.
+            self.assertTrue(stale.streams[0].closed)
+            # The caller's main object is untouched and still readable.
+            self.assertTrue(elf.has_dwarf_info(False))
+            self.assertEqual(elf.get_dwarf_link().checksum, MAIN_LINK_CHECKSUM)
+            self.assertIsNotNone(elf.get_dwarf_info(follow_links=False))
+            self.assertIn('left untouched', resolution.explain())
+
+    def test_resolve_debuglink_duplicate_identity(self):
+        # The same identity is seen twice in the caches: the first
+        # occurrence is adopted, the second loader is never consulted.
+        first = RecordingLoader('cache-first', {'debuglink.debug': DEBUG_BYTES})
+        second = RecordingLoader('cache-second', {'debuglink.debug': DEBUG_BYTES})
+        with open(MAIN_PATH, 'rb') as main_stream:
+            elf = ELFFile(main_stream)
+            resolution = elf.resolve_debuglink([first, second])
+
+            self.assertEqual(
+                [attempt.status for attempt in resolution.attempts],
+                ['selected', 'skipped'])
+            self.assertEqual(second.requests, [])
+            self.assertIn('first candidate', resolution.explain())
+            resolution.close()
+
+    def test_resolve_debuglink_recursion_depth_and_context(self):
+        # Build a two-level chain main -> inner -> debuglink.debug: 'inner'
+        # is the stripped main fixture with its link filename rewritten to
+        # 'innerlink.debug', and the main object's declared checksum is
+        # rewritten to inner's CRC32 so the link identity corresponds.
+        inner_bytes = MAIN_BYTES.replace(b'debuglink.debug', b'innerlink.debug')
+        self.assertNotEqual(inner_bytes, MAIN_BYTES)
+        inner_crc = binascii.crc32(inner_bytes)
+        chained_main_bytes = MAIN_BYTES.replace(
+            struct.pack('<I', MAIN_LINK_CHECKSUM), struct.pack('<I', inner_crc))
+        self.assertNotEqual(chained_main_bytes, MAIN_BYTES)
+
+        stale = RecordingLoader('cache-stale', {'debuglink.debug': MAIN_BYTES})
+        cache = RecordingLoader('cache-good', {
+            'debuglink.debug': inner_bytes,
+            'innerlink.debug': DEBUG_BYTES,
+        })
+        elf = ELFFile(io.BytesIO(chained_main_bytes))
+
+        # With the recursion limited to one level, the inner object's
+        # own link is not followed.
+        resolution = elf.resolve_debuglink([stale, cache], max_depth=1)
+        self.assertEqual(len(resolution.chain), 1)
+        self.assertEqual(cache.requests, ['debuglink.debug'])
+        resolution.close()
+
+        # With two levels, the inner object's link is resolved through
+        # the loader it was actually obtained from; the stale cache is
+        # not consulted again.
+        stale = RecordingLoader('cache-stale', {'debuglink.debug': MAIN_BYTES})
+        cache = RecordingLoader('cache-good', {
+            'debuglink.debug': inner_bytes,
+            'innerlink.debug': DEBUG_BYTES,
+        })
+        resolution = elf.resolve_debuglink([stale, cache], max_depth=2)
+        self.assertEqual(len(resolution.chain), 2)
+        self.assertEqual(stale.requests, ['debuglink.debug'])
+        self.assertEqual(cache.requests, ['debuglink.debug', 'innerlink.debug'])
+        self.assertEqual(
+            [attempt.status for attempt in resolution.attempts],
+            ['identity_mismatch', 'selected', 'selected'])
+        self.assertEqual(
+            self.subprograms_from_debuglink(resolution.selected),
+            EXPECTED_SUBPROGRAMS)
+        resolution.close()
+
+    def test_resolve_debuglink_build_id_mismatch(self):
+        # A candidate whose checksum the main object will declare, but
+        # whose build ID belongs to a different build.
+        build_id = bytes.fromhex(ELFFile(io.BytesIO(MAIN_BYTES)).get_build_id())
+        foreign_debug = DEBUG_BYTES.replace(build_id, bytes(len(build_id)))
+        self.assertNotEqual(foreign_debug, DEBUG_BYTES)
+        foreign_crc = binascii.crc32(foreign_debug)
+        chained_main_bytes = MAIN_BYTES.replace(
+            struct.pack('<I', MAIN_LINK_CHECKSUM), struct.pack('<I', foreign_crc))
+
+        cache = RecordingLoader('cache-foreign', {'debuglink.debug': foreign_debug})
+        elf = ELFFile(io.BytesIO(chained_main_bytes))
+        resolution = elf.resolve_debuglink([cache])
+
+        self.assertIsNone(resolution.selected)
+        self.assertEqual(
+            [attempt.status for attempt in resolution.attempts],
+            ['identity_mismatch'])
+        self.assertIn('build ID', resolution.attempts[0].detail)
+        self.assertTrue(cache.streams[0].closed)
 
     def test_relative_loader_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmpdir:

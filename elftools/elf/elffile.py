@@ -42,12 +42,99 @@ from .segments import InterpSegment, NoteSegment, Segment
 from .structs import ELFStructs
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from collections.abc import Container as TContainer
     from types import TracebackType
     from typing import Self
 
     from ..construct.lib.container import Container
+
+
+class DebuglinkAttempt:
+    """ The outcome of trying one candidate while resolving a .gnu_debuglink
+        reference through ELFFile.resolve_debuglink().
+
+        Accessible attributes:
+
+            location:
+                Human readable description of the candidate, taken from the
+                loader's 'label' attribute if it has one, else its __name__.
+
+            status:
+                One of:
+                'open_failed' - the candidate loader could not produce a
+                    stream (missing file, rejected path, ...).
+                'identity_mismatch' - a stream was produced and read, but its
+                    contents do not correspond to the identity declared by
+                    the link (checksum or build ID).
+                'selected' - the candidate was adopted.
+                'skipped' - the candidate was never consulted because an
+                    earlier candidate was already adopted.
+
+            detail:
+                Human readable explanation of the outcome (may be empty).
+    """
+    def __init__(self, location: str, status: str, detail: str = '') -> None:
+        self.location = location
+        self.status = status
+        self.detail = detail
+
+    def __repr__(self) -> str:
+        return f'<DebuglinkAttempt {self.location}: {self.status} {self.detail}>'
+
+
+class DebuglinkResolution:
+    """ The result of ELFFile.resolve_debuglink(): the chain of adopted
+        linked objects plus a per-candidate report.
+
+        Accessible attributes:
+
+            attempts:
+                List of DebuglinkAttempt, in the order candidates were
+                consulted, explaining for each one whether it failed to
+                open, failed to correspond to the declared identity, or was
+                adopted.
+
+            chain:
+                The adopted ELFFile objects, shallowest first. Their streams
+                stay open for as long as the resolution is in use; call
+                close() when done.
+    """
+    def __init__(self) -> None:
+        self.attempts: list[DebuglinkAttempt] = []
+        self.chain: list[ELFFile] = []
+
+    @property
+    def selected(self) -> ELFFile | None:
+        """ The deepest adopted object - the one to read DWARF from - or None
+            if every candidate failed. In the latter case the main object is
+            untouched and remains fully readable.
+        """
+        return self.chain[-1] if self.chain else None
+
+    def close(self) -> None:
+        for elffile in self.chain:
+            elffile.close()
+        self.chain.clear()
+
+    def explain(self) -> str:
+        """ A human readable summary of the resolution: why each candidate
+            was rejected, and which one was adopted.
+        """
+        if not self.attempts:
+            return 'No debug link candidates were consulted.'
+        lines = []
+        for index, attempt in enumerate(self.attempts, 1):
+            line = f'candidate {index} ({attempt.location}): {attempt.status}'
+            if attempt.detail:
+                line += f' - {attempt.detail}'
+            lines.append(line)
+        if self.selected is not None:
+            lines.append('Adopted the first candidate whose identity matched; '
+                         'later candidates were not consulted.')
+        else:
+            lines.append('No candidate matched; the main object was left untouched.')
+        return '\n'.join(lines)
 
 
 class ELFFile:
@@ -407,6 +494,95 @@ class ELFFile:
         """
         section = self.get_section_by_name('.gnu_debuglink')
         return struct_parse(self.structs.Gnu_debuglink, section.stream, section.header.sh_offset) if section else None
+
+    def get_build_id(self) -> str | None:
+        """ Return the build ID of this file as a hex string, from the
+            NT_GNU_BUILD_ID note, or None if the file does not carry one.
+        """
+        for section in self.iter_sections():
+            if section.header.sh_type != 'SHT_NOTE':
+                continue
+            for note in section.iter_notes():
+                if note.n_type == 'NT_GNU_BUILD_ID' and note.n_name == 'GNU':
+                    return note.n_desc
+        return None
+
+    def resolve_debuglink(
+        self,
+        candidate_loaders: Iterable[Callable[[str], IO[bytes]]],
+        *,
+        max_depth: int = 1,
+    ) -> DebuglinkResolution:
+        """ Resolve this file's .gnu_debuglink reference by trying, in order,
+            the given candidate loaders. Each loader has the same signature
+            as stream_loader: it takes the filename declared by the link and
+            returns a binary stream. This is useful when the same linked
+            filename can be found in several locations (e.g. debug info
+            caches) and the right one must be picked in a controlled way.
+
+            Every candidate is validated against the identity declared by
+            the link: the CRC32 checksum from .gnu_debuglink, and the build
+            ID when both this file and the candidate carry one. The first
+            candidate whose identity corresponds is adopted; the returned
+            DebuglinkResolution explains for every earlier candidate whether
+            it failed to open or failed to correspond, and candidates after
+            the adopted one are not consulted.
+
+            If the adopted object itself declares a debug link, that link is
+            resolved through the loader the object was actually obtained
+            from, and so on until no link remains or max_depth levels have
+            been followed.
+
+            Rejected candidates have their streams closed. When no candidate
+            matches, this file is left untouched and remains readable, so
+            the caller can still use its own debugging information.
+        """
+        if max_depth < 0:
+            raise ValueError('max_depth must be >= 0')
+        resolution = DebuglinkResolution()
+        loaders = list(candidate_loaders)
+        current = self
+        depth = 0
+        while depth < max_depth:
+            link = current.get_dwarf_link()
+            if link is None:
+                break
+            filename = os.fsdecode(link.filename)
+            expected_build_id = current.get_build_id()
+            selected = None
+            winning_loader = None
+            for index, loader in enumerate(loaders):
+                location = _candidate_location(loader)
+                try:
+                    stream = loader(filename)
+                except (OSError, ELFError) as exc:
+                    resolution.attempts.append(
+                        DebuglinkAttempt(location, 'open_failed', str(exc)))
+                    continue
+                candidate, mismatch = _validate_linked_stream(
+                    stream, link.checksum, expected_build_id)
+                if mismatch is not None:
+                    stream.close()
+                    resolution.attempts.append(
+                        DebuglinkAttempt(location, 'identity_mismatch', mismatch))
+                    continue
+                resolution.attempts.append(DebuglinkAttempt(location, 'selected'))
+                for remaining in loaders[index + 1:]:
+                    resolution.attempts.append(DebuglinkAttempt(
+                        _candidate_location(remaining), 'skipped',
+                        'a matching candidate was already adopted'))
+                selected = candidate
+                winning_loader = loader
+                break
+            if selected is None:
+                break
+            resolution.chain.append(selected)
+            current = selected
+            # Further links declared by the adopted object are resolved in
+            # the context that object was actually obtained from.
+            loaders = [winning_loader]
+            depth += 1
+        return resolution
 
     def get_supplementary_dwarfinfo(self, dwarfinfo: DWARFInfo) -> DWARFInfo | None:
         """
@@ -999,3 +1175,40 @@ class ELFFile:
         """
         # Vendor flag EF_PIC30_NO_PHANTOM_BYTE=0x80000000: clear means phantom bytes are present
         return self['e_machine'] == 'EM_DSPIC30F' and (self['e_flags'] & 0x80000000) == 0
+
+
+def _candidate_location(loader: Callable[[str], IO[bytes]]) -> str:
+    """ A human readable description of a candidate loader, for reports. """
+    return (
+        getattr(loader, 'label', None)
+        or getattr(loader, '__name__', None)
+        or repr(loader)
+    )
+
+
+def _validate_linked_stream(
+    stream: IO[bytes],
+    expected_checksum: int,
+    expected_build_id: str | None,
+) -> tuple[ELFFile | None, str | None]:
+    """ Validate a candidate stream for a .gnu_debuglink reference against
+        the identity declared by the link. Returns (ELFFile, None) when the
+        candidate corresponds, or (None, reason) when it does not.
+    """
+    actual_checksum = _file_crc32(stream)
+    if actual_checksum != expected_checksum:
+        return None, (
+            f'CRC32 checksum 0x{actual_checksum:08x} does not match '
+            f'0x{expected_checksum:08x} declared by .gnu_debuglink')
+    stream.seek(0, os.SEEK_SET)
+    try:
+        candidate = ELFFile(stream)
+    except ELFError as exc:
+        return None, f'not a valid ELF file ({exc})'
+    if expected_build_id is not None:
+        candidate_build_id = candidate.get_build_id()
+        if candidate_build_id is not None and candidate_build_id != expected_build_id:
+            return None, (
+                f'build ID {candidate_build_id} does not match '
+                f'{expected_build_id}')
+    return candidate, None
