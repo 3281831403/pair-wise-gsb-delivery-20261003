@@ -334,6 +334,40 @@ event loop the following example can be used:
    await sig.send(_async_wrapper=wrapper)
 
 
+Calling convention
+~~~~~~~~~~~~~~~~~~
+
+Blinker decides how to dispatch a receiver from the receiver itself, without
+ever calling it first to inspect the result. A receiver is treated as a
+coroutine when it is an ``async def`` function, a callable object with an
+async ``__call__`` method, or a wrapper such as one created with
+``functools.wraps`` that transparently returns the coroutine of the function
+it wraps. Everything else follows the synchronous convention.
+
+Because the return value is never inspected, a synchronous receiver may
+return an awaitable value such as an :class:`asyncio.Future` from
+:meth:`~Signal.send_async`; the value is passed back in the results unchanged
+instead of being awaited.
+
+A wrapper whose shape cannot be recognized, for example one without a
+``__wrapped__`` attribute that returns a coroutine from a synchronous
+``__call__``, can be declared explicitly with
+:func:`~blinker.async_coroutine`:
+
+.. code-block:: python
+
+   @blinker.async_coroutine
+   class AmbiguousReceiver:
+       def __call__(self, sender, **kwargs):
+           return self._coroutine(sender, **kwargs)
+
+       async def _coroutine(self, sender, **kwargs):
+           ...
+
+   sig.connect(AmbiguousReceiver(), weak=False)
+   await sig.send_async()
+
+
 Call receivers in order of registration
 ---------------------------------------
 

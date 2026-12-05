@@ -7,8 +7,8 @@ import weakref
 from collections import defaultdict
 from contextlib import contextmanager
 from functools import cached_property
-from inspect import iscoroutinefunction
 
+from ._utilities import iscoroutinefunction
 from ._utilities import make_id
 from ._utilities import make_ref
 from ._utilities import Symbol
@@ -226,9 +226,13 @@ class Signal:
 
         :param sender: Call receivers connected to this sender, in addition to
             those connected to :data:`ANY`.
-        :param _async_wrapper: Will be called on any receivers that are async
-            coroutines to turn them into sync callables. For example, could run
-            the receiver with an event loop.
+        :param _async_wrapper: Will be called on any receivers that follow the
+            coroutine calling convention to turn them into sync callables.
+            For example, could run the receiver with an event loop. The
+            convention is detected from the receiver itself, including
+            callable objects, transparent wrappers and receivers marked with
+            :func:`~blinker.async_coroutine`; a sync receiver's return value is
+            never inspected, so returning an awaitable value is allowed.
         :param kwargs: Extra keyword arguments to pass to each receiver.
 
         .. versionchanged:: 1.7
@@ -277,9 +281,14 @@ class Signal:
 
         :param sender: Call receivers connected to this sender, in addition to
             those connected to :data:`ANY`.
-        :param _sync_wrapper: Will be called on any receivers that are sync
-            callables to turn them into async coroutines. For example,
-            could call the receiver in a thread.
+        :param _sync_wrapper: Will be called on any receivers that follow the
+            sync calling convention to turn them into async coroutines. For
+            example, could call the receiver in a thread. The convention is
+            detected from the receiver itself, including callable objects,
+            transparent wrappers and receivers marked with
+            :func:`~blinker.async_coroutine`; a sync receiver's return value is
+            passed through unchanged, so an awaitable value such as a
+            ``Future`` is returned rather than awaited.
         :param kwargs: Extra keyword arguments to pass to each receiver.
 
         .. versionadded:: 1.7

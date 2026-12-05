@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import collections.abc as c
+import functools
 import gc
+import inspect
 import sys
 import typing as t
 
@@ -281,6 +284,165 @@ async def test_async_receiver() -> None:
 
     with pytest.raises(RuntimeError):
         sig.send()
+
+
+class _AsyncCallable:
+    """A receiver that is an object with an async ``__call__``."""
+
+    def __init__(self, bucket: list[t.Any]) -> None:
+        self.bucket = bucket
+        self.calls = 0
+
+    async def __call__(self, sender: t.Any) -> None:
+        self.calls += 1
+        self.bucket.append(("callable", sender))
+
+
+def _transparent_wrapper(
+    func: c.Callable[..., t.Any],
+) -> c.Callable[..., t.Any]:
+    """A wrapper preserving the original function's metadata while still
+    returning its coroutine when called."""
+
+    @functools.wraps(func)
+    def inner(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        return func(*args, **kwargs)
+
+    return inner
+
+
+async def test_async_dispatch_convention() -> None:
+    # A callable object and a transparent wrapper receive the same sender.
+    bucket: list[t.Any] = []
+    callable_receiver = _AsyncCallable(bucket)
+
+    async def wrapped_async(sender: t.Any) -> None:
+        bucket.append(("wrapped", sender))
+
+    wrapped_receiver = _transparent_wrapper(wrapped_async)
+    original = wrapped_receiver.__wrapped__
+
+    # Neither shape is a plain coroutine function, so the old check missed
+    # them, but the convention check recognizes both.
+    assert not inspect.iscoroutinefunction(callable_receiver)
+    assert not inspect.iscoroutinefunction(wrapped_receiver)
+    assert blinker._utilities.iscoroutinefunction(callable_receiver)
+    assert blinker._utilities.iscoroutinefunction(wrapped_receiver)
+
+    sig = blinker.Signal()
+    sig.connect(callable_receiver, weak=False)
+    sig.connect(wrapped_receiver, weak=False)
+
+    # An adapter that only accepts genuinely synchronous callbacks.
+    def sync_only_adapter(func: c.Callable[..., t.Any]) -> c.Callable[..., None]:
+        raise AssertionError(f"sync adapter must not receive {func!r}")
+
+    sender = object()
+    results = await sig.send_async(sender, _sync_wrapper=sync_only_adapter)
+
+    # Each async receiver was called exactly once and the adapter never ran.
+    assert callable_receiver.calls == 1
+    assert bucket == [("callable", sender), ("wrapped", sender)]
+
+    # The result pairs keep the originally registered receivers.
+    assert [receiver for receiver, _value in results] == [
+        callable_receiver,
+        wrapped_receiver,
+    ]
+    assert wrapped_receiver.__wrapped__ is original
+
+
+async def test_sync_receiver_returning_future_passes_value_through() -> None:
+    future = asyncio.Future()
+    future.set_result("done")
+
+    def returns_future(sender: t.Any) -> asyncio.Future[str]:
+        return future
+
+    async def async_receiver(sender: t.Any) -> str:
+        return "awaited"
+
+    sig = blinker.Signal()
+    sig.connect(returns_future)
+    sig.connect(async_receiver)
+
+    def sync_wrapper(
+        func: c.Callable[..., t.Any],
+    ) -> c.Callable[..., c.Coroutine[t.Any, t.Any, t.Any]]:
+        async def inner(*args: t.Any, **kwargs: t.Any) -> t.Any:
+            return func(*args, **kwargs)
+
+        return inner
+
+    results = await sig.send_async(_sync_wrapper=sync_wrapper)
+
+    # The Future is handed back as a value, never awaited by blinker.
+    assert results == [
+        (returns_future, future),
+        (async_receiver, "awaited"),
+    ]
+
+
+def test_sync_send_does_not_try_calling_to_classify() -> None:
+    attempts: list[t.Any] = []
+
+    def sync_receiver(sender: t.Any) -> str:
+        attempts.append(sender)
+        return "sync"
+
+    async def async_receiver(sender: t.Any) -> None:
+        raise AssertionError("async receiver must be routed through wrapper")
+
+    sig = blinker.Signal()
+    sig.connect(sync_receiver)
+    sig.connect(async_receiver)
+
+    def async_wrapper(
+        func: c.Callable[..., c.Coroutine[t.Any, t.Any, t.Any]],
+    ) -> c.Callable[..., str]:
+        def inner(*args: t.Any, **kwargs: t.Any) -> str:
+            return "wrapped"
+
+        return inner
+
+    results = sig.send("sender", _async_wrapper=async_wrapper)
+
+    # The sync receiver was invoked once; nothing was called speculatively.
+    assert attempts == ["sender"]
+    assert dict(results) == {sync_receiver: "sync", async_receiver: "wrapped"}
+
+    # Builtins and plain functions follow the sync convention.
+    assert not blinker._utilities.iscoroutinefunction(len)
+    assert not blinker._utilities.iscoroutinefunction(sync_receiver)
+
+
+def test_async_coroutine_marker_handles_ambiguous_wrapper() -> None:
+    async def coroutine(sender: t.Any) -> None:
+        pass
+
+    class OpaqueWrapper:
+        """A wrapper with no ``__wrapped__`` and a sync ``__call__``."""
+
+        def __init__(self, func: c.Callable[..., t.Any]) -> None:
+            self.func = func
+
+        def __call__(self, *args: t.Any, **kwargs: t.Any) -> t.Any:
+            return self.func(*args, **kwargs)
+
+    ambiguous = blinker.async_coroutine(OpaqueWrapper(coroutine))
+    assert blinker._utilities.iscoroutinefunction(ambiguous)
+
+    sig = blinker.Signal()
+    sig.connect(ambiguous, weak=False)
+
+    def sync_only_adapter(func: c.Callable[..., t.Any]) -> c.Callable[..., None]:
+        raise AssertionError("marked receiver must not use the sync adapter")
+
+    async def run() -> list[tuple[c.Callable[..., t.Any], t.Any]]:
+        return await sig.send_async(object(), _sync_wrapper=sync_only_adapter)
+
+    results = asyncio.run(run())
+    assert [receiver for receiver, _value in results] == [ambiguous]
 
 
 def test_instancemethod_receiver() -> None:

@@ -3,6 +3,13 @@ Version 1.10.0
 
 Unreleased
 
+-   Detect a receiver's sync or coroutine calling convention from its shape
+    instead of only checking for a coroutine function. Callable objects with
+    an async ``__call__`` and transparent wrappers that return a wrapped
+    coroutine are now dispatched correctly, and a synchronous receiver
+    returning an awaitable value such as a ``Future`` no longer has that value
+    awaited. The new ``blinker.async_coroutine`` marker explicitly declares
+    the coroutine convention for ambiguous wrappers.
 
 Version 1.9.0
 -------------
