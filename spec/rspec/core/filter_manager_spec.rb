@@ -486,5 +486,83 @@ module RSpec::Core
         end
       end
     end
+
+    describe "#prune_with_explanation" do
+      let(:example_class) { Struct.new(:metadata) }
+
+      def example_row(label, metadata)
+        example_class.new({
+          :rerun_file_path => "./#{label}_spec.rb",
+          :scoped_id => "1:1",
+          :label => label
+        }.merge(metadata))
+      end
+
+      it "returns the normal selection plus the decision made for each example" do
+        calls = 0
+        filter_manager.include :condition => lambda { |value| calls += 1; value }
+        filter_manager.exclude :slow => true
+
+        included_by_id = example_row("a", :condition => true, :slow => true)
+        excluded_elsewhere = example_row("b", :condition => true, :slow => true)
+        included_by_predicate = example_row("c", :condition => true)
+
+        filter_manager.add_ids("./a_spec.rb", ["1:1"])
+
+        result = filter_manager.prune_with_explanation(
+          [included_by_id, excluded_elsewhere, included_by_predicate]
+        )
+
+        expect(result).to eq([included_by_id, included_by_predicate])
+        expect(result.reasons).to eq(["explicit id", "excluded slow", "predicate passed"])
+        expect(result.decision_for(included_by_id).category).to eq(:file_scoped)
+        expect(result.decision_for(excluded_elsewhere).category).to eq(:exclusion)
+        expect(result.decision_for(included_by_predicate).category).to eq(:inclusion)
+        expect(result.decision_for(included_by_id).details[:file_scoped]).to be(true)
+        expect(result.decision_for(excluded_elsewhere).details[:file_scoped]).to be(false)
+        expect(calls).to eq(1)
+
+        3.times do
+          result.reasons
+          result.reasons_by_example
+          result.reason_for(included_by_predicate)
+        end
+        expect(calls).to eq(1)
+      end
+
+      it "explains conditional metadata before any other filter" do
+        excluded_by_if = example_row("a", :if => false)
+        excluded_by_unless = example_row("b", :unless => true)
+        included = example_row("c", :if => true, :unless => false)
+
+        result = filter_manager.prune_with_explanation(
+          [excluded_by_if, excluded_by_unless, included]
+        )
+
+        expect(result).to eq([included])
+        expect(result.reasons).to eq(["excluded by :if", "excluded by :unless", "no inclusion filter"])
+        expect(result.decision_for(excluded_by_if).details[:conditional]).to be(true)
+      end
+
+      it "explains a file-scoped location match" do
+        group = RSpec.describe("group")
+        included = group.example("included")
+        line = included.metadata[:line_number]
+        excluded = group.example("excluded")
+
+        filter_manager.add_location(__FILE__, [line])
+        result = filter_manager.prune_with_explanation([included, excluded])
+
+        expect(result).to eq([included])
+        expect(result.reason_for(included)).to eq("explicit location")
+        expect(result.decision_for(excluded).details[:file_scoped_miss]).to be(true)
+      end
+
+      it "does not build an explanation result unless one is requested" do
+        example = example_row("a", :foo => true)
+        expect(prune([example]).class).to eq(Array)
+        expect(filter_manager.prune([example], :explain => true)).to be_a(FilterResult)
+      end
+    end
   end
 end

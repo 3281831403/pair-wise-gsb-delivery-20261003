@@ -159,6 +159,26 @@ end
 
 These declarations can also be overridden from the command line.
 
+## Explaining filter decisions
+
+Tooling that needs to explain a dry run can ask the filter manager for the
+decision records made during the same filtering pass:
+
+``` ruby
+result = RSpec.configuration.filter_manager.prune_with_explanation(examples)
+
+result.each do |example|
+  decision = result.decision_for(example)
+  puts "#{example.full_description}: #{decision.reason}"
+end
+```
+
+`result` is the same selected array that ordinary pruning returns.
+`decision_for` returns whether the example was selected, the reason for that
+decision, and details such as whether a file-scoped location or ID filter
+matched. Reading these records does not run any metadata predicate again.
+Calling ordinary `prune` does not build an explanation.
+
 ## Silencing filter announcements
 
 By default, RSpec will print a message before your specs run indicating what filters are configured, for instance, it might print "Run options: include {:focus=>true}" if you set `config.filter_run_including :focus => true`.
