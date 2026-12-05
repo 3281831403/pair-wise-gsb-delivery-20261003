@@ -32,6 +32,7 @@ RSpec::Support.define_optimized_require_for_rspec(:core) { |f| require_relative 
   configuration_options
   runner
   invocations
+  retry
   example
   shared_example_group
   example_group

@@ -483,6 +483,22 @@ module RSpec
       # return [Boolean]
       add_setting :force_line_number_for_spec_rerun
 
+      # @macro add_setting
+      # Number of times to retry a failed example. Defaults to `0`, which
+      # disables retries. Can be overridden per example (or per group) with
+      # the `:retry` (or `:retries`) metadata key.
+      # return [Integer]
+      add_setting :retry_count
+
+      # @macro add_setting
+      # The failures that should be retried. Each entry may be an exception
+      # class (matched with `===`), a symbol (the result of sending it to the
+      # exception), or a proc (called with the exception). When empty, every
+      # failure of an example configured for retries is retried. Can be
+      # overridden per example with the `:retryable_failure` metadata key.
+      # return [Array<Class, Symbol, Proc>]
+      add_setting :retryable_failures
+
       # Determines which bisect runner implementation gets used to run subsets
       # of the suite during a bisection. Your choices are:
       #
@@ -587,6 +603,8 @@ module RSpec
         @shared_context_metadata_behavior = :trigger_inclusion
         @pending_failure_output = :full
         @force_line_number_for_spec_rerun = false
+        @retry_count = 0
+        @retryable_failures = []
 
         define_built_in_hooks
       end

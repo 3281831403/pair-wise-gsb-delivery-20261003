@@ -3,6 +3,13 @@
 
 Enhancements:
 
+* Add support for retrying failed examples. Configure with
+  `RSpec.configuration.retry_count` (or the `:retry`/`:retries` metadata) and
+  limit which failures are retried with `retryable_failures` (or the
+  `:retryable_failure` metadata). Each attempt runs against a fresh example
+  instance while group scoped hooks still run once, and reporters can observe
+  every attempt through `attempt_started`/`attempt_finished` notifications and
+  `RSpec::Core::Example#attempts`.
 * Add config option (`RSpec::Core::Configuration#force_line_number_for_spec_rerun`) to
   allways print a line number rather than an example id when the line number is ambiguous.
   (Baden Ashford, #3085)

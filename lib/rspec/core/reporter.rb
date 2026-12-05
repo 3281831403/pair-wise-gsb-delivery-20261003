@@ -6,6 +6,7 @@ module RSpec::Core
     RSPEC_NOTIFICATIONS = Set.new(
       [
         :close, :deprecation, :deprecation_summary, :dump_failures, :dump_pending,
+        :attempt_started, :attempt_finished,
         :dump_profile, :dump_summary, :example_failed, :example_group_finished,
         :example_group_started, :example_passed, :example_pending, :example_started,
         :message, :seed, :start, :start_dump, :stop, :example_finished
@@ -127,6 +128,18 @@ module RSpec::Core
     def example_started(example)
       @examples << example
       notify :example_started, Notifications::ExampleNotification.for(example)
+    end
+
+    # @private
+    def attempt_started(example, attempt)
+      notification = Notifications::AttemptNotification.new(example, attempt, example.execution_result)
+      notify :attempt_started, notification
+    end
+
+    # @private
+    def attempt_finished(example, attempt, execution_result)
+      notification = Notifications::AttemptNotification.new(example, attempt, execution_result)
+      notify :attempt_finished, notification
     end
 
     # @private

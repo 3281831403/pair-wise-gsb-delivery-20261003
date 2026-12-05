@@ -246,10 +246,68 @@ module RSpec
       def run(example_group_instance, reporter)
         @example_group_instance = example_group_instance
         @reporter = reporter
-        RSpec.configuration.configure_example(self, hooks)
         RSpec.current_example = self
 
+        @attempts = []
         start(reporter)
+
+        retry_policy = Retry.for(self, RSpec.configuration)
+        attempt = 0
+
+        begin
+          loop do
+            attempt += 1
+            prepare_attempt(reporter, attempt)
+            run_once
+            record_attempt_result
+            execution_result.ensure_timing_set(clock)
+            execution_result.exception = @exception if @exception
+            @attempts << execution_result
+
+            reporter.attempt_finished(self, attempt, execution_result)
+
+            break if @setup_failed
+
+            break unless retry_policy.attempt_allowed?(attempt) &&
+                          retry_policy.retryable?(@exception || execution_result.exception)
+
+            metadata.delete(:pending)
+            metadata.delete(:skip)
+          end
+        rescue Support::AllExceptionsExceptOnesWeMustNotRescue => e
+          set_exception(e)
+          record_aborted_attempt(reporter, attempt)
+        ensure
+          @example_group_instance = nil # if you love something... let it go
+        end
+
+        finish(reporter)
+      ensure
+        execution_result.ensure_timing_set(clock)
+        RSpec.current_example = nil
+      end
+
+      # @return [Array<ExecutionResult>] the result of every attempt made while
+      #   running the example. Contains a single result when no retries were
+      #   configured or needed.
+      def attempts
+        @attempts ||= []
+      end
+
+      # @return [Integer] how many times the example was attempted.
+      def attempts_count
+        attempts.size
+      end
+
+      # @return [Boolean] whether more than one attempt was needed.
+      def retried?
+        attempts.size > 1
+      end
+
+      # Runs the example a single time against its current instance.
+      # @private
+      def run_once
+        RSpec.configuration.configure_example(self, hooks)
         Pending.mark_pending!(self, pending) if pending?
 
         begin
@@ -286,14 +344,28 @@ module RSpec
           end
         rescue Support::AllExceptionsExceptOnesWeMustNotRescue => e
           set_exception(e)
-        ensure
-          @example_group_instance = nil # if you love something... let it go
+        end
+      end
+
+      # @private
+      def prepare_attempt(reporter, attempt)
+        if attempt > 1
+          @example_group_instance = new_example_group_instance
         end
 
-        finish(reporter)
-      ensure
-        execution_result.ensure_timing_set(clock)
-        RSpec.current_example = nil
+        @exception = nil
+        @setup_failed = false
+        metadata[:execution_result] = ExecutionResult.new
+        execution_result.started_at = clock.now
+
+        reporter.attempt_started(self, attempt)
+      end
+
+      # @private
+      def new_example_group_instance
+        @example_group_class.new(inspect_output).tap do |instance|
+          @example_group_class.set_ivars(instance, @example_group_class.before_context_ivars)
+        end
       end
 
       if RSpec::Support::Ruby.jruby? || RUBY_VERSION.to_f < 1.9
@@ -500,9 +572,39 @@ module RSpec
         reporter.example_finished(self)
       end
 
+      # Records the outcome of a single attempt without emitting the suite
+      # level example notifications, which are only sent once for the whole
+      # example in `finish`.
+      def record_attempt_result
+        status = if @exception
+                   :failed
+                 elsif execution_result.pending_message
+                   :pending
+                 else
+                   :passed
+                 end
+
+        execution_result.record_finished(status, clock.now)
+      end
+
+      # Records an attempt whose body escaped the normal control flow, so the
+      # reported attempt history never has a gap.
+      def record_aborted_attempt(reporter, attempt)
+        return if attempt.nil? || attempt <= attempts.size
+
+        record_attempt_result
+        execution_result.ensure_timing_set(clock)
+        execution_result.exception = @exception if @exception
+        attempts << execution_result
+        reporter.attempt_finished(self, attempt, execution_result)
+      end
+
       def run_before_example
         @example_group_instance.setup_mocks_for_rspec
         hooks.run(:before, :example, self)
+      rescue Support::AllExceptionsExceptOnesWeMustNotRescue
+        @setup_failed = true
+        raise
       end
 
       def with_around_and_singleton_context_hooks

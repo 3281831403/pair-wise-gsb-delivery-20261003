@@ -2999,6 +2999,29 @@ module RSpec::Core
       end
     end
 
+    describe "#retry_count" do
+      it "defaults to zero, disabling retries" do
+        expect(config.retry_count).to eq 0
+      end
+
+      it "is configurable" do
+        config.retry_count = 2
+        expect(config.retry_count).to eq 2
+      end
+    end
+
+    describe "#retryable_failures" do
+      it "defaults to an empty list" do
+        expect(config.retryable_failures).to eq []
+      end
+
+      it "is configurable" do
+        conditions = [RuntimeError, ->(ex) { ex.message == 'flaky' }]
+        config.retryable_failures = conditions
+        expect(config.retryable_failures).to eq conditions
+      end
+    end
+
     # assigns files_or_directories_to_run and triggers post-processing
     # via `files_to_run`.
     def assign_files_or_directories_to_run(*value)

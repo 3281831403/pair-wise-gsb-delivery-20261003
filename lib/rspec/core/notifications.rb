@@ -58,6 +58,29 @@ module RSpec::Core
       private_class_method :new
     end
 
+    # The `AttemptNotification` is emitted for every individual attempt made
+    # while running an example that is configured for retries. Unlike the
+    # suite level example notifications, which are only emitted once per
+    # example, these let reporters observe the result of each attempt while
+    # the totals still count the example only once.
+    #
+    # @attr example [RSpec::Core::Example] the example being attempted
+    # @attr attempt [Integer] the 1 based attempt number
+    # @attr execution_result [RSpec::Core::Example::ExecutionResult] the
+    #   result recorded for this attempt
+    class AttemptNotification < ExampleNotification
+      public_class_method :new
+
+      attr_reader :attempt, :execution_result
+
+      # @private
+      def initialize(example, attempt, execution_result)
+        super(example)
+        @attempt = attempt
+        @execution_result = execution_result
+      end
+    end
+
     # The `ExamplesNotification` represents notifications sent by the reporter
     # which contain information about the suites examples.
     #
