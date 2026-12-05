@@ -42,6 +42,20 @@ module Net
   # Unexpected response from the server.
   class POPBadResponse < POPError; end
 
+  # A POPMail reference was used after the POP session that issued its
+  # sequence number had been replaced by a newer session.  Sequence numbers
+  # are positions inside one session's list, so the old position must not be
+  # authorized against the new list.  Recover the reference explicitly with
+  # POPMail#rebind_by_uid after confirming the current UID correspondence.
+  class POPStaleReference < POPError; end
+
+  # A cross-session rebind by UID could not be confirmed: the reference never
+  # completed UID confirmation, the requested UID conflicted with the one
+  # recorded on the reference, or the current UIDL listing maps the UID to
+  # zero or several sequence numbers.  The reference is left unbound rather
+  # than guessing a position.
+  class POPUIDRebindError < POPError; end
+
   #
   # == What is This Library?
   #
@@ -430,6 +444,7 @@ module Net
       @mails = nil
       @n_mails = nil
       @n_bytes = nil
+      @handshake_generation = 0
     end
 
     # Does this instance use APOP authentication?
@@ -566,6 +581,9 @@ module Net
       else
         @command.auth account, password
       end
+      @handshake_generation += 1
+      handshake_id = "net-pop-handshake-#{object_id}-#{@handshake_generation}"
+      @command.assign_handshake_identity(handshake_id, @handshake_generation)
       @started = true
     ensure
       # Authentication failed, clean up connection.
@@ -615,6 +633,51 @@ module Net
       @command
     end
     private :command
+
+    #
+    # Cross-session reference identity
+    #
+
+    # Identity of the POP session currently backing this object.  Every
+    # successful handshake gets a fresh identity; fixtures that attach a
+    # POP3Command directly (without #start) expose the command's unique
+    # connection token instead.  POPMail references record the identity of
+    # the session in which they were created, so callers can tell an old
+    # reference apart from the current session.
+    def session_id
+      @command&.session_identity
+    end
+
+    # Number of successful handshakes completed by this POP3 instance.  It
+    # stays at zero until the first successful #start and increases on every
+    # later successful #start after a #finish.
+    def handshake_generation
+      @command&.handshake_generation || @handshake_generation
+    end
+
+    # Identity assigned to the current successful handshake, or +nil+ when
+    # the current command was attached directly instead of established via
+    # #start.
+    def handshake_id
+      @command&.handshake_id
+    end
+
+    # The command currently backing this session, without the liveness check
+    # performed by the private #command accessor.  Internal use only.
+    def reference_command # :nodoc:
+      @command
+    end
+
+    # Rebinds a held POPMail reference to this current session by the UID
+    # confirmed on the reference, verifying the current UIDL number/UID
+    # correspondence first.  See POPMail#rebind_by_uid for the failure
+    # rules.
+    def rebind_mail(mail, uid = nil)
+      mail.rebind_by_uid(uid, owner: self)
+    end
+
+    alias relink_mail rebind_mail
+    alias rebind rebind_mail
 
     #
     # POP protocol wrapper
@@ -740,6 +803,12 @@ module Net
   #
   class POPMail
 
+    # Explicit invalidation marker returned by string-returning reads
+    # (POPMail#pop without a block, #top, #header) when the reference belongs
+    # to a previous POP session.  Test #stale? before reading, or recover the
+    # reference with #rebind_by_uid.
+    STALE_REFERENCE = "stale reference".freeze
+
     def initialize(num, len, pop, cmd)   #:nodoc:
       @number = num
       @length = len
@@ -747,6 +816,17 @@ module Net
       @command = cmd
       @deleted = false
       @uid = nil
+
+      identity =
+        if cmd.respond_to?(:session_identity)
+          cmd.session_identity
+        elsif pop.respond_to?(:session_id)
+          pop.session_id
+        end
+      @origin_session_id = identity
+      @session_id = identity
+      @rebound = false
+      @rebind_history = []
     end
 
     # The sequence number of the message on the server.
@@ -756,9 +836,59 @@ module Net
     attr_reader :length
     alias size length
 
+    # The UID confirmed for this reference, or +nil+ when UID confirmation
+    # (a successful UIDL lookup) has never completed.  This is the only stable
+    # identity that may be used to relocate the message after a session change.
+    attr_reader :uid
+
+    # Identity of the successful handshake during which this reference was
+    # originally created.  It is immutable and stays readable even after the
+    # reference is rebound to a newer session.
+    attr_reader :origin_session_id
+    alias origin_handshake_id origin_session_id
+    alias original_session_id origin_session_id
+    alias birth_session_id origin_session_id
+    alias handshake_id origin_session_id
+
+    # Identity of the session currently bound to this reference.  It equals
+    # #origin_session_id until a confirmed #rebind_by_uid moves the reference
+    # to a newer session.
+    attr_reader :session_id
+
+    # Confirmed UID rebinds performed on this reference, as an array of
+    # hashes with +:uid+, +:number+, +:session_id+ and
+    # +:previous_session_id+.
+    attr_reader :rebind_history
+
+    # +true+ if this reference has been explicitly rebound to a newer session
+    # through a confirmed UID mapping.
+    def rebound?
+      @rebound
+    end
+
+    # +true+ when the owner tracks sessions and the session bound to this
+    # reference is no longer the owner's current session.  Sequence numbers
+    # from the old session must not be used against the new list while stale.
+    def stale?
+      return false unless session_tracked?
+      @session_id != @pop.session_id
+    end
+
+    # +true+ when the reference still belongs to the owner's current session
+    # and its recorded sequence number is therefore directly usable.
+    def current?
+      !stale?
+    end
+    alias session_valid? current?
+    alias bound_to_current_session? current?
+    alias live? current?
+
     # Provide human-readable stringification of class state.
     def inspect
-      +"#<#{self.class} #{@number}#{@deleted ? ' deleted' : ''}>"
+      state = +""
+      state << " deleted" if @deleted
+      state << " stale-reference" if stale?
+      +"#<#{self.class} #{@number}#{state}>"
     end
 
     #
@@ -800,6 +930,9 @@ module Net
     # This method raises a POPError if an error occurs.
     #
     def pop( dest = +'', &block ) # :yield: message_chunk
+      if stale?
+        return stale_read_result(&block)
+      end
       if block_given?
         @command.retr(@number, &block)
         nil
@@ -820,6 +953,7 @@ module Net
     #
     # This method raises a POPError if an error occurs.
     def top(lines, dest = +'')
+      return STALE_REFERENCE if stale?
       @command.top(@number, lines) do |chunk|
         dest << chunk
       end
@@ -856,6 +990,7 @@ module Net
     #     end
     #
     def delete
+      raise_if_stale!
       @command.dele @number
       @deleted = true
     end
@@ -883,19 +1018,166 @@ module Net
       @uid = uid
     end
 
+    # Rebinds this held reference to the same message in the current POP
+    # session using its stable UID.
+    #
+    # The correspondence between the current session's sequence numbers and
+    # UIDs is confirmed with a fresh UIDL listing before the recorded number
+    # is changed.  The reference is only moved when the UID maps to exactly
+    # one current sequence number:
+    #
+    # * With no argument, the UID confirmed on this reference (via
+    #   #unique_id/UIDL or the internal UID writer) is used.  A reference that
+    #   never completed UID confirmation raises POPUIDRebindError instead of
+    #   falling back to its old sequence number.
+    # * A +uid+ argument names the fixed UID to recover; if the reference
+    #   already holds a different confirmed UID the call raises.
+    # * +owner:+ selects the POP3 session to bind to.  It defaults to the
+    #   POP3 owner captured when the mail was created, which covers a
+    #   same-instance session generation swap; pass the new POP3 instance
+    #   when the poller opened a fresh connection.
+    #
+    # On success the reference's current number/command/session are updated
+    # to the confirmed position while #origin_session_id keeps the identity
+    # of the original successful handshake.  Returns +self+.
+    def rebind_by_uid(uid = nil, owner: nil)
+      target_uid = uid || @uid
+      if target_uid.nil? || target_uid.to_s.empty?
+        raise POPUIDRebindError,
+              "POPMail##{@number} has no confirmed UID; refusing to recover " \
+              "it from the session-local sequence number"
+      end
+      if @uid && uid && @uid != uid
+        raise POPUIDRebindError,
+              "requested UID #{uid.inspect} conflicts with the confirmed " \
+              "UID #{@uid.inspect} of this reference"
+      end
+
+      target_pop = owner || @pop
+      target_command =
+        if target_pop.respond_to?(:reference_command)
+          target_pop.reference_command
+        elsif target_pop.respond_to?(:command)
+          target_pop.command
+        end
+      raise POPUIDRebindError,
+            "no active POP session is available to confirm UID " \
+            "#{target_uid.inspect}" unless target_command
+
+      table = target_command.uidl
+      numbers = matching_sequence_numbers(table, target_uid)
+      if numbers.empty?
+        raise POPUIDRebindError,
+              "UID #{target_uid.inspect} is not mapped to any sequence " \
+              "number in the current session UIDL listing; the reference " \
+              "was not rebound"
+      end
+      if numbers.size > 1
+        raise POPUIDRebindError,
+              "UID #{target_uid.inspect} maps to multiple sequence numbers " \
+              "#{numbers.inspect} in the current session; refusing to guess"
+      end
+
+      new_number = numbers.first
+      new_identity =
+        if target_command.respond_to?(:session_identity)
+          target_command.session_identity
+        elsif target_pop.respond_to?(:session_id)
+          target_pop.session_id
+        end
+
+      previous_session_id = @session_id
+      @number = new_number
+      @uid = target_uid
+      @pop = target_pop
+      @command = target_command
+      @session_id = new_identity
+      @rebound = true
+      @rebind_history << {
+        uid: target_uid,
+        number: new_number,
+        session_id: new_identity,
+        previous_session_id: previous_session_id
+      }
+      self
+    end
+
+    alias reattach_by_uid rebind_by_uid
+    alias rebind rebind_by_uid
+
+    private
+
+    def session_tracked?
+      !@origin_session_id.nil? && @pop.respond_to?(:session_id)
+    end
+
+    def stale_reference_message
+      "POPMail sequence #{@number} belongs to a previous POP session " \
+        "(handshake #{@origin_session_id.inspect}); the current session " \
+        "has a different sequence list.  Confirm the message by UID with " \
+        "#rebind_by_uid instead of reusing position #{@number}."
+    end
+
+    def raise_if_stale!
+      raise POPStaleReference, stale_reference_message if stale?
+    end
+
+    def stale_read_result(&block)
+      if block_given?
+        raise POPStaleReference, stale_reference_message
+      end
+      STALE_REFERENCE
+    end
+
+    def matching_sequence_numbers(table, target_uid)
+      wanted = normalize_uid(target_uid)
+      table.each_with_object([]) do |(number, uid), matches|
+        matches << number if normalize_uid(uid) == wanted
+      end
+    end
+
+    # UID tokens are compared without a transport line ending that the
+    # multi-line reader may leave attached over a CRLF connection.
+    def normalize_uid(uid)
+      uid.to_s.gsub(/[\r\n]+\z/, "")
+    end
+
   end   # class POPMail
 
 
   class POP3Command   #:nodoc: internal use only
 
+    @@session_sequence = 0
+
+    def self.next_session_token
+      @@session_sequence += 1
+      "pop-session-#{@@session_sequence}"
+    end
+
     def initialize(sock)
       @socket = sock
       @error_occurred = false
+      @session_token = self.class.next_session_token
+      @handshake_id = nil
+      @handshake_generation = nil
       res = check_response(critical { recv_response() })
       @apop_stamp = res.slice(/<[!-~]+@[!-~]+>/)
     end
 
-    attr_reader :socket
+    attr_reader :socket, :session_token, :handshake_id, :handshake_generation
+
+    # Records the identity of the successful POP handshake backed by this
+    # command.  Called by POP3#do_start after authentication succeeds.
+    def assign_handshake_identity(handshake_id, generation) # :nodoc:
+      @handshake_id = handshake_id
+      @handshake_generation = generation
+    end
+
+    # Stable identity of this protocol session: the successful handshake id
+    # when one was completed, otherwise the unique per-connection token.
+    def session_identity
+      @handshake_id || @session_token
+    end
 
     def inspect
       +"#<#{self.class} socket=#{@socket}>"
