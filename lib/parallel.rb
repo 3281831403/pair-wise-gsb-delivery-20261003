@@ -155,6 +155,17 @@ module Parallel
       producer? ? data : [@source[data], data]
     end
 
+    # hooks used by KeyedJobFactory, nothing to do here
+    def release(_index)
+    end
+
+    def stop
+    end
+
+    def unclaimed
+      []
+    end
+
     private
 
     def producer?
@@ -163,6 +174,95 @@ module Parallel
 
     def queue_wrapper(array)
       array.respond_to?(:num_waiting) && array.respond_to?(:pop) && -> { array.pop(false) }
+    end
+  end
+
+  # Serializes items that share a key (see :key option) while different keys keep running in parallel.
+  # Workers only receive items whose key is currently free, so a worker never holds a job
+  # while waiting for a key and other keys can keep all workers busy.
+  # Items are pulled from the source on demand, at most `count` blocked items are buffered.
+  class KeyedJobFactory
+    def initialize(job_factory, key, count)
+      @job_factory = job_factory
+      @key = key
+      @count = count
+      @mutex = Mutex.new
+      @condition = ConditionVariable.new
+      @pending = [] # pulled items waiting for their key: [item, index, key]
+      @busy = {} # keys of admitted items that did not finish yet
+      @admitted = {} # index => key, so release can free the key
+      @exhausted = false
+      @stopped = false
+    end
+
+    def size
+      @job_factory.size
+    end
+
+    def pack(item, index)
+      @job_factory.pack(item, index)
+    end
+
+    def unpack(data)
+      @job_factory.unpack(data)
+    end
+
+    # admit the next runnable item, waiting without holding a job when everything pulled is blocked
+    def next
+      loop do
+        pull = @mutex.synchronize do
+          return if @stopped
+          # lowest index first, so items with the same key run in the order they were pulled
+          runnable = @pending.select { |(_, _, key)| !@busy.key?(key) }.min_by { |(_, index, _)| index }
+          if runnable
+            item, index, key = runnable
+            @pending.delete(runnable)
+            @busy[key] = true
+            @admitted[index] = key
+            return [item, index]
+          elsif !@exhausted && @pending.size < @count
+            true # pull more outside of the mutex, the source might block
+          elsif @pending.empty?
+            return # source is exhausted and nothing is left to admit
+          else
+            @condition.wait(@mutex) # everything pulled is blocked, wait for a release
+            false
+          end
+        end
+        next unless pull
+
+        set = @job_factory.next
+        @mutex.synchronize do
+          if set
+            item, index = set
+            @pending << [item, index, @key.call(item)]
+          else
+            @exhausted = true
+            @condition.broadcast # wake waiters so they can return when nothing is left
+          end
+        end
+      end
+    end
+
+    def release(index)
+      @mutex.synchronize do
+        key = @admitted.delete(index)
+        @busy.delete(key) if key
+        @condition.broadcast
+      end
+    end
+
+    # wake up waiting workers so they stop instead of admitting more work
+    def stop
+      @mutex.synchronize do
+        @stopped = true
+        @condition.broadcast
+      end
+    end
+
+    # items that were pulled from the source but never admitted to a worker
+    def unclaimed
+      @mutex.synchronize { @pending.map { |(item, _, _)| item } }
     end
   end
 
@@ -298,6 +398,12 @@ module Parallel
       job_factory = JobFactory.new(source, options[:mutex])
       size = [job_factory.size, size].min
 
+      if options[:key]
+        raise ArgumentError, "key is not supported with in_ractors" if method == :in_ractors
+        raise ArgumentError, "key must be callable" unless options[:key].respond_to?(:call)
+        job_factory = KeyedJobFactory.new(job_factory, options[:key], [size, 1].max)
+      end
+
       discard_results = options[:discard_results]
 
       # finish callback needs the results, careful to do that before add_progress_bar which adds finish
@@ -316,6 +422,8 @@ module Parallel
         else
           work_in_processes(job_factory, options.merge(count: size), &block)
         end
+
+      report_unclaimed(job_factory, options)
 
       return result.value if result.is_a?(Break)
       raise result if result.is_a?(Exception)
@@ -440,13 +548,18 @@ module Parallel
       begin
         while (set = job_factory.next)
           item, index = set
-          result = with_instrumentation(item, index, options) do
-            call_with_index(item, index, options, &block)
+          begin
+            result = with_instrumentation(item, index, options) do
+              call_with_index(item, index, options, &block)
+            end
+            results << result unless options[:discard_results]
+          ensure
+            job_factory.release(index)
           end
-          results << result unless options[:discard_results]
         end
       rescue StandardError
         exception = $!
+        job_factory.stop
       end
       exception || results
     ensure
@@ -471,6 +584,9 @@ module Parallel
             results_mutex.synchronize { results[index] = result } unless options[:discard_results]
           rescue StandardError
             exception = $!
+            job_factory.stop
+          ensure
+            job_factory.release(set[1])
           end
         end
       end
@@ -623,12 +739,15 @@ module Parallel
                 results_mutex.synchronize { results[index] = result } unless options[:discard_results]
               rescue StandardError => e
                 exception = e
+                job_factory.stop
                 if exception.is_a?(Kill)
                   (workers - [worker]).each do |w|
                     w.thread&.kill
                     UserInterruptHandler.kill(w.pid)
                   end
                 end
+              ensure
+                job_factory.release(index)
               end
             end
           ensure
@@ -795,6 +914,13 @@ module Parallel
     def instrument_start(item, index, options)
       return unless (on_start = options[:start])
       options[:mutex].synchronize { on_start.call(item, index) }
+    end
+
+    # let callers know which pulled items were never admitted, e.g. after a failure stopped the run
+    def report_unclaimed(job_factory, options)
+      return unless (on_unclaimed = options[:unclaimed])
+      unclaimed = job_factory.unclaimed
+      on_unclaimed.call(unclaimed) unless unclaimed.empty?
     end
 
     def available_processor_count

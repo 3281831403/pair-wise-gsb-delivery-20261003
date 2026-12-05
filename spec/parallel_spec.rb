@@ -248,6 +248,159 @@ describe Parallel do
       result.should == [3, 4, 5, 6, 7, 8, 9, 10, 11]
     end
 
+    describe "with :key" do
+      it "serializes same-key items in order while a waiting item holds no worker" do
+        gate = Queue.new
+        admitted = Queue.new
+        finished = Queue.new
+        result = nil
+        runner = Thread.new do
+          result = Parallel.map(
+            [:A1, :A2, :B1],
+            in_threads: 2,
+            key: ->(item) { item.to_s[0] },
+            start: ->(item, _index) { admitted << item }
+          ) do |item|
+            gate.pop if item == :A1 # A1 waits for a local signal
+            finished << item
+            item
+          end
+        end
+
+        admitted.pop.should == :A1
+        admitted.pop.should == :B1 # A2 waits for its key without occupying a worker
+        finished.pop.should == :B1
+        admitted.empty?.should == true # A2 was not admitted while A1 holds key A
+        gate << :go
+        admitted.pop.should == :A2 # A2 is admitted only after A1 released the key
+        finished.pop.should == :A1
+        finished.pop.should == :A2
+        runner.value
+        result.should == [:A1, :A2, :B1] # results keep input order
+      end
+
+      it "releases the key when an item fails so a rescuing block can continue" do
+        events = Queue.new
+        result = Parallel.map([:A1, :A2], in_threads: 2, key: ->(item) { item.to_s[0] }) do |item|
+          begin
+            raise "boom" if item == :A1
+            item
+          rescue RuntimeError
+            :"#{item}_recovered"
+          ensure
+            events << item
+          end
+        end
+        result.should == [:A1_recovered, :A2]
+        events.pop.should == :A1 # A2 ran only after A1 released the key
+        events.pop.should == :A2
+      end
+
+      it "stops admitting when an item raises and reports unclaimed items" do
+        gate = Queue.new
+        admitted = Queue.new
+        unclaimed = nil
+        runner = Thread.new do
+          lambda do
+            Parallel.map(
+              [:A1, :A2, :B1],
+              in_threads: 2,
+              key: ->(item) { item.to_s[0] },
+              start: ->(item, _index) { admitted << item },
+              unclaimed: ->(items) { unclaimed = items }
+            ) do |item|
+              gate.pop if item == :A1
+              raise "boom" if item == :A1
+              item
+            end
+          end.should raise_error("boom")
+        end
+
+        admitted.pop.should == :A1
+        admitted.pop.should == :B1 # A2 was pulled but waits for its key
+        gate << :go
+        runner.value
+        unclaimed.should == [:A2]
+      end
+
+      it "pulls lazy sources on demand and keeps later same-key items in order" do
+        items = [:A1, :A2, :B1]
+        late = [:B2]
+        pulls = Queue.new
+        a1_gate = Queue.new
+        b2_gate = Queue.new
+        source = lambda do
+          item = items.shift
+          if item.nil? && !late.empty?
+            b2_gate.pop # B2 arrives later
+            item = late.shift
+          end
+          if item.nil?
+            Parallel::Stop
+          else
+            pulls << item
+            item
+          end
+        end
+
+        admitted = Queue.new
+        finished = Queue.new
+        result = nil
+        runner = Thread.new do
+          result = Parallel.map(source, in_threads: 2, key: ->(item) { item.to_s[0] }) do |item|
+            admitted << item
+            a1_gate.pop if item == :A1
+            finished << item
+            item
+          end
+        end
+
+        admitted.pop.should == :A1
+        admitted.pop.should == :B1
+        finished.pop.should == :B1
+        pulls.size.should == 3 # a waiting key did not load the remaining input
+        a1_gate << :go
+        admitted.pop.should == :A2
+        finished.pop.should == :A1
+        finished.pop.should == :A2
+        b2_gate << :go
+        admitted.pop.should == :B2 # B2 keeps its order behind B1
+        finished.pop.should == :B2
+        runner.value
+        result.should == [:A1, :A2, :B1, :B2]
+      end
+
+      it "runs duplicate keys one at a time with their own results" do
+        running = 0
+        mutex = Mutex.new
+        result = Parallel.map([:A1, :A2, :A3], in_threads: 3, key: ->(item) { item.to_s[0] }) do |item|
+          mutex.synchronize do
+            running += 1
+            running.should == 1
+          end
+          sleep 0.01
+          mutex.synchronize { running -= 1 }
+          item
+        end
+        result.should == [:A1, :A2, :A3]
+      end
+
+      it "works with 0 workers" do
+        result = Parallel.map([:A1, :A2, :B1], in_threads: 0, key: ->(item) { item.to_s[0] }) { |item| item }
+        result.should == [:A1, :A2, :B1]
+      end
+
+      it "requires a callable key" do
+        -> { Parallel.map([1], in_threads: 2, key: "nope") { |x| x } }.should raise_error(ArgumentError)
+      end
+
+      it "is not supported with ractors" do
+        skip unless defined?(Ractor)
+        -> { Parallel.map([1], in_ractors: 1, key: ->(x) { x }, ractor: [Object, :itself]) }.should
+          raise_error(ArgumentError)
+      end
+    end
+
     it 'supports all Enumerable-s' do
       ruby("spec/cases/parallel_map_range.rb").should == '[1, 2, 3, 4, 5]'
     end

@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-### Added / Fixed / Changed
+### Added
+
+- `key` option to serialize items that share a key while different keys run in parallel,
+  plus `unclaimed` callback that reports pulled items that were never admitted when a run stops
 
 ## 2.3.0
 

@@ -46,6 +46,19 @@ items = [1,2,3]
 Parallel.each( -> { items.pop || Parallel::Stop }) { |number| ... }
 ```
 
+Serialize items that share a key with `key`, while different keys keep running in parallel.
+Workers only pick up items whose key is free, so a waiting item never sits on a worker doing nothing.
+
+```Ruby
+# jobs touching the same record must run one at a time and in order
+Parallel.map(jobs, in_threads: 4, key: ->(job) { job.record_id }) { |job| ... }
+```
+
+ - results stay in input order and duplicate keys each get their own execution and result
+ - sources are still pulled on demand, a waiting key does not load the remaining input
+ - when a failure stops the run, `unclaimed: ->(items) { ... }` reports pulled items that were never admitted
+ - works with threads, processes, and 0 workers, but not with ractors
+
 Also supports `any?` or `all?`
 
 ```Ruby
