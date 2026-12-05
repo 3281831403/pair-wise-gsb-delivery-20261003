@@ -404,7 +404,7 @@ module Dalli
 
       server = ring.server_for_key(validated_key)
       Instrumentation.trace('fetch_with_lock', trace_attrs('fetch_with_lock', validated_key, server)) do
-        fetch_with_lock_request(validated_key, ttl, lock_ttl, recache_threshold, req_options, &block)
+        fetch_with_lock_request(validated_key, ttl, lock_ttl, recache_threshold, req_options, &block).value
       end
     # Only a retryable error is retried. The NetworkError raised when a server
     # is marked down is final, as in #perform; retrying it looped forever once
@@ -412,6 +412,62 @@ module Dalli
     rescue RetryableNetworkError => e
       Dalli.logger.debug { e.inspect }
       Dalli.logger.debug { 'retrying fetch_with_lock with new server' }
+      retry
+    end
+
+    ##
+    # Like #fetch_with_lock, but never hides a failed write-back.
+    #
+    # #fetch_with_lock returns the block's computed value regardless of whether
+    # it reached the cache, which is enough for the common case but cannot tell
+    # a stored refresh from one that lost its slot while the block ran. This
+    # method returns a Dalli::RecacheResult instead, so the caller can inspect
+    # #stored?, #route_changed? and #superseded? while still reading the
+    # computed value from RecacheResult#value.
+    #
+    # When this client does not win the recache race, no block runs and the
+    # cached value is returned directly, exactly as #fetch_with_lock does. When
+    # the race is won, the block runs and the result object reports what
+    # happened to its value:
+    #
+    # - still on the same route with the locked slot's CAS unchanged: the value
+    #   is stored and RecacheResult#stored? is true.
+    # - the key's route moved to another server while the block ran: the value
+    #   is returned but not written, and RecacheResult#route_changed? is true.
+    #   A matching CAS on the new server is not proof of ownership, since each
+    #   server keeps its own CAS counter.
+    # - the route stayed but another client refreshed the slot first: the
+    #   compare-and-swap declines and RecacheResult#superseded? is true.
+    #
+    # Detecting a changed route is a read-only check; it never re-acquires the
+    # recache lock on the new server.
+    #
+    # @param key [String] the cache key
+    # @param ttl [Integer] time-to-live for the cached value in seconds
+    # @param lock_ttl [Integer] how long the lock/stub lives (default: 30 seconds)
+    # @param recache_threshold [Integer, nil] win the recache race when the
+    #   item's remaining TTL is below this threshold
+    # @param req_options [Hash] options passed to the set operation
+    #
+    # @yield Block to regenerate the value (only called if this client won the race)
+    # @return [Object] the cached value when the race was not won, otherwise a
+    #   Dalli::RecacheResult describing the block's value and whether it stored
+    def fetch_with_lock_result(key, ttl: nil, lock_ttl: 30, recache_threshold: nil, req_options: nil, &block)
+      raise ArgumentError, 'Block is required for fetch_with_lock_result' unless block_given?
+
+      ttl_or_default(ttl)
+      validate_ttl!(:lock_ttl, lock_ttl)
+      validate_integer!(:recache_threshold, recache_threshold)
+      validate_routing_tokens!(req_options)
+      validated_key = @key_manager.validate_key(key.to_s)
+
+      server = ring.server_for_key(validated_key)
+      Instrumentation.trace('fetch_with_lock', trace_attrs('fetch_with_lock', validated_key, server)) do
+        fetch_with_lock_request(validated_key, ttl, lock_ttl, recache_threshold, req_options, &block)
+      end
+    rescue RetryableNetworkError => e
+      Dalli.logger.debug { e.inspect }
+      Dalli.logger.debug { 'retrying fetch_with_lock_result with new server' }
       retry
     end
 
@@ -1092,7 +1148,8 @@ module Dalli
     end
 
     def fetch_with_lock_request(key, ttl, lock_ttl, recache_threshold, req_options)
-      server = ring.server_for_key(key)
+      current_ring = ring
+      server = current_ring.server_for_key(key)
       # req_options is the base, not the override: fetch_with_lock's own
       # lock_ttl/recache_threshold parameters must always win, even if a
       # caller's req_options happened to contain :vivify_ttl/:recache_ttl.
@@ -1101,11 +1158,43 @@ module Dalli
       meta_options[:recache_ttl] = recache_threshold
       result = server.request(:meta_get, key, meta_options)
 
+      # Another client holds the recache lock (or the item was simply cached):
+      # the block never runs and the cached value is returned, unchanged.
       return result[:value] unless result[:won_recache]
 
+      # The slot this client won, identified both by the ring layout that
+      # granted the lock and the slot's CAS. Both must still match after the
+      # block for the write to prove it belongs to this refresh.
+      locked_generation = current_ring.routing_generation
+      locked_cas = result[:cas]
+
       new_val = yield
-      set(key, new_val, ttl_or_default(ttl), req_options)
-      new_val
+
+      store_recache(key, new_val, ttl_or_default(ttl), locked_cas, locked_generation, req_options)
+    end
+
+    # Writes back a value whose recache race was won, only while the lock is
+    # still the one this client took. The routing generation is re-read rather
+    # than re-routing the key: if the layout changed, the key now belongs to
+    # another server and the value is returned without a write, never
+    # re-acquiring a recache lock on the new route. With the route intact, a
+    # compare-and-swap on the locked CAS means a later refresh wins instead of
+    # being overwritten.
+    def store_recache(key, new_val, ttl, locked_cas, locked_generation, req_options)
+      if ring.routing_generation != locked_generation
+        return RecacheResult.new(value: new_val, cas: locked_cas, stored: false,
+                                 routing_generation: locked_generation, route_changed: true)
+      end
+
+      stored_cas = set_cas(key, new_val, locked_cas, ttl, req_options)
+
+      if stored_cas
+        RecacheResult.new(value: new_val, cas: locked_cas, stored: true, stored_cas: stored_cas,
+                          routing_generation: locked_generation)
+      else
+        RecacheResult.new(value: new_val, cas: locked_cas, stored: false,
+                          routing_generation: locked_generation, superseded: true)
+      end
     end
 
     ##

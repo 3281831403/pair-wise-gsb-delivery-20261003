@@ -7,6 +7,7 @@ Unreleased
 New features:
 
 - TCP keepalive timing can be set per client with `keepalive_idle`, `keepalive_interval` and `keepalive_count`, which set `TCP_KEEPIDLE` (`TCP_KEEPALIVE` on macOS), `TCP_KEEPINTVL` and `TCP_KEEPCNT` where the platform supports them. By default Dalli now lowers the idle time before the first probe to 120 seconds, leaving a lower host setting alone; Linux and macOS wait 7200 seconds, longer than EC2 Nitro v6 connection tracking (350 seconds by default) and many firewalls keep an idle connection, so pooled connections were dropped silently and the next request waited out `socket_timeout`. `keepalive_idle: false` keeps the kernel's idle time (#1341, proposed by @KieranP in #1340)
+- `Client#fetch_with_lock_result` makes the `fetch_with_lock` write-back checkable. It returns a `Dalli::RecacheResult` for a won recache race carrying the block's value plus `stored?`, `route_changed?` and `superseded?`, and the plain cached value when the race was lost. The write-back is now a compare-and-swap on the locked slot's CAS, so a later refresh on the same route is kept instead of overwritten, and each `Dalli::Ring` carries a monotonic routing generation: if the route for the key moves while the block runs, the value is returned but nothing is written on the new server and the recache lock is not re-acquired there. `fetch_with_lock` keeps its scalar return value and its unchanged read/non-contended write behavior
 
 5.4.0
 ==========

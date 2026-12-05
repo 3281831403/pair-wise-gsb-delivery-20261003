@@ -490,6 +490,84 @@ describe 'thundering herd protection' do
           assert_equal 'first_value', result2
         end
       end
+
+      it 'reports a stored write-back through fetch_with_lock_result' do
+        memcached_persistent(:meta) do |dc|
+          dc.flush
+
+          result = dc.fetch_with_lock_result('result_key', ttl: 300, lock_ttl: 30) do
+            'generated_value'
+          end
+
+          assert_kind_of Dalli::RecacheResult, result
+          assert_equal 'generated_value', result.value
+          assert_predicate result, :stored?
+          refute_predicate result, :route_changed?
+          refute_predicate result, :superseded?
+          assert valid_cas?(result.stored_cas)
+          assert_equal 'generated_value', dc.get('result_key')
+        end
+      end
+
+      it 'returns the cached value, not a result, when the recache race is lost' do
+        memcached_persistent(:meta) do |dc|
+          dc.flush
+          dc.set('cached_key', 'cached_value', 300)
+
+          block_ran = false
+          result = dc.fetch_with_lock_result('cached_key', ttl: 300, lock_ttl: 30) do
+            block_ran = true
+            'ignored'
+          end
+
+          assert_equal 'cached_value', result
+          refute block_ran
+        end
+      end
+
+      # A later writer that finishes the same refresh changes the slot's CAS, so
+      # the slow block's compare-and-swap must decline instead of overwriting.
+      it 'does not overwrite a refresh that finished first on the same route' do
+        memcached_persistent(:meta) do |dc, port|
+          dc.flush
+          other = single_server_client(port)
+
+          result = dc.fetch_with_lock_result('supersede_key', ttl: 300, lock_ttl: 30) do
+            # While this block holds the won lock, another client replaces the slot.
+            other.set('supersede_key', 'winner_value', 300)
+            'late_value'
+          end
+
+          refute_predicate result, :stored?
+          assert_predicate result, :superseded?
+          refute_predicate result, :route_changed?
+          assert_equal 'late_value', result.value
+          assert_equal 'winner_value', dc.get('supersede_key')
+        end
+      end
+
+      # Rebuilding the ring (the route moving to another layout) bumps its
+      # routing generation. The block's value is returned but never written on
+      # the new route, and the recache lock is not re-acquired there.
+      it 'skips the write and reports a route change when the ring moves mid-block' do
+        memcached_persistent(:meta) do |dc|
+          dc.flush
+          locked_generation = dc.send(:ring).routing_generation
+
+          result = dc.fetch_with_lock_result('route_key', ttl: 300, lock_ttl: 30) do
+            dc.close # forces a new ring, i.e. a new routing generation
+            'computed_before_move'
+          end
+
+          assert_equal 'computed_before_move', result.value
+          refute_predicate result, :stored?
+          assert_predicate result, :route_changed?
+          assert_nil result.stored_cas
+          assert_equal locked_generation, result.routing_generation
+          assert_operator dc.send(:ring).routing_generation, :>, locked_generation
+          assert_nil dc.get('route_key')
+        end
+      end
     end
   end
 end

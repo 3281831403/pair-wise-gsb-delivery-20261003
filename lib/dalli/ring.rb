@@ -22,9 +22,30 @@ module Dalli
     POINTS_PER_SERVER = 160 # this is the default in libmemcached
 
     attr_accessor :servers
-    attr_reader :continuum
+    attr_reader :continuum, :routing_generation
+
+    # Monotonic counter shared across every ring in the process. A ring is
+    # rebuilt (and re-instantiated) when the set of servers changes, which is
+    # exactly when a key's route may move. Bumping the value at construction
+    # gives each ring layout a distinct routing generation, so a client can
+    # tell that the route for a key changed while it was mid-operation without
+    # comparing server identities.
+    @next_routing_generation = 0
+    @routing_generation_mutex = Mutex.new
+
+    class << self
+      # The generation the next ring layout starts at. Exposed so a caller
+      # snapshotting the route for a key records the value before its work,
+      # then compares it with the ring's current generation afterwards.
+      def next_routing_generation
+        @routing_generation_mutex.synchronize do
+          @next_routing_generation += 1
+        end
+      end
+    end
 
     def initialize(servers_arg, options)
+      @routing_generation = self.class.next_routing_generation
       @servers = servers_arg.map do |s|
         Dalli::Protocol::Meta.new(s, options)
       end

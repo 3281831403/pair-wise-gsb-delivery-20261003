@@ -131,6 +131,30 @@ The multi-key operations (`get_multi`, `get_multi_cas`, `get_multi_with_metadata
 
 A retried `get_multi` or `get_multi_cas` starts the batch again, so a block passed to either can be yielded a key it was already yielded before the error. Make the block safe to call twice for a key, or call the method without a block and use the Hash it returns. `get_multi_with_metadata` yields only after every server has replied, so its block sees each key once.
 
+## Thundering Herd Protection
+
+`fetch_with_lock` uses the meta protocol's vivify/recache flags so only one client regenerates a key while others read the stale value. The regenerating block can run long enough for the router to move the key to another server, or for another client to finish the same refresh. The block's value is still returned, but Dalli no longer writes it into a slot it cannot prove it owns:
+
+- The write is a compare-and-swap on the CAS of the slot that granted the lock, so a refresh finished by someone else on the same route is kept rather than overwritten.
+- Each ring layout carries a routing generation. If the generation changed while the block ran, the key now routes elsewhere, so no write is attempted on the new server and the recache lock is not re-acquired there. A matching CAS number across two servers proves nothing, because each memcached keeps its own CAS counter.
+
+`fetch_with_lock` keeps its scalar return value. Callers that need to know whether the value actually reached the cache use `fetch_with_lock_result`, which returns a `Dalli::RecacheResult` when the block runs (and the plain cached value when the recache race was lost):
+
+```ruby
+result = client.fetch_with_lock_result('expensive_key', ttl: 300, lock_ttl: 30) do
+  expensive_query
+end
+
+if result.is_a?(Dalli::RecacheResult)
+  result.value          # the computed value, available either way
+  result.stored?        # true if it became the new value for the locked slot
+  result.route_changed? # the key's route moved while the block ran; nothing was written
+  result.superseded?    # another client refreshed the same slot first
+else
+  result # the cached value; this client did not win the recache race
+end
+```
+
 ## Security Note
 
 By default, Dalli uses Ruby's Marshal for serialization. Deserializing untrusted data with Marshal can lead to remote code execution. If you cache user-controlled data, consider using a safer serializer:
