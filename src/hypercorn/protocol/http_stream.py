@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from enum import auto, Enum
 from time import time
 from urllib.parse import unquote
 
+from .early_hints import EarlyHintLedger
 from .events import (
     Body,
     EndBody,
@@ -73,6 +74,10 @@ class HTTPStream:
         self.state = ASGIHTTPState.REQUEST
         self.stream_id = stream_id
         self.task_group = task_group
+        self.early_hints = EarlyHintLedger(
+            merge=getattr(config, "early_hint_merge", True),
+            max_bytes=getattr(config, "early_hint_max_bytes", 256),
+        )
 
     @property
     def idle(self) -> bool:
@@ -176,14 +181,7 @@ class HTTPStream:
                 and self.scope["http_version"] in EARLY_HINTS_VERSIONS
                 and self.state == ASGIHTTPState.REQUEST
             ):
-                headers = [(b"link", bytes(link).strip()) for link in message["links"]]
-                await self.send(
-                    InformationalResponse(
-                        stream_id=self.stream_id,
-                        headers=headers,
-                        status_code=103,
-                    )
-                )
+                await self._send_early_hint(message["links"])
             elif message["type"] == "http.response.body" and self.state == ASGIHTTPState.RESPONSE:
                 if (
                     not suppress_body(self.scope["method"], int(self.response["status"]))
@@ -245,6 +243,37 @@ class HTTPStream:
         self.state = ASGIHTTPState.CLOSED
         await self.config.log.access(self.scope, self.response, time() - self.start_time)
         await self.send(StreamClosed(stream_id=self.stream_id))
+
+    async def _send_early_hint(self, links: Iterable[bytes]) -> None:
+        if self.early_hints.passthrough:
+            headers = [(b"link", bytes(link).strip()) for link in links]
+            await self.send(
+                InformationalResponse(
+                    stream_id=self.stream_id,
+                    headers=headers,
+                    status_code=103,
+                )
+            )
+            return
+
+        batch = self.early_hints.submit(links)
+        if not batch.links:
+            return
+
+        headers = [(b"link", representation.raw) for representation in batch.links]
+        try:
+            await self.send(
+                InformationalResponse(
+                    stream_id=self.stream_id,
+                    headers=headers,
+                    status_code=103,
+                )
+            )
+        except Exception as error:
+            self.early_hints.mark_delivery_failed(batch, error)
+            raise
+        else:
+            self.early_hints.confirm(batch)
 
     async def _send_error_response(self, status_code: int) -> None:
         await self.send(

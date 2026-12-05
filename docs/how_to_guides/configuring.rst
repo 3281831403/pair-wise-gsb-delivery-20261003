@@ -96,6 +96,13 @@ debug                      ``--debug``                   Enable debug mode, i.e.
                                                          and checks.
 dogstatsd_tags             N/A                           DogStatsd format tag, see
                                                          :ref:`using_statsd`.
+early_hint_max_bytes       N/A                           Cumulative encoded Link-byte budget for         ``256``
+                                                         Early hints confirmed as sent on one stream;
+                                                         links beyond the remaining budget are not
+                                                         emitted and recorded with a budget reason.
+early_hint_merge           N/A                           Merge equivalent Link representations           ``True``
+                                                         across rounds (parameter order is ignored, while
+                                                         media, as and other parameters stay distinct).
 errorlog                   ``--error-logfile``           The target location for the error log,
                            ``--log-file``                use `-` for stderr.
 graceful_timeout           ``--graceful-timeout``        Time to wait after SIGTERM or Ctrl-C            3s

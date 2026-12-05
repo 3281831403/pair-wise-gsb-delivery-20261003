@@ -78,6 +78,8 @@ class Config:
     graceful_timeout: float = 3 * SECONDS
     read_timeout: int | None = None
     group: int | None = None
+    early_hint_max_bytes: int | None = 256 * BYTES
+    early_hint_merge: bool = True
     h11_max_incomplete_size = 16 * 1024 * BYTES
     h11_pass_raw_headers = False
     h2_max_concurrent_streams = 100
