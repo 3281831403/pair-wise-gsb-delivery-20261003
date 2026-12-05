@@ -5,6 +5,18 @@ require 'parallel/serializer'
 
 module Parallel
   Stop = Object.new.freeze
+  # Opt-in marker a producer returns when no new work is available right now.
+  # Only recognized when the producer is driven through a Parallel::Cursor,
+  # so producers that used to return Stop keep their old behavior everywhere.
+  Wait = Object.new.freeze
+
+  # Reasons a cursor-driven run stopped producing work.
+  module StopReason
+    # producer returned Parallel::Stop or the input range reached its end
+    COMPLETE = :complete
+    # producer returned Parallel::Wait and is waiting for new data to arrive
+    WAITING = :waiting
+  end
 
   class DeadWorker < StandardError
   end
@@ -108,32 +120,249 @@ module Parallel
     end
   end
 
+  # Persistable checkpoint for a producer-driven run.
+  #
+  # Only positions whose result has been confirmed (the :finish phase ran) are
+  # advanced. Dispatched-but-unconfirmed positions stay in #pending, so a run
+  # that ends mid-batch can be resumed without losing or double-settling work.
+  #
+  # The whole cursor is a plain value object: dump it (Marshal/JSON/YAML, ...)
+  # between runs and pass it back in to resume.
+  class Cursor
+    # next index that has never been confirmed as delivered
+    attr_reader :committed_index
+
+    # index => item of work that was dispatched but never confirmed
+    attr_reader :pending
+
+    # index => item currently being worked on by a worker in the active run
+    attr_reader :in_flight
+
+    # why the last run stopped, see Parallel::StopReason (nil before any run)
+    attr_reader :stop_reason
+
+    # index => result for every position ever confirmed across all runs
+    attr_reader :results
+
+    def self._load(data)
+      committed_index, pending, stop_reason, results, in_flight = Marshal.load(data)
+      new(
+        committed_index: committed_index,
+        pending: pending,
+        stop_reason: stop_reason,
+        results: results,
+        in_flight: in_flight
+      )
+    end
+
+    def initialize(committed_index: 0, pending: nil, stop_reason: nil, results: nil, in_flight: nil)
+      @committed_index = committed_index
+      @pending = pending || {}
+      @stop_reason = stop_reason
+      @results = results || {}
+      @in_flight = in_flight || {}
+      @mutex = Mutex.new
+    end
+
+    # Marshal support, see Cursor._load
+    def _dump(_depth)
+      Marshal.dump([@committed_index, @pending, @stop_reason, @results, @in_flight])
+    end
+
+    # true when nothing is waiting to be settled and the producer reached its end
+    def complete?
+      @stop_reason == StopReason::COMPLETE && @pending.empty? && @in_flight.empty?
+    end
+
+    # true when the producer paused because it was waiting for new data
+    def waiting?
+      @stop_reason == StopReason::WAITING
+    end
+
+    # items dispatched but not yet confirmed, ordered by their position
+    def pending_items
+      @pending.sort.map(&:last)
+    end
+
+    # record that a brand-new position was handed to a worker
+    def dispatch(index, item)
+      @mutex.synchronize { dispatch_locked(index, item) }
+    end
+
+    # re-hand an unconfirmed position from an earlier run to a worker
+    def redispatch(index)
+      @mutex.synchronize { redispatch_locked(index) }
+    end
+
+    # lock-free variants used while the driver already holds the cursor mutex
+    def dispatch_locked(index, item)
+      @pending.delete(index)
+      @in_flight[index] = item
+    end
+
+    def redispatch_locked(index)
+      item = @in_flight[index] || @pending.delete(index)
+      @in_flight[index] = item
+      [item, index]
+    end
+
+    # called when a run ends: anything still running becomes pending again so
+    # the next resume replays exactly the work that was never confirmed
+    def requeue_in_flight
+      @mutex.synchronize { requeue_in_flight_locked }
+    end
+
+    def requeue_in_flight_locked
+      @in_flight.each { |index, item| @pending[index] = item }
+      @in_flight.clear
+    end
+
+    # settle a finished position, advancing the contiguous confirmed frontier
+    def confirm(index, item, result = nil)
+      @mutex.synchronize { confirm_locked(index, result) }
+    end
+
+    def confirm_locked(index, result = nil)
+      return unless @in_flight.delete(index) || @pending.delete(index)
+
+      @results[index] = result
+
+      # only the contiguous, in-order frontier advances the cursor, so a gap
+      # (an unfinished older position) keeps every later position replayable
+      @committed_index += 1 while @results.key?(@committed_index)
+    end
+
+    # positions already confirmed from an earlier run, never reworked on resume
+    def committed?(index)
+      index < @committed_index
+    end
+
+    def stop(reason)
+      @mutex.synchronize { @stop_reason = reason }
+    end
+
+    # run a block while holding the cursor lock; the driver uses this so the
+    # dispatch/redispatch bookkeeping stays atomic without re-locking
+    def synchronize(&block)
+      @mutex.synchronize(&block)
+    end
+
+    def stop_locked(reason)
+      @stop_reason = reason
+    end
+
+    def committed_locked?(index)
+      index < @committed_index
+    end
+
+    # position whose result was already confirmed, even if it lies ahead of the
+    # contiguous frontier because an older position is still unfinished
+    def confirmed_locked?(index)
+      @results.key?(index)
+    end
+
+    def to_h
+      {
+        committed_index: @committed_index,
+        pending: @pending.dup,
+        in_flight: @in_flight.dup,
+        stop_reason: @stop_reason,
+        results: @results.dup
+      }
+    end
+  end
+
   class JobFactory
-    def initialize(source, mutex)
+    def initialize(source, mutex, cursor: nil)
+      @cursor = cursor
       @lambda = (source.respond_to?(:call) && source) || queue_wrapper(source)
       @source = source.to_a unless @lambda # turn Range and other Enumerable-s into an Array
       @mutex = mutex
       @index = -1
       @stopped = false
+      @waiting = false
+      if @cursor
+        raise ArgumentError, "cursors need a producer (lambda/Proc/Queue), not an enumerable source" unless producer?
+
+        # the producer replays the full source from position 0; items mapping
+        # to already-confirmed positions are consumed and skipped below, while
+        # pending positions are redelivered to preserve their original indexes
+        @index = -1
+      end
     end
 
     def next
       if producer?
-        # - index and item stay in sync
-        # - do not call lambda after it has returned Stop
-        item, index = @mutex.synchronize do
-          return if @stopped
-          item = @lambda.call
-          @stopped = Stop.equal?(item)
-          return if @stopped
-          [item, @index += 1]
-        end
+        next_from_producer
       else
         index = @mutex.synchronize { @index += 1 }
         return if index >= size
         item = @source[index]
+        [item, index]
       end
-      [item, index]
+    end
+
+    # producer (lambda/Proc/Queue) driven dispatch. The producer is invoked
+    # outside the lock so a blocking Queue#pop cannot deadlock the other
+    # workers; only the index/cursor bookkeeping is synchronized.
+    private def next_from_producer
+      loop do
+        return if @cursor ? @cursor.synchronize { @stopped || @waiting } : @stopped
+
+        item = @lambda.call
+        if Stop.equal?(item)
+          stop_producer(StopReason::COMPLETE)
+          return
+        end
+
+        if @cursor
+          job = handle_cursor_item(item)
+          return job if job
+        else
+          raise ArgumentError, "Parallel::Wait requires a cursor (use Parallel.map_with_cursor)" if Wait.equal?(item)
+
+          index = @mutex.synchronize { @index += 1 }
+          return [item, index]
+        end
+      end
+    end
+
+    # returns a [item, index] job, or nil when the item was skipped or the run
+    # is now waiting for more data
+    private def handle_cursor_item(item)
+      @cursor.synchronize do
+        if Wait.equal?(item)
+          # wait-for-data is opt-in and only meaningful with a cursor
+          @waiting = true
+          @cursor.stop_locked(StopReason::WAITING)
+          next nil
+        end
+
+        @waiting = false
+        index = @index += 1
+        # an unfinished position from an earlier run keeps its original item and
+        # index; confirmed positions are consumed but skipped, even when the
+        # replayed value happens to be identical to a fresh one
+        if @cursor.pending.key?(index)
+          @cursor.redispatch_locked(index)
+        elsif @cursor.confirmed_locked?(index)
+          next nil
+        else
+          @cursor.dispatch_locked(index, item)
+          [item, index]
+        end
+      end
+    end
+
+    private def stop_producer(reason)
+      if @cursor
+        @cursor.synchronize do
+          @stopped = true
+          @cursor.stop_locked(reason)
+        end
+      else
+        @mutex.synchronize { @stopped = true }
+      end
     end
 
     def size
@@ -142,6 +371,15 @@ module Parallel
       else
         @source.size
       end
+    end
+
+    def cursor
+      @cursor
+    end
+
+    # the producer asked to wait for more data instead of ending the run
+    def waiting?
+      @waiting
     end
 
     # generate item that is sent to workers
@@ -295,7 +533,7 @@ module Parallel
 
       raise ArgumentError, "worker count must be a non-negative Integer" unless size.is_a?(Integer) && size >= 0
 
-      job_factory = JobFactory.new(source, options[:mutex])
+      job_factory = JobFactory.new(source, options[:mutex], cursor: options[:cursor])
       size = [job_factory.size, size].min
 
       discard_results = options[:discard_results]
@@ -324,6 +562,30 @@ module Parallel
 
     def map_with_index(array, options = {}, &block)
       map(array, options.merge(with_index: true), &block)
+    end
+
+    # Run a producer-driven batch while recording a resumable +cursor+.
+    #
+    # The producer must be a lambda/Proc/Queue and is called one item at a
+    # time. Only positions whose work has been confirmed are advanced in the
+    # cursor; everything still in flight stays in Cursor#pending together with
+    # the Cursor#stop_reason, so a stopped batch can be resumed by reusing the
+    # same cursor. Return Parallel::Wait from the producer (instead of
+    # Parallel::Stop) to pause the run while waiting for new data.
+    #
+    # Returns the cursor; read Cursor#stop_reason, Cursor#pending and the
+    # results collected during this run from it.
+    def map_with_cursor(producer, cursor = Cursor.new, options = {}, &block)
+      options = options.merge(cursor: cursor)
+      map(producer, options, &block)
+      cursor.requeue_in_flight
+      cursor
+    end
+
+    # Like .map_with_cursor but discards the per-run results and keeps the
+    # cursor as the source of truth for what was settled.
+    def each_with_cursor(producer, cursor = Cursor.new, options = {}, &block)
+      map_with_cursor(producer, cursor, options.merge(discard_results: true), &block)
     end
 
     def flat_map(...)
@@ -439,10 +701,12 @@ module Parallel
       exception = nil
       begin
         while (set = job_factory.next)
+          break if job_factory.waiting?
           item, index = set
           result = with_instrumentation(item, index, options) do
             call_with_index(item, index, options, &block)
           end
+          confirm_cursor(item, index, result, options)
           results << result unless options[:discard_results]
         end
       rescue StandardError
@@ -463,11 +727,13 @@ module Parallel
         self.worker_number = worker_num
         # as long as there are more jobs, work on one of them
         while !exception && (set = job_factory.next)
+          break if job_factory.waiting?
           begin
             item, index = set
             result = with_instrumentation item, index, options do
               call_with_index(item, index, options, &block)
             end
+            confirm_cursor(item, index, result, options)
             results_mutex.synchronize { results[index] = result } unless options[:discard_results]
           rescue StandardError
             exception = $!
@@ -576,6 +842,7 @@ module Parallel
 
     def ractor_result(item, index, result, results, results_mutex, options)
       instrument_finish item, index, result, options
+      options[:cursor]&.confirm(index, item, result)
       results_mutex.synchronize { results[index] = result } unless options[:discard_results]
     end
 
@@ -607,6 +874,7 @@ module Parallel
             loop do
               break if exception
               item, index = job_factory.next
+              break if job_factory.waiting?
               break unless index
 
               if options[:isolation]
@@ -620,6 +888,7 @@ module Parallel
                   worker.work(job_factory.pack(item, index))
                 end
                 # arrays are not threads safe on jRuby
+                confirm_cursor(item, index, result, options)
                 results_mutex.synchronize { results[index] = result } unless options[:discard_results]
               rescue StandardError => e
                 exception = e
@@ -767,6 +1036,11 @@ module Parallel
       return unless (on_finish = options[:finish])
       return instrument_finish_in_order(item, index, result, options) if options[:finish_in_order]
       options[:mutex].synchronize { on_finish.call(item, index, result) }
+    end
+
+    # settle a finished position on the cursor (no-op for non-cursor runs)
+    def confirm_cursor(item, index, result, options)
+      options[:cursor]&.confirm(index, item, result)
     end
 
     # yield results in the order of the input items

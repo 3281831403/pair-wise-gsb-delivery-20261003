@@ -4,6 +4,9 @@
 
 ### Added / Fixed / Changed
 
+- resumable, saveable producer cursor through `Parallel.map_with_cursor`/`Parallel.each_with_cursor` and `Parallel::Cursor`
+- opt-in `Parallel::Wait` producer marker for "waiting for new data" stops; plain `Parallel::Stop` producers keep their old behavior
+
 ## 2.3.0
 
 ### Added

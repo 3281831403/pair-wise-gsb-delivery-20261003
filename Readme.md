@@ -46,6 +46,47 @@ items = [1,2,3]
 Parallel.each( -> { items.pop || Parallel::Stop }) { |number| ... }
 ```
 
+### Resumable producer with a saveable cursor
+
+When a producer-driven batch stops halfway, a `Parallel::Cursor` remembers which
+positions were actually confirmed, which were only dispatched (still in
+`pending`), and why production stopped. Dump the cursor between runs and pass it
+back in to resume without redoing finished work or losing unconfirmed work.
+
+```Ruby
+producer = -> { source.next_item || Parallel::Stop }
+cursor = Parallel.map_with_cursor(producer) do |item, index|
+  SomeClass.expensive_calculation(item)
+end
+
+cursor.committed_index # positions confirmed so far
+cursor.pending         # index => item dispatched but never confirmed
+cursor.results         # index => result for every confirmed position
+cursor.stop_reason     # Parallel::StopReason::COMPLETE or :waiting
+
+save(Marshal.dump(cursor)) # persist it however you like
+
+# later, replay the source from the beginning and resume
+cursor = Marshal.load(saved)
+Parallel.map_with_cursor(producer, cursor) { |item, index| ... }
+```
+
+Already-confirmed positions are consumed from the replayed producer and skipped
+(their work block is never called again), even when a fresh item carries the same
+value. Unconfirmed `pending` positions are reworked, and their original indexes
+are preserved.
+
+To pause because new data has not arrived yet instead of ending the range, return
+`Parallel::Wait` from the producer. This is opt-in and only recognized with a
+cursor; a producer that returns `Parallel::Stop` keeps working exactly as before.
+
+```Ruby
+producer = -> { queue.pop_nonblock || Parallel::Wait }
+cursor = Parallel.map_with_cursor(producer) { |item| ... }
+cursor.waiting?     # => true, the run paused while waiting for more data
+cursor.stop_reason  # => Parallel::StopReason::WAITING
+```
+
 Also supports `any?` or `all?`
 
 ```Ruby
