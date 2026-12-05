@@ -1,3 +1,20 @@
+### 2.16.0
+
+* Feature
+  * Adds precision-based early stopping for batch runs. Set `:precision` (a
+    relative fluctuation target, e.g. 0.05) to measure window by window and
+    stop as soon as the last `:min_windows` valid window observations are
+    stable enough. `:window`, `:min_windows` and `:max_windows` configure the
+    window length, minimum valid observations and window budget.
+  * Each window counts as exactly one precision observation regardless of how
+    many timed batches (loop repetitions) it contains. Windows whose clock did
+    not advance are counted separately and never count toward precision.
+  * Records distinct end states: `:converged` (precision reached early) and
+    `:max_windows` (budget exhausted without reaching precision). The legacy
+    fixed-duration run reports `:fixed_time`.
+  * Interim/hold reports persist the settled windows, no-progress count and any
+    in-flight (never finished) window so partial and resumed runs are explicit.
+
 ### 2.14.0 / 2024-09-08
 
 * Feature

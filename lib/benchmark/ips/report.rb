@@ -15,13 +15,24 @@ module Benchmark
         # @param [Integer] iters Iterations.
         # @param [Object] stats Statistics.
         # @param [Integer] cycles Number of Cycles.
-        def initialize(label, us, iters, stats, cycles)
+        # @param [Hash] opts Optional windowing / status metadata.
+        # @option opts [Symbol] :status How measurement ended
+        #   (:fixed_time, :converged, :max_windows, :interrupted).
+        # @option opts [Array<Benchmark::IPS::Job::Window>] :windows Settled windows.
+        # @option opts [Integer] :no_progress_windows Clock-frozen window attempts.
+        # @option opts [Benchmark::IPS::Job::Window] :in_flight_window
+        #   A window that was started but never settled.
+        def initialize(label, us, iters, stats, cycles, opts = {})
           @label = label
           @microseconds = us
           @iterations = iters
           @stats = stats
           @measurement_cycle = cycles
           @show_total_time = false
+          @status = opts[:status] || :fixed_time
+          @windows = opts[:windows] || []
+          @no_progress_windows = opts[:no_progress_windows] || 0
+          @in_flight_window = opts[:in_flight_window]
         end
 
         # Label of entry.
@@ -59,6 +70,71 @@ module Benchmark
         # Number of Cycles.
         # @return [Integer] number of cycles.
         attr_reader :measurement_cycle
+
+        # How the measurement ended.
+        # :fixed_time    - the legacy fixed-duration run finished normally.
+        # :converged     - precision target reached, measurement stopped early.
+        # :max_windows   - window budget exhausted without reaching precision.
+        # :interrupted   - an in-flight window never settled (partial report).
+        # @return [Symbol]
+        attr_reader :status
+
+        # Settled measurement windows. Each window is one precision
+        # observation regardless of how many batches it contained.
+        # @return [Array<Benchmark::IPS::Job::Window>]
+        attr_reader :windows
+
+        # Number of window attempts during which the clock did not advance.
+        # These consume budget but are never valid precision observations.
+        # @return [Integer]
+        attr_accessor :no_progress_windows
+
+        # A window that started but never settled, if the report is partial.
+        # @return [Benchmark::IPS::Job::Window, nil]
+        attr_accessor :in_flight_window
+
+        # Windows whose clock advanced, i.e. the valid precision observations.
+        # @return [Array<Benchmark::IPS::Job::Window>]
+        def valid_windows
+          @windows.select(&:progressed?)
+        end
+
+        # One rate observation per settled valid window.
+        # @return [Array<Float>] iterations per second of each valid window.
+        def window_rates
+          valid_windows.map(&:rate)
+        end
+
+        # Total window attempts, settled or clock-frozen.
+        # @return [Integer]
+        def window_attempts
+          @windows.size + @no_progress_windows
+        end
+
+        # Mark the entry as having an unsettled in-flight window.
+        # @param window [Benchmark::IPS::Job::Window] the partial window.
+        def interrupt!(window = nil)
+          @in_flight_window = window
+          @status = :interrupted
+        end
+
+        # Human-readable explanation of how the measurement ended.
+        # @return [String, nil]
+        def status_note
+          case @status
+          when :converged
+            "precision reached after %d valid window(s)" % valid_windows.size
+          when :max_windows
+            "window budget (%d) exhausted without reaching precision" % window_attempts
+          when :interrupted
+            if @in_flight_window
+              "interrupted: window %d did not finish; %d window(s) settled" %
+                [@in_flight_window.index, @windows.size]
+            else
+              "interrupted: %d window(s) settled" % @windows.size
+            end
+          end
+        end
 
         # Control if the total time the job took is reported.
         # Typically this value is not significant because it's very
@@ -153,9 +229,10 @@ module Benchmark
       # @param iters [Integer] Iterations.
       # @param stats [Object] Statistical results.
       # @param measurement_cycle [Integer] Number of cycles.
+      # @param opts [Hash] Windowing / status metadata.
       # @return [Report::Entry] Last added entry.
-      def add_entry label, microseconds, iters, stats, measurement_cycle
-        entry = Entry.new(label, microseconds, iters, stats, measurement_cycle)
+      def add_entry label, microseconds, iters, stats, measurement_cycle, opts = {}
+        entry = Entry.new(label, microseconds, iters, stats, measurement_cycle, opts)
         @entries.delete_if { |e| e.label == label }
         @entries << entry
         entry
@@ -181,6 +258,11 @@ module Benchmark
             :microseconds => entry.microseconds,
             :iterations => entry.iterations,
             :cycles => entry.measurement_cycle,
+            :status => entry.status,
+            :windows => entry.windows.map(&:to_h),
+            :valid_windows => entry.valid_windows.size,
+            :no_progress_windows => entry.no_progress_windows,
+            :in_flight_window => entry.in_flight_window && entry.in_flight_window.to_h,
           }
         end
       end

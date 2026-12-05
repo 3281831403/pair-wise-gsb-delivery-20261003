@@ -33,6 +33,9 @@ module Benchmark
 
         def add_report(item, caller)
           @out.puts " #{item.body}"
+          if item.respond_to?(:status_note) && item.status_note
+            @out.puts "   #{item.status_note}"
+          end
           @last_item = item
         end
 

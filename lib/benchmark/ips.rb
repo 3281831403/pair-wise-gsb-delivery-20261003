@@ -6,6 +6,7 @@ require_relative 'ips/stats/sd'
 require_relative 'ips/stats/bootstrap'
 require_relative 'ips/report'
 require_relative 'ips/job/entry'
+require_relative 'ips/job/window'
 require_relative 'ips/job/stream_report'
 require_relative 'ips/job/multi_report'
 require_relative 'ips/job'
@@ -20,7 +21,7 @@ module Benchmark
   module IPS
 
     # Benchmark-ips Gem version.
-    VERSION = "2.15.1"
+    VERSION = "2.16.0"
 
     # CODENAME of current version.
     CODENAME = "Harmonic Nice"
@@ -33,8 +34,10 @@ module Benchmark
     def ips(*args)
       if args[0].is_a?(Hash)
         time, warmup, quiet = args[0].values_at(:time, :warmup, :quiet)
+        precision_opts = args[0].slice(:precision, :window, :min_windows, :max_windows)
       else
         time, warmup, quiet = args
+        precision_opts = {}
       end
 
       sync, $stdout.sync = $stdout.sync, true
@@ -45,6 +48,7 @@ module Benchmark
       job_opts[:time] = time unless time.nil?
       job_opts[:warmup] = warmup unless warmup.nil?
       job_opts[:quiet] = quiet unless quiet.nil?
+      job_opts.merge!(precision_opts)
 
       job.config job_opts
 

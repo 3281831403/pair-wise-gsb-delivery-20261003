@@ -52,6 +52,26 @@ module Benchmark
       # @return [Integer]
       attr_accessor :confidence
 
+      # Relative precision target (fraction, e.g. 0.05 == 5%). When set, the
+      # job runs window by window and stops as soon as the recent valid window
+      # observations fluctuate below this level.
+      # @return [Float, nil]
+      attr_accessor :precision
+
+      # Duration in seconds of one measurement window in precision mode.
+      # @return [Numeric]
+      attr_accessor :window
+
+      # Minimum number of valid (clock-advancing) windows required before the
+      # precision target is allowed to stop the job.
+      # @return [Integer]
+      attr_accessor :min_windows
+
+      # Maximum number of window attempts (budget), including clock-frozen
+      # windows that produced no valid observation.
+      # @return [Integer]
+      attr_accessor :max_windows
+
       # The maximum label width
       # @return [Integer]
       attr_reader :max_width
@@ -91,6 +111,13 @@ module Benchmark
         @stats = :sd
         @confidence = 95
 
+        # Precision (early-stop) mode is opt-in and disabled by default so the
+        # legacy fixed-duration behaviour is preserved.
+        @precision = nil
+        @window = 1
+        @min_windows = 3
+        @max_windows = nil
+
         @out = MultiReport.new(StreamReport.new(self))
       end
 
@@ -98,14 +125,51 @@ module Benchmark
       # @option opts [Integer] :warmup Warmup time.
       # @option opts [Integer] :time Calculation time.
       # @option iterations [Integer] :time Warmup and calculation iterations.
+      # @option opts [Float] :precision Relative fluctuation target that
+      #   enables early stopping (e.g. 0.05 for 5%).
+      # @option opts [Numeric] :window Seconds per measurement window.
+      # @option opts [Integer] :min_windows Valid windows required before stopping.
+      # @option opts [Integer] :max_windows Window budget (attempts).
       def config opts
         @warmup = opts[:warmup] if opts[:warmup]
         @time = opts[:time] if opts[:time]
         @iterations = opts[:iterations] if opts[:iterations]
         @stats = opts[:stats] if opts[:stats]
         @confidence = opts[:confidence] if opts[:confidence]
+        @precision = opts[:precision] if opts.key?(:precision)
+        @window = opts[:window] if opts[:window]
+        @min_windows = opts[:min_windows] if opts[:min_windows]
+        @max_windows = opts[:max_windows] if opts[:max_windows]
         self.quiet = opts[:quiet] if opts.key?(:quiet)
         self.suite = opts[:suite] if opts[:suite]
+      end
+
+      # Precision mode is active only when an explicit precision target is set.
+      # @return [Boolean]
+      def precision?
+        !@precision.nil?
+      end
+
+      # Resolve and validate the precision-mode options. The window budget
+      # defaults to the fixed calculation time expressed in whole windows.
+      # @raise [ArgumentError] when the options are inconsistent.
+      def resolve_precision_options!
+        return unless precision?
+
+        raise ArgumentError, "precision must be positive" if @precision <= 0
+        raise ArgumentError, "window duration must be positive" if @window.nil? || @window <= 0
+
+        @min_windows = Integer(@min_windows)
+        raise ArgumentError, "min_windows must be at least 1" if @min_windows < 1
+
+        if @max_windows.nil?
+          @max_windows = [(@time.to_f / @window.to_f).ceil, 1].max
+        else
+          @max_windows = Integer(@max_windows)
+        end
+
+        raise ArgumentError, "max_windows (#{@max_windows}) must be >= min_windows (#{@min_windows})" if
+          @max_windows < @min_windows
       end
 
       def quiet=(val)
@@ -226,8 +290,13 @@ module Benchmark
         @held_results = {}
         JSON.load(IO.read(@held_path)).each do |result|
           @held_results[result['item']] = result
-          create_report(result['item'], result['measured_us'], result['iter'],
-                        create_stats(result['samples'], result['measured_us'], result['iter']), result['cycles'])
+          windows = (result['windows'] || []).map { |window| Window.from_h(window) }
+          in_flight = result['in_flight_window'] && Window.from_h(result['in_flight_window'])
+          entry = create_report(result['item'], result['measured_us'], result['iter'],
+                        create_stats(result['samples'], result['measured_us'], result['iter']), result['cycles'],
+                        report_opts(result, windows, in_flight))
+          entry.no_progress_windows = result['no_progress_windows'] || 0
+          entry.interrupt!(in_flight) if result['status'] == 'interrupted'
         end
       end
 
@@ -240,10 +309,27 @@ module Benchmark
             'measured_us' => e.microseconds,
             'iter' => e.iterations,
             'samples' => e.samples,
-            'cycles' => e.measurement_cycle
+            'cycles' => e.measurement_cycle,
+            'status' => e.status.to_s,
+            'windows' => e.windows.map(&:to_h),
+            'valid_windows' => e.valid_windows.size,
+            'no_progress_windows' => e.no_progress_windows,
+            'in_flight_window' => e.in_flight_window && e.in_flight_window.to_h
           }
         }
         IO.write(@held_path, JSON.generate(data) << "\n")
+      end
+
+      # Reconstruct windowing metadata for an entry loaded from an interim file.
+      # Older files without the extra keys fall back to a fixed-time entry.
+      # @return [Hash] options passed through to Report#add_entry.
+      def report_opts(result, windows, in_flight)
+        {
+          :status => (result['status'] || 'fixed_time').to_sym,
+          :windows => windows,
+          :no_progress_windows => result['no_progress_windows'] || 0,
+          :in_flight_window => in_flight,
+        }
       end
 
       def all_results_have_been_run?
@@ -264,8 +350,10 @@ module Benchmark
 
         @out.start_running
 
+        resolve_precision_options!
+
         @iterations.times do |n|
-          run_benchmark
+          precision? ? run_windowed_benchmark : run_benchmark
         end
 
         @out.footer
@@ -371,6 +459,115 @@ module Benchmark
         end
       end
 
+      # Run the calculation phase in precision mode. Each item is measured one
+      # window at a time; a window yields a single rate observation. The item
+      # stops as soon as the recent valid windows fluctuate below +@precision+,
+      # otherwise it keeps consuming windows until the budget is exhausted.
+      def run_windowed_benchmark
+        @list.each do |item|
+          next if run_single? && @held_results && @held_results.key?(item.label)
+
+          @out.running item.label, @time
+
+          Timing.clean_env
+
+          cycles = @timing[item]
+          windows = []
+          no_progress_windows = 0
+          status = :max_windows
+
+          while windows.size + no_progress_windows < @max_windows
+            window_index = windows.size + no_progress_windows + 1
+            window = measure_window(item, cycles, window_index)
+
+            if window.progressed?
+              windows << window
+
+              if windows.size >= @min_windows && precision_reached?(windows)
+                status = :converged
+                break
+              end
+            else
+              # The clock never advanced: count it separately and never let
+              # it masquerade as a valid precision observation.
+              no_progress_windows += 1
+            end
+          end
+
+          rep = build_windowed_report(item, windows, no_progress_windows, status, cycles)
+          @out.add_report rep, caller(1).first
+
+          break if run_single?
+        end
+      end
+
+      # Measure a single window of up to +@window+ seconds. The window always
+      # settles: a clock-frozen batch ends it immediately as a no-progress
+      # window instead of looping forever.
+      # @return [Window]
+      def measure_window(item, cycles, index)
+        target = Timing.add_second Timing.now, @window
+        measurements_us = []
+        iterations = 0
+
+        loop do
+          before = Timing.now
+          item.call_times cycles
+          after = Timing.now
+
+          iter_us = Timing.time_us before, after
+
+          if iter_us <= 0.0
+            # Clock did not advance for this batch. Settle the window now and
+            # report it as no-progress rather than spinning on the same clock.
+            return Window.new(index, cycles, measurements_us, iterations)
+          end
+
+          measurements_us << iter_us
+          iterations += cycles
+
+          break unless Timing.now < target
+        end
+
+        Window.new(index, cycles, measurements_us, iterations)
+      end
+
+      # Decide whether the most recent valid windows are stable enough.
+      # Only the last +@min_windows+ observations are considered, and each
+      # window counts exactly once no matter how many batches it contained.
+      # @return [Boolean]
+      def precision_reached?(windows)
+        recent = windows.last(@min_windows).map(&:rate)
+        return false if recent.size < @min_windows
+
+        mean = Timing.mean(recent)
+        return false if mean <= 0
+
+        coefficient_of_variation = Timing.stddev(recent, mean) / mean
+        coefficient_of_variation <= @precision
+      end
+
+      # Aggregate settled windows into one Report::Entry, preserving every
+      # window so callers can see the observations behind the final decision.
+      # @return [Report::Entry]
+      def build_windowed_report(item, windows, no_progress_windows, status, cycles)
+        measured_us = windows.map(&:measured_us).inject(0, :+)
+        iterations = windows.map(&:iterations).inject(0, :+)
+        samples = windows.flat_map(&:samples)
+
+        stats =
+          if samples.empty?
+            create_stats([0.0], measured_us.zero? ? 1 : measured_us, iterations)
+          else
+            create_stats(samples, measured_us, iterations)
+          end
+
+        create_report(item.label, measured_us, iterations, stats, cycles,
+                      :status => status,
+                      :windows => windows,
+                      :no_progress_windows => no_progress_windows)
+      end
+
       def create_stats(samples, measured_us, iterations)
         case @stats
           when :sd
@@ -398,9 +595,10 @@ module Benchmark
       # @param iter [Integer] Iterations.
       # @param samples [Array<Float>] Sampled iterations per second.
       # @param cycles [Integer] Number of Cycles.
+      # @param opts [Hash] Windowing / status metadata.
       # @return [Report::Entry] Entry with data.
-      def create_report(label, measured_us, iter, samples, cycles)
-        @full_report.add_entry label, measured_us, iter, samples, cycles
+      def create_report(label, measured_us, iter, samples, cycles, opts = {})
+        @full_report.add_entry label, measured_us, iter, samples, cycles, opts
       end
     end
   end

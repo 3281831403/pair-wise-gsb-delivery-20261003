@@ -269,6 +269,53 @@ end
 
 This is useful when the output from `benchmark-ips` becomes an input of other tools via stdin.
 
+### Precision-based early stopping
+
+By default each report is measured for a fixed `time` budget. For batch runs
+you can instead stop as soon as the measurement is *stable enough*, which can
+save a lot of time on benchmarks that settle after a few windows. Enable it by
+setting a `:precision` target:
+
+```ruby
+Benchmark.ips do |x|
+  x.config(
+    warmup: 1,
+    precision: 0.05,   # stop when recent window rates fluctuate by <= 5%
+    window: 0.25,      # each measurement window lasts 0.25 seconds
+    min_windows: 3,    # always require at least 3 valid windows
+    max_windows: 10,   # window budget (attempts) before giving up
+  )
+
+  x.report("stable") { 1 + 2 }
+end
+```
+
+How it works:
+
+* Measurement proceeds one window at a time. Every settled window produces
+  **one** rate observation, no matter how many timed batches (loop
+  repetitions) happened inside it, so inner-loop repeats never inflate the
+  sample count.
+* After each window the coefficient of variation of the last `min_windows`
+  valid window rates is compared against `precision`. Once it is at or below
+  the target, the item stops early with status `:converged`.
+* A window during which the clock never advances is counted separately as a
+  no-progress window. It consumes budget but is never a valid precision
+  observation.
+* If stability is never reached, measurement continues until the window budget
+  is used up and ends with status `:max_windows`, still reporting everything
+  measured so far. When `max_windows` is omitted it defaults to the fixed
+  `time` budget expressed in whole windows.
+* The legacy fixed-duration behaviour is unchanged: without `:precision`
+  entries report status `:fixed_time` and comparison tables work as before.
+
+The end status is available on each entry (`entry.status`,
+`entry.status_note`) alongside the per-window ledger (`entry.windows`,
+`entry.valid_windows`, `entry.window_rates`, `entry.no_progress_windows`).
+Interim `hold!`/`save!` reports also persist the settled windows and any
+in-flight window that never finished, so resumed or partially completed runs
+make clear which windows were settled and which were never measured.
+
 ## REQUIREMENTS:
 
 * None!
