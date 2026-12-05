@@ -25,6 +25,7 @@ from ..common.utils import (
 )
 from .constants import SH_FLAGS
 from .notes import iter_notes
+from .section_data import SectionDataReader
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -136,6 +137,153 @@ class Section:
             result = stream_read(self.stream, self['sh_offset'], self._decompressed_size)
 
         return result
+
+    def data_range(self, offset: int = 0, size: int | None = None) -> bytes:
+        """ Return a logical interval of this section's data.
+
+        ``offset`` is relative to the start of the logical section data; for
+        a compressed section it is an offset in the decompressed data.
+        ``size`` is the number of logical bytes to return; when it is
+        ``None`` the interval runs from ``offset`` to the end of the section.
+
+        Unlike :meth:`data`, reading a small interval does not materialize
+        the whole decompressed section. The one-shot range read uses a
+        :class:`SectionDataReader` and closes that borrowed reader; it never
+        closes the section's underlying stream.
+        """
+        if self.header['sh_type'] == 'SHT_NULL':
+            return b''
+
+        data_size = self.data_size
+        if (
+            isinstance(offset, bool)
+            or not isinstance(offset, int)
+            or offset < 0
+            or offset > data_size
+        ):
+            raise ELFParseError(
+                f'Logical offset {offset!r} is outside section data size '
+                f'{data_size}'
+            )
+        if size is None:
+            size = data_size - offset
+        if (
+            isinstance(size, bool)
+            or not isinstance(size, int)
+            or size < 0
+            or offset + size > data_size
+        ):
+            raise ELFParseError(
+                f'Logical range [{offset}, {offset + size}) is outside '
+                f'section data size {data_size}'
+            )
+
+        reader = self.data_reader(offset)
+        try:
+            return reader.read(size)
+        finally:
+            reader.close()
+
+    def read_data(self, offset: int = 0, size: int | None = None) -> bytes:
+        """ Alias for :meth:`data_range`.
+        """
+        return self.data_range(offset, size)
+
+    def read_range(self, offset: int = 0, size: int | None = None) -> bytes:
+        """ Alias for :meth:`data_range`.
+        """
+        return self.data_range(offset, size)
+
+    def data_slice(self, start: int = 0, stop: int | None = None) -> bytes:
+        """ Return the half-open logical interval ``[start, stop)``.
+
+        ``stop`` defaults to the end of the section's logical data.
+        """
+        data_size = self.data_size
+        if stop is None:
+            stop = data_size
+        if (
+            isinstance(start, bool)
+            or not isinstance(start, int)
+            or isinstance(stop, bool)
+            or not isinstance(stop, int)
+            or start < 0
+            or stop < start
+            or stop > data_size
+        ):
+            raise ELFParseError(
+                f'Logical slice [{start}, {stop}) is outside section data '
+                f'size {data_size}'
+            )
+        return self.data_range(start, stop - start)
+
+    def data_reader(
+        self,
+        offset: int = 0,
+        *,
+        decode_chunk_size: int = 256,
+    ) -> SectionDataReader:
+        """ Create an independently positioned reader for logical data.
+
+        Each reader keeps its own cursor and incremental decode state.
+        Readers borrow the section stream but do not own or close it, so
+        closing a reader leaves the caller's :class:`~elftools.elf.elffile.ELFFile`
+        usable.
+        """
+        return SectionDataReader(
+            self, offset, decode_chunk_size=decode_chunk_size
+        )
+
+    def open_data_reader(
+        self,
+        offset: int = 0,
+        *,
+        decode_chunk_size: int = 256,
+    ) -> SectionDataReader:
+        """ Alias for :meth:`data_reader`.
+        """
+        return self.data_reader(offset, decode_chunk_size=decode_chunk_size)
+
+    def reader(
+        self,
+        offset: int = 0,
+        *,
+        decode_chunk_size: int = 256,
+    ) -> SectionDataReader:
+        """ Alias for :meth:`data_reader`.
+        """
+        return self.data_reader(offset, decode_chunk_size=decode_chunk_size)
+
+    def iter_data(
+        self,
+        offset: int = 0,
+        chunk_size: int = 4096,
+        *,
+        decode_chunk_size: int = 256,
+    ) -> Iterator[bytes]:
+        """ Yield the section's logical data in bounded ``chunk_size`` pieces.
+
+        The underlying reader is closed when iteration finishes or the
+        generator is abandoned; the borrowed section stream is not closed.
+        """
+        if (
+            isinstance(chunk_size, bool)
+            or not isinstance(chunk_size, int)
+            or chunk_size <= 0
+        ):
+            raise ValueError('chunk_size must be a positive integer')
+
+        reader = self.data_reader(
+            offset, decode_chunk_size=decode_chunk_size
+        )
+        try:
+            while True:
+                chunk = reader.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            reader.close()
 
     def is_null(self) -> bool:
         """ Is this a null section?

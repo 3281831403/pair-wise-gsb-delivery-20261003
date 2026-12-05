@@ -115,6 +115,36 @@ least the interface defined by the `Section` class
 section, allowing dictionary-like access to its header, and getting its
 data as a buffer.
 
+`Section.data()` returns the complete section data; for a compressed
+section (`SHF_COMPRESSED`, or the older GNU-style handling) this
+decompresses the whole logical section. Callers that only need a small
+part of a compressed section can instead use
+`Section.data_range(offset, size)`, where `offset` and `size` are
+measured in decompressed logical bytes and `size=None` runs to the end.
+The `read_data` and `read_range` methods are aliases for this call, and
+`Section.data_slice(start, stop)` takes a half-open interval.
+
+For repeated reads or several independent positions,
+`Section.data_reader(offset)` returns a `SectionDataReader` (importable
+from `elftools.elf.sections`). It is file-like, with `read`, `seek`,
+and `tell`, and each reader keeps its own logical cursor and incremental
+ZLIB decode state: forward reads reuse the retained decoder and
+read-ahead buffer, while a seek outside that window restarts decoding at
+the compressed payload boundary and decodes/discards up to the requested
+offset. `iter_data(offset, chunk_size, decode_chunk_size=...)` yields
+the whole logical section in bounded pieces.
+
+A partial read never reports completion. Use `reader.complete` together
+with `reader.length_matches` (`None` until the endpoint is confirmed,
+`True`/`False` afterwards), or call `reader.verify_completion()` /
+`reader.completion_report()` to drain the stream and check that the real
+ZLIB endpoint was reached and the produced length matches
+`Section.data_size`; a mismatch raises `ELFCompressionError` like
+`Section.data()`. A reader borrows the section's stream, so closing a
+reader (or using it as a context manager) releases only reader-local
+state and never closes the owning `ELFFile` or its stream. Uncompressed
+sections use direct bounded reads at `sh_offset + logical_offset`.
+
 Some sections in ELF are special and their semantics is at least
 partially defined by the standard and various platform ABIs.
 **pyelftools** knows about these sections, and has special classes for
