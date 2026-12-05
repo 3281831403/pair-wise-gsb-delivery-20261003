@@ -17,6 +17,7 @@ from elftools.elf.gnuversions import (
     GNUVerNeedSection,
     GNUVerSymSection,
 )
+from elftools.elf.versiondiff import compare_versions
 
 
 class TestSymbolVersioning(unittest.TestCase):
@@ -211,6 +212,141 @@ class TestSymbolVersioning(unittest.TestCase):
                 for verdaux, ref_verdaux in zip(
                         verdaux_iter, ref_verdef['verdaux']):
                     self.assertEqual(verdaux.name, ref_verdaux['name'])
+
+
+class TestVersionDiff(unittest.TestCase):
+
+    @staticmethod
+    def _versioned_stream():
+        """ An in-memory, writable copy of the versioned test library;
+            it is only parsed, never loaded or executed. """
+        with open(os.path.join('test', 'testfiles_for_unittests',
+                               'lib_versioned64.so.elf'), 'rb') as f:
+            return BytesIO(f.read())
+
+    @staticmethod
+    def _renumber_version(stream, old_index, new_index):
+        """ Move a version definition to a new local index, keeping the
+            hidden bit of every versym entry that references it. """
+        elf = ELFFile(stream)
+        verdef = elf.get_section_by_name('.gnu.version_d')
+        versym = elf.get_section_by_name('.gnu.version')
+        offset = verdef['sh_offset']
+        for version, _ in verdef.iter_versions():
+            if version['vd_ndx'] == old_index:
+                stream.seek(offset + 4)  # Elf_Verdef.vd_ndx
+                stream.write(struct.pack('<H', new_index))
+                break
+            offset += version['vd_next']
+        for n in range(versym.num_symbols()):
+            pos = versym['sh_offset'] + n * versym['sh_entsize']
+            stream.seek(pos)
+            raw = struct.unpack('<H', stream.read(2))[0]
+            if (raw & 0x7fff) == old_index:
+                stream.seek(pos)
+                stream.write(struct.pack('<H', new_index | (raw & 0x8000)))
+
+    @staticmethod
+    def _set_hidden(stream, symbol_index, hidden):
+        elf = ELFFile(stream)
+        versym = elf.get_section_by_name('.gnu.version')
+        pos = versym['sh_offset'] + symbol_index * versym['sh_entsize']
+        stream.seek(pos)
+        raw = struct.unpack('<H', stream.read(2))[0]
+        stream.seek(pos)
+        stream.write(
+            struct.pack('<H', (raw & 0x7fff) | (0x8000 if hidden else 0)))
+
+    @staticmethod
+    def _replace_dynstr(stream, old, new):
+        """ Replace a NUL-terminated dynstr string in place, padding with
+            NULs; new must not be longer than old. """
+        elf = ELFFile(stream)
+        dynstr = elf.get_section_by_name('.dynstr')
+        pos = dynstr.data().find(old + b'\x00')
+        assert pos >= 0
+        stream.seek(dynstr['sh_offset'] + pos)
+        stream.write(new + b'\x00' * (len(old) + 1 - len(new)))
+
+    def test_renumbering_is_not_a_semantic_change(self):
+        old_stream = self._versioned_stream()
+        new_stream = self._versioned_stream()
+        # The hidden function1@VER_1.2 only moves from local index 4 to 42.
+        self._renumber_version(new_stream, 4, 42)
+
+        diff = compare_versions(ELFFile(old_stream), ELFFile(new_stream))
+
+        self.assertFalse(diff.has_semantic_changes)
+        self.assertEqual(diff.added, [])
+        self.assertEqual(diff.removed, [])
+        self.assertEqual(diff.default_changes, [])
+        self.assertEqual(diff.provider_changes, [])
+        self.assertIn({
+            'symbol': 'function1', 'name': 'VER_1.2', 'filename': None,
+            'old_index': 4, 'new_index': 42}, diff.renumbered)
+        self.assertIn({
+            'symbol': 'VER_1.2', 'name': 'VER_1.2', 'filename': None,
+            'old_index': 4, 'new_index': 42}, diff.renumbered)
+
+        # Each file's versym table still reports its own local numbering.
+        old_versym = ELFFile(old_stream).get_section_by_name('.gnu.version')
+        new_versym = ELFFile(new_stream).get_section_by_name('.gnu.version')
+        self.assertEqual(old_versym.get_symbol_version(15)['index'], 4)
+        self.assertEqual(new_versym.get_symbol_version(15)['index'], 42)
+
+    def test_default_version_change(self):
+        old_stream = self._versioned_stream()
+        new_stream = self._versioned_stream()
+        self._renumber_version(new_stream, 4, 42)
+        # function1@VER_1.2 becomes the default visible version while
+        # function1@VER_1.0 turns hidden.
+        self._set_hidden(new_stream, 15, False)
+        self._set_hidden(new_stream, 17, True)
+
+        diff = compare_versions(ELFFile(old_stream), ELFFile(new_stream))
+
+        self.assertTrue(diff.has_semantic_changes)
+        self.assertEqual(diff.default_changes, [{
+            'symbol': 'function1',
+            'old_name': 'VER_1.0', 'new_name': 'VER_1.2',
+            'old_index': 2, 'new_index': 42,
+            'old_symbol_index': 17, 'new_symbol_index': 15}])
+        self.assertIn({
+            'symbol': 'function1', 'name': 'VER_1.2', 'filename': None,
+            'old_index': 4, 'new_index': 42}, diff.renumbered)
+
+    def test_provider_change(self):
+        old_stream = self._versioned_stream()
+        new_stream = self._versioned_stream()
+        # ZLIB_1.2.3.5 is now required from libc.so.6 instead of libz.so.1.
+        self._replace_dynstr(new_stream, b'libz.so.1', b'libc.so.6')
+
+        diff = compare_versions(ELFFile(old_stream), ELFFile(new_stream))
+
+        self.assertTrue(diff.has_semantic_changes)
+        self.assertEqual(diff.provider_changes, [{
+            'name': 'ZLIB_1.2.3.5',
+            'old_filename': 'libz.so.1', 'new_filename': 'libc.so.6',
+            'old_index': 7, 'new_index': 7}])
+        self.assertIn(('gzoffset', 'ZLIB_1.2.3.5', 'libc.so.6'),
+                      [(s.symbol, s.name, s.filename) for s in diff.added])
+        self.assertIn(('gzoffset', 'ZLIB_1.2.3.5', 'libz.so.1'),
+                      [(s.symbol, s.name, s.filename) for s in diff.removed])
+
+    def test_same_version_name_from_another_library(self):
+        old_stream = self._versioned_stream()
+        new_stream = self._versioned_stream()
+        # libz.so.1 now declares a GLIBC_2.4 requirement too; pairing must
+        # key on (provider, name), not on the first matching string.
+        self._replace_dynstr(new_stream, b'ZLIB_1.2.3.5', b'GLIBC_2.4')
+
+        diff = compare_versions(ELFFile(old_stream), ELFFile(new_stream))
+
+        self.assertEqual(diff.provider_changes, [])
+        self.assertIn(('gzoffset', 'GLIBC_2.4', 'libz.so.1'),
+                      [(s.symbol, s.name, s.filename) for s in diff.added])
+        self.assertIn(('gzoffset', 'ZLIB_1.2.3.5', 'libz.so.1'),
+                      [(s.symbol, s.name, s.filename) for s in diff.removed])
 
 
 if __name__ == '__main__':
