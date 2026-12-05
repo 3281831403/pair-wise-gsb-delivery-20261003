@@ -740,6 +740,170 @@ module Net
   #
   class POPMail
 
+    # Result of a POP3 download performed with byte accounting
+    # (see POPMail#pop_checked).
+    #
+    # The report keeps three different byte counts so that normal
+    # transmission transformations are never mistaken for corruption:
+    #
+    # +wire_bytes+::     octets actually read from the network for the
+    #                    message body, i.e. with POP3 dot-stuffing still
+    #                    present. The terminating <tt>".\r\n"</tt> line and
+    #                    the <tt>+OK</tt> status line are not counted.
+    # +canonical_bytes+:: octets of the canonical message body, after the
+    #                    transmission dot-stuffing has been removed but with
+    #                    the canonical CRLF line endings retained. This is
+    #                    the figure comparable with the size advertised by
+    #                    the POP3 +LIST+ command.
+    # +delivered_bytes+:: octets actually handed to the application through
+    #                    its sink, for example after CRLF has been converted
+    #                    to the local LF line ending.
+    #
+    # The +status+ is one of:
+    #
+    # +:complete+::   the multiline terminator <tt>".\r\n"</tt> was read.
+    # +:aborted+::    the stream ended (EOF) before the terminator was read.
+    # +:unverified+:: the application stopped consuming the message early,
+    #                 so the terminator was never reached.
+    #
+    # A download that reaches the terminator is reported as +:complete+
+    # even when the +LIST+ size does not match; some servers advertise
+    # unreliable sizes, and such a mismatch is reported factually through
+    # #list_difference instead of turning the successful download into an
+    # error.
+    class ByteReport
+      def initialize(status:, wire_bytes:, canonical_bytes:,
+                     delivered_bytes:, expected_size:)
+        @status = status
+        @wire_bytes = wire_bytes
+        @canonical_bytes = canonical_bytes
+        @delivered_bytes = delivered_bytes
+        @expected_size = expected_size
+      end
+
+      # One of +:complete+, +:aborted+ or +:unverified+.
+      attr_reader :status
+
+      # Octets read from the network, dot-stuffing included.
+      attr_reader :wire_bytes
+
+      # Octets of the canonical message body (dot-stuffing removed,
+      # canonical CRLF line endings retained).
+      attr_reader :canonical_bytes
+
+      # Octets handed to the application through its sink.
+      attr_reader :delivered_bytes
+
+      # The size advertised by +LIST+ (+nil+ when unavailable).
+      attr_reader :expected_size
+
+      # True when the multiline terminator was reached.
+      def complete?
+        @status == :complete
+      end
+
+      # True when the stream ended before the terminator was reached.
+      def aborted?
+        @status == :aborted
+      end
+
+      # True when the application stopped consuming the message early.
+      def unverified?
+        @status == :unverified
+      end
+
+      # Difference between the canonical message size and the size
+      # advertised by +LIST+, or +nil+ when no +LIST+ size is available.
+      def list_difference
+        @canonical_bytes - @expected_size if @expected_size
+      end
+
+      # True when the +LIST+ size is known and equals the canonical
+      # message size. This is a purely numeric comparison and does not
+      # imply that the whole message was received.
+      def list_match?
+        !@expected_size.nil? && list_difference == 0
+      end
+
+      # True only when the whole message was received and its canonical
+      # size matches the +LIST+ size. An aborted or only partially
+      # consumed message is never considered verified, even if the
+      # partial counts happen to match.
+      def verified?
+        complete? && list_match?
+      end
+
+      def to_h
+        {
+          status: @status,
+          wire_bytes: @wire_bytes,
+          canonical_bytes: @canonical_bytes,
+          delivered_bytes: @delivered_bytes,
+          expected_size: @expected_size,
+          list_difference: list_difference,
+        }
+      end
+
+      def inspect
+        "#<#{self.class} #{to_h.map {|k, v| "#{k}=#{v.inspect}"}.join(' ')}>"
+      end
+    end
+
+    # Streaming sink used by POPMail#pop_checked. Every canonical message
+    # chunk is delivered through #deliver, which optionally converts the
+    # canonical CRLF line ending to the local LF form before invoking the
+    # application block, while counting the octets actually delivered.
+    class MessageSink
+      # +line_ending+:: +:crlf+ (default) keeps the canonical line ending;
+      #                 +:lf+ converts every CRLF to LF before delivery.
+      def initialize(line_ending: :crlf, &block)
+        unless [:crlf, :lf].include?(line_ending)
+          raise ArgumentError,
+                "line_ending must be :crlf or :lf: #{line_ending.inspect}"
+        end
+        raise ArgumentError, 'a block is required' unless block
+        @line_ending = line_ending
+        @block = block
+        @delivered_bytes = 0
+        @stopped = false
+      end
+
+      # Octets actually delivered to the application block.
+      attr_reader :delivered_bytes
+
+      # Delivers one canonical message chunk to the application block.
+      def deliver(chunk)
+        output = @line_ending == :lf ? chunk.gsub("\r\n", "\n") : chunk
+        @delivered_bytes += output.bytesize
+        begin
+          @block.call(output)
+        rescue LocalJumpError
+          # A `break` whose home frame is the sink's owner (an explicit
+          # sink built by the caller) is reported as an early stop.
+          @stopped = true
+        end
+        self
+      end
+
+      # True once the application block stopped consuming the message
+      # (for example with +break+) before the terminator was reached.
+      def stopped?
+        @stopped == true
+      end
+    end
+
+    # A MessageSink that accumulates the delivered chunks in a string
+    # instead of requiring a block.
+    class StringSink < MessageSink
+      def initialize(line_ending: :crlf)
+        @string = +''
+        super(line_ending: line_ending) { |chunk| @string << chunk }
+      end
+
+      # The message content as delivered, in the configured line ending.
+      attr_reader :string
+    end
+
     def initialize(num, len, pop, cmd)   #:nodoc:
       @number = num
       @length = len
@@ -814,6 +978,49 @@ module Net
     alias all pop    #:nodoc: obsolete
     alias mail pop   #:nodoc: obsolete
 
+    # Fetches the message while accounting for its bytes, and returns a
+    # POPMail::ByteReport. The download itself is streamed exactly like
+    # #pop, so a large message is never held in memory.
+    #
+    # The canonical message body (dot-stuffing removed, CRLF retained) is
+    # compared against the size advertised by +LIST+; by default the size
+    # recorded when the mailbox was listed is used. A mismatch is reported
+    # on the returned ByteReport rather than raised, because some servers
+    # advertise unreliable +LIST+ sizes.
+    #
+    # When a block is given, each chunk is yielded to it. Pass
+    # <tt>line_ending: :lf</tt> to convert the canonical CRLF line ending
+    # to the local LF form before delivery; the bytes handed to the block
+    # are then counted separately as +delivered_bytes+ and never mixed
+    # into the +LIST+ comparison. A custom MessageSink can alternatively
+    # be passed with the +sink+ keyword.
+    #
+    # To stop consuming a message before its end, pass an explicit
+    # MessageSink built in the caller's frame and use +break+ inside its
+    # block; the download then finishes with an +:unverified+ status.
+    # As with ordinary Ruby iterators, a +break+ inside the inline block
+    # returns from this method directly.
+    #
+    # If the stream ends before the multiline terminator is read, the
+    # report status is +:aborted+; if the sink stops consuming early the
+    # status is +:unverified+. In neither case is the download claimed to
+    # be verified.
+    def pop_checked(expected_size: @length, line_ending: :crlf,
+                    sink: nil, &block)
+      sink ||= if block
+                 MessageSink.new(line_ending: line_ending, &block)
+               else
+                 StringSink.new(line_ending: line_ending)
+               end
+      status, wire_bytes, canonical_bytes =
+        @command.retr_checked(@number, sink)
+      ByteReport.new(status: status,
+                     wire_bytes: wire_bytes,
+                     canonical_bytes: canonical_bytes,
+                     delivered_bytes: sink.delivered_bytes,
+                     expected_size: expected_size)
+    end
+
     # Fetches the message header and +lines+ lines of body.
     #
     # The optional +dest+ argument is obsolete.
@@ -886,6 +1093,76 @@ module Net
   end   # class POPMail
 
 
+  # Streams one POP3 multiline message body from a Net::InternetMessageIO
+  # socket and counts the bytes at three levels without buffering the
+  # whole message.
+  #
+  # The reader reuses the same low-level reading primitives as
+  # InternetMessageIO#each_message_chunk, so the on-wire decoding is
+  # identical to the ordinary download path:
+  #
+  # * +wire_bytes+ counts every octet of the body lines as transmitted,
+  #    including POP3 dot-stuffing (a leading doubled dot).
+  # * +canonical_bytes+ counts the message body after the transmission
+  #    dot-stuffing is removed, keeping the canonical CRLF line ending.
+  #    This is the figure comparable with the POP3 +LIST+ size.
+  # * every canonical chunk is handed to the supplied sink, which counts
+  #    the octets actually delivered to the application.
+  #
+  # The multiline terminator <tt>".\r\n"</tt> is consumed but not counted.
+  class POPMessageReader   #:nodoc: internal use only
+
+    TERMINATOR = ".\r\n"
+    private_constant :TERMINATOR
+
+    def initialize(socket, sink)
+      @socket = socket
+      @sink = sink
+      @wire_bytes = 0
+      @canonical_bytes = 0
+    end
+
+    # Streams the message body. Returns
+    # <tt>[status, wire_bytes, canonical_bytes]</tt>, where +status+ is
+    # +:complete+ when the terminator was reached, +:aborted+ when the
+    # stream ended early, or +:unverified+ when the sink stopped
+    # consuming the message before the terminator was reached.
+    def run
+      read_body
+    rescue EOFError, Errno::ECONNRESET, Errno::ECONNABORTED
+      # A clean EOF is usually surfaced as a partial trailing line, but a
+      # platform may instead raise a reset/IO error. Either way the
+      # terminator was not reached, so the download is only aborted.
+      [:aborted, @wire_bytes, @canonical_bytes]
+    end
+
+    private
+
+    def read_body
+      loop do
+        line = @socket.readuntil("\r\n", true)
+        return [:aborted, @wire_bytes, @canonical_bytes] if line.empty?
+        if line == TERMINATOR
+          return [:complete, @wire_bytes, @canonical_bytes]
+        end
+        status = count_line(line)
+        return [status, @wire_bytes, @canonical_bytes] if status
+      end
+    end
+
+    def count_line(line)
+      @wire_bytes += line.bytesize
+      chunk = line.delete_prefix('.')
+      @canonical_bytes += chunk.bytesize
+      @sink.deliver(chunk)
+      return :unverified if @sink.stopped?
+      # EOF makes readuntil return the partial final line without its
+      # line ending, which marks an aborted stream.
+      line.end_with?("\r\n") ? nil : :aborted
+    end
+  end
+
+
   class POP3Command   #:nodoc: internal use only
 
     def initialize(sock)
@@ -953,6 +1230,18 @@ module Net
       critical {
         getok('RETR %d', num)
         @socket.each_message_chunk(&block)
+      }
+    end
+
+    # Like #retr, but streams the message through +sink+ while counting
+    # the wire, canonical and delivered octets. Unexpected stream end and
+    # an application that stops consuming early are reported with a
+    # status instead of being raised, so a verified result is only
+    # produced for a message whose terminator was actually read.
+    def retr_checked(num, sink)
+      critical {
+        getok('RETR %d', num)
+        POPMessageReader.new(@socket, sink).run
       }
     end
 

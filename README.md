@@ -55,6 +55,35 @@ pop.finish                                           # (3)
 2. Access messages by using POP3#each_mail and/or POP3#mails.
 3. Close POP session by calling POP3#finish or use the block form of #start.
 
+## Verifying downloaded size against LIST
+
+`POPMail#pop_checked` downloads a message the same streaming way as
+`POPMail#pop`, but returns a `Net::POPMail::ByteReport` that accounts for
+the bytes at three levels:
+
+- `wire_bytes` octets actually read from the network, including POP3
+  dot-stuffing.
+- `canonical_bytes` octets of the message body after removing
+  dot-stuffing, keeping the canonical CRLF line endings; this is the
+  figure comparable with the size advertised by `LIST`.
+- `delivered_bytes` octets handed to your application, for example after
+  converting CRLF to a local LF line ending.
+
+The report status is `:complete`, `:aborted` (the stream ended before the
+multiline terminator) or `:unverified` (consumption stopped early). A
+message is only `verified?` when it is complete and its canonical size
+matches `LIST`; an unreliable `LIST` size is reported as a difference
+without turning a successful download into an error.
+
+```ruby
+pop.each_mail do |m|
+  report = m.pop_checked(line_ending: :lf) do |chunk|
+    file.write(chunk)
+  end
+  warn "size mismatch: #{report.list_difference}" unless report.verified?
+end
+```
+
 ## Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake test` to run the tests. You can also run `bin/console` for an interactive prompt that will allow you to experiment.
