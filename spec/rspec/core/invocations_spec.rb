@@ -136,6 +136,21 @@ module RSpec::Core
           )
         end
       end
+
+      context "and the flaky option is specified" do
+        let(:original_cli_args) { %w[--bisect=flaky --seed 1234] }
+
+        it "starts the bisection coordinator in evidence-based flaky mode" do
+          run_invocation
+
+          expect(RSpec::Core::Bisect::Coordinator).to have_received(:bisect_with).with(
+            an_instance_of(Runner),
+            configuration_options.args,
+            an_instance_of(Formatters::BisectProgressFormatter),
+            :flaky => true
+          )
+        end
+      end
     end
 
     describe Invocations::PrintVersion do

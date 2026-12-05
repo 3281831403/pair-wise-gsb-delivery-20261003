@@ -34,13 +34,18 @@ module RSpec
           )
 
           success = RSpec::Core::Bisect::Coordinator.bisect_with(
-            runner, options.args, formatter
+            runner, options.args, formatter, **bisect_coordinator_options
           )
 
           runner.exit_code(success)
         end
 
       private
+
+        def bisect_coordinator_options
+          argument = options.options[:bisect]
+          argument == "flaky" ? { :flaky => true } : {}
+        end
 
         def bisect_formatter_klass_for(argument)
           return Formatters::BisectDebugFormatter if argument == "verbose"

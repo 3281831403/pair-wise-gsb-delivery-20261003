@@ -3,6 +3,12 @@
 
 Enhancements:
 
+* Add an evidence-based, flake-tolerant bisection mode (`--bisect=flaky`).
+  Inconclusive subsets are re-run within a per-subset attempt limit and an
+  overall run budget, mixed or unusable results stay inconclusive and are
+  retained rather than pruned, and a report lists each run's outcome together
+  with the subsets that can be re-run. The single-measurement `--bisect`
+  behavior is unchanged.
 * Add config option (`RSpec::Core::Configuration#force_line_number_for_spec_rerun`) to
   allways print a line number rather than an example id when the line number is ambiguous.
   (Baden Ashford, #3085)

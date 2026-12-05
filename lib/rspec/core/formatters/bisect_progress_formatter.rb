@@ -82,6 +82,19 @@ module RSpec
           output.puts "\nThe minimal reproduction command is:\n  #{notification.repro}"
         end
 
+        def bisect_evidence_report(notification)
+          return if notification.inconclusive_subsets.empty?
+
+          output.puts "\nSome subsets could not be confirmed within the run budget and " \
+                      "were retained (not pruned). Re-run these to gather more evidence:"
+          notification.inconclusive_subsets.each do |subset|
+            output.puts "  #{subset.inspect}"
+          end
+          output.puts ""
+          output.puts "Evidence gathered per subset (the runner's raw output above is retained):"
+          output.puts notification.report
+        end
+
         def bisect_failed(notification)
           output.puts "\nBisect failed! #{notification.failure_explanation}"
         end

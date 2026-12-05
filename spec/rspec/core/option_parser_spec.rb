@@ -342,6 +342,13 @@ module RSpec::Core
         expect(options[:bisect]).to be(true)
       end
 
+      it "exposes the flaky mode when `--bisect=flaky` is given" do
+        options = Parser.parse(%w[ --bisect=flaky ])
+
+        expect(options[:bisect]).to eq("flaky")
+        expect(options[:runner]).to be_instance_of(RSpec::Core::Invocations::Bisect)
+      end
+
       it "sets the `:runner` option with the `Bisect` invocation" do
         parser = Parser.new(['--bisect'])
 

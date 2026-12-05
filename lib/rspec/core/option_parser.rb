@@ -69,8 +69,9 @@ module RSpec::Core
           options[:order] = "rand:#{seed}"
         end
 
-        parser.on('--bisect[=verbose]', 'Repeatedly runs the suite in order to isolate the failures to the ',
-                  '  smallest reproducible case.') do |argument|
+        parser.on('--bisect[=MODE]', 'Repeatedly runs the suite in order to isolate the failures to the ',
+                  '  smallest reproducible case. MODE may be `verbose` or `flaky` (the latter re-runs ',
+                  '  inconclusive subsets and treats flapping results as unproven rather than proof).') do |argument|
           options[:bisect] = argument || true
           options[:runner] = RSpec::Core::Invocations::Bisect.new
         end
