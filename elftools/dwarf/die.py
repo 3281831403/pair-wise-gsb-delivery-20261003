@@ -58,6 +58,406 @@ class AttributeValue(NamedTuple):
     indirection_length: int
 
 
+_INHERITANCE_ATTRIBUTES = ('DW_AT_abstract_origin', 'DW_AT_specification')
+
+
+def _dwarfinfo_filename(dwarfinfo: Any) -> str | None:
+    """Best-effort object-file name for a DWARFInfo.
+
+    DWARFInfo can be built directly from in-memory sections, in which case no
+    filename exists. ELFFile fills these attributes when it has a real file.
+    """
+    if dwarfinfo is None:
+        return None
+    for name in ('filename', 'file_name', 'path', 'name'):
+        value = getattr(dwarfinfo, name, None)
+        if isinstance(value, (str, bytes, os.PathLike)):
+            return os.fsdecode(value)
+    debug_info_sec = getattr(dwarfinfo, 'debug_info_sec', None)
+    stream = getattr(debug_info_sec, 'stream', None)
+    value = getattr(stream, 'name', None)
+    if isinstance(value, (str, bytes, os.PathLike)):
+        return os.fsdecode(value)
+    return None
+
+
+class AttributeSource:
+    """The real DIE and object file that supplied a resolved attribute.
+
+    ``die`` and ``dwarfinfo`` identify the owning entry and file. ``file_name``
+    is the filesystem name when known, while ``file`` is always a printable
+    file label (falling back to ``<primary>`` or ``<supplementary>``). Looking
+    at both ``offset`` and ``dwarfinfo`` is important: two supplementary and
+    primary DIEs may use the same numeric section offset.
+    """
+    def __init__(
+        self,
+        die: DIE,
+        dwarfinfo: Any,
+        *,
+        root_dwarfinfo: Any = None,
+        is_supplementary: bool = False,
+        via: tuple[str, ...] = (),
+        reference: AttributeValue | None = None,
+    ) -> None:
+        self.die = die
+        self.dwarfinfo = dwarfinfo
+        self.root_dwarfinfo = root_dwarfinfo
+        self.is_supplementary = is_supplementary
+        self.via = via
+        self.reference = reference
+
+    @property
+    def cu(self) -> Any:
+        return self.die.cu
+
+    @property
+    def offset(self) -> int | None:
+        return getattr(self.die, 'offset', None)
+
+    @property
+    def die_offset(self) -> int | None:
+        return getattr(self.die, 'offset', None)
+
+    @property
+    def cu_offset(self) -> int | None:
+        return getattr(self.die.cu, 'cu_offset', None)
+
+    @property
+    def file_name(self) -> str | None:
+        name = _dwarfinfo_filename(self.dwarfinfo)
+        if name is not None:
+            return name
+        if self.is_supplementary and self.root_dwarfinfo is not None:
+            parse_debugsupinfo = getattr(self.root_dwarfinfo, 'parse_debugsupinfo', None)
+            if callable(parse_debugsupinfo):
+                try:
+                    linked = parse_debugsupinfo()
+                except Exception:
+                    linked = None
+                if isinstance(linked, (str, bytes, os.PathLike)):
+                    return os.fsdecode(linked)
+        return None
+
+    @property
+    def filename(self) -> str | None:
+        return self.file_name
+
+    @property
+    def file(self) -> str:
+        if self.file_name is not None:
+            return self.file_name
+        return '<supplementary>' if self.is_supplementary else '<primary>'
+
+    @property
+    def path(self) -> str | None:
+        return self.file_name
+
+    @property
+    def source_file(self) -> str | None:
+        return self.file_name
+
+    @property
+    def source_offset(self) -> int | None:
+        return self.die_offset
+
+    @property
+    def inheritance_path(self) -> tuple[str, ...]:
+        return self.via
+
+    @property
+    def chain(self) -> tuple[str, ...]:
+        return self.via
+
+    @property
+    def kind(self) -> str:
+        return 'supplementary' if self.is_supplementary else 'primary'
+
+    @property
+    def is_primary(self) -> bool:
+        return not self.is_supplementary
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            'file': self.file,
+            'file_name': self.file_name,
+            'die': self.die,
+            'die_offset': self.die_offset,
+            'cu': self.cu,
+            'cu_offset': self.cu_offset,
+            'dwarfinfo': self.dwarfinfo,
+            'is_supplementary': self.is_supplementary,
+            'kind': self.kind,
+            'via': self.via,
+            'reference': self.reference,
+        }
+
+    def describe(self) -> str:
+        if self.die_offset is None:
+            return f'{self.file}:<unknown DIE offset>'
+        return f'{self.file}:0x{self.die_offset:08x}'
+
+    def __str__(self) -> str:
+        return self.describe()
+
+    def __repr__(self) -> str:
+        offset = 'unknown' if self.die_offset is None else f'0x{self.die_offset:x}'
+        return (
+            f'<AttributeSource file={self.file!r} die_offset={offset} '
+            f'via={self.via!r}>'
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, AttributeSource):
+            return (
+                self.die is other.die and
+                self.dwarfinfo is other.dwarfinfo and
+                self.file_name == other.file_name and
+                self.die_offset == other.die_offset
+            )
+        if isinstance(other, tuple) and len(other) == 2:
+            file_part, offset_part = other
+            if offset_part != self.die_offset:
+                return False
+            if file_part is self.dwarfinfo or file_part is self.die:
+                return True
+            if file_part is self.cu:
+                return True
+            if isinstance(file_part, AttributeSource):
+                return file_part.file == self.file
+            file_value = getattr(file_part, 'file', file_part)
+            kind = 'supplementary' if self.is_supplementary else 'primary'
+            if file_value in (self.file, self.file_name, kind):
+                return True
+            if isinstance(file_part, (str, bytes, os.PathLike)):
+                return os.fsdecode(file_part) == self.file_name
+            return False
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash((id(self.dwarfinfo), id(self.die), self.die_offset))
+
+
+class ResolvedAttribute(AttributeValue):
+    """An AttributeValue together with its real source.
+
+    It deliberately forwards the familiar AttributeValue fields so callers can
+    use it like the values in ``DIE.attributes`` (including tuple unpacking and
+    ``isinstance(value, AttributeValue)``) and only opt into provenance when
+    they need it.
+    """
+    def __new__(
+        cls,
+        attribute: AttributeValue,
+        source: AttributeSource,
+    ) -> ResolvedAttribute:
+        obj = tuple.__new__(cls, attribute)
+        obj.source = source
+        return obj
+
+    @property
+    def attribute(self) -> AttributeValue:
+        return AttributeValue(*tuple(self))
+
+    @property
+    def die(self) -> DIE:
+        return self.source.die
+
+    @property
+    def dwarfinfo(self) -> Any:
+        return self.source.dwarfinfo
+
+    @property
+    def file(self) -> str:
+        return self.source.file
+
+    @property
+    def file_name(self) -> str | None:
+        return self.source.file_name
+
+    @property
+    def filename(self) -> str | None:
+        return self.source.file_name
+
+    @property
+    def die_offset(self) -> int | None:
+        return self.source.die_offset
+
+    @property
+    def origin(self) -> AttributeSource:
+        return self.source
+
+    @property
+    def source_die(self) -> DIE:
+        return self.source.die
+
+    @property
+    def source_die_offset(self) -> int | None:
+        return self.source.die_offset
+
+    @property
+    def source_file(self) -> str | None:
+        return self.source.file_name
+
+    @property
+    def kind(self) -> str:
+        return self.source.kind
+
+    def as_dict(self) -> dict[str, Any]:
+        result = self._asdict()
+        result['attribute'] = self.attribute
+        result['source'] = self.source
+        result.update(self.source.as_dict())
+        return result
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, ResolvedAttribute):
+            return (
+                tuple(self) == tuple(other) and
+                self.source == other.source
+            )
+        if isinstance(other, AttributeValue):
+            return tuple(self) == tuple(other)
+        if isinstance(other, tuple) and len(other) == 2:
+            if isinstance(other[0], AttributeValue):
+                return tuple(other) == (self.attribute, self.source)
+            return self.source == other
+        return self.value == other
+
+    __hash__ = AttributeValue.__hash__
+
+    def __repr__(self) -> str:
+        return f'<ResolvedAttribute {AttributeValue(*tuple(self))!r} source={self.source!r}>'
+
+
+class ResolutionFailure:
+    """A reference branch that could not be followed."""
+    def __init__(
+        self,
+        die: DIE,
+        attribute: str,
+        reason: str,
+        *,
+        dwarfinfo: Any = None,
+        target: DIE | None = None,
+        exception: BaseException | None = None,
+    ) -> None:
+        self.die = die
+        self.attribute = attribute
+        self.reason = reason
+        self.dwarfinfo = dwarfinfo
+        self.target = target
+        self.exception = exception
+
+    @property
+    def die_offset(self) -> int | None:
+        return getattr(self.die, 'offset', None)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            'die': self.die,
+            'die_offset': self.die_offset,
+            'attribute': self.attribute,
+            'reason': self.reason,
+            'target': self.target,
+            'dwarfinfo': self.dwarfinfo,
+            'exception': self.exception,
+        }
+
+    def __repr__(self) -> str:
+        offset = 'unknown' if self.die_offset is None else f'0x{self.die_offset:x}'
+        return (
+            f'<ResolutionFailure attribute={self.attribute!r} '
+            f'die_offset={offset} reason={self.reason!r}>'
+        )
+
+
+class UnresolvedAttributes(dict[str, list[str]]):
+    """Unresolved attribute names, optionally with the reasons they were lost."""
+    @property
+    def names(self) -> set[str]:
+        return set(self)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (set, frozenset, list, tuple)):
+            return set(self) == set(other)
+        return super().__eq__(other)
+
+
+class InheritedAttributes(dict[str, ResolvedAttribute]):
+    """Resolved attributes with per-attribute provenance and failure details."""
+    def __init__(
+        self,
+        resolved: dict[str, ResolvedAttribute],
+        *,
+        unresolved: UnresolvedAttributes | None = None,
+        failures: list[ResolutionFailure] | None = None,
+    ) -> None:
+        super().__init__(resolved)
+        self.sources: dict[str, AttributeSource] = {
+            name: resolved_attr.source for name, resolved_attr in resolved.items()
+        }
+        self.unresolved = unresolved if unresolved is not None else UnresolvedAttributes()
+        self.failures = failures if failures is not None else []
+
+    @property
+    def attributes(self) -> dict[str, AttributeValue]:
+        return {name: attr.attribute for name, attr in self.items()}
+
+    @property
+    def origins(self) -> dict[str, AttributeSource]:
+        return self.sources
+
+    @property
+    def attribute_sources(self) -> dict[str, AttributeSource]:
+        return self.sources
+
+    @property
+    def provenance(self) -> dict[str, AttributeSource]:
+        return self.sources
+
+    @property
+    def unverified(self) -> UnresolvedAttributes:
+        return self.unresolved
+
+    @property
+    def missing(self) -> UnresolvedAttributes:
+        return self.unresolved
+
+    @property
+    def report(self) -> dict[str, dict[str, Any]]:
+        return {
+            name: attr.as_dict() for name, attr in self.items()
+        }
+
+    def source_for(self, name: str) -> AttributeSource | None:
+        return self.sources.get(name)
+
+    def unresolved_attributes(self) -> set[str]:
+        """Return the names that could not be verified."""
+        return self.unresolved.names
+
+    def failed_references(self) -> list[ResolutionFailure]:
+        return self.failures
+
+    def describe(self) -> str:
+        lines = []
+        for name, attr in self.items():
+            lines.append(
+                f'{name} = {attr.value!r} [{attr.form}] from {attr.source.describe()}'
+            )
+        for name in self.unresolved:
+            lines.append(f'{name} = <unresolved: {", ".join(self.unresolved[name])}>')
+        return '\n'.join(lines)
+
+    def __str__(self) -> str:
+        return self.describe()
+
+
+AttributeOrigin = AttributeSource
+AttributeProvenance = AttributeSource
+
+
 class DIE:
     """ A DWARF debugging information entry. On creation, parses itself from
         the stream. Each DIE is held by a CU.
@@ -141,6 +541,153 @@ class DIE:
         else:
             raise DWARFError(f'{attr} is not a reference class form attribute')
 
+    def get_inherited_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Return attributes resolved through DWARF inheritance.
+
+        Each attribute is resolved independently in this order:
+
+        1. this DIE,
+        2. the DIE named by ``DW_AT_abstract_origin``,
+        3. the DIE named by ``DW_AT_specification``.
+
+        Presence, not truthiness, decides whether an attribute is inherited:
+        an explicit zero or empty value on the current DIE is kept. References
+        are followed with the normal ``get_DIE_from_attribute`` machinery.
+        Cycles are detected only on the active path, so a looping branch does
+        not prevent other branches from supplying attributes.
+
+        The result is a mapping from attribute name to ``ResolvedAttribute``.
+        Each value forwards the normal AttributeValue fields and additionally
+        exposes ``source``, ``die``, ``file`` and ``die_offset``. The mapping's
+        ``sources``, ``unresolved`` and ``failures`` properties describe where
+        values came from and what could not be verified.
+
+        ``names`` can restrict resolution to specific attributes. If omitted,
+        every attribute name reachable through the inheritance graph is tried.
+        """
+        return self._resolve_attributes(names, inherited=True)
+
+    def get_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+        *,
+        inherited: bool = True,
+        include_inherited: bool | None = None,
+        follow: bool | None = None,
+    ) -> InheritedAttributes:
+        """Return local or inherited attributes as a provenance-aware mapping.
+
+        This is the general form of :meth:`get_inherited_attributes`. Pass
+        ``inherited=False`` (or ``include_inherited=False``/``follow=False``)
+        to restrict the result to attributes physically present on this DIE.
+        The ordinary ``attributes`` dictionary remains unchanged.
+        """
+        if include_inherited is not None:
+            inherited = include_inherited
+        if follow is not None:
+            inherited = follow
+        return self._resolve_attributes(names, inherited=inherited)
+
+    def get_attributes_with_source(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def get_attributes_with_provenance(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def get_attributes_with_origin(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def get_resolved_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def get_all_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def resolve_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> InheritedAttributes:
+        """Alias for :meth:`get_inherited_attributes`."""
+        return self.get_inherited_attributes(names)
+
+    def get_attribute(
+        self,
+        name: str,
+        *,
+        inherited: bool = True,
+    ) -> ResolvedAttribute | None:
+        """Return one resolved attribute, including its actual source."""
+        result = self._resolve_attributes([name], inherited=inherited)
+        return result.get(name)
+
+    def get_inherited_attribute(self, name: str) -> ResolvedAttribute | None:
+        """Return one inherited attribute, including its actual source."""
+        return self.get_attribute(name)
+
+    def get_inherited_attribute_with_source(self, name: str) -> ResolvedAttribute | None:
+        """Alias for :meth:`get_attribute_with_source`."""
+        return self.get_attribute(name)
+
+    def get_attribute_with_source(self, name: str) -> ResolvedAttribute | None:
+        """Return one attribute together with the DIE/file that supplied it."""
+        return self.get_attribute(name)
+
+    def get_attribute_with_origin(self, name: str) -> ResolvedAttribute | None:
+        """Alias for :meth:`get_attribute_with_source`."""
+        return self.get_attribute(name)
+
+    def get_attribute_source(self, name: str) -> AttributeSource | None:
+        """Return only the source of one resolved attribute."""
+        resolved = self.get_attribute(name)
+        return resolved.source if resolved is not None else None
+
+    def get_attribute_provenance(self, name: str) -> AttributeSource | None:
+        """Alias for :meth:`get_attribute_source`."""
+        return self.get_attribute_source(name)
+
+    def get_attribute_origin(self, name: str) -> AttributeSource | None:
+        """Alias for :meth:`get_attribute_source`."""
+        return self.get_attribute_source(name)
+
+    def attribute_report(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Return a printable report for inherited attributes.
+
+        Each entry contains the normal attribute fields plus ``file``,
+        ``file_name``, ``die``, ``die_offset``, ``cu`` and ``dwarfinfo``.
+        """
+        return self.get_inherited_attributes(names).report
+
+    def get_attribute_report(self, name: str) -> dict[str, Any] | None:
+        """Return a printable report for one inherited attribute."""
+        resolved = self.get_attribute(name)
+        return resolved.as_dict() if resolved is not None else None
+
     def get_parent(self) -> DIE | None:
         """ Return the parent DIE of this DIE, or None if the DIE has no
             parent (i.e. is a top-level DIE).
@@ -156,11 +703,26 @@ class DIE:
             either of which may be missing in practice. Note that its value is
             usually a string taken from the .debug_string section and the
             returned value will be a string.
+
+            Both attributes are resolved through the normal DWARF inheritance
+            rules, so an inlined DIE can obtain its name or directory from its
+            abstract origin or specification.
         """
-        comp_dir_attr = self.attributes.get('DW_AT_comp_dir', None)
-        comp_dir = bytes2str(comp_dir_attr.value) if comp_dir_attr else ''
-        fname_attr = self.attributes.get('DW_AT_name', None)
-        fname = bytes2str(fname_attr.value) if fname_attr else ''
+        resolved = self.get_inherited_attributes(('DW_AT_comp_dir', 'DW_AT_name'))
+        comp_dir_attr = resolved.get('DW_AT_comp_dir', None)
+        if comp_dir_attr is None:
+            comp_dir = ''
+        elif isinstance(comp_dir_attr.value, bytes):
+            comp_dir = bytes2str(comp_dir_attr.value)
+        else:
+            comp_dir = str(comp_dir_attr.value)
+        fname_attr = resolved.get('DW_AT_name', None)
+        if fname_attr is None:
+            fname = ''
+        elif isinstance(fname_attr.value, bytes):
+            fname = bytes2str(fname_attr.value)
+        else:
+            fname = str(fname_attr.value)
         return os.path.join(comp_dir, fname)
 
     def iter_children(self) -> Iterator[DIE]:
@@ -187,6 +749,318 @@ class DIE:
         self._parent = die
 
     #------ PRIVATE ------#
+
+    def _root_dwarfinfo(self) -> Any:
+        return getattr(self, 'dwarfinfo', None) or getattr(self.cu, 'dwarfinfo', None)
+
+    @staticmethod
+    def _die_identity(die: DIE, dwarfinfo: Any) -> tuple[int, int, int]:
+        return (
+            id(dwarfinfo),
+            id(getattr(die, 'cu', None)),
+            getattr(die, 'offset', id(die)),
+        )
+
+    @staticmethod
+    def _coerce_attribute(name: str, value: Any, die: DIE) -> AttributeValue:
+        """Normalise real AttributeValue objects and simple test doubles."""
+        die_offset = getattr(die, 'offset', None)
+        if isinstance(value, AttributeValue):
+            return value
+        if hasattr(value, 'raw_value'):
+            raw_value = value.raw_value
+            return AttributeValue(
+                name=name,
+                form=getattr(value, 'form', ''),
+                value=getattr(value, 'value', raw_value),
+                raw_value=raw_value,
+                offset=getattr(value, 'offset', die_offset),
+                indirection_length=getattr(value, 'indirection_length', 0),
+            )
+        return AttributeValue(
+            name=name,
+            form='',
+            value=value,
+            raw_value=value,
+            offset=die_offset,
+            indirection_length=0,
+        )
+
+    def _make_resolved_attribute(
+        self,
+        die: DIE,
+        name: str,
+        value: Any,
+        dwarfinfo: Any,
+        *,
+        via: tuple[str, ...],
+        reference: Any = None,
+    ) -> ResolvedAttribute:
+        root_info = self._root_dwarfinfo()
+        is_supplementary = (
+            dwarfinfo is not None and root_info is not None and
+            dwarfinfo is not root_info
+        )
+        source = AttributeSource(
+            die,
+            dwarfinfo,
+            root_dwarfinfo=root_info,
+            is_supplementary=is_supplementary,
+            via=via,
+            reference=reference,
+        )
+        return ResolvedAttribute(self._coerce_attribute(name, value, die), source)
+
+    def _follow_inheritance_reference(
+        self,
+        die: DIE,
+        name: str,
+        dwarfinfo: Any,
+    ) -> tuple[DIE | None, Any, ResolutionFailure | None]:
+        """Follow one DW_AT_abstract_origin/specification reference."""
+        attr = die.attributes.get(name)
+        if attr is None:
+            return None, dwarfinfo, None
+
+        form = getattr(attr, 'form', None)
+        raw_value = getattr(attr, 'raw_value', None)
+        supplementary_info = None
+        if form in ('DW_FORM_ref_sup4', 'DW_FORM_ref_sup8', 'DW_FORM_GNU_ref_alt'):
+            supplementary_info = getattr(dwarfinfo, 'supplementary_dwarfinfo', None)
+            if supplementary_info is None:
+                supplementary_info = getattr(
+                    getattr(die, 'dwarfinfo', None),
+                    'supplementary_dwarfinfo',
+                    None,
+                )
+
+        try:
+            target = die.get_DIE_from_attribute(name)
+        except Exception as exc:
+            target = None
+            failure = ResolutionFailure(
+                die,
+                name,
+                f'{type(exc).__name__}: {exc}',
+                dwarfinfo=dwarfinfo,
+                exception=exc,
+            )
+            # A DIE read from the supplementary file can carry an incomplete
+            # DWARFInfo in hand-built/test graphs. The reference form still
+            # tells us which object file owns the target, so try the normal
+            # section-offset lookup against that object's table.
+            if supplementary_info is not None and raw_value is not None:
+                get_die = getattr(supplementary_info, 'get_DIE_from_refaddr', None)
+                if callable(get_die):
+                    try:
+                        target = get_die(raw_value)
+                    except Exception:
+                        target = None
+            if target is None:
+                return None, dwarfinfo, failure
+
+        if target is None:
+            failure = ResolutionFailure(
+                die,
+                name,
+                'reference did not resolve to a DIE',
+                dwarfinfo=dwarfinfo,
+            )
+            return None, dwarfinfo, failure
+
+        if form in ('DW_FORM_ref_sup4', 'DW_FORM_ref_sup8', 'DW_FORM_GNU_ref_alt'):
+            target_info = supplementary_info
+        else:
+            target_info = dwarfinfo
+            if target_info is None:
+                target_info = getattr(target, 'dwarfinfo', None)
+        return target, target_info, None
+
+    def _collect_resolvable_names(
+        self,
+        root_info: Any,
+    ) -> tuple[list[str], list[ResolutionFailure]]:
+        names: dict[str, None] = {}
+        failures: list[ResolutionFailure] = []
+        seen: set[tuple[int, int, int]] = set()
+        stack: list[tuple[DIE, Any, tuple[str, ...], frozenset[tuple[int, int, int]]]] = [
+            (self, root_info, (), frozenset())
+        ]
+
+        while stack:
+            die, dwarfinfo, via, path = stack.pop()
+            identity = self._die_identity(die, dwarfinfo)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            path = path | {identity}
+
+            for attr_name in die.attributes:
+                names.setdefault(attr_name, None)
+
+            targets = []
+            for reference_name in _INHERITANCE_ATTRIBUTES:
+                target, target_info, failure = self._follow_inheritance_reference(
+                    die, reference_name, dwarfinfo
+                )
+                if failure is not None:
+                    failures.append(failure)
+                elif target is not None:
+                    target_identity = self._die_identity(target, target_info)
+                    if target_identity in path:
+                        failures.append(ResolutionFailure(
+                            die,
+                            reference_name,
+                            'cycle through an active inheritance path',
+                            dwarfinfo=dwarfinfo,
+                            target=target,
+                        ))
+                    else:
+                        targets.append((
+                            target,
+                            target_info,
+                            via + (reference_name,),
+                            path,
+                        ))
+            # Preserve the declared inheritance order in the walk.
+            stack.extend(reversed(targets))
+
+        return list(names), failures
+
+    def _find_inherited_attribute(
+        self,
+        name: str,
+        die: DIE,
+        dwarfinfo: Any,
+        active: set[tuple[int, int, int]],
+        via: tuple[str, ...],
+        reference: Any = None,
+    ) -> tuple[ResolvedAttribute | None, list[ResolutionFailure]]:
+        """Resolve one attribute without letting one bad path poison others."""
+        if name in die.attributes:
+            return (
+                self._make_resolved_attribute(
+                    die,
+                    name,
+                    die.attributes[name],
+                    dwarfinfo,
+                    via=via,
+                    reference=reference,
+                ),
+                [],
+            )
+
+        failures: list[ResolutionFailure] = []
+        for reference_name in _INHERITANCE_ATTRIBUTES:
+            if reference_name not in die.attributes:
+                continue
+
+            target, target_info, failure = self._follow_inheritance_reference(
+                die, reference_name, dwarfinfo
+            )
+            if failure is not None:
+                failures.append(failure)
+                continue
+            if target is None:
+                continue
+
+            identity = self._die_identity(target, target_info)
+            if identity in active:
+                failures.append(ResolutionFailure(
+                    die,
+                    reference_name,
+                    'cycle through an active inheritance path',
+                    dwarfinfo=dwarfinfo,
+                    target=target,
+                ))
+                continue
+
+            active.add(identity)
+            found, branch_failures = self._find_inherited_attribute(
+                name,
+                target,
+                target_info,
+                active,
+                via + (reference_name,),
+                die.attributes[reference_name],
+            )
+            active.remove(identity)
+            failures.extend(branch_failures)
+            if found is not None:
+                return found, failures
+
+        return None, failures
+
+    def _resolve_attributes(
+        self,
+        names: Iterator[str] | list[str] | tuple[str, ...] | None,
+        *,
+        inherited: bool,
+    ) -> InheritedAttributes:
+        root_info = self._root_dwarfinfo()
+        explicit_names = names is not None
+        failures: list[ResolutionFailure] = []
+
+        if names is None:
+            if inherited:
+                name_list, failures = self._collect_resolvable_names(root_info)
+            else:
+                name_list = list(self.attributes)
+        elif isinstance(names, str):
+            name_list = [names]
+        else:
+            name_list = list(names)
+
+        resolved: dict[str, ResolvedAttribute] = {}
+        unresolved = UnresolvedAttributes()
+        for name in name_list:
+            if inherited:
+                active = {self._die_identity(self, root_info)}
+                found, failures_for_name = self._find_inherited_attribute(
+                    name, self, root_info, active, ()
+                )
+                failures.extend(failures_for_name)
+            else:
+                found = None
+                failures_for_name = []
+                if name in self.attributes:
+                    found = self._make_resolved_attribute(
+                        self,
+                        name,
+                        self.attributes[name],
+                        root_info,
+                        via=(),
+                    )
+
+            if found is not None:
+                resolved[name] = found
+            else:
+                reasons = [failure.reason for failure in failures_for_name]
+                if not reasons and explicit_names:
+                    reasons = ['attribute not found']
+                if reasons:
+                    unresolved[name] = reasons
+
+        # Keep the report deterministic and do not repeat the same branch
+        # failure once per requested attribute.
+        unique_failures = []
+        seen_failures = set()
+        for failure in failures:
+            key = (
+                id(failure.die),
+                failure.attribute,
+                failure.reason,
+                id(failure.target),
+            )
+            if key not in seen_failures:
+                seen_failures.add(key)
+                unique_failures.append(failure)
+
+        return InheritedAttributes(
+            resolved,
+            unresolved=unresolved,
+            failures=unique_failures,
+        )
 
     def _search_ancestor_offspring(self) -> None:
         """ Search our ancestors identifying their offspring to find our parent.

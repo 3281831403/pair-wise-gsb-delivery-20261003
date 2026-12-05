@@ -135,6 +135,12 @@ class DWARFInfo:
         # which path is stored in the debug_sup_sec or gnu_debugaltlink_sec.
         self.supplementary_dwarfinfo: DWARFInfo | None = None
 
+        # The object file name, when the DWARF information came from a file.
+        # DWARFInfo is also usable with in-memory sections, in which case this
+        # stays None. ELFFile fills it in for both primary and supplementary
+        # DWARF, which lets resolved attributes report their actual source.
+        self.filename: str | None = None
+
         # This is the DWARFStructs the context uses, so it doesn't depend on
         # DWARF format and address_size (these are determined per CU) - set them
         # to default values.
@@ -176,6 +182,24 @@ class DWARFInfo:
         """
         cu = self.get_CU_at(lut_entry.cu_ofs)
         return self.get_DIE_from_refaddr(lut_entry.die_ofs, cu)
+
+    @property
+    def file_name(self) -> str | None:
+        """Alias for :attr:`filename`."""
+        return self.filename
+
+    @file_name.setter
+    def file_name(self, value: str | None) -> None:
+        self.filename = value
+
+    @property
+    def path(self) -> str | None:
+        """Alias for :attr:`filename`."""
+        return self.filename
+
+    @path.setter
+    def path(self, value: str | None) -> None:
+        self.filename = value
 
     def get_DIE_from_refaddr(self, refaddr: int, cu: CompileUnit | None = None) -> DIE:
         """ Given a .debug_info section offset of a DIE, return the DIE.

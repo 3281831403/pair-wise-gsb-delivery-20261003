@@ -89,6 +89,11 @@ class ELFFile:
         stream_loader: Callable[[str], IO[bytes]] | None = None,
     ) -> None:
         self.stream = stream
+        self.filename = (
+            os.fsdecode(stream.name)
+            if isinstance(getattr(stream, 'name', None), (str, bytes, os.PathLike))
+            else None
+        )
         self.stream.seek(0, io.SEEK_END)
         self.stream_len = self.stream.tell()
 
@@ -116,7 +121,9 @@ class ELFFile:
         """
         # The returned ELFFile owns this stream for its own lifetime.
         stream = open(path, 'rb')  # noqa: SIM115
-        return ELFFile(stream, ELFFile.make_relative_loader(os.fsdecode(path)))
+        elffile = ELFFile(stream, ELFFile.make_relative_loader(os.fsdecode(path)))
+        elffile.filename = os.fsdecode(path)
+        return elffile
 
     @staticmethod
     def make_relative_loader(base_path: str) -> Callable[[str], IO[bytes]]:
@@ -392,6 +399,7 @@ class ELFFile:
                 gnu_debugaltlink_sec=debug_sections[gnu_debugaltlink_name],
                 debug_types_sec=debug_sections[debug_types_sec_name]
                 )
+        dwarfinfo.filename = self.filename
         if follow_links:
             dwarfinfo.supplementary_dwarfinfo = self.get_supplementary_dwarfinfo(dwarfinfo)
         return dwarfinfo
@@ -418,6 +426,8 @@ class ELFFile:
             stream = self.stream_loader(os.fsdecode(supfilepath))
             supelffile = ELFFile(stream)
             dwarf_info = supelffile.get_dwarf_info()
+            if dwarf_info.filename is None:
+                dwarf_info.filename = os.fsdecode(supfilepath)
             stream.close()
             return dwarf_info
         return None

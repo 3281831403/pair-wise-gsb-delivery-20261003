@@ -186,6 +186,29 @@ The [type references example](../examples/dwarf_type_references.py) demonstrates
 following these references through typedefs and other types, and displays both
 the stored values and the resolved DIE offsets.
 
+Inlined functions and declarations often keep only a few attributes on the
+entry you reached and inherit the rest through `DW_AT_abstract_origin` or
+`DW_AT_specification`. Use
+`die.get_inherited_attributes()` (or `die.get_attribute(name)`) to read such
+attributes. Each value is still an `AttributeValue`, with the added `source`
+field identifying the object file and the real DIE that supplied it:
+
+```python
+resolved = inline_die.get_inherited_attributes()
+for name, attr in resolved.items():
+    print(name, attr.value, attr.source.file, attr.source.die_offset)
+
+print(die.get_attribute('DW_AT_name').source)
+print(resolved.unresolved)          # attributes that could not be verified
+print(resolved.failed_references()) # cycles or broken reference branches
+```
+
+The resolver applies inheritance separately for every attribute, in the order
+local entry, abstract origin, specification. A present zero value is kept and
+does not inherit a replacement. A cycle or missing reference only disables that
+branch; other branches remain usable. The original `die.attributes` mapping
+and the direct `get_DIE_from_attribute()` lookup are unchanged.
+
 Contrary to ELF with its structured set of sections and segments, DWARF
 information is quite ad hoc for the special needs it serves. Each DWARF
 section contains different information that has to be decoded and
