@@ -122,6 +122,12 @@ class SH_FLAGS:
     SHF_MASKPROC=0xf0000000
 
 
+class GRP_FLAGS:
+    """ Flag values for the flags word of SHT_GROUP section data
+    """
+    GRP_COMDAT=0x1
+
+
 class RH_FLAGS:
     """ Flag values for the DT_MIPS_FLAGS dynamic table entries
     """

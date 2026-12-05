@@ -12,11 +12,12 @@ import io
 import os
 import struct
 import zlib
+from enum import Enum
 from functools import cached_property
 from io import BytesIO
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, NamedTuple
 
-from ..common.exceptions import ELFError, ELFParseError
+from ..common.exceptions import ELFError, ELFGroupError, ELFParseError
 from ..common.utils import elf_assert, struct_parse
 from ..dwarf.dwarf_util import _file_crc32
 from ..dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
@@ -28,6 +29,7 @@ from .hash import ELFHashSection, GNUHashSection
 from .relocation import RelocationHandler, RelocationSection, RelrRelocationSection
 from .sections import (
     ARMAttributesSection,
+    GroupSection,
     NoteSection,
     NullSection,
     RISCVAttributesSection,
@@ -48,6 +50,51 @@ if TYPE_CHECKING:
     from typing import Self
 
     from ..construct.lib.container import Container
+
+
+class SectionCatalogEntry(NamedTuple):
+    """ Section header metadata for catalog listings: real section index,
+        name, type and file offset. Obtained without reading section data.
+    """
+    index: int
+    name: str
+    type: str | int
+    offset: int
+
+
+class GroupMembership(Enum):
+    """ How a section relates to a COMDAT group declaration.
+    """
+    MEMBER = 'member'
+    NOT_MEMBER = 'not-member'
+    UNVERIFIED = 'unverified'
+
+
+class GroupClaim(NamedTuple):
+    """ One group's declaration about a section, as reported by the catalog.
+
+        group_index/symtab_index are the SHT_GROUP section and the symbol
+        table its header points to; signature is resolved from that symbol
+        table (None when unresolvable). member_index keeps the offending
+        group record for review when membership is UNVERIFIED because of an
+        invalid declaration.
+    """
+    group_index: int
+    symtab_index: int
+    signature: str | None
+    membership: GroupMembership
+    member_index: int | None
+    error: str | None
+
+
+class SectionCandidate(NamedTuple):
+    """ A catalog entry together with the group claims (sources) for it.
+    """
+    index: int
+    name: str
+    type: str | int
+    offset: int
+    claims: tuple[GroupClaim, ...]
 
 
 class ELFFile:
@@ -215,6 +262,131 @@ class ELFFile:
         """ Section existence check by name, without the overhead of parsing if found.
         """
         return section_name in self._section_name_map
+
+    def iter_section_catalog(self, name: str | None = None) -> Iterator[SectionCatalogEntry]:
+        """ Yield a SectionCatalogEntry for every section in the file, or
+            only for sections with the given name. Unlike
+            get_section_by_name, all same-named sections are listed with
+            their real section indices. Only section headers and the
+            section-name string table are read - never section data.
+        """
+        for i in range(self.num_sections()):
+            section_header = self._get_section_header(i)
+            section_name = self._get_section_name(section_header)
+            if name is None or section_name == name:
+                yield SectionCatalogEntry(
+                    index=i,
+                    name=section_name,
+                    type=section_header['sh_type'],
+                    offset=section_header['sh_offset'])
+
+    def get_section_candidates(self, name: str) -> list[SectionCandidate]:
+        """ List all sections named |name| with their real indices, each
+            annotated with a GroupClaim per SHT_GROUP section in the file.
+            A claim is MEMBER or NOT_MEMBER when the group records are
+            valid, UNVERIFIED when the group declaration is invalid (e.g.
+            a record points at a section that doesn't exist) and membership
+            cannot be confirmed either way.
+        """
+        headers = [self._get_section_header(i) for i in range(self.num_sections())]
+        names = [self._get_section_name(header) for header in headers]
+        group_indices = [
+            i for i, header in enumerate(headers)
+            if header['sh_type'] == 'SHT_GROUP']
+        candidates = []
+        for i, section_name in enumerate(names):
+            if section_name != name:
+                continue
+            claims = tuple(
+                self._group_claim(i, group_index, headers[group_index])
+                for group_index in group_indices)
+            candidates.append(SectionCandidate(
+                index=i,
+                name=section_name,
+                type=headers[i]['sh_type'],
+                offset=headers[i]['sh_offset'],
+                claims=claims))
+        return candidates
+
+    def get_section_in_group(
+        self,
+        name: str,
+        signature: str,
+        symtab_index: int | None = None,
+    ) -> Section | None:
+        """ Select one of possibly several same-named sections by COMDAT
+            group. The signature is resolved from the symbol table each
+            group's header actually points to; when |symtab_index| is
+            given, only groups associated with that symbol table are
+            considered. Returns the member Section named |name|, or None
+            if no matching group declares one.
+
+            Once a group matches the query its declaration is authoritative:
+            if its records are invalid, ELFGroupError is raised (carrying
+            the group and member indices) instead of deferring to another
+            group that happens to have the same signature.
+        """
+        for group_index in range(self.num_sections()):
+            group_header = self._get_section_header(group_index)
+            if group_header['sh_type'] != 'SHT_GROUP':
+                continue
+            if symtab_index is not None and group_header['sh_link'] != symtab_index:
+                continue
+            group = GroupSection(
+                group_header, self._get_section_name(group_header), self)
+            try:
+                group_signature = group.signature
+            except ELFError:
+                # The signature cannot be resolved, so this group cannot
+                # claim ownership for a signature-based query.
+                continue
+            if group_signature != signature:
+                continue
+            member_indices = group.member_indices()
+            for member_index in member_indices:
+                if not 0 <= member_index < self.num_sections():
+                    raise ELFGroupError(
+                        f'Group section #{group_index} declares member '
+                        f'section #{member_index}, but the file has '
+                        f'{self.num_sections()} sections',
+                        group_index=group_index,
+                        member_index=member_index)
+            for member_index in member_indices:
+                member_header = self._get_section_header(member_index)
+                if self._get_section_name(member_header) == name:
+                    return self._make_section(member_header)
+            return None
+        return None
+
+    def _group_claim(
+        self,
+        candidate_index: int,
+        group_index: int,
+        group_header: Container,
+    ) -> GroupClaim:
+        """ Evaluate one group's declaration against a candidate section.
+        """
+        symtab_index: int = group_header['sh_link']
+        group = GroupSection(
+            group_header, self._get_section_name(group_header), self)
+        try:
+            signature: str | None = group.signature
+        except ELFError as ex:
+            return GroupClaim(
+                group_index, symtab_index, None,
+                GroupMembership.UNVERIFIED, None, str(ex))
+        member_indices = group.member_indices()
+        for member_index in member_indices:
+            if not 0 <= member_index < self.num_sections():
+                return GroupClaim(
+                    group_index, symtab_index, signature,
+                    GroupMembership.UNVERIFIED, member_index,
+                    f'Group record points at section #{member_index}, but '
+                    f'the file has {self.num_sections()} sections')
+        membership = (GroupMembership.MEMBER if candidate_index in member_indices
+                      else GroupMembership.NOT_MEMBER)
+        return GroupClaim(
+            group_index, symtab_index, signature, membership, None, None)
 
     def iter_sections(self, type: str | None = None) -> Iterator[Section]:
         """ Yield all the sections in the file. If the optional |type|
@@ -752,6 +924,8 @@ class ELFFile:
             return StringTableSection(section_header, name, self)
         elif sectype == 'SHT_NULL':
             return NullSection(section_header, name, self)
+        elif sectype == 'SHT_GROUP':
+            return GroupSection(section_header, name, self)
         elif sectype in ('SHT_SYMTAB', 'SHT_DYNSYM', 'SHT_SUNW_LDYNSYM'):
             return self._make_symbol_table_section(section_header, name)
         elif sectype == 'SHT_SYMTAB_SHNDX':

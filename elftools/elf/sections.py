@@ -169,6 +169,47 @@ class NullSection(Section):
         return True
 
 
+class GroupSection(Section):
+    """ ELF SHT_GROUP section: COMDAT group membership records.
+
+        The section data is an array of Elf_Word entries. The first entry
+        holds flags (GRP_COMDAT etc.); each remaining entry is the index of
+        a member section of the group. The group signature is the name of
+        the symbol at index sh_info in the symbol table the section header
+        points to with sh_link.
+    """
+    def _words(self) -> Iterator[int]:
+        """ Yield the raw Elf_Word entries of the group data.
+        """
+        word = self.structs.Elf_word('')
+        offset: int = self['sh_offset']
+        end = offset + self['sh_size']
+        while offset < end:
+            yield struct_parse(word, self.stream, stream_pos=offset)
+            offset += word.sizeof()
+
+    @property
+    def flags(self) -> int:
+        """ The flags word of the group (e.g. GRP_COMDAT).
+        """
+        for word in self._words():
+            return word
+        raise ELFParseError(f'Group section {self.name!r} has no flags word')
+
+    def member_indices(self) -> list[int]:
+        """ The section indices of the group members, per the group records.
+        """
+        return list(self._words())[1:]
+
+    @property
+    def signature(self) -> str:
+        """ The group signature: the name of symbol sh_info in the symbol
+            table this group's header points to with sh_link.
+        """
+        symtab = self.elffile._get_linked_symtab_section(self['sh_link'])
+        return symtab.get_symbol(self['sh_info']).name
+
+
 class StringTableSection(Section):
     """ ELF string table section.
     """
