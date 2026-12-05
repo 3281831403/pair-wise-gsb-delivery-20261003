@@ -216,3 +216,137 @@ def test_multiple_loops() -> None:
         match="This AsyncLimiter instance is being re-used across loops.",
     ):
         asyncio.run(task())
+
+
+async def test_reservation_settle_returns_unused_capacity() -> None:
+    limiter = AsyncLimiter(10, 10)  # 1 unit of capacity per second
+    with MockLoopTime() as mocked_time:
+        # reserve 5 up front, then a regular acquire of 3
+        reservation = await limiter.reserve(5)
+        await limiter.acquire(3)
+        assert not limiter.has_capacity(3)
+
+        mocked_time.current_time = 2  # 2 units drip out of the bucket
+        result = reservation.settle(2)
+
+        # the 2 leaked units are attributed to the oldest entry, the
+        # reservation, so of the 5 reserved only 3 remain; 2 are kept as
+        # used and the 1 unused, unleaked unit is returned to the limiter
+        assert result.amount == 5
+        assert result.used == 2
+        assert result.returned == 1
+        assert result.leaked == 2
+        assert not result.cancelled
+        assert reservation.result is result
+        assert not reservation.pending
+
+        # level is 5: 2 kept by the settlement plus the regular 3
+        assert limiter.has_capacity(5)
+        assert not limiter.has_capacity(6)
+        # the regular acquire's bookkeeping was not clobbered
+        assert [entry.remaining for entry in limiter._entries] == [2, 3]
+
+
+async def test_reservation_settle_is_idempotent() -> None:
+    limiter = AsyncLimiter(10, 10)
+    with MockLoopTime():
+        reservation = await limiter.reserve(5)
+        result = reservation.settle(2)
+        level = limiter._level
+
+        # submitting the same outcome again changes nothing
+        assert reservation.settle(2) is result
+        # nor does a (retried) cancellation re-use the reservation
+        assert reservation.cancel() is result
+        assert limiter._level == level
+        assert [entry.remaining for entry in limiter._entries] == [2]
+
+
+@pytest.mark.parametrize("decision", ["settle", "cancel"])
+async def test_reservation_first_decision_wins(decision: str) -> None:
+    limiter = AsyncLimiter(10, 10)
+    with MockLoopTime():
+        reservation = await limiter.reserve(4)
+
+        if decision == "settle":
+            result = reservation.settle(3)
+            assert not result.cancelled
+            assert result.used == 3
+            assert result.returned == 1
+            assert reservation.cancel() is result
+        else:
+            result = reservation.cancel()
+            assert result.cancelled
+            assert result.used == 0
+            assert result.returned == 4
+            assert reservation.settle(3) is result
+
+        # the losing call did not alter the bucket level
+        assert limiter._level == result.used
+
+
+async def test_reservation_fifo_leak_attribution() -> None:
+    limiter = AsyncLimiter(10, 10)  # 1 unit of capacity per second
+    with MockLoopTime() as mocked_time:
+        first = await limiter.reserve(4)
+        second = await limiter.reserve(4)
+
+        mocked_time.current_time = 3  # 3 units drip out of the bucket
+        limiter.has_capacity()  # trigger the leak
+
+        # leaked capacity comes out of the oldest reservation first
+        assert first.leaked == 3
+        assert second.leaked == 0
+        assert first.remaining == 1
+        assert second.remaining == 4
+
+        # the first reservation can no longer count leaked capacity as used
+        first_result = first.settle(4)
+        assert first_result.used == 1
+        assert first_result.returned == 0
+        assert first_result.leaked == 3
+
+        # the second reservation is unaffected and returns its unused part
+        second_result = second.settle(2)
+        assert second_result.used == 2
+        assert second_result.returned == 2
+        assert second_result.leaked == 0
+
+        # 3 kept in total (1 + 2), 2 returned to the limiter
+        assert limiter._level == 3
+        assert limiter.has_capacity(7)
+        assert not limiter.has_capacity(8)
+
+
+async def test_reservation_cancel_returns_capacity_to_waiter() -> None:
+    limiter = AsyncLimiter(5, 10)
+    with MockLoopTime():
+        reservation = await limiter.reserve(5)
+
+        # a regular acquire now has to wait for capacity
+        task = asyncio.ensure_future(limiter.acquire(3))
+        pending = await wait_for_n_done([task], 0)
+        assert pending
+
+        # settling with 2 used returns 3, which goes to the waiting task
+        result = reservation.settle(2)
+        assert result.returned == 3
+        pending = await wait_for_n_done([task], 1)
+        assert not pending
+
+
+@pytest.mark.parametrize("amount", [-1, float("-inf"), float("nan"), 42])
+async def test_reserve_boundary_checks(amount: float) -> None:
+    limiter = AsyncLimiter(1)
+    with pytest.raises(ValueError):
+        await limiter.reserve(amount)
+
+
+@pytest.mark.parametrize("used", [-1, float("-inf"), float("nan"), 42])
+async def test_reservation_settle_boundary_checks(used: float) -> None:
+    limiter = AsyncLimiter(10)
+    reservation = await limiter.reserve(5)
+    with pytest.raises(ValueError):
+        reservation.settle(used)
+    # a failed settle leaves the reservation open
+    assert reservation.pending

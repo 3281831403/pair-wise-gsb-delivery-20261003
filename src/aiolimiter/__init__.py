@@ -4,7 +4,7 @@
 
 from importlib.metadata import version
 
-from .leakybucket import AsyncLimiter
+from .leakybucket import AsyncLimiter, Reservation, ReservationResult
 
 __version__ = version("aiolimiter")
-__all__ = ["AsyncLimiter"]
+__all__ = ["AsyncLimiter", "Reservation", "ReservationResult"]
