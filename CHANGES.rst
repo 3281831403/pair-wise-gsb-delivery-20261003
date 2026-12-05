@@ -3,6 +3,16 @@ Version 1.10.0
 
 Unreleased
 
+-   Add an optional concurrent async dispatch mode. ``Signal.send_concurrent``
+    and ``send_async(..., concurrent=True)`` run matching receivers with a
+    bounded ``max_concurrency``, an independent ``timeout`` per receiver, and
+    return a :class:`DispatchReport` of :class:`ReceiverOutcome` values keyed
+    by emission-time receiver identity. A timed-out receiver releases its slot
+    without cancelling independent receivers. Caller cancellation awaits
+    started calls and reports queued receivers as ``not_started``. Sync
+    receivers join through the existing ``_sync_wrapper`` hook, and the
+    default sequential dispatch behavior is unchanged.
+
 
 Version 1.9.0
 -------------

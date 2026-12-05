@@ -334,6 +334,73 @@ event loop the following example can be used:
    await sig.send(_async_wrapper=wrapper)
 
 
+Concurrent async dispatch
+-------------------------
+
+:meth:`Signal.send_async` awaits receivers one at a time in dispatch order,
+so one slow receiver delays the outcomes of every receiver after it.
+Monitoring that only needs each receiver's own result can opt in to
+:meth:`Signal.send_concurrent`, which snapshots the receivers for one
+emission and dispatches them together:
+
+.. code-block:: python
+
+   report = await sig.send_concurrent(
+       sender,
+       timeout=2.0,          # each receiver gets its own deadline
+       max_concurrency=4,    # at most four receivers run at once
+       _sync_wrapper=wrapper,
+   )
+
+   for outcome in report:
+       if outcome.is_success:
+           print(outcome.receiver, outcome.value)
+       elif outcome.is_timeout:
+           print(outcome.receiver, "timed out")
+       else:
+           print(outcome.receiver, outcome.error)
+
+The concurrent mode can also be selected through
+``send_async(..., concurrent=True)`` or by passing a concurrent-only option
+such as ``timeout`` or ``max_concurrency`` to ``send_async``. Without a
+selection, ``send_async`` keeps its original sequential behavior.
+``parallel`` is an alias for ``concurrent``, ``concurrency`` is an alias for
+``max_concurrency``, and ``per_receiver_timeout`` is an alias for
+``timeout``.
+
+Each receiver has an independent deadline. When one receiver's deadline
+expires, only that receiver's call is cancelled, its outcome is recorded as
+``timeout``, and its concurrency slot is released so a queued receiver can
+start. An exception raised by one receiver is recorded as an ``error``
+outcome and does not interrupt the other receivers.
+
+The report is bounded to this one emission. :attr:`DispatchReport.outcomes`
+keeps the emission snapshot order; :attr:`DispatchReport.completion_order`
+shows the order in which the outcomes actually settled.
+:meth:`DispatchReport.by_receiver` and ``report[receiver]`` correlate an
+outcome with the exact receiver object selected at emission time. A receiver
+connected to both :data:`ANY` and the explicit sender is still called only
+once.
+
+Pass ``timeout_for`` to give individual receivers their own deadlines:
+
+.. code-block:: python
+
+   def deadline_for(receiver):
+       return 0.5 if receiver is slow_receiver else None
+
+   report = await sig.send_concurrent(
+       sender, timeout_for=deadline_for, max_concurrency=2
+   )
+
+Cancellation is part of the report contract. Set an :class:`asyncio.Event`
+passed as ``cancel_event``, or cancel the task awaiting the dispatch. No
+additional receivers are admitted, started calls are cancelled and awaited
+so their cleanup runs, and receivers that never reached a slot are recorded
+as ``not_started``. The finalized report is returned and lists those items
+through :attr:`DispatchReport.not_started`.
+
+
 Call receivers in order of registration
 ---------------------------------------
 
@@ -367,6 +434,12 @@ Basic Signals
     Symbol for "any sender".
 
 .. autoclass:: Signal
+   :members:
+
+.. autoclass:: DispatchReport
+   :members:
+
+.. autoclass:: ReceiverOutcome
    :members:
 
 Named Signals
