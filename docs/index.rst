@@ -369,6 +369,9 @@ Basic Signals
 .. autoclass:: Signal
    :members:
 
+.. autoclass:: blinker.BookkeepingCleanupReport
+   :members:
+
 Named Signals
 +++++++++++++
 

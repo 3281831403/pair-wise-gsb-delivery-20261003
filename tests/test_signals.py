@@ -4,6 +4,7 @@ import collections.abc as c
 import gc
 import sys
 import typing as t
+from collections import defaultdict
 
 import pytest
 
@@ -498,3 +499,220 @@ def test_int_sender() -> None:
     assert count == 1
     sig.send(int("123456789"))  # Force different instance with same value.
     assert count == 2
+
+
+def test_bounded_bookkeeping_report_and_reactivation() -> None:
+    log: list[t.Any] = []
+
+    def received(sender: t.Any) -> str:
+        log.append(sender)
+        return "delivered"
+
+    sig = blinker.Signal()
+
+    for name in ("A", "B", "C", "D"):
+        sig.connect(received, sender=name, weak=False)
+        sig.disconnect(received, sender=name)
+
+    preview = sig.cleanup_bookkeeping(limit=0)
+    assert preview.round == 1
+    assert preview.removed_count == 0
+    assert preview.pending_senders == ("A", "B", "C", "D")
+    assert preview.pending_receivers == (id(received),)
+
+    # A was empty when the cleanup scope was observed, then became live again
+    # before the bounded round reached its old candidate.
+    sig.connect(received, sender="A", weak=False)
+    first = sig.cleanup_bookkeeping(limit=2)
+
+    assert first.removed_senders == ("B", "C")
+    assert first.pending_senders == ("D",)
+    assert first.pending_receivers == ()
+
+    assert list(sig.receivers_for("A")) == [received]
+    assert sig.has_receivers_for("A")
+    assert sig._by_receiver[id(received)] == {"A"}
+    assert sig.send("A") == [(received, "delivered")]
+    assert log == ["A"]
+
+    for name in ("E", "F"):
+        sig.connect(received, sender=name, weak=False)
+        sig.disconnect(received, sender=name)
+
+    second = sig.cleanup_bookkeeping(limit=3)
+    assert second.removed_senders == ("D", "E", "F")
+    assert second.pending_count == 0
+    assert sig.send("A") == [(received, "delivered")]
+    assert log == ["A", "A"]
+    assert not [bucket for bucket in sig._by_sender.values() if not bucket]
+
+
+def test_bookkeeping_reentrant_registration_before_and_after_pop() -> None:
+    log: list[t.Any] = []
+
+    def received(sender: t.Any) -> str:
+        log.append(sender)
+        return "delivered"
+
+    for before_pop in (True, False):
+        sig = blinker.Signal()
+
+        for name in ("sample", "other", "late"):
+            sig.connect(received, sender=name, weak=False)
+            sig.disconnect(received, sender=name)
+
+        class ReentrantSenderIndex(defaultdict):  # type: ignore[type-arg]
+            armed = True
+            before_pop = True
+
+            def pop(self, key: t.Any, *args: t.Any) -> t.Any:
+                if self.armed and key == "sample":
+                    self.armed = False
+
+                    if self.before_pop:
+                        sig.connect(received, sender="sample", weak=False)
+
+                value = super().pop(key, *args)
+
+                if self.before_pop is False and key == "sample":
+                    sig.connect(received, sender="sample", weak=False)
+
+                return value
+
+        current = sig._by_sender
+        reentrant_index = ReentrantSenderIndex(current.default_factory, current)
+        reentrant_index.before_pop = before_pop
+        sig._by_sender = reentrant_index
+        report = sig._cleanup_bookkeeping()
+
+        assert report.reactivated_senders == ("sample",)
+        assert set(report.removed_senders) == {"other", "late"}
+        assert sig._by_sender["sample"] == {id(received)}
+        assert sig._by_receiver[id(received)] == {"sample"}
+        assert not [bucket for bucket in sig._by_sender.values() if not bucket]
+        assert sig.send("sample") == [(received, "delivered")]
+
+    assert log == ["sample", "sample"]
+
+
+def test_weakref_cleanup_interleaves_with_bookkeeping_candidates() -> None:
+    log: list[t.Any] = []
+
+    def received(sender: t.Any) -> str:
+        log.append(sender)
+        return "delivered"
+
+    class Sender:
+        pass
+
+    sig = blinker.Signal()
+    weak_sender = Sender()
+    surviving_sender = Sender()
+
+    sig.connect(received, sender=weak_sender, weak=False)
+    sig.connect(received, sender=surviving_sender, weak=False)
+    sig.disconnect(received, sender=weak_sender)
+    sig.disconnect(received, sender=surviving_sender)
+
+    del weak_sender
+    collect_acyclic_refs()
+
+    preview = sig.cleanup_bookkeeping(limit=0)
+    assert preview.pending_senders == (id(surviving_sender),)
+
+    round_ = sig.cleanup_bookkeeping(limit=1)
+    assert round_.removed_senders == (id(surviving_sender),)
+
+    def ephemeral(sender: t.Any) -> None:
+        log.append(("weak", sender))
+
+    sig.connect(ephemeral, sender="weak-receiver", weak=True)
+    del ephemeral
+    collect_acyclic_refs()
+
+    assert sig.cleanup_bookkeeping(limit=0).pending_senders == ("weak-receiver",)
+    sig.cleanup_bookkeeping(limit=1)
+    assert not [bucket for bucket in sig._by_sender.values() if not bucket]
+
+    sig.connect(received, sender="after", weak=False)
+    assert sig.send("after") == [(received, "delivered")]
+
+
+def test_cleaned_key_lookups_do_not_create_empty_buckets() -> None:
+    log: list[t.Any] = []
+
+    def received(sender: t.Any) -> str:
+        log.append(sender)
+        return "delivered"
+
+    sig = blinker.Signal()
+    sig.connect(received, sender="gone", weak=False)
+    sig.connect(received, sender="kept", weak=False)
+    sig.disconnect(received, sender="gone")
+
+    report = sig.cleanup_bookkeeping(limit=10)
+    assert report.removed_senders == ("gone",)
+
+    senders_before = dict(sig._by_sender)
+    receivers_before = dict(sig._by_receiver)
+
+    assert list(sig.receivers_for("gone")) == []
+    assert sig.has_receivers_for("gone") is False
+    assert sig.send("gone") == []
+    assert list(sig.receivers_for("never-seen")) == []
+    assert sig.has_receivers_for("never-seen") is False
+
+    assert dict(sig._by_sender) == senders_before
+    assert dict(sig._by_receiver) == receivers_before
+    assert "gone" not in sig._by_sender
+    assert blinker.base.ANY_ID not in sig._by_sender
+
+    follow_up = sig.cleanup_bookkeeping(limit=0)
+    assert follow_up.removed_count == 0
+    assert follow_up.pending_count == 0
+    assert sig.send("kept") == [(received, "delivered")]
+
+
+def test_empty_candidates_and_unknown_disconnect_create_no_records() -> None:
+    sig = blinker.Signal()
+
+    report = sig.cleanup_bookkeeping(limit=10, candidates=[])
+    assert report.removed_count == 0
+    assert report.pending_count == 0
+    assert sig._by_sender == {}
+    assert sig._by_receiver == {}
+
+    preview = sig.cleanup_bookkeeping(limit=0)
+    assert preview.removed_count == 0
+    assert preview.pending_count == 0
+    assert sig._by_sender == {}
+    assert sig._by_receiver == {}
+
+    def orphan_receiver(sender: t.Any) -> None:
+        return None
+
+    sig.disconnect(orphan_receiver, sender="unknown")
+    assert sig._by_sender == {}
+    assert sig._by_receiver == {}
+    assert sig.receivers == {}
+
+
+def test_legacy_full_bookkeeping_reclaims_and_reports() -> None:
+    def received(sender: t.Any) -> None:
+        return None
+
+    sig = blinker.Signal()
+
+    class Sender:
+        pass
+
+    sender = Sender()
+    sender_id = id(sender)
+    sig.connect(received, sender=sender, weak=False)
+    sig.disconnect(received, sender=sender)
+
+    report = sig._cleanup_bookkeeping()
+    assert report.removed_senders == (sender_id,)
+    assert report.pending_count == 0
+    assert sig._by_sender == {}
+    assert not sig._by_receiver

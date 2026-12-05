@@ -6,6 +6,7 @@ import typing as t
 import weakref
 from collections import defaultdict
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import cached_property
 from inspect import iscoroutinefunction
 
@@ -19,6 +20,54 @@ ANY = Symbol("ANY")
 """Symbol for "any sender"."""
 
 ANY_ID = 0
+
+
+@dataclass(frozen=True)
+class BookkeepingCleanupReport:
+    """The result of one empty-index bookkeeping cleanup round.
+
+    ``removed_*`` contains the index keys that were actually deleted.
+    ``reactivated_*`` contains candidates that held a live bucket again when
+    they were reached, so they were kept. ``pending_*`` contains candidates
+    deferred until a later bounded round.
+    """
+
+    round: int
+    limit: int | None
+    removed_senders: tuple[c.Hashable, ...]
+    removed_receivers: tuple[c.Hashable, ...]
+    reactivated_senders: tuple[c.Hashable, ...]
+    reactivated_receivers: tuple[c.Hashable, ...]
+    pending_senders: tuple[c.Hashable, ...]
+    pending_receivers: tuple[c.Hashable, ...]
+
+    @property
+    def removed_count(self) -> int:
+        """Number of index keys reclaimed."""
+        return len(self.removed_senders) + len(self.removed_receivers)
+
+    @property
+    def reactivated_count(self) -> int:
+        """Number of candidates retained because they were live again."""
+        return len(self.reactivated_senders) + len(self.reactivated_receivers)
+
+    @property
+    def pending_count(self) -> int:
+        """Number of candidates deferred to a later round."""
+        return len(self.pending_senders) + len(self.pending_receivers)
+
+    def as_dict(self) -> dict[str, t.Any]:
+        """Return the report as a JSON-friendly mapping."""
+        return {
+            "round": self.round,
+            "limit": self.limit,
+            "removed_senders": list(self.removed_senders),
+            "removed_receivers": list(self.removed_receivers),
+            "reactivated_senders": list(self.reactivated_senders),
+            "reactivated_receivers": list(self.reactivated_receivers),
+            "pending_senders": list(self.pending_senders),
+            "pending_receivers": list(self.pending_receivers),
+        }
 
 
 class Signal:
@@ -87,6 +136,13 @@ class Signal:
         self._by_receiver: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._by_sender: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._weak_senders: dict[t.Any, weakref.ref[t.Any]] = {}
+        # Ordered sets of index keys whose buckets became empty. A dict is
+        # used instead of a deque so a key is queued at most once while still
+        # preserving first-seen order. Candidates are checked against the live
+        # bucket again immediately before removal.
+        self._pending_senders: dict[c.Hashable, None] = {}
+        self._pending_receivers: dict[c.Hashable, None] = {}
+        self._cleanup_round: int = 0
 
     def connect(self, receiver: F, sender: t.Any = ANY, weak: bool = True) -> F:
         """Connect ``receiver`` to be called when the signal is sent by
@@ -116,6 +172,8 @@ class Signal:
 
         self._by_sender[sender_id].add(receiver_id)
         self._by_receiver[receiver_id].add(sender_id)
+        self._pending_senders.pop(sender_id, None)
+        self._pending_receivers.pop(receiver_id, None)
 
         if sender is not ANY and sender_id not in self._weak_senders:
             # store a cleanup for weakref-able senders
@@ -315,13 +373,13 @@ class Signal:
         if not self.receivers:
             return False
 
-        if self._by_sender[ANY_ID]:
+        if self._by_sender.get(ANY_ID):
             return True
 
         if sender is ANY:
             return False
 
-        return make_id(sender) in self._by_sender
+        return bool(self._by_sender.get(make_id(sender)))
 
     def receivers_for(
         self, sender: t.Any
@@ -339,10 +397,19 @@ class Signal:
 
         sender_id = make_id(sender)
 
-        if sender_id in self._by_sender:
-            ids = self._by_sender[ANY_ID] | self._by_sender[sender_id]
+        any_bucket = self._by_sender.get(ANY_ID)
+        sender_bucket = self._by_sender.get(sender_id)
+
+        if any_bucket is None:
+            ids = (
+                sender_bucket.copy()
+                if sender_bucket is not None
+                else self.set_class()
+            )
+        elif sender_bucket is None:
+            ids = any_bucket.copy()
         else:
-            ids = self._by_sender[ANY_ID].copy()
+            ids = any_bucket | sender_bucket
 
         for receiver_id in ids:
             receiver = self.receivers.get(receiver_id)
@@ -387,14 +454,38 @@ class Signal:
 
     def _disconnect(self, receiver_id: c.Hashable, sender_id: c.Hashable) -> None:
         if sender_id == ANY_ID:
-            if self._by_receiver.pop(receiver_id, None) is not None:
-                for bucket in self._by_sender.values():
+            sender_ids = self._by_receiver.pop(receiver_id, None)
+            self._pending_receivers.pop(receiver_id, None)
+
+            if sender_ids is not None:
+                for indexed_sender_id in sender_ids:
+                    bucket = self._by_sender.get(indexed_sender_id)
+
+                    if bucket is None:
+                        continue
+
                     bucket.discard(receiver_id)
+
+                    if not bucket:
+                        self._pending_senders.setdefault(indexed_sender_id, None)
 
             self.receivers.pop(receiver_id, None)
         else:
-            self._by_sender[sender_id].discard(receiver_id)
-            self._by_receiver[receiver_id].discard(sender_id)
+            sender_bucket = self._by_sender.get(sender_id)
+
+            if sender_bucket is not None:
+                sender_bucket.discard(receiver_id)
+
+                if not sender_bucket:
+                    self._pending_senders.setdefault(sender_id, None)
+
+            receiver_bucket = self._by_receiver.get(receiver_id)
+
+            if receiver_bucket is not None:
+                receiver_bucket.discard(sender_id)
+
+                if not receiver_bucket:
+                    self._pending_receivers.setdefault(receiver_id, None)
 
     def _make_cleanup_receiver(
         self, receiver_id: c.Hashable
@@ -406,7 +497,7 @@ class Signal:
         def cleanup(ref: weakref.ref[c.Callable[..., t.Any]]) -> None:
             # If the interpreter is shutting down, disconnecting can result in a
             # weird ignored exception. Don't call it in that case.
-            if not sys.is_finalizing():
+            if not sys.is_finalizing() and self.receivers.get(receiver_id) is ref:
                 self._disconnect(receiver_id, ANY_ID)
 
         return cleanup
@@ -421,13 +512,187 @@ class Signal:
 
         def cleanup(ref: weakref.ref[t.Any]) -> None:
             self._weak_senders.pop(sender_id, None)
+            self._pending_senders.pop(sender_id, None)
+            sender_bucket = self._by_sender.pop(sender_id, None)
 
-            for receiver_id in self._by_sender.pop(sender_id, ()):
-                self._by_receiver[receiver_id].discard(sender_id)
+            if sender_bucket is None:
+                return
+
+            for receiver_id in sender_bucket:
+                receiver_bucket = self._by_receiver.get(receiver_id)
+
+                if receiver_bucket is None:
+                    continue
+
+                receiver_bucket.discard(sender_id)
+
+                if not receiver_bucket:
+                    self._pending_receivers.setdefault(receiver_id, None)
 
         return cleanup
 
-    def _cleanup_bookkeeping(self) -> None:
+    def cleanup_bookkeeping(
+        self,
+        limit: int | None = 64,
+        *,
+        candidates: c.Iterable[t.Any] | None = None,
+    ) -> BookkeepingCleanupReport:
+        """Reclaim empty sender and receiver index buckets in a bounded round.
+
+        A key is queued when its index bucket becomes empty. Each call
+        processes at most ``limit`` queued keys, so a long-running process can
+        perform a little maintenance at a time without scanning all active
+        receivers. Use ``limit=None`` to drain the queue, or ``limit=0`` to
+        inspect its current scope without changing any bucket.
+
+        ``candidates`` optionally adds sender objects or names to the queue.
+        They are matched with the same identity rules as :meth:`connect`.
+        Passing an empty iterable performs no index work.
+
+        Every candidate is checked against its live bucket immediately before
+        removal. If the key gained a connection after it was queued, the live
+        bucket is kept, so the new connection remains in both indexes and can
+        still dispatch.
+
+        :param limit: Maximum number of candidates to process. Defaults to a
+            small bounded round. ``None`` drains the queue.
+        :param candidates: Optional senders to queue for this round.
+        :return: A report of removed, reactivated, and pending index keys.
+
+        This method is not threadsafe, matching
+        :meth:`_cleanup_bookkeeping`.
+        """
+        if limit is not None and (
+            not isinstance(limit, int) or isinstance(limit, bool) or limit < 0
+        ):
+            raise ValueError("limit must be a non-negative integer or None")
+
+        self._cleanup_round += 1
+
+        if candidates is not None:
+            for candidate in candidates:
+                sender_id = ANY_ID if candidate is ANY else make_id(candidate)
+                bucket = self._by_sender.get(sender_id)
+
+                if bucket is not None and not bucket:
+                    self._pending_senders.setdefault(sender_id, None)
+
+        removed_senders: list[c.Hashable] = []
+        removed_receivers: list[c.Hashable] = []
+        reactivated_senders: list[c.Hashable] = []
+        reactivated_receivers: list[c.Hashable] = []
+        budget = limit
+
+        def take_budget() -> bool:
+            nonlocal budget
+
+            if budget is None:
+                return True
+
+            if budget == 0:
+                return False
+
+            budget -= 1
+            return True
+
+        while self._pending_senders and take_budget():
+            sender_id = next(iter(self._pending_senders))
+            self._pending_senders.pop(sender_id, None)
+            outcome = self._reclaim_sender_bucket(sender_id)
+
+            if outcome == "removed":
+                removed_senders.append(sender_id)
+            elif outcome in {"active", "reactivated"}:
+                reactivated_senders.append(sender_id)
+
+        while self._pending_receivers and take_budget():
+            receiver_id = next(iter(self._pending_receivers))
+            self._pending_receivers.pop(receiver_id, None)
+            outcome = self._reclaim_receiver_bucket(receiver_id)
+
+            if outcome == "removed":
+                removed_receivers.append(receiver_id)
+            elif outcome in {"active", "reactivated"}:
+                reactivated_receivers.append(receiver_id)
+
+        return BookkeepingCleanupReport(
+            round=self._cleanup_round,
+            limit=limit,
+            removed_senders=tuple(removed_senders),
+            removed_receivers=tuple(removed_receivers),
+            reactivated_senders=tuple(reactivated_senders),
+            reactivated_receivers=tuple(reactivated_receivers),
+            pending_senders=tuple(self._pending_senders),
+            pending_receivers=tuple(self._pending_receivers),
+        )
+
+    def _reclaim_sender_bucket(self, sender_id: c.Hashable) -> str:
+        """Reclaim an empty sender bucket unless it became live again."""
+        bucket = self._by_sender.get(sender_id)
+
+        if bucket is None:
+            return "absent"
+
+        if bucket:
+            return "active"
+
+        popped = self._by_sender.pop(sender_id, None)
+
+        if popped is None:
+            return "absent"
+
+        live = self._by_sender.get(sender_id)
+
+        if live is not None:
+            if popped:
+                live.update(popped)
+
+            return "reactivated"
+
+        if popped:
+            # A registration that ran while the key was being detached added
+            # edges to the old bucket object. Restore it instead of reporting
+            # a deletion that would break the new connection.
+            self._by_sender[sender_id] = popped
+            return "reactivated"
+
+        return "removed"
+
+    def _reclaim_receiver_bucket(self, receiver_id: c.Hashable) -> str:
+        """Reclaim an empty receiver bucket unless it became live again."""
+        bucket = self._by_receiver.get(receiver_id)
+
+        if bucket is None:
+            return "absent"
+
+        if bucket:
+            return "active"
+
+        popped = self._by_receiver.pop(receiver_id, None)
+
+        if popped is None:
+            return "absent"
+
+        live = self._by_receiver.get(receiver_id)
+
+        if live is not None:
+            if popped:
+                live.update(popped)
+
+            return "reactivated"
+
+        if popped:
+            self._by_receiver[receiver_id] = popped
+            return "reactivated"
+
+        return "removed"
+
+    def _cleanup_bookkeeping(
+        self,
+        limit: int | None = None,
+        *,
+        candidates: c.Iterable[t.Any] | None = None,
+    ) -> BookkeepingCleanupReport:
         """Prune unused sender/receiver bookkeeping. Not threadsafe.
 
         Connecting & disconnecting leaves behind a small amount of bookkeeping
@@ -447,11 +712,67 @@ class Signal:
         connecting that same pair. If you are in the highly dynamic, unique
         receiver/sender situation that has lead you to this method, that failure
         mode is perhaps not a big deal for you.
+
+        This is the manual, unbounded sweep. For a bounded round with a
+        progress report, use :meth:`cleanup_bookkeeping`. Both entry points
+        check a bucket again immediately before removing it, so a connection
+        registered after an empty bucket was observed is not lost.
         """
-        for mapping in (self._by_sender, self._by_receiver):
-            for ident, bucket in list(mapping.items()):
-                if not bucket:
-                    mapping.pop(ident, None)
+        if limit is not None or candidates is not None:
+            return self.cleanup_bookkeeping(limit=limit, candidates=candidates)
+
+        self._cleanup_round += 1
+        removed_senders: list[c.Hashable] = []
+        removed_receivers: list[c.Hashable] = []
+        reactivated_senders: list[c.Hashable] = []
+        reactivated_receivers: list[c.Hashable] = []
+
+        for sender_id in list(self._by_sender):
+            outcome = self._reclaim_sender_bucket(sender_id)
+
+            if outcome == "removed":
+                removed_senders.append(sender_id)
+            elif outcome == "reactivated":
+                reactivated_senders.append(sender_id)
+
+        for receiver_id in list(self._by_receiver):
+            outcome = self._reclaim_receiver_bucket(receiver_id)
+
+            if outcome == "removed":
+                removed_receivers.append(receiver_id)
+            elif outcome == "reactivated":
+                reactivated_receivers.append(receiver_id)
+
+        while self._pending_senders:
+            sender_id = next(iter(self._pending_senders))
+            self._pending_senders.pop(sender_id, None)
+            outcome = self._reclaim_sender_bucket(sender_id)
+
+            if outcome == "removed":
+                removed_senders.append(sender_id)
+            elif outcome == "reactivated":
+                reactivated_senders.append(sender_id)
+
+        while self._pending_receivers:
+            receiver_id = next(iter(self._pending_receivers))
+            self._pending_receivers.pop(receiver_id, None)
+            outcome = self._reclaim_receiver_bucket(receiver_id)
+
+            if outcome == "removed":
+                removed_receivers.append(receiver_id)
+            elif outcome == "reactivated":
+                reactivated_receivers.append(receiver_id)
+
+        return BookkeepingCleanupReport(
+            round=self._cleanup_round,
+            limit=None,
+            removed_senders=tuple(removed_senders),
+            removed_receivers=tuple(removed_receivers),
+            reactivated_senders=tuple(reactivated_senders),
+            reactivated_receivers=tuple(reactivated_receivers),
+            pending_senders=(),
+            pending_receivers=(),
+        )
 
     def _clear_state(self) -> None:
         """Disconnect all receivers and senders. Useful for tests."""
@@ -459,6 +780,9 @@ class Signal:
         self.receivers.clear()
         self._by_sender.clear()
         self._by_receiver.clear()
+        self._pending_senders.clear()
+        self._pending_receivers.clear()
+        self._cleanup_round = 0
 
 
 class NamedSignal(Signal):

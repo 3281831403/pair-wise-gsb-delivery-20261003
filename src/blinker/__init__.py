@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .base import ANY
+from .base import BookkeepingCleanupReport
 from .base import default_namespace
 from .base import NamedSignal
 from .base import Namespace
@@ -9,6 +10,7 @@ from .base import signal
 
 __all__ = [
     "ANY",
+    "BookkeepingCleanupReport",
     "default_namespace",
     "NamedSignal",
     "Namespace",

@@ -3,6 +3,16 @@ Version 1.10.0
 
 Unreleased
 
+-   Add bounded ``Signal.cleanup_bookkeeping(limit=64, candidates=None)``
+    maintenance rounds with a ``BookkeepingCleanupReport`` of removed,
+    reactivated, and pending sender or receiver index keys. Empty buckets are
+    queued when their last edge is disconnected and checked again at removal
+    time, so a key registered again after cleanup observed it empty keeps its
+    connection in both indexes and still dispatches. Lookups of unknown or
+    already cleaned keys no longer create empty index records. The existing
+    unbounded ``Signal._cleanup_bookkeeping()`` manual sweep is preserved and
+    applies the same revalidation.
+
 
 Version 1.9.0
 -------------
