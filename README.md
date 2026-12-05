@@ -169,6 +169,48 @@ Alternatively, if you prefer a different approach, the `save!` command is
 available. Examples for [hold!](examples/hold.rb) and [save!](examples/save.rb) are available in
 the `examples/` directory.
 
+### Paired benchmarking
+
+When comparing two implementations while the background load may change
+mid-run, per-item totals can hide which samples are comparable. Paired
+mode measures every item once per round and rotates the execution order
+between rounds, so samples taken in the same round saw the same
+conditions:
+
+```ruby
+Benchmark.ips do |x|
+  x.config(:warmup => 2, :time => 5)
+
+  x.report("implementation A") { ... }
+  x.report("implementation B") { ... }
+
+  # Measure A and B once per round, alternating who goes first.
+  x.paired!(:rounds => 20, :order => :alternate)
+end
+```
+
+With `:order => :alternate` the starting item rotates every round
+(round 0 runs A then B, round 1 runs B then A, and so on); `:fixed`
+keeps the declared order. If `rounds` is omitted it defaults to roughly
+one 100ms measurement per item per second of `time`.
+
+The regular per-item report is unchanged, and the exported data (for
+example via `json!`) tags every sample with its round number and whether
+the round formed a pair, so you can count exactly which samples the
+paired comparison may use:
+
+```json
+{"name": "implementation B", "ips": ..., "paired_samples": [
+  {"round": 0, "ips": 10000.0, "paired": true},
+  {"round": 1, "ips": 10000.0, "paired": false}
+]}
+```
+
+If measuring an item raises, the round stays recorded with its original
+number (later rounds are not renumbered), the error and each item's
+status (`:pending`, `:measured`, `:error`) remain readable through
+`report.paired_run`, and samples already measured in that round are kept
+but exported as unpaired. Warmup never consumes round numbers.
 
 ### Multiple iterations
 

@@ -141,10 +141,16 @@ module Benchmark
       # @return [Array<Report::Entry>] Entries in Report.
       attr_reader :entries
 
+      # Paired round information, only set when the job ran in paired
+      # mode. Nil for regular reports.
+      # @return [Job::PairedRun, nil] the paired run tracker.
+      attr_accessor :paired_run
+
       # Instantiate the Report.
       def initialize
         @entries = []
         @data = nil
+        @paired_run = nil
       end
 
       # Add entry to report.
@@ -172,7 +178,7 @@ module Benchmark
       # @return [Array<Hash<Symbol,String|Float|Integer>] Array of hashes
       def data
         @data ||= @entries.collect do |entry|
-          {
+          entry_data = {
             :name => entry.label,
             :central_tendency =>  entry.stats.central_tendency,
             :ips =>  entry.stats.central_tendency, # for backwards compatibility
@@ -182,6 +188,12 @@ module Benchmark
             :iterations => entry.iterations,
             :cycles => entry.measurement_cycle,
           }
+
+          if @paired_run
+            entry_data[:paired_samples] = @paired_run.samples_for(entry.label)
+          end
+
+          entry_data
         end
       end
 

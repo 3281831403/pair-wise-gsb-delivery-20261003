@@ -28,6 +28,10 @@ module Benchmark
       # @return [Report] the report object.
       attr_reader :full_report
 
+      # Paired round information, present only in paired mode.
+      # @return [PairedRun, nil] the paired run tracker.
+      attr_reader :paired_run
+
       # Storing Iterations in time period.
       # @return [Hash]
       attr_reader :timing
@@ -75,6 +79,9 @@ module Benchmark
         @json_path = false
         @compare = false
         @compare_order = :fastest
+        @paired = false
+        @paired_rounds = nil
+        @paired_order = :alternate
         @held_path = nil
         @held_results = nil
         @max_width = 20 # automatically computed as entries are added
@@ -130,6 +137,27 @@ module Benchmark
       def compare!(order: :fastest)
         @compare = true
         @compare_order = order
+      end
+
+      # Return true if job runs in paired mode.
+      # @return [Boolean] Paired mode?
+      def paired?
+        @paired
+      end
+
+      # Enable paired mode: every item is measured once per round and
+      # the execution order rotates between rounds, so samples taken in
+      # the same round saw the same background load. Only complete
+      # rounds form pairs; samples from incomplete rounds are kept but
+      # exported as unpaired.
+      # @param rounds [Integer] Number of measurement rounds, defaults
+      #   to roughly one 100ms measurement per item per second of +time+.
+      # @param order [Symbol] Rotation strategy, :alternate (rotate the
+      #   starting item every round) or :fixed (declared order).
+      def paired!(rounds: nil, order: :alternate)
+        @paired = true
+        @paired_rounds = rounds
+        @paired_order = order
       end
 
       # Return true if results are held while multiple Ruby invocations
@@ -264,11 +292,91 @@ module Benchmark
 
         @out.start_running
 
-        @iterations.times do |n|
-          run_benchmark
+        if paired?
+          run_paired
+        else
+          @iterations.times do |n|
+            run_benchmark
+          end
         end
 
         @out.footer
+      end
+
+      # Run paired measurement rounds. Warmup is unchanged and does not
+      # consume round numbers. A round interrupted by an error stays
+      # recorded with its original number; later rounds get fresh
+      # numbers, and re-executing a round resets it in place instead of
+      # creating a new pair.
+      def run_paired
+        @paired_run = PairedRun.new(@list.map(&:label), @paired_order)
+        rounds = @paired_rounds || [(@time * 10).ceil, 1].max
+
+        @iterations.times do
+          rounds.times do |n|
+            run_paired_round n
+          end
+        end
+
+        finalize_paired
+      end
+
+      # Measure every item once, in the order of round +number+.
+      # An error aborts the rest of the round; items not yet measured
+      # stay :pending.
+      def run_paired_round(number)
+        round = @paired_run.start_round(number)
+
+        round.order.each do |label|
+          item = @list.find { |i| i.label == label }
+          next unless item
+
+          Timing.clean_env
+
+          cycles = @timing[item]
+
+          begin
+            before = Timing.now
+            item.call_times cycles
+            after = Timing.now
+
+            iter_us = Timing.time_us before, after
+            raise "measurement took no time" if iter_us <= 0.0
+
+            round.record label, iterations_per_sec(cycles, iter_us), iter_us, cycles
+          rescue => e
+            round.record_error label, e
+            break
+          end
+        end
+      end
+
+      # Create the regular per-item reports from all measured paired
+      # samples and attach the round information to the report.
+      def finalize_paired
+        @list.each do |item|
+          label = item.label
+          samples = []
+          measured_us = 0
+          iter = 0
+
+          @paired_run.rounds.each do |round|
+            next unless round.status(label) == :measured
+            samples << round.ips(label)
+            measured_us += round.microseconds(label)
+            iter += round.cycles(label)
+          end
+
+          next if samples.empty?
+
+          @out.running label, @time
+
+          rep = create_report(label, measured_us, iter, create_stats(samples, measured_us, iter), @timing[item])
+
+          @out.add_report rep, caller(1).first
+        end
+
+        @full_report.paired_run = @paired_run
       end
 
       # Run warmup.
