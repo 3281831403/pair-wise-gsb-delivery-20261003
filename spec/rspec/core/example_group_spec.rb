@@ -1690,6 +1690,104 @@ module RSpec::Core
           end.to raise_error(ArgumentError, /can't include shared examples recursively/)
         end
 
+        it "lists the full inclusion chain when shared content is accessed recursively" do
+          self.group.shared_examples "A" do
+            self.send(name, "B")
+          end
+
+          self.group.shared_examples "B" do
+            self.send(name, "A")
+          end
+
+          expect do
+            self.group.send(name, "A")
+          end.to raise_error(ArgumentError) { |error|
+            expect(error.message).to include("can't include shared examples recursively")
+
+            chain = error.message.lines.map(&:strip).select do |line|
+              line.start_with?("Shared Example Group:")
+            end
+
+            expect(chain.count).to eq(3)
+            expect(chain.map { |line| line[/"(.+)"/, 1] }).to eq(%w[A B A])
+            chain.each do |line|
+              expect(line).to match(/defined at .*example_group_spec\.rb:\d+/)
+              expect(line).to match(/called from .*example_group_spec\.rb:\d+/)
+            end
+          }
+        end
+
+        it "removes half-registered examples and conditional hooks when inclusion fails" do
+          events = []
+
+          self.group.example("pre-existing example", :flagged => true) { events << :example }
+
+          self.group.shared_examples "cyclic" do
+            example("half-registered example") { events << :half_registered }
+            before(:each, :flagged => true) { events << :conditional_hook }
+            self.send(name, "cyclic")
+          end
+
+          expect do
+            self.group.send(name, "cyclic")
+          end.to raise_error(ArgumentError, /can't include shared examples recursively/)
+
+          expect(self.group.examples.map(&:description)).to eq(["pre-existing example"])
+
+          self.group.run
+          expect(events).to eq([:example])
+        end
+
+        it "does not mis-flag inclusion in another group after a failed inclusion" do
+          self.group.shared_examples "cyclic" do
+            self.send(name, "cyclic")
+          end
+
+          expect do
+            self.group.send(name, "cyclic")
+          end.to raise_error(ArgumentError, /can't include shared examples recursively/)
+
+          other_group = RSpec.describe
+          other_group.shared_examples "leaf" do
+            example("leaf example") {}
+          end
+
+          expect do
+            other_group.send(name, "leaf")
+          end.not_to raise_error
+          expect(other_group.examples.map(&:description)).to eq(["leaf example"])
+        end
+
+        it "includes the same shared group from independent groups with different arguments" do
+          recorded = []
+
+          self.group.shared_examples "leaf" do |value|
+            example("records #{value}") { recorded << value }
+          end
+
+          group_x = self.group.describe("X")
+          group_y = self.group.describe("Y")
+
+          group_x.send(name, "leaf", :from_x)
+          group_y.send(name, "leaf", :from_y)
+
+          self.group.run
+          expect(recorded).to contain_exactly(:from_x, :from_y)
+        end
+
+        it "prefers a locally defined shared group over a top-level one with the same name" do
+          RSpec.shared_examples "duplicated name" do
+            example("from the top level") {}
+          end
+
+          self.group.shared_examples "duplicated name" do
+            example("from the local group") {}
+          end
+
+          self.group.send(name, "duplicated name")
+          expect(self.group.examples.map(&:description)).to eq(["from the local group"])
+        end
+
         it "leaves RSpec's thread metadata unchanged" do
           expect {
             self.group.send(name, "named this")

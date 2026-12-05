@@ -500,6 +500,43 @@ module RSpec
 
         HOOK_TYPES[:after][:context] = AfterContextHook
 
+        # @private
+        # Instance variables holding the hook repositories, used to capture
+        # and restore the registered hooks.
+        REPOSITORY_IVARS = [
+          :@before_example_hooks,
+          :@after_example_hooks,
+          :@around_example_hooks,
+          :@before_context_hooks,
+          :@after_context_hooks
+        ].freeze
+
+        # @private
+        # Captures the currently registered hooks, so that hooks registered
+        # later (for example, by a shared group inclusion that fails partway
+        # through) can be removed again via {#restore_state}.
+        def capture_state
+          REPOSITORY_IVARS.each_with_object({}) do |ivar, state|
+            repository = instance_variable_get(ivar)
+            state[ivar] = repository.items_and_filters.dup if repository
+          end
+        end
+
+        # @private
+        # Removes any hooks registered since the given state was captured with
+        # {#capture_state}.
+        def restore_state(state)
+          REPOSITORY_IVARS.each do |ivar|
+            repository = instance_variable_get(ivar)
+            next unless repository
+
+            kept = state.fetch(ivar, [])
+            (repository.items_and_filters - kept).each do |(item, metadata)|
+              repository.delete(item, metadata)
+            end
+          end
+        end
+
       protected
 
         EMPTY_HOOK_ARRAY = [].freeze

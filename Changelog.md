@@ -1,11 +1,20 @@
 ### Development
 [Full Changelog](http://github.com/rspec/rspec-core/compare/v3.13.2...main)
 
+Bug fixes:
+
+* Roll back examples and hooks registered by a shared example group inclusion
+  that fails partway through, so the including group is left in its original
+  state.
+
 Enhancements:
 
 * Add config option (`RSpec::Core::Configuration#force_line_number_for_spec_rerun`) to
   allways print a line number rather than an example id when the line number is ambiguous.
   (Baden Ashford, #3085)
+
+* Include the full inclusion chain (with definition and inclusion locations) in
+  the error raised when shared example groups are included recursively.
 
 ### 3.13.2 / 2024-10-18
 [Full Changelog](http://github.com/rspec/rspec-core/compare/v3.13.1...v3.13.2)

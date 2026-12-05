@@ -389,6 +389,23 @@ module RSpec
         )
       end
 
+      # @private
+      # Captures the examples and hooks currently registered on this group, so
+      # that a shared group inclusion which fails partway through can be rolled
+      # back without leaving half-registered state behind.
+      def self.capture_shared_inclusion_state
+        [examples.dup, hooks.capture_state]
+      end
+
+      # @private
+      # Removes any examples and hooks registered since the given state was
+      # captured with `.capture_shared_inclusion_state`.
+      def self.restore_shared_inclusion_state((example_state, hook_state))
+        examples.replace(example_state)
+        hooks.restore_state(hook_state)
+        reset_memoized
+      end
+
       # @!endgroup
 
       # @private
@@ -784,11 +801,15 @@ module RSpec
       attr_reader :shared_group_name
       # @return [String] the location where the shared example was included
       attr_reader :inclusion_location
+      # @return [String, nil] the location where the shared example group was
+      #   defined, if known
+      attr_reader :definition_location
 
       # @private
-      def initialize(shared_group_name, inclusion_location)
-        @shared_group_name  = shared_group_name
-        @inclusion_location = inclusion_location
+      def initialize(shared_group_name, inclusion_location, definition_location=nil)
+        @shared_group_name   = shared_group_name
+        @inclusion_location  = inclusion_location
+        @definition_location = definition_location
       end
 
       # @return [String] The {#inclusion_location}, formatted for display by a formatter.
@@ -800,11 +821,34 @@ module RSpec
         end
       end
 
+      # @return [String, nil] The {#definition_location}, formatted for display
+      #   by a formatter, if known.
+      def formatted_definition_location
+        return nil unless definition_location
+
+        @formatted_definition_location ||= begin
+          RSpec.configuration.backtrace_formatter.backtrace_line(
+            definition_location.sub(/(:\d+):in .+$/, '\1')
+          )
+        end
+      end
+
       # @return [String] Description of this stack frame, in the form used by
       #   RSpec's built-in formatters.
       def description
         @description ||= "Shared Example Group: #{shared_group_name.inspect} " \
           "called from #{formatted_inclusion_location}"
+      end
+
+      # @return [String] Description of this stack frame for recursive
+      #   inclusion error messages, including the definition location when
+      #   it is known.
+      def inclusion_chain_description
+        chain_description = "Shared Example Group: #{shared_group_name.inspect}"
+        if formatted_definition_location
+          chain_description += " defined at #{formatted_definition_location}"
+        end
+        chain_description + " called from #{formatted_inclusion_location}"
       end
 
       # @private
@@ -813,12 +857,15 @@ module RSpec
       end
 
       # @private
-      def self.with_frame(name, location)
+      def self.with_frame(name, location, definition_location=nil)
         current_stack = shared_example_group_inclusions
         if current_stack.any? { |frame| frame.shared_group_name == name }
-          raise ArgumentError, "can't include shared examples recursively"
+          chain = current_stack + [new(name, location, definition_location)]
+          raise ArgumentError, "can't include shared examples recursively. " \
+                               "Inclusion chain:\n" \
+                               "#{chain.map { |frame| "  #{frame.inclusion_chain_description}" }.join("\n")}"
         else
-          current_stack << new(name, location)
+          current_stack << new(name, location, definition_location)
           yield
         end
       ensure

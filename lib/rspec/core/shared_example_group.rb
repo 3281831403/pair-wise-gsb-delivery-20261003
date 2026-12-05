@@ -34,9 +34,29 @@ module RSpec
       def include_in(klass, inclusion_line, args, customization_block)
         klass.update_inherited_metadata(@metadata) unless @metadata.empty?
 
-        SharedExampleGroupInclusionStackFrame.with_frame(@description, inclusion_line) do
-          RSpec::Support::WithKeywordsWhenNeeded.class_exec(klass, *args, &@definition)
-          klass.class_exec(&customization_block) if customization_block
+        SharedExampleGroupInclusionStackFrame.with_frame(@description, inclusion_line, definition_location) do
+          inclusion_state = klass.capture_shared_inclusion_state
+          begin
+            RSpec::Support::WithKeywordsWhenNeeded.class_exec(klass, *args, &@definition)
+            klass.class_exec(&customization_block) if customization_block
+          rescue Support::AllExceptionsExceptOnesWeMustNotRescue
+            # Remove any examples and hooks that were registered before the
+            # failure, so the group is left in its original state.
+            klass.restore_shared_inclusion_state(inclusion_state)
+            raise
+          end
+        end
+      end
+
+      # @private
+      # The location where the shared example group was defined, formatted for
+      # display, or `nil` if it is unknown.
+      def definition_location
+        return @definition_location if defined?(@definition_location)
+
+        @definition_location = begin
+          source_location = @definition.source_location
+          Metadata.relative_path(source_location.join(':')) if source_location
         end
       end
     end
