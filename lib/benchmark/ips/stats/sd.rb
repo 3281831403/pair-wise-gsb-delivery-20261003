@@ -9,7 +9,7 @@ module Benchmark
         def initialize(samples, measured_us, iterations)
           @samples = samples
           @mean = Timing::MICROSECONDS_PER_SECOND * (iterations.to_f / measured_us)
-          @error = Timing.stddev(samples, @mean).round
+          @error = samples.empty? ? 0 : Timing.stddev(samples, @mean).round
         end
 
         # Average stat value

@@ -248,6 +248,47 @@ end
 
 ### Output as JSON
 
+### Merging repeated measurements
+
+When the same operation is measured in several rounds under one label, an
+ordinary report keeps its historical behavior: only the last result with that
+label is kept. If you want the rounds to be combined instead, retain every
+measurement and ask for an explicit merge.
+
+The merged central value is always recomputed from the actual totals, i.e.
+total iterations divided by total measured time, so it can be checked by hand.
+Each valid round keeps its own iterations, microseconds and statistical noise,
+and rounds that measured no time or completed no iterations are recorded as
+excluded instead of being counted as zero valid measurements.
+
+```ruby
+report = Benchmark::IPS::Report.new
+
+# Retain every round instead of overwriting the same label.
+report.retain_entry(first_round_entry)
+report.retain_entry(second_round_entry)
+report.retain_entry(invalid_round_entry)
+
+merged_report = report.merge_entries
+puts merged_report.merge_summary
+```
+
+Measurements built on different sampling definitions (for example one standard
+deviation run and one bootstrap run) are not merged by default, because no
+compatible error interval can be given. Pass `strict: false` to synthesize
+only the rate explainable from the totals; the merged entry then reports no
+error interval and names its statistical basis explicitly.
+
+```ruby
+merged_report = report.merge_entries(strict: false)
+```
+
+Merged reports export and re-import through the same JSON methods
+(`generate_json` and `Benchmark::IPS::Report.from_json`), including the
+per-round values and exclusion reasons, so rounds exported separately can be
+imported and merged later. Re-merging a round that was already recorded,
+identified by its `round_id`, does not add its iterations and time twice.
+
 You can generate output in JSON. If you want to write JSON to a file, pass filename to `json!` method:
 
 ```ruby
