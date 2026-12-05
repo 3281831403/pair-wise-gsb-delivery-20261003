@@ -53,6 +53,7 @@ typing = [
 [tool.setuptools]
 packages = [
     "elftools",
+    "elftools.ar",
     "elftools.elf",
     "elftools.common",
     "elftools.dwarf",

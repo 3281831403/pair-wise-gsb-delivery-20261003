@@ -102,6 +102,43 @@ indeed contains a valid ELF object. Methods of this class allow you to
 enumerate the sections and segments it contains, as well as extracting
 the debug information contained within it.
 
+### Static library archives
+
+Static libraries are `ar(5)` archives that bundle several object files
+into one file. The `ArchiveFile` class (in `elftools/ar/archivefile.py`)
+provides a read-only directory over such an archive without extracting
+members to disk. It understands the GNU/SysV format, including the GNU
+long-name table (the `//` member) and thin archives.
+
+Constructing an `ArchiveFile` only parses member headers; the symbol
+table and long-name table are consumed internally and never appear as
+members. Each real member is reported with its stable byte positions -
+`header_offset`, `data_offset` and `size` - so members that share a
+display name (which is legal when a long-name table is used) remain
+distinguishable. A member is turned into a regular `ELFFile` by passing
+the bounded stream returned from its `stream()` method to the same
+`ELFFile` constructor used for plain object files:
+
+```python
+from elftools.ar import ArchiveFile
+from elftools.elf.elffile import ELFFile
+
+with open('libsample.a', 'rb') as archive_stream:
+    archive = ArchiveFile(archive_stream)
+    for member in archive.iter_members():
+        elf = ELFFile(member.stream())
+        print(member.name, member.header_offset, elf.elfclass)
+```
+
+The member stream is clamped to exactly `[data_offset, data_offset +
+size)`, so ar padding bytes and neighbouring members can never be read
+through it. Recording a member's `header_offset` (or `data_offset`) and
+reopening the archive later lets `get_member_by_offset()` locate the very
+same member regardless of name collisions. Thin-archive members store
+their payload in external files: they are still listed up front, and a
+`stream_loader` callable passed to `ArchiveFile` is only invoked when one
+of them is actually opened.
+
 ### ELF sections
 
 The main informational unit of an ELF file is a \"section\". The
