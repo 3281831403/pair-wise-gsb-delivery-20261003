@@ -18,7 +18,7 @@ else:
 
 if TYPE_CHECKING:
     from .config import Config
-    from .typing import ResponseSummary, WWWScope
+    from .typing import ResponseEndPhase, ResponseSummary, WWWScope
 
 
 def _create_logger(
@@ -159,6 +159,10 @@ class AccessLogAtoms(dict):
 
         status_code = "-"
         status_phrase = "-"
+        attempted_body_bytes = "-"
+        sent_body_bytes = "-"
+        end_phase = "-"
+        body_suppression = "-"
         if response is not None:
             for name, value in response.get("headers", []):  # type: ignore
                 self[f"{{{name.decode('latin1').lower()}}}o"] = value.decode("latin1")  # type: ignore # noqa: E501
@@ -167,6 +171,12 @@ class AccessLogAtoms(dict):
                 status_phrase = HTTPStatus(response["status"]).phrase
             except ValueError:
                 status_phrase = f"<???{status_code}???>"
+            attempted_body_bytes = str(response.get("response_attempted_body_bytes", "-"))
+            sent_body_bytes = str(response.get("response_sent_body_bytes", "-"))
+            phase = response.get("response_end_phase")
+            if phase is not None:
+                end_phase = self._end_phase_token(phase)
+            body_suppression = response.get("response_body_suppression", "-")
         self.update(
             {
                 "h": remote_addr,
@@ -190,8 +200,28 @@ class AccessLogAtoms(dict):
                 "D": int(request_time * 1_000_000),
                 "L": f"{request_time:.6f}",
                 "p": f"<{os.getpid()}>",
+                # Optional response evidence. Reading these atoms never mutates
+                # the summary, so a logger can render the same record twice
+                # without double counting.
+                "ab": attempted_body_bytes,
+                "sb": sent_body_bytes,
+                "ev": end_phase,
+                "su": body_suppression,
+                "{resp-attempted-body-bytes}v": attempted_body_bytes,
+                "{resp-sent-body-bytes}v": sent_body_bytes,
+                "{resp-end-phase}v": end_phase,
+                "{resp-body-suppression}v": body_suppression,
             }
         )
+
+    @staticmethod
+    def _end_phase_token(phase: ResponseEndPhase) -> str:
+        return {
+            "NOT_STARTED": "not-started",
+            "HEADERS": "headers",
+            "PARTIAL_BODY": "partial-body",
+            "COMPLETE": "complete",
+        }[phase.name]
 
     def __getitem__(self, key: str) -> str:
         try:

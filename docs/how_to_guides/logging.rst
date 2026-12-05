@@ -68,6 +68,29 @@ p            process ID
 {Variable}e  environment variable
 ===========  ===========
 
+Response evidence atoms
+```````````````````````
+
+An additional set of optional atoms provides evidence about how a single
+response ended, which helps diagnose an interrupted download. They default
+to ``-`` when evidence is unavailable, leaving the default log format
+unchanged.
+
+``ab`` / ``{resp-attempted-body-bytes}v``
+    Body bytes the application attempted to send for this response.
+``sb`` / ``{resp-sent-body-bytes}v``
+    Body bytes the protocol egress actually accepted (always ``<= ab``), so
+    a log line never claims bytes the peer never received.
+``ev`` / ``{resp-end-phase}v``
+    The last phase that completed, one of ``not-started`` (nothing emitted,
+    not even headers), ``headers`` (headers sent but no body),
+    ``partial-body`` (some body accepted before an early termination) or
+    ``complete`` (the response finished normally).
+``su`` / ``{resp-body-suppression}v``
+    Why a body supplied by the application never reached the peer: ``head``
+    for a ``HEAD`` request, ``informational`` for a 1xx status,
+    ``no-content`` for a 204/304 status, or ``-`` when not suppressed.
+
 Customising the logger
 ----------------------
 

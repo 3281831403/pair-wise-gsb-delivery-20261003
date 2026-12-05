@@ -53,6 +53,21 @@ def suppress_body(method: str, status_code: int) -> bool:
     return method == "HEAD" or 100 <= status_code < 200 or status_code in {204, 304}
 
 
+def body_suppression_reason(method: str, status_code: int) -> str | None:
+    """Return why a response carries no body for the peer, or ``None``.
+
+    Mirrors :func:`suppress_body` but explains *why* the application may
+    still supply body bytes that never reach the protocol egress.
+    """
+    if method == "HEAD":
+        return "head"
+    if 100 <= status_code < 200:
+        return "informational"
+    if status_code in {204, 304}:
+        return "no-content"
+    return None
+
+
 def build_and_validate_headers(headers: Iterable[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
     # Validates that the header name and value are bytes
     validated_headers: list[tuple[bytes, bytes]] = []

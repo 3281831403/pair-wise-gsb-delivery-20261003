@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from enum import auto, Enum
 from time import time
+from typing import cast
 from urllib.parse import unquote
 
 from .events import (
@@ -21,10 +22,13 @@ from ..typing import (
     ASGISendEvent,
     HTTPResponseStartEvent,
     HTTPScope,
+    ResponseEndPhase,
+    ResponseSummary,
     TaskGroup,
     WorkerContext,
 )
 from ..utils import (
+    body_suppression_reason,
     build_and_validate_headers,
     suppress_body,
     UnexpectedMessageError,
@@ -73,6 +77,12 @@ class HTTPStream:
         self.state = ASGIHTTPState.REQUEST
         self.stream_id = stream_id
         self.task_group = task_group
+        # Response evidence for this single stream. The attempted counter
+        # counts every body byte the application hands over; the sent counter
+        # only advances once the protocol egress accepts a chunk.
+        self.response_attempted_body_bytes = 0
+        self.response_sent_body_bytes = 0
+        self.response_end_phase = ResponseEndPhase.NOT_STARTED
 
     @property
     def idle(self) -> bool:
@@ -127,7 +137,8 @@ class HTTPStream:
         elif isinstance(event, StreamClosed):
             self.closed = True
             if self.state != ASGIHTTPState.CLOSED:
-                await self.config.log.access(self.scope, None, time() - self.start_time)
+                summary = self._response_summary() if hasattr(self, "response") else None
+                await self.config.log.access(self.scope, summary, time() - self.start_time)
             if self.app_put is not None:
                 await self.app_put({"type": "http.disconnect"})
 
@@ -150,6 +161,7 @@ class HTTPStream:
                     )
                 )
                 self.state = ASGIHTTPState.RESPONSE
+                self.response_end_phase = ResponseEndPhase.HEADERS
             elif (
                 message["type"] == "http.response.push"
                 and self.scope["http_version"] in PUSH_VERSIONS
@@ -185,13 +197,13 @@ class HTTPStream:
                     )
                 )
             elif message["type"] == "http.response.body" and self.state == ASGIHTTPState.RESPONSE:
-                if (
-                    not suppress_body(self.scope["method"], int(self.response["status"]))
-                    and message.get("body", b"") != b""
-                ):
-                    await self.send(
-                        Body(stream_id=self.stream_id, data=bytes(message.get("body", b"")))
-                    )
+                body = bytes(message.get("body", b""))
+                if body != b"":
+                    self.response_attempted_body_bytes += len(body)
+                    if not suppress_body(self.scope["method"], int(self.response["status"])):
+                        await self.send(Body(stream_id=self.stream_id, data=body))
+                        self.response_sent_body_bytes += len(body)
+                        self.response_end_phase = ResponseEndPhase.PARTIAL_BODY
 
                 if not message.get("more_body", False):
                     if self.response.get("trailers", False):
@@ -243,8 +255,19 @@ class HTTPStream:
     async def _send_closed(self) -> None:
         await self.send(EndBody(stream_id=self.stream_id))
         self.state = ASGIHTTPState.CLOSED
-        await self.config.log.access(self.scope, self.response, time() - self.start_time)
+        self.response_end_phase = ResponseEndPhase.COMPLETE
+        await self.config.log.access(self.scope, self._response_summary(), time() - self.start_time)
         await self.send(StreamClosed(stream_id=self.stream_id))
+
+    def _response_summary(self) -> ResponseSummary:
+        summary = cast(ResponseSummary, dict(self.response))
+        summary["response_attempted_body_bytes"] = self.response_attempted_body_bytes
+        summary["response_sent_body_bytes"] = self.response_sent_body_bytes
+        summary["response_end_phase"] = self.response_end_phase
+        reason = body_suppression_reason(self.scope["method"], int(self.response["status"]))
+        if reason is not None:
+            summary["response_body_suppression"] = reason
+        return summary
 
     async def _send_error_response(self, status_code: int) -> None:
         await self.send(

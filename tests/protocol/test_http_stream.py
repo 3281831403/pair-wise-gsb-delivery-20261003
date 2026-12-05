@@ -25,6 +25,7 @@ from hypercorn.typing import (
     HTTPResponseBodyEvent,
     HTTPResponseStartEvent,
     HTTPScope,
+    ResponseEndPhase,
 )
 from hypercorn.utils import UnexpectedMessageError
 
@@ -427,3 +428,153 @@ async def test_abnormal_close_logging() -> None:
         )
     )
     await stream.handle(StreamClosed(stream_id=1))
+
+
+class _BrokenEgress:
+    """Async egress that succeeds for ``succeed_calls`` then raises.
+
+    The failing step is chosen deterministically so the test does not depend
+    on real network timing.
+    """
+
+    def __init__(self, succeed_calls: int | None = None) -> None:
+        self.succeed_calls = succeed_calls
+        self.calls: list[object] = []
+
+    async def __call__(self, event: object) -> None:
+        self.calls.append(event)
+        if self.succeed_calls is not None and len(self.calls) > self.succeed_calls:
+            raise ConnectionError("stream broken by peer")
+
+
+async def _start(stream: HTTPStream, method: str = "GET") -> None:
+    await stream.handle(
+        Request(
+            stream_id=1,
+            http_version="1.1",
+            headers=[],
+            raw_path=b"/file",
+            method=method,
+            state=ConnectionState({}),
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_response_evidence_partial_body_interrupted() -> None:
+    egress = _BrokenEgress(succeed_calls=2)  # headers + first body chunk succeed
+    config = Config()
+    config._log = AsyncMock(spec=Logger)
+    stream = HTTPStream(
+        AsyncMock(), config, WorkerContext(None), AsyncMock(), False, None, None, egress, 1
+    )
+    await _start(stream)
+    await stream.app_send(
+        cast(HTTPResponseStartEvent, {"type": "http.response.start", "status": 200, "headers": []})
+    )
+    await stream.app_send(
+        cast(
+            HTTPResponseBodyEvent,
+            {"type": "http.response.body", "body": b"ab", "more_body": True},
+        )
+    )
+    with pytest.raises(ConnectionError):
+        await stream.app_send(
+            cast(
+                HTTPResponseBodyEvent,
+                {"type": "http.response.body", "body": b"cdefg", "more_body": True},
+            )
+        )
+    await stream.handle(StreamClosed(stream_id=1))
+
+    # The egress only ever accepted the headers and the first 2-byte chunk.
+    assert len(egress.calls) == 3
+    assert isinstance(egress.calls[0], Response)
+    assert egress.calls[1] == Body(stream_id=1, data=b"ab")
+    assert egress.calls[2] == Body(stream_id=1, data=b"cdefg")
+
+    config._log.access.assert_called_once()
+    _, summary, request_time = config._log.access.call_args.args
+    assert summary["status"] == 200
+    assert summary["response_attempted_body_bytes"] == 7
+    assert summary["response_sent_body_bytes"] == 2
+    assert summary["response_end_phase"] is ResponseEndPhase.PARTIAL_BODY
+    assert "response_body_suppression" not in summary
+    assert request_time >= 0.0
+
+
+@pytest.mark.asyncio
+async def test_response_evidence_headers_only_distinct_from_nothing() -> None:
+    # Headers emitted, then the peer closes before any body.
+    egress = AsyncMock()
+    config = Config()
+    config._log = AsyncMock(spec=Logger)
+    stream = HTTPStream(
+        AsyncMock(), config, WorkerContext(None), AsyncMock(), False, None, None, egress, 1
+    )
+    await _start(stream)
+    await stream.app_send(
+        cast(HTTPResponseStartEvent, {"type": "http.response.start", "status": 200, "headers": []})
+    )
+    await stream.handle(StreamClosed(stream_id=1))
+    _, headers_summary, _ = config._log.access.call_args.args
+    assert headers_summary["response_end_phase"] is ResponseEndPhase.HEADERS
+    assert headers_summary["response_sent_body_bytes"] == 0
+
+    # Nothing emitted before the peer closes: no summary is produced at all.
+    config2 = Config()
+    config2._log = AsyncMock(spec=Logger)
+    stream2 = HTTPStream(
+        AsyncMock(), config2, WorkerContext(None), AsyncMock(), False, None, None, AsyncMock(), 1
+    )
+    await _start(stream2)
+    await stream2.handle(StreamClosed(stream_id=1))
+    assert config2._log.access.call_args.args[1] is None
+
+
+@pytest.mark.asyncio
+async def test_response_evidence_head_suppresses_body() -> None:
+    egress = AsyncMock()
+    config = Config()
+    config._log = AsyncMock(spec=Logger)
+    stream = HTTPStream(
+        AsyncMock(), config, WorkerContext(None), AsyncMock(), False, None, None, egress, 1
+    )
+    await _start(stream, method="HEAD")
+    await stream.app_send(
+        cast(HTTPResponseStartEvent, {"type": "http.response.start", "status": 200, "headers": []})
+    )
+    await stream.app_send(
+        cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"payload"})
+    )
+    _, summary, _ = config._log.access.call_args.args
+    assert summary["response_attempted_body_bytes"] == 7
+    assert summary["response_sent_body_bytes"] == 0
+    assert summary["response_body_suppression"] == "head"
+    assert summary["response_end_phase"] is ResponseEndPhase.COMPLETE
+    assert not any(isinstance(call_event, Body) for call_event in egress.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_response_evidence_complete_logged_once() -> None:
+    egress = AsyncMock()
+    config = Config()
+    config._log = AsyncMock(spec=Logger)
+    stream = HTTPStream(
+        AsyncMock(), config, WorkerContext(None), AsyncMock(), False, None, None, egress, 1
+    )
+    await _start(stream)
+    await stream.app_send(
+        cast(HTTPResponseStartEvent, {"type": "http.response.start", "status": 200, "headers": []})
+    )
+    await stream.app_send(
+        cast(HTTPResponseBodyEvent, {"type": "http.response.body", "body": b"hello"})
+    )
+    config._log.access.assert_called_once()
+    _, summary, _ = config._log.access.call_args.args
+    assert summary["response_attempted_body_bytes"] == 5
+    assert summary["response_sent_body_bytes"] == 5
+    assert summary["response_end_phase"] is ResponseEndPhase.COMPLETE
+    # A late StreamClosed must not settle the access log a second time.
+    await stream.handle(StreamClosed(stream_id=1))
+    config._log.access.assert_called_once()

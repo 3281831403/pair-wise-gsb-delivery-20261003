@@ -1,6 +1,10 @@
 0.18.0 2025-11-08
 -----------------
 
+* Add optional access log response evidence atoms (``ab``, ``sb``, ``ev``
+  and ``su`` plus descriptive ``{resp-*}v`` aliases) reporting the body
+  bytes the application attempted, the bytes the protocol egress accepted,
+  the phase the response ended in, and why a body was suppressed.
 * Add a config and command line argument to daemonise the workers
 * Reload workers on SIGHUP.
 * Bugfix correct the dispatcher middleware root path and path.

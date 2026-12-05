@@ -8,7 +8,7 @@ import pytest
 
 from hypercorn.config import Config
 from hypercorn.logging import AccessLogAtoms, Logger
-from hypercorn.typing import HTTPScope, ResponseSummary
+from hypercorn.typing import HTTPScope, ResponseEndPhase, ResponseSummary
 
 
 @pytest.mark.parametrize(
@@ -113,3 +113,68 @@ def test_access_log_environ_atoms(http_scope: HTTPScope, response: ResponseSumma
 def test_nonstandard_status_code(http_scope: HTTPScope) -> None:
     atoms = AccessLogAtoms(http_scope, {"status": 441, "headers": []}, 0)
     assert atoms["st"] == "<???441???>"
+
+
+def test_access_log_response_evidence_atoms(http_scope: HTTPScope) -> None:
+    response: ResponseSummary = {
+        "status": 200,
+        "headers": [],
+        "response_attempted_body_bytes": 7,
+        "response_sent_body_bytes": 2,
+        "response_end_phase": ResponseEndPhase.PARTIAL_BODY,
+    }
+    atoms = AccessLogAtoms(http_scope, response, 0.000_023)
+    assert atoms["s"] == "200"  # app status is preserved
+    assert atoms["ab"] == "7"
+    assert atoms["sb"] == "2"
+    assert atoms["ev"] == "partial-body"
+    assert atoms["su"] == "-"
+    # Descriptive brace atoms expose the same evidence.
+    assert atoms["{resp-attempted-body-bytes}v"] == "7"
+    assert atoms["{resp-sent-body-bytes}v"] == "2"
+    assert atoms["{resp-end-phase}v"] == "partial-body"
+
+
+def test_access_log_body_suppression_atom(http_scope: HTTPScope) -> None:
+    response: ResponseSummary = {
+        "status": 200,
+        "headers": [],
+        "response_attempted_body_bytes": 7,
+        "response_sent_body_bytes": 0,
+        "response_end_phase": ResponseEndPhase.COMPLETE,
+        "response_body_suppression": "head",
+    }
+    atoms = AccessLogAtoms(http_scope, response, 0)
+    assert atoms["ab"] == "7"
+    assert atoms["sb"] == "0"
+    assert atoms["ev"] == "complete"
+    assert atoms["su"] == "head"
+    assert atoms["{resp-body-suppression}v"] == "head"
+
+
+def test_access_log_evidence_defaults_when_absent(
+    http_scope: HTTPScope, response: ResponseSummary
+) -> None:
+    # Summaries built without evidence keep the original behaviour and atoms.
+    atoms = AccessLogAtoms(http_scope, response, 0)
+    assert atoms["ab"] == "-"
+    assert atoms["sb"] == "-"
+    assert atoms["ev"] == "-"
+    assert atoms["su"] == "-"
+
+
+def test_access_log_evidence_not_resettled(http_scope: HTTPScope) -> None:
+    response: ResponseSummary = {
+        "status": 200,
+        "headers": [],
+        "response_attempted_body_bytes": 5,
+        "response_sent_body_bytes": 5,
+        "response_end_phase": ResponseEndPhase.COMPLETE,
+    }
+    first = AccessLogAtoms(http_scope, response, 0)
+    second = AccessLogAtoms(http_scope, response, 0)
+    # Re-reading an existing record must not mutate or double count the totals.
+    assert first["sb"] == second["sb"] == "5"
+    assert first["ab"] == second["ab"] == "5"
+    assert response["response_sent_body_bytes"] == 5
+    assert response["response_attempted_body_bytes"] == 5

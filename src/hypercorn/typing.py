@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
+from enum import auto, Enum
 from multiprocessing.synchronize import Event as EventType
 from types import TracebackType
 from typing import Any, Literal, NewType, Optional, Protocol, TypedDict
@@ -332,9 +333,32 @@ class TaskGroup(Protocol):
         pass
 
 
+class ResponseEndPhase(Enum):
+    """How far a single HTTP response reached before the stream ended.
+
+    The value recorded is the last phase that actually completed, so a log
+    line never claims body bytes that the protocol egress never accepted.
+    """
+
+    # Nothing was written to the protocol egress, not even the headers.
+    NOT_STARTED = auto()
+    # The response headers were sent, but no response body and the stream ended.
+    HEADERS = auto()
+    # At least one body chunk reached the egress, but the response ended early.
+    PARTIAL_BODY = auto()
+    # The response body completed normally and the end marker was sent.
+    COMPLETE = auto()
+
+
 class ResponseSummary(TypedDict):
     status: int
     headers: Iterable[tuple[bytes, bytes]]
+    # Response evidence, optional so summaries built elsewhere (e.g. the
+    # websocket stream and error responses) remain valid unchanged.
+    response_attempted_body_bytes: NotRequired[int]
+    response_sent_body_bytes: NotRequired[int]
+    response_end_phase: NotRequired[ResponseEndPhase]
+    response_body_suppression: NotRequired[str]
 
 
 class AppWrapper(Protocol):
