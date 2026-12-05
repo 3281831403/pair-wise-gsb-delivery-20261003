@@ -261,6 +261,16 @@ class ELFFile:
             if type is None or segment['p_type'] == type:
                 yield segment
 
+    def diagnose_notes(self) -> dict[str, Any]:
+        """Return the read-only joint note section/segment diagnostic.
+
+        The original ``NoteSection.iter_notes`` and
+        ``NoteSegment.iter_notes`` iterators are unaffected.
+        """
+        from .note_diagnostics import diagnose_notes as _diagnose_notes
+
+        return _diagnose_notes(self)
+
     def address_offsets(self, start: int, size: int = 1) -> Iterator[int]:
         """ Yield a file offset for each ELF segment containing a memory region.
 

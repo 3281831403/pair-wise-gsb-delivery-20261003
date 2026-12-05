@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ..common.utils import bytes2str, roundup, struct_parse
 from ..construct import CString
 from .enums import ENUM_ANDROID_NOTE_N_TYPE, ENUM_CORE_NOTE_N_TYPE, ENUM_NOTE_N_TYPE
+from .note_diagnostics import diagnose_notes
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
