@@ -2,6 +2,7 @@
 require 'rbconfig'
 require 'parallel/version'
 require 'parallel/serializer'
+require 'parallel/ordered_notifier'
 
 module Parallel
   Stop = Object.new.freeze
@@ -300,8 +301,18 @@ module Parallel
 
       discard_results = options[:discard_results]
 
-      # finish callback needs the results, careful to do that before add_progress_bar which adds finish
-      options[:discard_results] = discard_results && !options[:finish]
+      if (notifier = options[:notifier])
+        raise ArgumentError, "use either :notifier or :finish" if options[:finish]
+        raise ArgumentError, ":notifier must respond to #call" unless notifier.respond_to?(:call)
+
+        # the notifier needs the results and drives ordered delivery itself
+        options[:finish] = notifier
+        options[:finish_in_order] = false
+        options[:discard_results] = false
+      else
+        # finish callback needs the results, careful to do that before add_progress_bar which adds finish
+        options[:discard_results] = discard_results && !options[:finish]
+      end
 
       add_progress_bar!(job_factory, options)
 
@@ -439,6 +450,7 @@ module Parallel
       exception = nil
       begin
         while (set = job_factory.next)
+          break if notifier_stopped?(options)
           item, index = set
           result = with_instrumentation(item, index, options) do
             call_with_index(item, index, options, &block)
@@ -462,7 +474,7 @@ module Parallel
       in_threads(options) do |worker_num|
         self.worker_number = worker_num
         # as long as there are more jobs, work on one of them
-        while !exception && (set = job_factory.next)
+        while !exception && !notifier_stopped?(options) && (set = job_factory.next)
           begin
             item, index = set
             result = with_instrumentation item, index, options do
@@ -510,6 +522,7 @@ module Parallel
 
         # receive result and send new items
         while (job = job_factory.next)
+          break if notifier_stopped?(options)
           # receive result
           done_port, (exception, result, item_prev, index_prev) = Ractor.select(*ports.keys)
           done_ractor = ports[done_port]
@@ -606,6 +619,7 @@ module Parallel
           begin
             loop do
               break if exception
+              break if notifier_stopped?(options)
               item, index = job_factory.next
               break unless index
 
@@ -763,8 +777,15 @@ module Parallel
       result unless options[:discard_results]
     end
 
+    def notifier_stopped?(options)
+      (notifier = options[:notifier]) && notifier.respond_to?(:stopped?) && notifier.stopped?
+    end
+
     def instrument_finish(item, index, result, options)
       return unless (on_finish = options[:finish])
+      # the notifier keeps its own ordered buffer and retry state, so it must not
+      # go through the single-shot finish_in_order machinery
+      return options[:notifier].call(item, index, result) if options[:notifier]
       return instrument_finish_in_order(item, index, result, options) if options[:finish_in_order]
       options[:mutex].synchronize { on_finish.call(item, index, result) }
     end

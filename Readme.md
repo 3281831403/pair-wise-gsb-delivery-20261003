@@ -165,6 +165,44 @@ Set `finish_in_order: true` to call the `:finish` hook in the order of the input
 Parallel.map(1..9, finish: -> (item, i, result) { puts "#{item} ok" }, finish_in_order: true) { sleep rand }
 ```
 
+### Durable, ordered notifications
+
+A plain `:finish` hook mixes "the computation finished" with "the notification
+was delivered": if the hook raises, its slot is already gone and the result has
+to be recomputed. Use a `Parallel::OrderedNotifier` through the `:notifier`
+option to keep those two steps separate.
+
+- Computed results are buffered in input order and stay buffered until their
+  notification is confirmed, so a failed notification never fails the task.
+- `pending` lists the delivery ids (input indexes) that still need to be sent,
+  and `result(id)` keeps the already computed value for each of them.
+- `redeliver(id)` retries from the head of the buffer, then keeps draining
+  everything that is now deliverable; the block is never executed again.
+- Every id is confirmed exactly once. Retrying an already delivered id returns
+  the original `receipt(id)` immediately instead of sending again.
+
+```Ruby
+notifier = Parallel::OrderedNotifier.new do |item, index, result|
+  NotificationService.deliver!(item, result) # raise on transient failure
+end
+
+Parallel.map(items, in_threads: 4, notifier: notifier) { |item| expensive(item) }
+
+if notifier.pending.any?
+  notifier.pending.each { |id| notifier.redeliver(id) } # ordered, exactly-once
+end
+
+notifier.statuses    # {0=>:delivered, 1=>:pending, ...}
+notifier.receipt(0)  # Parallel::OrderedNotifier::Receipt with the original confirmation
+```
+
+By default a failed notification only blocks the ordered drain while other
+computations keep running. Pass `failure_policy: :stop` to shut down new work on
+the first failure; every result computed up to that point stays available
+through `pending` and `result`. Using `:notifier` together with `:finish`
+raises an `ArgumentError`, and a plain `:finish` hook still raises its original
+error as before.
+
 ### Worker number
 
 Use `Parallel.worker_number` to determine the worker slot in which your
