@@ -430,6 +430,7 @@ module Net
       @mails = nil
       @n_mails = nil
       @n_bytes = nil
+      @deletion_receipt = nil
     end
 
     # Does this instance use APOP authentication?
@@ -517,6 +518,17 @@ module Net
 
     alias active? started?   #:nodoc: obsolete
 
+    # The DeletionReceipt for the most recently started session.
+    #
+    # The receipt is created when a session starts and is kept after
+    # the session finishes (even when #finish raises), so it can be
+    # inspected after the connection is gone.  It records, per message,
+    # whether the server accepted a DELE, whether a later RSET revoked
+    # the mark, and whether the closing QUIT was confirmed by the
+    # server.  It never issues commands itself; reconciling an
+    # unconfirmed receipt against a fresh UID list is up to the caller.
+    attr_reader :deletion_receipt
+
     # Starts a POP3 session.
     #
     # When called with block, gives a POP3 object to the block and
@@ -567,6 +579,7 @@ module Net
         @command.auth account, password
       end
       @started = true
+      @deletion_receipt = DeletionReceipt.new
     ensure
       # Authentication failed, clean up connection.
       unless @started
@@ -593,11 +606,33 @@ module Net
     # - number counter for mails
     # - number counter for bytes
     # - quits the current command, if any
+    #
+    # The deletion receipt is updated (never cleared) so that it stays
+    # available after the session state is gone.
     def do_finish # :nodoc:
+      if @deletion_receipt && @mails
+        @mails.each do |m|
+          @deletion_receipt.attach_uid(m.number, m.uid_if_known)
+        end
+      end
       @mails = nil
       @n_mails = nil
       @n_bytes = nil
-      @command.quit if @command
+      if @command
+        begin
+          @command.quit
+        rescue Exception
+          @deletion_receipt.quit_unconfirmed! if @deletion_receipt
+          raise
+        end
+        if @deletion_receipt
+          if @command.quit_confirmed?
+            @deletion_receipt.confirm_all
+          else
+            @deletion_receipt.quit_unconfirmed!
+          end
+        end
+      end
     ensure
       @started = false
       @command = nil
@@ -696,6 +731,7 @@ module Net
     # This method raises a POPError if an error occurs.
     def reset
       command().rset
+      @deletion_receipt.reset_all if @deletion_receipt
       mails().each do |m|
         m.instance_eval {
           @deleted = false
@@ -706,6 +742,10 @@ module Net
     def set_all_uids   #:nodoc: internal use only (called from POPMail#uidl)
       uidl = command().uidl
       @mails.each {|m| m.uid = uidl[m.number] }
+    end
+
+    def record_deletion_mark(mail)   #:nodoc: internal use only (called from POPMail#delete)
+      @deletion_receipt&.mark(mail.number, mail.uid_if_known)
     end
 
     # debugging output for +msg+
@@ -732,6 +772,191 @@ module Net
 
   # class aliases
   APOPSession = APOP
+
+  #
+  # This class is an independent receipt of the deletion marks issued
+  # during one POP3 session.  A new receipt is created by every
+  # POP3#start and remains readable via POP3#deletion_receipt after
+  # POP3#finish, even if the connection dropped while closing.
+  #
+  # Each entry tracks one message (by sequence number and, when known,
+  # by its stable unique-id) through these states:
+  #
+  # [+:marked+]    the server accepted DELE for this message.
+  # [+:reset+]     a later RSET was confirmed, revoking the mark.
+  # [+:confirmed+] the session's closing QUIT was confirmed by the
+  #                server, committing the still-active marks.
+  #
+  # If QUIT was sent but the connection dropped before the server
+  # replied, the receipt keeps the entries in the +:marked+ state and
+  # reports #quit_unconfirmed?.  Such entries are "pending": the
+  # server may or may not have committed them.  Callers can later
+  # compare #pending_uids against a freshly fetched UID list with
+  # #reconcile to supplement the receipt with evidence.  The receipt
+  # itself never opens a session nor re-sends DELE; until the evidence
+  # is conclusive the marks must be treated as unconfirmed.
+  #
+  class DeletionReceipt
+    # QUIT was never sent (session did not reach a normal close).
+    QUIT_NOT_ATTEMPTED = :not_attempted
+    # The server acknowledged QUIT; active marks were committed.
+    QUIT_CONFIRMED = :confirmed
+    # QUIT was sent but no acknowledgement was received.
+    QUIT_UNCONFIRMED = :unconfirmed
+
+    # One deletion mark tracked by the receipt.
+    class Entry
+      # The server accepted DELE.
+      STATE_MARKED = :marked
+      # A confirmed RSET revoked the mark.
+      STATE_RESET = :reset
+      # A confirmed QUIT committed the mark.
+      STATE_CONFIRMED = :confirmed
+
+      # The message sequence number used in the session.
+      attr_reader :number
+      # The stable unique-id of the message, or nil if it was never
+      # fetched during the session.
+      attr_reader :uid
+      # One of Entry::STATE_MARKED, STATE_RESET or STATE_CONFIRMED.
+      attr_reader :state
+
+      def initialize(number, uid)   #:nodoc:
+        @number = number
+        @uid = uid
+        @state = STATE_MARKED
+      end
+
+      # True if the server accepted DELE and nothing later revoked or
+      # committed the mark within the session.
+      def marked?
+        @state == STATE_MARKED
+      end
+
+      # True if a confirmed RSET revoked the mark.
+      def reset?
+        @state == STATE_RESET
+      end
+
+      # True if a confirmed QUIT committed the mark.
+      def confirmed?
+        @state == STATE_CONFIRMED
+      end
+    end
+
+    # All Entry objects recorded for the session, in mark order.
+    attr_reader :entries
+    # One of QUIT_NOT_ATTEMPTED, QUIT_CONFIRMED or QUIT_UNCONFIRMED.
+    attr_reader :quit_status
+
+    def initialize   #:nodoc:
+      @entries = []
+      @quit_status = QUIT_NOT_ATTEMPTED
+      @evidence = {}
+    end
+
+    # True if the closing QUIT was acknowledged by the server.
+    def quit_confirmed?
+      @quit_status == QUIT_CONFIRMED
+    end
+
+    # True if QUIT was sent but the acknowledgement never arrived
+    # (for example the connection dropped).
+    def quit_unconfirmed?
+      @quit_status == QUIT_UNCONFIRMED
+    end
+
+    # Entries whose deletion is not yet known to be committed:
+    # accepted by DELE, never revoked by RSET, and not committed by a
+    # confirmed QUIT.
+    def pending_entries
+      @entries.select {|entry| entry.marked? }
+    end
+
+    # The known unique-ids of #pending_entries.
+    def pending_uids
+      pending_entries.map(&:uid).compact
+    end
+
+    # The known unique-ids of entries committed by a confirmed QUIT.
+    def confirmed_uids
+      @entries.select {|entry| entry.confirmed? }.map(&:uid).compact
+    end
+
+    # The known unique-ids of entries revoked by a confirmed RSET.
+    def reset_uids
+      @entries.select {|entry| entry.reset? }.map(&:uid).compact
+    end
+
+    # Compares the pending entries against +present_uids+, the list of
+    # unique-ids a later check actually found on the server, and
+    # records the outcome as evidence.  Returns a Hash:
+    #
+    # [+:still_present+] uids the server still lists; their deletion
+    #                    was most likely not committed.
+    # [+:absent+]        uids no longer listed; their deletion was
+    #                    most likely committed.
+    # [+:unknown+]       entries without a unique-id, which cannot be
+    #                    reconciled this way.
+    #
+    # This only records evidence; it changes no entry state and never
+    # sends commands, so it cannot re-delete anything by itself.
+    def reconcile(present_uids)
+      present = present_uids.to_a
+      result = { still_present: [], absent: [], unknown: [] }
+      pending_entries.each do |entry|
+        if entry.uid.nil?
+          result[:unknown] << entry
+        elsif present.include?(entry.uid)
+          @evidence[entry.uid] = :still_present
+          result[:still_present] << entry.uid
+        else
+          @evidence[entry.uid] = :absent
+          result[:absent] << entry.uid
+        end
+      end
+      result
+    end
+
+    # The evidence recorded by #reconcile for +uid+:
+    # :still_present, :absent, or nil if never reconciled.
+    def evidence_for(uid)
+      @evidence[uid]
+    end
+
+    def mark(number, uid)   #:nodoc: internal use only
+      entry = @entries.find {|e| e.number == number }
+      if entry
+        entry.instance_variable_set(:@uid, uid) if uid
+        entry.instance_variable_set(:@state, Entry::STATE_MARKED)
+      else
+        @entries << Entry.new(number, uid)
+      end
+    end
+
+    def attach_uid(number, uid)   #:nodoc: internal use only
+      return unless uid
+      entry = @entries.find {|e| e.number == number }
+      entry.instance_variable_set(:@uid, uid) if entry && entry.uid.nil?
+    end
+
+    def reset_all   #:nodoc: internal use only
+      @entries.each do |entry|
+        entry.instance_variable_set(:@state, Entry::STATE_RESET) if entry.marked?
+      end
+    end
+
+    def confirm_all   #:nodoc: internal use only
+      @entries.each do |entry|
+        entry.instance_variable_set(:@state, Entry::STATE_CONFIRMED) if entry.marked?
+      end
+      @quit_status = QUIT_CONFIRMED
+    end
+
+    def quit_unconfirmed!   #:nodoc: internal use only
+      @quit_status = QUIT_UNCONFIRMED
+    end
+  end   # class DeletionReceipt
 
   #
   # This class represents a message which exists on the POP server.
@@ -858,6 +1083,7 @@ module Net
     def delete
       @command.dele @number
       @deleted = true
+      @pop.send(:record_deletion_mark, self)
     end
 
     alias delete! delete    #:nodoc: obsolete
@@ -883,6 +1109,10 @@ module Net
       @uid = uid
     end
 
+    def uid_if_known   #:nodoc: internal use only
+      @uid
+    end
+
   end   # class POPMail
 
 
@@ -891,6 +1121,7 @@ module Net
     def initialize(sock)
       @socket = sock
       @error_occurred = false
+      @quit_confirmed = false
       res = check_response(critical { recv_response() })
       @apop_stamp = res.slice(/<[!-~]+@[!-~]+>/)
     end
@@ -978,7 +1209,13 @@ module Net
     end
 
     def quit
+      return if @error_occurred
       check_response(critical { get_response('QUIT') })
+      @quit_confirmed = true
+    end
+
+    def quit_confirmed?   #:nodoc: internal use only
+      @quit_confirmed
     end
 
     private
