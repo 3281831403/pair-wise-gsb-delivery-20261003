@@ -4,6 +4,7 @@ import collections.abc as c
 import gc
 import sys
 import typing as t
+import weakref
 
 import pytest
 
@@ -306,6 +307,128 @@ def test_instancemethod_receiver() -> None:
 
     sig.send()
     assert len(sentinel) == 1
+
+
+def test_strong_registration_does_not_keep_weak_receiver_alive() -> None:
+    # A weak registration (the resident path) and a strong registration (an
+    # audit) coexist for the same bound method. Dropping the strong audit must
+    # not leave the signal keeping the instance alive. The liveness is proven
+    # with a local weakref and an observed callback, not by whether sends still
+    # dispatch.
+    sentinel: list[t.Any] = []
+
+    class Plugin:
+        def received(self, sender: t.Any) -> None:
+            sentinel.append(sender)
+
+    plugin = Plugin()
+    plugin_ref = weakref.ref(plugin)
+    receiver = plugin.received
+    receiver_id = blinker.base.make_id(receiver)
+
+    sig = blinker.Signal()
+    audit_sender = object()
+
+    # A: the resident registration is explicitly weak.
+    sig.connect(receiver, weak=True)
+    assert isinstance(sig.receivers[receiver_id], weakref.ref)
+
+    # B: the audit adds a strong registration for the same callback.
+    sig.connect(receiver, sender=audit_sender, weak=False)
+    assert sig.receivers[receiver_id] is receiver
+
+    # Dispatch still deduplicates by callback and B alone adds no extra call.
+    sig.send(audit_sender)
+    assert sentinel == [audit_sender]
+
+    # Revoke the audit while the application still holds the plugin.
+    sig.disconnect(receiver, sender=audit_sender)
+    assert isinstance(sig.receivers[receiver_id], weakref.ref)
+    assert plugin_ref() is plugin
+
+    # The resident weak path keeps working.
+    sig.send("resident")
+    assert sentinel == [audit_sender, "resident"]
+
+    # Releasing the application reference now allows collection, and the weak
+    # registration stops dispatching on its own.
+    del plugin
+    del receiver
+    collect_acyclic_refs()
+
+    assert plugin_ref() is None
+    assert receiver_id not in sig.receivers
+    sig.send("resident")
+    assert sentinel == [audit_sender, "resident"]
+
+
+def test_other_strong_registration_still_keeps_receiver_alive() -> None:
+    # When one strong registration is revoked but another genuine strong
+    # registration remains, that one keeps the receiver alive.
+    sentinel: list[t.Any] = []
+
+    class Plugin:
+        def received(self, sender: t.Any) -> None:
+            sentinel.append(sender)
+
+    plugin = Plugin()
+    plugin_ref = weakref.ref(plugin)
+    receiver = plugin.received
+    receiver_id = blinker.base.make_id(receiver)
+
+    sig = blinker.Signal()
+    audit_sender = object()
+    other_sender = object()
+
+    sig.connect(receiver, weak=True)
+    sig.connect(receiver, sender=audit_sender, weak=False)
+    sig.connect(receiver, sender=other_sender, weak=False)
+
+    sig.disconnect(receiver, sender=audit_sender)
+    assert sig.receivers[receiver_id] is receiver
+
+    del plugin
+    del receiver
+    collect_acyclic_refs()
+
+    # The remaining strong registration keeps the object alive and dispatching.
+    assert plugin_ref() is not None
+    sig.send(other_sender)
+    assert sentinel == [other_sender]
+
+
+def test_late_weak_cleanup_only_acts_on_its_own_registration() -> None:
+    # A weak cleanup that arrives after its registration was replaced must not
+    # remove the entry currently bound to the same receiver id.
+    sentinel: list[t.Any] = []
+
+    class Receiver:
+        def __call__(self, sender: t.Any) -> None:
+            sentinel.append(sender)
+
+    receiver = Receiver()
+    receiver_ref = weakref.ref(receiver)
+    receiver_id = blinker.base.make_id(receiver)
+
+    sig = blinker.Signal()
+    sig.connect(receiver, weak=True)
+    stale_ref = sig.receivers[receiver_id]
+
+    # Rebind the same receiver id to a fresh strong registration.
+    sig.connect(receiver, weak=False)
+    assert sig.receivers[receiver_id] is receiver
+
+    # Simulate a late cleanup belonging to the earlier weak registration.
+    cleanup = stale_ref.__callback__
+    cleanup(stale_ref)
+    assert sig.receivers[receiver_id] is receiver
+
+    # The rebound strong registration still keeps the instance alive.
+    del receiver
+    collect_acyclic_refs()
+    assert receiver_ref() is not None
+    sig.send("rebound")
+    assert sentinel == ["rebound"]
 
 
 def test_filtered_receiver() -> None:

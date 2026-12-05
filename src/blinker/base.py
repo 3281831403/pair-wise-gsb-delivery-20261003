@@ -86,6 +86,11 @@ class Signal:
         self.is_muted: bool = False
         self._by_receiver: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._by_sender: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
+        # For each receiver, the senders it is strongly connected to. A
+        # receiver entry in ``receivers`` only keeps the receiver alive while
+        # this set is non-empty. Weak and strong registrations otherwise share
+        # a single entry so dispatch keeps deduplicating by receiver.
+        self._strong_senders: dict[t.Any, set[t.Any]] = defaultdict(self.set_class)
         self._weak_senders: dict[t.Any, weakref.ref[t.Any]] = {}
 
     def connect(self, receiver: F, sender: t.Any = ANY, weak: bool = True) -> F:
@@ -107,12 +112,17 @@ class Signal:
         receiver_id = make_id(receiver)
         sender_id = ANY_ID if sender is ANY else make_id(sender)
 
-        if weak:
+        if not weak:
+            # A strong registration keeps the receiver alive. As long as at
+            # least one is active the entry is the receiver itself.
+            self.receivers[receiver_id] = receiver
+            self._strong_senders[receiver_id].add(sender_id)
+        elif not self._strong_senders.get(receiver_id):
+            # Only replace an existing entry with a weak reference when no
+            # strong registration is keeping the receiver alive.
             self.receivers[receiver_id] = make_ref(
                 receiver, self._make_cleanup_receiver(receiver_id)
             )
-        else:
-            self.receivers[receiver_id] = receiver
 
         self._by_sender[sender_id].add(receiver_id)
         self._by_receiver[receiver_id].add(sender_id)
@@ -391,10 +401,32 @@ class Signal:
                 for bucket in self._by_sender.values():
                     bucket.discard(receiver_id)
 
+            self._strong_senders.pop(receiver_id, None)
             self.receivers.pop(receiver_id, None)
         else:
+            strong_senders = self._strong_senders.get(receiver_id)
+
+            if strong_senders is not None:
+                strong_senders.discard(sender_id)
+
             self._by_sender[sender_id].discard(receiver_id)
             self._by_receiver[receiver_id].discard(sender_id)
+
+            if not self._by_receiver[receiver_id]:
+                # No registrations of either kind remain. Empty receiver
+                # bookkeeping is left for ``_cleanup_bookkeeping``.
+                self._strong_senders.pop(receiver_id, None)
+                self.receivers.pop(receiver_id, None)
+            elif not strong_senders:
+                # The removed registration was the last strong one. Rebuild
+                # the entry as a weak reference so a revoked audit cannot keep
+                # a weakly connected receiver alive.
+                receiver = self.receivers.get(receiver_id)
+
+                if receiver is not None and not isinstance(receiver, weakref.ref):
+                    self.receivers[receiver_id] = make_ref(
+                        receiver, self._make_cleanup_receiver(receiver_id)
+                    )
 
     def _make_cleanup_receiver(
         self, receiver_id: c.Hashable
@@ -406,7 +438,10 @@ class Signal:
         def cleanup(ref: weakref.ref[c.Callable[..., t.Any]]) -> None:
             # If the interpreter is shutting down, disconnecting can result in a
             # weird ignored exception. Don't call it in that case.
-            if not sys.is_finalizing():
+            # Only act on the registration this cleanup was created for. A late
+            # cleanup must not remove an entry that has since been rebound,
+            # including to an object reusing the same receiver id.
+            if not sys.is_finalizing() and self.receivers.get(receiver_id) is ref:
                 self._disconnect(receiver_id, ANY_ID)
 
         return cleanup
@@ -448,7 +483,11 @@ class Signal:
         receiver/sender situation that has lead you to this method, that failure
         mode is perhaps not a big deal for you.
         """
-        for mapping in (self._by_sender, self._by_receiver):
+        for mapping in (
+            self._by_sender,
+            self._by_receiver,
+            self._strong_senders,
+        ):
             for ident, bucket in list(mapping.items()):
                 if not bucket:
                     mapping.pop(ident, None)
@@ -457,6 +496,7 @@ class Signal:
         """Disconnect all receivers and senders. Useful for tests."""
         self._weak_senders.clear()
         self.receivers.clear()
+        self._strong_senders.clear()
         self._by_sender.clear()
         self._by_receiver.clear()
 

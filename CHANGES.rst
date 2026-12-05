@@ -4,6 +4,12 @@ Version 1.10.0
 Unreleased
 
 
+-   Track weak and strong registrations of the same receiver separately. A
+    strong registration no longer overwrites an existing weak one, and
+    revoking the last strong registration downgrades the receiver back to a
+    weak reference instead of keeping it alive. A late weakref cleanup only
+    removes the registration it was created for.
+
 Version 1.9.0
 -------------
 
