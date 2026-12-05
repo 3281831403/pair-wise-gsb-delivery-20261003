@@ -77,6 +77,9 @@ module Benchmark
         @compare_order = :fastest
         @held_path = nil
         @held_results = nil
+        @held_store = nil
+        @hold_plan = nil
+        @hold_expected = nil
         @max_width = 20 # automatically computed as entries are added
 
         @timing = Hash.new 1 # default to 1 in case warmup isn't run
@@ -140,18 +143,46 @@ module Benchmark
 
       # Hold after each iteration.
       # @param held_path [String] File name to store hold file.
-      def hold!(held_path)
+      # @param plan [String] Optional measurement plan this invocation
+      #   contributes to. With a plan, the checkpoint only completes once every
+      #   expected contribution has been committed, even if several share a label.
+      # @param expects [Array<String>] Measurement ids the plan waits for.
+      #   Defaults to the ids of the items registered on this job.
+      def hold!(held_path, plan: nil, expects: nil)
         @held_path = held_path
         @run_single = true
+        configure_plan(plan, expects)
       end
 
       # Save interim results. Similar to hold, but all reports are run
       # The report label must change for each invocation.
       # One way to achieve this is to include the version in the label.
       # @param held_path [String] File name to store hold file.
-      def save!(held_path)
+      # @param plan [String] Optional measurement plan this invocation
+      #   contributes to.
+      # @param expects [Array<String>] Measurement ids the plan waits for.
+      def save!(held_path, plan: nil, expects: nil)
         @held_path = held_path
         @run_single = false
+        configure_plan(plan, expects)
+      end
+
+      # Measurement plan this job contributes to, if any.
+      # @return [String, nil]
+      attr_reader :hold_plan
+
+      # Stable identifier of a registered job entry.
+      # Defaults to the label; pass +id:+ to {#item} to distinguish measurements
+      # that share a label but use different parameters.
+      # @param entry [Entry] a registered job entry
+      # @return [String]
+      def identity_for(entry)
+        entry.hold_id || entry.label.to_s
+      end
+
+      def configure_plan(plan, expects)
+        @hold_plan = plan.nil? ? nil : plan.to_s
+        @hold_expected = expects && Array(expects).map(&:to_s)
       end
 
       # Return true if items are to be run one at a time.
@@ -176,9 +207,12 @@ module Benchmark
       # @param label [String] Label of benchmarked code.
       # @param str [String] Code to be benchmarked.
       # @param blk [Proc] Code to be benchmarked.
+      # @param id [String] Optional stable measurement id used in hold files.
+      #   Defaults to the label. Use this when different parameter sets share a
+      #   label so each measurement keeps a distinct checkpoint identity.
       # @raise [ArgumentError] Raises if str and blk are both present.
       # @raise [ArgumentError] Raises if str and blk are both absent.
-      def item(label="", str=nil, &blk) # :yield:
+      def item(label="", str=nil, id: nil, &blk) # :yield:
         if blk and str
           raise ArgumentError, "specify a block and a str, but not both"
         end
@@ -188,7 +222,7 @@ module Benchmark
 
         @max_width = label.size if label.size > @max_width
 
-        @list.push Entry.new(label, action)
+        @list.push Entry.new(label, action, hold_id: id)
         self
       end
       alias_method :report, :item
@@ -221,37 +255,97 @@ module Benchmark
       end
 
       def load_held_results
-        return unless @held_path && File.exist?(@held_path) && !File.zero?(@held_path)
-        require "json"
+        return unless hold?
+
+        @held_store = HoldFile.load(@held_path)
+        declare_job_plan
+
         @held_results = {}
-        JSON.load(IO.read(@held_path)).each do |result|
-          @held_results[result['item']] = result
+        @held_store.records_for(@hold_plan).each do |result|
+          identity = { plan: result['plan'], id: result['id'] }
           create_report(result['item'], result['measured_us'], result['iter'],
-                        create_stats(result['samples'], result['measured_us'], result['iter']), result['cycles'])
+                        create_stats(result['samples'], result['measured_us'], result['iter']), result['cycles'],
+                        hold_identity: identity)
+          @held_results[result['id']] = result
         end
       end
 
       def save_held_results
-        return unless @held_path
-        require "json"
-        data = full_report.entries.map { |e|
-          {
-            'item' => e.label,
-            'measured_us' => e.microseconds,
-            'iter' => e.iterations,
-            'samples' => e.samples,
-            'cycles' => e.measurement_cycle
+        return unless hold?
+
+        @held_store ||= HoldFile.new(@held_path)
+        @held_store.load!
+        declare_job_plan
+
+        full_report.entries.each do |entry|
+          identity = entry.hold_identity || { plan: @hold_plan, id: identity_for_label(entry.label) }
+          source = entry.hold_identity ? existing_source(entry) : "job"
+          record = {
+            'item' => entry.label,
+            'measured_us' => entry.microseconds,
+            'iter' => entry.iterations,
+            'samples' => entry.samples,
+            'cycles' => entry.measurement_cycle,
+            'id' => identity[:id],
+            'plan' => identity[:plan],
+            'source' => source
           }
-        }
-        IO.write(@held_path, JSON.generate(data) << "\n")
+
+          @held_store.add(record)
+          entry.hold_identity = identity
+        end
+
+        @held_store.write!
       end
 
       def all_results_have_been_run?
-        @full_report.entries.size == @list.size
+        if @hold_plan
+          expected = @hold_expected || @list.map { |entry| identity_for(entry) }
+          expected.all? { |id| @held_store && @held_store.include?(@hold_plan, id) }
+        else
+          @full_report.entries.size == @list.size
+        end
       end
 
       def clear_held_results
         File.delete @held_path if File.exist?(@held_path)
+      end
+
+      # Restores legacy records (a bare-array hold file with no plan info) into
+      # the current report so they remain visible with their original data and an
+      # explicit, identifiable source.
+      def load_legacy_held_results
+        return unless hold? && @held_store
+        @held_store.records_for(HoldFile::LEGACY_PLAN).each do |result|
+          next if full_report.entries.any? { |entry| entry.label == result['item'] }
+          create_report(result['item'], result['measured_us'], result['iter'],
+                        create_stats(result['samples'], result['measured_us'], result['iter']), result['cycles'],
+                        hold_identity: { plan: nil, id: result['id'] })
+        end
+      end
+
+      def declare_job_plan
+        return unless @held_store && @hold_plan
+        expected = @hold_expected || @list.map { |entry| identity_for(entry) }
+        @held_store.declare_plan(@hold_plan, expected)
+      end
+
+      def identity_for_label(label)
+        match = @list.find { |entry| entry.label == label }
+        match ? identity_for(match) : label.to_s
+      end
+
+      def measurement_already_held?(item)
+        return false unless @held_results
+        @held_results.key?(identity_for(item))
+      end
+
+      def existing_source(entry)
+        identity = entry.hold_identity
+        stored = @held_store.entries.find do |record|
+          record['plan'] == identity[:plan] && record['id'] == identity[:id]
+        end
+        stored ? stored['source'] : 'job'
       end
 
       def run
@@ -274,7 +368,7 @@ module Benchmark
       # Run warmup.
       def run_warmup
         @list.each do |item|
-          next if run_single? && @held_results && @held_results.key?(item.label)
+          next if run_single? && measurement_already_held?(item)
 
           @out.warming item.label, @warmup
 
@@ -321,7 +415,7 @@ module Benchmark
       # Run calculation.
       def run_benchmark
         @list.each do |item|
-          next if run_single? && @held_results && @held_results.key?(item.label)
+          next if run_single? && measurement_already_held?(item)
 
           @out.running item.label, @time
 
@@ -399,8 +493,8 @@ module Benchmark
       # @param samples [Array<Float>] Sampled iterations per second.
       # @param cycles [Integer] Number of Cycles.
       # @return [Report::Entry] Entry with data.
-      def create_report(label, measured_us, iter, samples, cycles)
-        @full_report.add_entry label, measured_us, iter, samples, cycles
+      def create_report(label, measured_us, iter, samples, cycles, hold_identity: nil)
+        @full_report.add_entry label, measured_us, iter, samples, cycles, hold_identity: hold_identity
       end
     end
   end

@@ -8,8 +8,9 @@ module Benchmark
         # @param label [#to_s] Label of Benchmarked code.
         # @param action [String, Proc] Code to be benchmarked.
         # @raise [ArgumentError] Raises when action is not String or not responding to +call+.
-        def initialize(label, action)
+        def initialize(label, action, hold_id: nil)
           @label = label
+          @hold_id = hold_id && hold_id.to_s
 
           # We define #call_times on the singleton class of each Entry instance.
           # That way, there is no polymorphism for `@action.call` inside #call_times.
@@ -35,6 +36,10 @@ module Benchmark
         # The label of benchmarking action.
         # @return [#to_s] Label of action.
         attr_reader :label
+
+        # Optional stable checkpoint identifier for this action.
+        # @return [String, nil] explicit measurement id, if any
+        attr_reader :hold_id
 
         # The benchmarking action.
         # @return [String, Proc] Code to be called, could be String / Proc.

@@ -8,6 +8,7 @@ require_relative 'ips/report'
 require_relative 'ips/job/entry'
 require_relative 'ips/job/stream_report'
 require_relative 'ips/job/multi_report'
+require_relative 'ips/job/hold_file'
 require_relative 'ips/job'
 
 # Performance benchmarking library
@@ -51,14 +52,16 @@ module Benchmark
       yield job
 
       job.load_held_results
+      job.load_legacy_held_results
 
       job.run
 
-      if job.run_single? && job.all_results_have_been_run?
+      if job.run_single? && job.hold_plan.nil? && job.all_results_have_been_run?
         job.clear_held_results
       else
         job.save_held_results
-        puts '', 'Pausing here -- run Ruby again to measure the next benchmark...' if job.run_single?
+        pending = job.hold_plan.nil? || !job.all_results_have_been_run?
+        puts '', 'Pausing here -- run Ruby again to measure the next benchmark...' if job.run_single? && pending
       end
 
       $stdout.sync = sync

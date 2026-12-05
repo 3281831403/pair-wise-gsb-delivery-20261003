@@ -22,6 +22,7 @@ module Benchmark
           @stats = stats
           @measurement_cycle = cycles
           @show_total_time = false
+          @hold_identity = nil
         end
 
         # Label of entry.
@@ -59,6 +60,12 @@ module Benchmark
         # Number of Cycles.
         # @return [Integer] number of cycles.
         attr_reader :measurement_cycle
+
+        # Checkpoint identity of this entry.
+        # Set when the entry is restored from (or destined for) a shared hold
+        # file. +nil+ for ordinary in-memory entries.
+        # @return [Hash, nil] +:plan+ and +:id+ of the measurement
+        attr_accessor :hold_identity
 
         # Control if the total time the job took is reported.
         # Typically this value is not significant because it's very
@@ -154,9 +161,14 @@ module Benchmark
       # @param stats [Object] Statistical results.
       # @param measurement_cycle [Integer] Number of cycles.
       # @return [Report::Entry] Last added entry.
-      def add_entry label, microseconds, iters, stats, measurement_cycle
+      def add_entry label, microseconds, iters, stats, measurement_cycle, hold_identity: nil
         entry = Entry.new(label, microseconds, iters, stats, measurement_cycle)
-        @entries.delete_if { |e| e.label == label }
+        entry.hold_identity = hold_identity
+        if hold_identity
+          @entries.delete_if { |e| e.hold_identity == hold_identity }
+        else
+          @entries.delete_if { |e| e.label == label && e.hold_identity.nil? }
+        end
         @entries << entry
         entry
       end

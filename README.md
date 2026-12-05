@@ -169,6 +169,32 @@ Alternatively, if you prefer a different approach, the `save!` command is
 available. Examples for [hold!](examples/hold.rb) and [save!](examples/save.rb) are available in
 the `examples/` directory.
 
+#### Shared, multi-writer checkpoints with plans
+
+When several independent invocations write into the *same* hold file (for
+example one per platform, Ruby version, or parameter set), labels alone are not
+a reliable identity because different measurements can share a label. Pass an
+explicit measurement `id:` and name a `plan:` so contributions are keyed by the
+`[plan, id]` pair instead of by label:
+
+```ruby
+Benchmark.ips do |x|
+  x.report("same-name", id: measurement_id) { ... }
+
+  # The plan completes only once every expected id (here A and B) has been
+  # committed. A record from another plan never satisfies this plan.
+  x.hold! "checkpoint.json", plan: "plan-a", expects: %w[A B]
+end
+```
+
+The checkpoint is merged rather than overwritten, so two writers that start
+from the same initial file keep each other's results. Writes are atomic, so an
+interrupted or partial write leaves the previously committed data recoverable,
+and re-submitting an already committed measurement (such as a re-run after a
+power loss) is a no-op. Legacy hold files (a bare JSON array) are still read;
+their records are preserved and tagged with a `"legacy"` source. See
+[plan_hold.rb](examples/plan_hold.rb) for a runnable example.
+
 
 ### Multiple iterations
 
