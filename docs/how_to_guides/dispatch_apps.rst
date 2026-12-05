@@ -36,3 +36,41 @@ which can then be served by hypercorn,
 .. code-block:: shell
 
     $ hypercorn module:dispatcher_app
+
+Lifespan policies per mount
+---------------------------
+
+The plain ``DispatcherMiddleware`` only reports startup once every
+mount is ready. The ``LifespanDispatcher`` instead lets each mount
+declare its own lifespan policy with a ``MountSpec``:
+
+.. code-block:: python
+
+    from hypercorn.middleware import LifespanDispatcher, MountSpec
+
+    dispatcher_app = LifespanDispatcher(
+        {
+            # Critical mounts: if startup fails, the whole startup fails
+            # after the already ready mounts have been shut down cleanly.
+            "/api": MountSpec(api_app, required=True),
+            # Optional internal state page: a failure retires this mount
+            # and the rest keep serving.
+            "/status": MountSpec(status_app, required=False),
+            # A mount that never answers is bounded by its own deadline.
+            "/slow": MountSpec(slow_app, required=False, startup_timeout=5.0),
+        },
+        report_path="lifespan-report.json",
+    )
+
+Bare applications are accepted as shorthand for a required mount
+without a startup deadline, so omitting the policies keeps the normal
+startup and shutdown behaviour. The outer lifespan always emits exactly
+one startup verdict. Requests routed to a retired mount receive a
+``503`` response whose ``x-lifespan-mount-status`` header and body
+describe the deactivation reason.
+
+``dispatcher_app.report`` holds a ``LifespanReport`` with the verdict
+and, for every mount, its final status, failure reason, traceback, the
+control intents actually sent and the full event course. Passing
+``report_path`` additionally persists this report as JSON once the
+lifespan ends.
