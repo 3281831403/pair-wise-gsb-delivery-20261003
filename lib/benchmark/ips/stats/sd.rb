@@ -38,6 +38,14 @@ module Benchmark
           nil
         end
 
+        # Actual statistical method and the configuration it was run with.
+        # @return [Hash] serialisable description of the computation.
+        def stats_config
+          {
+            :method => :sd,
+          }
+        end
+
       end
 
     end

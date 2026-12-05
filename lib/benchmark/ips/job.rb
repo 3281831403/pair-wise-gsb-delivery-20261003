@@ -52,6 +52,11 @@ module Benchmark
       # @return [Integer]
       attr_accessor :confidence
 
+      # Optional seed for reproducible bootstrap statistics.
+      # When nil, bootstrap resampling keeps its legacy, unseeded behaviour.
+      # @return [Integer, nil]
+      attr_accessor :seed
+
       # The maximum label width
       # @return [Integer]
       attr_reader :max_width
@@ -90,6 +95,7 @@ module Benchmark
         # Default statistical model
         @stats = :sd
         @confidence = 95
+        @seed = nil
 
         @out = MultiReport.new(StreamReport.new(self))
       end
@@ -104,6 +110,7 @@ module Benchmark
         @iterations = opts[:iterations] if opts[:iterations]
         @stats = opts[:stats] if opts[:stats]
         @confidence = opts[:confidence] if opts[:confidence]
+        @seed = opts[:seed] if opts.key?(:seed)
         self.quiet = opts[:quiet] if opts.key?(:quiet)
         self.suite = opts[:suite] if opts[:suite]
       end
@@ -376,7 +383,7 @@ module Benchmark
           when :sd
             Stats::SD.new(samples, measured_us, iterations)
           when :bootstrap
-            Stats::Bootstrap.new(samples, @confidence)
+            Stats::Bootstrap.new(samples, @confidence, :seed => @seed)
           else
             raise "unknown stats #{@stats}"
         end

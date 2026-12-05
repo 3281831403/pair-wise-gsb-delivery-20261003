@@ -246,6 +246,34 @@ Benchmark.ips do |x|
 end
 ```
 
+### Reproducible bootstrap
+
+By default the bootstrap draws on the process' global random state, so the
+reported interval changes between runs and cannot be recomputed from an
+archived report. Passing `:seed` switches the statistics to a reproducible
+mode: each report resamples from its own isolated random generator seeded
+with that value. The same samples, confidence, iterations and seed therefore
+always produce the same interval, while the host process' random state is
+never consumed or reset.
+
+```ruby
+Benchmark.ips do |x|
+  x.config(:stats => :bootstrap, :confidence => 95, :seed => 1234)
+
+  # or
+
+  x.stats = :bootstrap
+  x.seed = 1234
+end
+```
+
+Because every report builds its own generator from the seed, inserting an
+unrelated item or reordering independent reports does not change an existing
+report's interval. Omitting `:seed` (or setting it to `nil`) preserves the
+original, unseeded behaviour. A different seed is treated as a different
+computation, and the method, confidence, iterations and seed used are recorded
+in each entry's `stats` data when exporting JSON.
+
 ### Output as JSON
 
 You can generate output in JSON. If you want to write JSON to a file, pass filename to `json!` method:

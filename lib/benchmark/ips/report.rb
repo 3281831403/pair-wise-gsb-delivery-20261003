@@ -178,6 +178,7 @@ module Benchmark
             :ips =>  entry.stats.central_tendency, # for backwards compatibility
             :error => entry.stats.error,
             :stddev => entry.stats.error, # for backwards compatibility
+            :stats => entry.stats.stats_config,
             :microseconds => entry.microseconds,
             :iterations => entry.iterations,
             :cycles => entry.measurement_cycle,
