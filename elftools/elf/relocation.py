@@ -8,12 +8,14 @@
 #-------------------------------------------------------------------------------
 from __future__ import annotations
 
+import hashlib
+from io import BytesIO
 from functools import cached_property
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from ..common.construct_utils import ULEB128
 from ..common.exceptions import ELFRelocationError
-from ..common.utils import elf_assert, struct_parse
+from ..common.utils import elf_assert, preserve_stream_pos, struct_parse
 from ..construct import Container
 from .enums import (
     ENUM_RELOC_TYPE_AARCH64,
@@ -229,6 +231,188 @@ class RelrRelocationSection(Section, RelrRelocationTable):
 _ULEB128_BYTESIZE = 0
 
 
+class RelocationResult(NamedTuple):
+    """ The outcome of applying a single relocation entry to a stream.
+
+        offset:
+            Position within the target stream that the entry patches
+            (the entry's r_offset).
+        bytesize:
+            Number of bytes the relocation reads and writes, or 0 when the
+            entry is a NONE relocation that performs no write.
+        original_value:
+            The value read at offset immediately before this entry ran. When
+            several entries patch the same location, later entries therefore
+            observe the value produced by the earlier ones.
+        relocated_value:
+            The value written back at offset, wrapped to bytesize as the
+            direct applier does. Equal to original_value for NONE entries.
+        reloc:
+            The Relocation entry that produced this result.
+        status:
+            'applied' for an entry that writes to the stream, or 'none' for a
+            NONE entry that resolves no symbol and touches no bytes.
+    """
+    offset: int
+    bytesize: int
+    original_value: int
+    relocated_value: int
+    reloc: Relocation
+    status: str
+
+    @property
+    def is_write(self) -> bool:
+        """ Whether this entry actually writes to the target stream.
+        """
+        return self.status == 'applied'
+
+
+class RelocationPlan:
+    """ The non-mutating result of planning the relocations in one section.
+
+        A plan is produced by RelocationHandler.plan_section_relocations,
+        which simulates the relocations against an in-memory copy of the
+        caller's stream. The stream handed in for planning is never written
+        to, so it can keep serving the original, unrelocated bytes.
+
+        The per-entry results are cached on the plan: inspecting them
+        repeatedly does not recompute anything. Calling commit applies the
+        already-computed writes to a stream, after checking that the stream
+        still matches the baseline digest captured while planning.
+    """
+    def __init__(
+        self,
+        reloc_section: RelocationSection,
+        results: list[RelocationResult],
+        baseline_digest: str,
+        baseline_length: int,
+    ) -> None:
+        self._reloc_section = reloc_section
+        self._results = results
+        self._baseline_digest = baseline_digest
+        self._baseline_length = baseline_length
+        self._committed = False
+
+    @property
+    def reloc_section(self) -> RelocationSection:
+        """ The relocation section this plan was built from.
+        """
+        return self._reloc_section
+
+    @property
+    def results(self) -> list[RelocationResult]:
+        """ The per-entry results, in the order the entries are applied.
+        """
+        return self._results
+
+    def __iter__(self) -> Iterator[RelocationResult]:
+        return iter(self._results)
+
+    def __len__(self) -> int:
+        return len(self._results)
+
+    def __getitem__(self, index: int) -> RelocationResult:
+        return self._results[index]
+
+    @property
+    def baseline_digest(self) -> str:
+        """ SHA-256 hex digest of the target stream at planning time.
+        """
+        return self._baseline_digest
+
+    @property
+    def is_committed(self) -> bool:
+        """ Whether commit() has already applied this plan.
+        """
+        return self._committed
+
+    def matches_stream(self, stream: IO[bytes]) -> bool:
+        """ Does stream still hold exactly the bytes the plan was based on?
+        """
+        return _digest_stream(stream) == (self._baseline_length, self._baseline_digest)
+
+    def commit(self, stream: IO[bytes]) -> list[RelocationResult]:
+        """ Apply the planned writes to stream and return the same results.
+
+            The relocations are not recomputed: the values captured during
+            planning are replayed in order, so the output is identical to a
+            direct apply_section_relocations run. stream must still match the
+            planning baseline (and the plan must not have been committed) or
+            an ELFRelocationError is raised and the stream is left untouched.
+        """
+        if self._committed:
+            raise ELFRelocationError(
+                'This relocation plan has already been committed')
+        if not self.matches_stream(stream):
+            raise ELFRelocationError(
+                'Target stream changed since the relocation plan was made; '
+                'refuse to commit a stale plan')
+
+        for result in self._results:
+            if not result.is_write:
+                continue
+            self._write_result(stream, result)
+        self._committed = True
+        return list(self._results)
+
+    @staticmethod
+    def _write_result(stream: IO[bytes], result: RelocationResult) -> None:
+        struct = _value_struct_for_bytesize(
+            result.reloc.elffile.structs, result.bytesize)
+        if struct is not None:
+            stream.seek(result.offset)
+            struct.build_stream(result.relocated_value, stream)
+        else:
+            # ULEB128: replay the exact number of bytes the original encoding
+            # occupied, which is how the direct applier keeps following data
+            # in place.
+            stream.seek(result.offset)
+            stream.write(_encode_uleb128(result.relocated_value, result.bytesize))
+
+
+def _digest_stream(stream: IO[bytes]) -> tuple[int, str]:
+    """ Return (length, sha256 hex digest) over the whole stream, restoring
+        the stream position afterwards.
+    """
+    hasher = hashlib.sha256()
+    with preserve_stream_pos(stream):
+        stream.seek(0)
+        length = 0
+        for chunk in iter(lambda: stream.read(65536), b''):
+            hasher.update(chunk)
+            length += len(chunk)
+    return length, hasher.hexdigest()
+
+
+def _value_struct_for_bytesize(structs: Any, bytesize: int) -> Any:
+    """ The fixed-width struct used to patch a field of the given size.
+        Returns None for a ULEB128 relocation (bytesize 0).
+    """
+    if bytesize == 4:
+        return structs.Elf_word('')
+    elif bytesize == 8:
+        return structs.Elf_word64('')
+    elif bytesize == 1:
+        return structs.Elf_byte('')
+    elif bytesize == 2:
+        return structs.Elf_half('')
+    return None
+
+
+def _encode_uleb128(value: int, length: int) -> bytes:
+    """ Encode value in exactly length ULEB128 bytes, matching the size of
+        the original encoding so surrounding data does not move.
+    """
+    encoded = bytearray()
+    for i in range(length):
+        byte = value & 0x7f
+        value >>= 7
+        if i < length - 1:
+            byte |= 0x80
+        encoded.append(byte)
+    return bytes(encoded)
+
+
 class _RelocationFunction(Protocol):
     def __call__(self, value: int, sym_value: int, offset: int, addend: int = 0) -> int: ...
 
@@ -313,18 +497,84 @@ class RelocationHandler:
             Virtual addresses in executable/shared-object dynamic relocations
             are not translated to stream offsets by this API.
         """
-        # The symbol table associated with this relocation section
+        self.apply_relocation_plan(stream,
+            self.plan_section_relocations(stream, reloc_section))
+
+    def plan_section_relocations(
+        self,
+        stream: IO[bytes],
+        reloc_section: RelocationSection,
+    ) -> RelocationPlan:
+        """ Compute what reloc_section would write without touching stream.
+
+            The relocations are simulated against an in-memory copy of
+            stream, so the passed-in stream is only read and its bytes and
+            position are left unchanged. The returned RelocationPlan records,
+            for every entry in order, its target offset, the value first read
+            there, and the value that would be written; entries that patch the
+            same location observe the values produced by preceding entries.
+
+            Repeatedly inspecting the returned plan never recomputes the
+            relocations. Use RelocationPlan.commit to apply the captured
+            writes once the caller is ready.
+        """
+        length, digest = _digest_stream(stream)
+        with preserve_stream_pos(stream):
+            stream.seek(0)
+            shadow = BytesIO(stream.read())
+
         symtab = self.elffile.get_section(reloc_section['sh_link'])
         assert isinstance(symtab, SymbolTableSection)
+        results: list[RelocationResult] = []
         for reloc in reloc_section.iter_relocations():
-            self._do_apply_relocation(stream, reloc, symtab)
+            results.append(self._do_apply_relocation(shadow, reloc, symtab))
+        return RelocationPlan(reloc_section, results, digest, length)
+
+    def apply_relocation_plan(
+        self,
+        stream: IO[bytes],
+        plan: RelocationPlan,
+    ) -> list[RelocationResult]:
+        """ Apply a previously built RelocationPlan to stream.
+
+            Delegates to RelocationPlan.commit, which verifies stream still
+            matches the planning baseline and replays the captured writes.
+            Returns the same per-entry results the plan holds.
+        """
+        return plan.commit(stream)
 
     def _do_apply_relocation(
         self,
         stream: IO[bytes],
         reloc: Relocation,
         symtab: SymbolTableSection,
-    ) -> None:
+    ) -> RelocationResult:
+        """ Apply one relocation to stream and describe what it did.
+
+            The same routine backs both the direct, mutating
+            apply_section_relocations path and the non-mutating planning path
+            (which passes a private in-memory stream), so the relocation
+            calculations are defined in exactly one place.
+        """
+        result = self._compute_relocation(stream, reloc, symtab)
+        if result.is_write:
+            RelocationPlan._write_result(stream, result)
+        return result
+
+    def _compute_relocation(
+        self,
+        stream: IO[bytes],
+        reloc: Relocation,
+        symtab: SymbolTableSection,
+    ) -> RelocationResult:
+        """ Resolve one relocation against stream without writing.
+
+            Reads the current target value, runs the architecture's recipe and
+            returns the result. Reading happens on stream, which is the
+            private shadow stream while planning, so chained entries that
+            share an offset still see each other's values.
+        """
+        # The symbol table associated with this relocation section
         arch = self.elffile.get_machine_arch()
         reloc_type = reloc['r_info_type']
 
@@ -335,7 +585,13 @@ class RelocationHandler:
         is_mips_composed = arch == 'MIPS' and (
             reloc.entry.get('r_type2', 0) != 0 or reloc.entry.get('r_type3', 0) != 0)
         if reloc_type in self._RELOCATION_NONE_TYPES.get(arch, ()) and not is_mips_composed:
-            return
+            return RelocationResult(
+                offset=reloc['r_offset'],
+                bytesize=0,
+                original_value=0,
+                relocated_value=0,
+                reloc=reloc,
+                status='none')
 
         # Preparations for performing the relocation: obtain the value of
         # the symbol mentioned in the relocation, as well as the relocation
@@ -410,20 +666,12 @@ class RelocationHandler:
         # Let's get to it:
 
         if recipe.bytesize == _ULEB128_BYTESIZE:
-            self._do_apply_uleb128_relocation(stream, reloc, recipe, sym_value)
-            return
+            return self._compute_uleb128_relocation(stream, reloc, recipe, sym_value)
 
         # 0. Find out which struct we're going to be using to read this value
         #    from the stream and write it back.
-        if recipe.bytesize == 4:
-            value_struct = self.elffile.structs.Elf_word('')
-        elif recipe.bytesize == 8:
-            value_struct = self.elffile.structs.Elf_word64('')
-        elif recipe.bytesize == 1:
-            value_struct = self.elffile.structs.Elf_byte('')
-        elif recipe.bytesize == 2:
-            value_struct = self.elffile.structs.Elf_half('')
-        else:
+        value_struct = _value_struct_for_bytesize(self.elffile.structs, recipe.bytesize)
+        if value_struct is None:
             raise ELFRelocationError(f'Invalid bytesize {recipe.bytesize} for relocation')
 
         # 1. Read the value from the stream (with correct size and endianness)
@@ -437,22 +685,25 @@ class RelocationHandler:
             sym_value=sym_value,
             offset=reloc['r_offset'],
             addend=reloc['r_addend'] if recipe.has_addend else 0)
-        # 3. Write the relocated value back into the stream
-        stream.seek(reloc['r_offset'])
-
         # Make sure the relocated value fits back by wrapping it around. This
         # looks like a problem, but it seems to be the way this is done in
         # binutils too.
         relocated_value = relocated_value % (2 ** (recipe.bytesize * 8))
-        value_struct.build_stream(relocated_value, stream)
+        return RelocationResult(
+            offset=reloc['r_offset'],
+            bytesize=recipe.bytesize,
+            original_value=original_value,
+            relocated_value=relocated_value,
+            reloc=reloc,
+            status='applied')
 
-    def _do_apply_uleb128_relocation(
+    def _compute_uleb128_relocation(
         self,
         stream: IO[bytes],
         reloc: Relocation,
         recipe: _RELOCATION_RECIPE_TYPE,
         sym_value: int,
-    ) -> None:
+    ) -> RelocationResult:
         # The relocated value is written back in the same number of bytes as
         # the original encoding, as ld does, so the data that follows it does
         # not move.
@@ -464,15 +715,15 @@ class RelocationHandler:
             offset=reloc['r_offset'],
             addend=reloc['r_addend'] if recipe.has_addend else 0)
         relocated_value %= 2 ** (7 * length)
-        encoded = bytearray()
-        for i in range(length):
-            byte = relocated_value & 0x7f
-            relocated_value >>= 7
-            if i < length - 1:
-                byte |= 0x80
-            encoded.append(byte)
-        stream.seek(reloc['r_offset'])
-        stream.write(encoded)
+        # bytesize carries the existing encoding length; commit re-encodes into
+        # exactly that many bytes so the surrounding data stays in place.
+        return RelocationResult(
+            offset=reloc['r_offset'],
+            bytesize=length,
+            original_value=original_value,
+            relocated_value=relocated_value,
+            reloc=reloc,
+            status='applied')
 
     # NONE relocations are handled before symbol lookup or target access, so
     # they do not have recipes describing a field to read and write.
