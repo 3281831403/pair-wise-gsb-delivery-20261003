@@ -12,6 +12,8 @@ require "console/logger"
 require "async"
 require "async/semaphore"
 
+require_relative "borrow"
+
 require "set"
 require "thread"
 
@@ -19,6 +21,9 @@ module Async
 	module Pool
 		# A resource pool controller.
 		class Controller
+			Borrow = Async::Pool::Borrow
+			Lease = Async::Pool::Borrow
+			
 			# Create a new resource pool, using the given block to create new resources.
 			def self.wrap(**options, &block)
 				self.new(block, **options)
@@ -52,6 +57,9 @@ module Async
 				# Used to signal when a resource has been released:
 				@mutex = Thread::Mutex.new
 				@condition = Thread::ConditionVariable.new
+				
+				@borrows = 0
+				@borrow_mutex = Thread::Mutex.new
 			end
 			
 			# @attribute [Proc] The constructor used to create new resources.
@@ -165,8 +173,59 @@ module Async
 				end
 			end
 			
+			# Borrow a resource with an independent identity.
+			#
+			# If a block is provided, the borrow will be returned after the block has been executed. Returning the borrow explicitly inside the block is safe; the return in the block epilogue is then ignored as a duplicate.
+			#
+			# @yields {|borrow| ...} The borrow, if a block is given.
+			# @returns [Borrow | Object] A borrow, or the result of the block.
+			def borrow
+				borrow = acquire_borrow
+				
+				return borrow unless block_given?
+				
+				begin
+					yield borrow
+				ensure
+					borrow.release
+				end
+			end
+			
+			# Borrow a resource with an independent identity.
+			# @returns [Borrow] A borrow in the acquired state.
+			def acquire_borrow
+				borrow = create_borrow
+				
+				return borrow unless block_given?
+				
+				begin
+					yield borrow
+				ensure
+					borrow.release
+				end
+			end
+			
+			# Borrow a resource with an independent identity.
+			alias acquire_lease acquire_borrow
+			
+			# Borrow a resource with an independent identity.
+			alias borrow_resource acquire_borrow
+			
+			# Borrow a resource with an independent identity.
+			alias lease acquire_borrow
+			
+			# Borrow a resource with an independent identity.
+			alias checkout acquire_borrow
+			
+			# Borrow a resource, returning it when the block exits.
+			alias with_borrow borrow
+			
 			# Make the resource resources and let waiting tasks know that there is something resources.
 			def release(resource)
+				if resource.is_a?(Borrow)
+					return resource.release
+				end
+				
 				unless usage = decrement_usage(resource)
 					return false
 				end
@@ -193,6 +252,32 @@ module Async
 			ensure
 				retire(resource) if resource
 			end
+			
+			# Return a borrow to the pool.
+			# @returns [Boolean] whether this call returned the borrow.
+			def release_borrow(borrow)
+				borrow.release
+			end
+			
+			# Return a borrow to the pool.
+			alias return_borrow release_borrow
+			
+			# Return a borrow to the pool.
+			alias checkin release_borrow
+			
+			# Return a borrow and return the resulting report.
+			def release_borrow_report(borrow)
+				borrow.release!
+			end
+			
+			# Return a borrow and return the resulting report.
+			alias return_borrow_report release_borrow_report
+			
+			# Return a borrow and return the resulting report.
+			alias release_with_report release_borrow_report
+			
+			# Return a borrow and return the resulting report.
+			alias return_with_report release_borrow_report
 			
 			# Drain the pool, closing all resources.
 			def drain
@@ -341,6 +426,15 @@ module Async
 			end
 			
 			private
+			
+			def create_borrow
+				resource = wait_for_resource
+				
+				@borrow_mutex.synchronize do
+					@borrows += 1
+					return Borrow.new(self, resource, @borrows)
+				end
+			end
 			
 			def decrement_usage(resource)
 				usage = @resources[resource]
