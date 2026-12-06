@@ -426,4 +426,200 @@ class TestProtocol < Test::Unit::TestCase
 
     assert_same debug, imio.debug_output
   end
+
+  # A streaming receiver that can only take part of a chunk before its
+  # own write fails. It confirms each byte it actually accepted through
+  # the acknowledgment, so the reader knows the true resume position.
+  class PartialWriter
+    attr_reader :output
+
+    def initialize(accept_before_fail:)
+      @accept_before_fail = accept_before_fail
+      @output = "".b
+    end
+
+    def receive(chunk, acknowledgment)
+      committed_in_chunk = 0
+      chunk.each_byte do |byte|
+        if @output.bytesize >= @accept_before_fail
+          raise "writer failed after #{@output.bytesize} bytes"
+        end
+        @output << byte.chr
+        committed_in_chunk += 1
+        acknowledgment.commit(committed_in_chunk)
+      end
+    end
+  end
+
+  # An old contract receiver: it only knows #<<, so it cannot say how
+  # many bytes were safe once something goes wrong.
+  class LegacyWriter
+    attr_reader :output
+
+    def initialize(raise_after: nil)
+      @raise_after = raise_after
+      @output = "".b
+    end
+
+    def <<(chunk)
+      chunk.each_byte do |byte|
+        if @raise_after && @output.bytesize >= @raise_after
+          raise "legacy writer failed after #{@output.bytesize} bytes"
+        end
+        @output << byte.chr
+      end
+      self
+    end
+  end
+
+  # The headline scenario: "ab" is already in, then "c" of "cd" is
+  # accepted before the writer fails. The receipt pins the resume point
+  # at "d", and retrying never hands "ab" or "c" over again.
+  def test_read_credential_resumes_after_a_partially_committed_chunk
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = PartialWriter.new(accept_before_fail: 3)
+
+    error = assert_raise(Net::ReadAborted) do
+      io.read_credential(4, writer)
+    end
+    credential = error.credential
+
+    assert_equal :partial, credential.receipt.status
+    assert_equal 3, credential.receipt.committed_bytes
+    assert_equal "abc", writer.output
+    assert_kind_of RuntimeError, error.cause
+
+    io.read(1, writer.output)
+
+    assert_equal "abcd", writer.output
+    assert_equal [2, 2], credential.receipt.deliveries.map(&:bytes)
+    assert_equal [nil, RuntimeError],
+                 credential.receipt.deliveries.map { |delivery| delivery.error&.class }
+  end
+
+  def test_read_credential_full_success_returns_a_committed_receipt
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = PartialWriter.new(accept_before_fail: 4)
+
+    credential = io.read_credential(4, writer)
+
+    assert credential.active?
+    assert_equal :committed, credential.receipt.status
+    assert_equal 4, credential.receipt.committed_bytes
+    assert_equal "abcd", writer.output
+    assert_equal [2, 2], credential.receipt.deliveries.map(&:bytes)
+  end
+
+  # A receiver without byte-by-byte confirmation keeps the old contract,
+  # but on failure its position is reported as explicitly unknown rather
+  # than guessed; the receiver's own error survives as the cause.
+  def test_read_credential_reports_unknown_for_a_legacy_receiver
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = LegacyWriter.new(raise_after: 3)
+
+    error = assert_raise(Net::ReadAborted) do
+      io.read_credential(4, writer)
+    end
+
+    assert_equal :unknown, error.credential.receipt.status
+    assert_nil error.credential.receipt.committed_bytes
+    assert_kind_of RuntimeError, error.cause
+    assert_equal "abc", writer.output
+  end
+
+  # String receivers and the all-or-nothing read contract keep working
+  # exactly as before.
+  def test_plain_read_with_a_string_receiver_is_unchanged
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+
+    assert_equal "abcd", io.read(4)
+
+    io = Net::BufferedIO.new(StringIO.new("abcdef".dup))
+    destination = "".b
+    assert_equal "abc", io.read(3, destination)
+    assert_equal "abc", destination
+    assert_equal "def", io.read(3)
+  end
+
+  # Short local blocks first, then a read that reaches the real EOF
+  # exactly. Resuming must not invent bytes or clear what the receiver
+  # already handled.
+  def test_read_credential_resume_runs_to_exact_eof
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = PartialWriter.new(accept_before_fail: 3)
+
+    assert_raise(Net::ReadAborted) { io.read_credential(10, writer, true) }
+
+    assert_equal "abc", writer.output
+    assert_equal "d", io.read(10, "".b, true)
+    assert_equal "", io.read(10, "".b, true)
+  end
+
+  def test_read_credential_retry_does_not_replay_or_clear_handled_bytes
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = PartialWriter.new(accept_before_fail: 3)
+
+    error = assert_raise(Net::ReadAborted) do
+      io.read_credential(4, writer)
+    end
+    handled_before_retry = writer.output.dup
+
+    io.read(1, writer.output)
+
+    assert_equal "abc", handled_before_retry
+    assert_equal "abcd", writer.output
+    assert_equal 3, error.credential.receipt.committed_bytes
+  end
+
+  # After cancelling the unfinished credential, an ordinary read starts
+  # from the bytes that were actually retained, and the receipt still
+  # identifies which delivery reached the receiver.
+  def test_cancelled_credential_keeps_buffered_bytes_and_delivery_position
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd"]))
+    writer = PartialWriter.new(accept_before_fail: 3)
+
+    error = assert_raise(Net::ReadAborted) do
+      io.read_credential(4, writer)
+    end
+    credential = error.credential
+    assert_same credential, credential.cancel
+    assert credential.cancelled?
+
+    sequences_before = credential.receipt.deliveries.map(&:sequence)
+    assert_equal "d", io.read(1)
+
+    assert_equal sequences_before, credential.receipt.deliveries.map(&:sequence)
+    failing_delivery = credential.receipt.deliveries.last
+    assert_equal 2, failing_delivery.bytes
+    assert_kind_of RuntimeError, failing_delivery.error
+  end
+
+  def test_delivery_sequences_continue_across_credentials
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["ab", "cd", "ef"]))
+    first = io.read_credential(2, PartialWriter.new(accept_before_fail: 2))
+    second = io.read_credential(2, PartialWriter.new(accept_before_fail: 2))
+
+    assert_equal [1], first.receipt.deliveries.map(&:sequence)
+    assert_equal [2], second.receipt.deliveries.map(&:sequence)
+    assert_equal "ef", io.read(2)
+  end
+
+  def test_read_credential_rejects_a_negative_length
+    io = Net::BufferedIO.new(StringIO.new("abcdef".dup))
+    error = assert_raise(ArgumentError) do
+      io.read_credential(-1, PartialWriter.new(accept_before_fail: 99))
+    end
+    assert_equal "negative length -1 given", error.message
+    assert_equal "abcdef", io.read_all
+  end
+
+  def test_read_acknowledgment_guards_the_commit_range
+    ack = Net::ReadAcknowledgment.new(2)
+
+    assert_same ack, ack.commit(1)
+    assert_equal 1, ack.committed
+    assert_raise(ArgumentError) { ack.commit(3) }
+    assert_raise(ArgumentError) { ack.commit(0) }
+    assert_equal 1, ack.committed
+  end
 end

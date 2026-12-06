@@ -147,6 +147,104 @@ module Net # :nodoc:
     end
   end
 
+  # Raised by Net::BufferedIO#read_credential when a receiver that can
+  # confirm itself stops a read before every offered byte was committed.
+  # The receiver's own failure, if any, is kept as #cause. The
+  # credential's receipt still states exactly how far the receiver got,
+  # and the uncommitted bytes stay in the read buffer for a later read.
+  class ReadAborted < ProtocolError
+    def initialize(message, credential)
+      super(message)
+      @credential = credential
+    end
+
+    attr_reader :credential
+  end
+
+
+  # Handed to a receiver that understands byte-by-byte confirmation.
+  # The receiver commits the bytes it has durably taken over with
+  # #commit; only committed bytes are ever advanced past on a retry.
+  class ReadAcknowledgment   #:nodoc: internal use only
+    def initialize(chunk_bytesize)
+      @chunk_bytesize = chunk_bytesize
+      @committed = 0
+    end
+
+    # The number of bytes the receiver has committed, never exceeding
+    # the size of the chunk being acknowledged.
+    attr_reader :committed
+
+    # Marks +bytes+ bytes of the current chunk as durably received.
+    # Counts are cumulative within one chunk, so a streaming receiver
+    # can commit as it goes. Returns the acknowledgment itself.
+    def commit(bytes)
+      bytes = Integer(bytes)
+      if bytes < @committed || bytes > @chunk_bytesize
+        raise ArgumentError,
+              "cannot commit #{bytes} bytes for a #{@chunk_bytesize} byte chunk (already committed #{@committed})"
+      end
+      @committed = bytes
+      self
+    end
+  end
+
+
+  # The outcome of a credentialed read. #committed_bytes is the exact
+  # position, relative to the start of the read, that is safe to resume
+  # after. It is nil when the receiver cannot confirm itself, because in
+  # that case the real position is unknowable.
+  class ReadReceipt   #:nodoc: internal use only
+    # One attempt to hand bytes over. +sequence+ is connection-wide and
+    # monotonic, so it pinpoints exactly which delivery reached the
+    # receiver, including after a retry.
+    Delivery = Struct.new(:sequence, :bytes, :error, keyword_init: true)
+
+    def initialize
+      @deliveries = []
+      @unknown = false
+      @short = false
+    end
+
+    attr_reader :deliveries
+
+    # :committed:: every offered byte was durably taken over
+    # :partial::   some bytes were confirmed, the rest were retained
+    # :unknown::   the receiver cannot confirm itself, so nothing is
+    #              guaranteed even if bytes were written
+    def status
+      if @unknown
+        :unknown
+      elsif @short
+        :partial
+      else
+        :committed
+      end
+    end
+
+    def committed_bytes
+      return nil if @unknown
+      @committed_bytes ||= 0
+    end
+
+    def record_delivery(sequence, bytes, error)
+      @deliveries << Delivery.new(sequence: sequence, bytes: bytes, error: error)
+    end
+
+    def mark_unknown
+      @unknown = true
+    end
+
+    def mark_short
+      @short = true
+    end
+
+    def add_committed(bytes)
+      return if @unknown
+      @committed_bytes = committed_bytes + bytes
+    end
+  end
+
 
   class BufferedIO   #:nodoc: internal use only
     def initialize(io, read_timeout: 60, write_timeout: 60, continue_timeout: nil, debug_output: nil)
@@ -208,6 +306,27 @@ module Net # :nodoc:
       end
       LOG "read #{read_bytes} bytes"
       dest
+    end
+
+    # A resumable, confirmable read.
+    #
+    # Unlike #read, which only offers the old all-or-nothing contract,
+    # this hands the caller a Net::ReadCredential whose receipt says
+    # exactly how far a receiver has durately committed. A receiver that
+    # responds to #receive(chunk, acknowledgment) can confirm bytes one
+    # by one through the acknowledgment; when its write fails, the
+    # uncommitted tail is kept in the read buffer instead of being
+    # dropped, so a later read continues at the true position without
+    # replaying anything already delivered. A receiver that only knows
+    # #<< keeps working, but its failure is reported as :unknown.
+    #
+    # Call #cancel on the credential to abandon an unfinished read; the
+    # buffered bytes it never used stay available to an ordinary #read.
+    def read_credential(len, dest, ignore_eof = false)
+      raise ArgumentError, "negative length #{len} given" if len < 0
+      credential = ReadCredential.new
+      run_credential_read(credential, len, dest, ignore_eof)
+      credential
     end
 
     def read_all(dest = ''.b)
@@ -328,6 +447,129 @@ module Net # :nodoc:
 
       @debug_output << %Q[-> #{s.dump}\n] if @debug_output
       s
+    end
+
+    # A single resumable read handed out by BufferedIO#read_credential.
+    # #receipt records every delivery attempt and the bytes confirmed,
+    # while #cancel returns the buffered bytes the read never used.
+    class ReadCredential
+      def initialize
+        @receipt = ReadReceipt.new
+        @active = true
+      end
+
+      attr_reader :receipt
+
+      def active?
+        @active
+      end
+
+      def cancelled?
+        !@active && @cancelled
+      end
+
+      # Abandons an unfinished read. Bytes already fetched into the
+      # read buffer but not yet committed are restored by the caller, so
+      # a fresh read can start from the data that is actually still
+      # available. Returns self.
+      def cancel
+        @active = false
+        @cancelled = true
+        self
+      end
+
+      def stop
+        @active = false
+      end
+    end
+
+    private
+
+    def next_delivery_sequence
+      @delivery_sequence = (@delivery_sequence || 0) + 1
+    end
+
+    def run_credential_read(credential, len, dest, ignore_eof)
+      read_bytes = 0
+      acknowledging = dest.respond_to?(:receive)
+      begin
+        while read_bytes + rbuf_size < len
+          s = rbuf_consume_all
+          if s
+            read_bytes += deliver_to_receiver(credential, dest, s, acknowledging)
+          end
+          break unless credential.active?
+          rbuf_fill
+        end
+        if credential.active?
+          s = rbuf_consume(len - read_bytes)
+          read_bytes += deliver_to_receiver(credential, dest, s, acknowledging)
+        end
+      rescue EOFError
+        raise unless ignore_eof
+      end
+    end
+
+    # Delivers one chunk and returns how many bytes are safe to count as
+    # advanced. On any failure the unconfirmed tail is put back at the
+    # front of the read buffer, so the next read resumes exactly there.
+    def deliver_to_receiver(credential, dest, chunk, acknowledging)
+      return 0 if chunk.empty?
+      sequence = next_delivery_sequence
+      receipt = credential.receipt
+
+      unless acknowledging
+        begin
+          dest << chunk
+        rescue StandardError => error
+          receipt.record_delivery(sequence, chunk.bytesize, error)
+          receipt.mark_unknown
+          credential.stop
+          raise ReadAborted.new(
+            "receiver without byte-by-byte confirmation failed; committed position is unknown",
+            credential
+          ), cause: error
+        end
+        receipt.record_delivery(sequence, chunk.bytesize, nil)
+        receipt.add_committed(chunk.bytesize)
+        return chunk.bytesize
+      end
+
+      ack = ReadAcknowledgment.new(chunk.bytesize)
+      error = nil
+      begin
+        dest.receive(chunk, ack)
+      rescue StandardError => delivery_error
+        error = delivery_error
+        receipt.record_delivery(sequence, chunk.bytesize, error)
+      end
+      receipt.record_delivery(sequence, chunk.bytesize, error) unless error
+
+      committed = ack.committed
+      receipt.add_committed(committed)
+      if committed < chunk.bytesize
+        receipt.mark_short
+        retain_uncommitted_bytes(chunk.byteslice(committed..-1))
+        credential.stop
+        if error
+          raise ReadAborted.new(
+            "receiver committed only #{committed} of #{chunk.bytesize} bytes before failing",
+            credential
+          ), cause: error
+        end
+        raise ReadAborted.new(
+          "receiver committed only #{committed} of #{chunk.bytesize} bytes",
+          credential
+        )
+      end
+      committed
+    end
+
+    def retain_uncommitted_bytes(tail)
+      return if tail.empty?
+      @rbuf = tail + @rbuf.byteslice(@rbuf_offset..-1)
+      @rbuf_offset = 0
+      @rbuf_empty = false
     end
 
     #
