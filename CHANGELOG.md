@@ -1,3 +1,9 @@
+Unreleased
+----------
+
+- Add `IPAddr#interface_scope` for zone-aware interface range membership, subranges, checkpoints, and caller-supplied index/name alias declarations
+- Preserve IPv6 zone IDs on the endpoints returned by `IPAddr#to_range` while retaining the existing numeric range and comparison semantics
+
 1.3.1
 -----
 

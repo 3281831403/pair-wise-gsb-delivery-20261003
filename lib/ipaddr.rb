@@ -569,7 +569,13 @@ class IPAddr
 
   # Creates a Range object for the network address.
   def to_range
-    self.class.new(begin_addr, @family)..self.class.new(end_addr, @family)
+    first = self.class.new(begin_addr, @family)
+    last = self.class.new(end_addr, @family)
+    if @family == Socket::AF_INET6 && @zone_id
+      first.zone_id = @zone_id
+      last.zone_id = @zone_id
+    end
+    first..last
   end
 
   # Returns the prefix length in bits for the ipaddr.
@@ -931,6 +937,8 @@ class IPAddr
   end
 
 end
+
+require_relative "ipaddr/interface_scope"
 
 unless Socket.const_defined? :AF_INET6
   class Socket < BasicSocket

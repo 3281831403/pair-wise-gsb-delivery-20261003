@@ -46,6 +46,45 @@ ipaddr3 = IPAddr.new "192.168.2.0/24"
 p ipaddr3                   #=> #<IPAddr: IPv4:192.168.2.0/255.255.255.0>
 ```
 
+### Interface-scoped IPv6 ranges
+
+`IPAddr#to_range` remains a numeric range, and `IPAddr#<=>` and
+`IPAddr#==` continue to compare address values without zone identity.
+When the same IPv6 number can occur on multiple interfaces, use an
+explicit interface scope with caller-supplied alias declarations:
+
+```ruby
+declarations = IPAddr::InterfaceDeclarations.new(7 => "west")
+scope = IPAddr.new("fe80::%west/126").interface_scope(declarations)
+
+scope.member?("fe80::2%west")       #=> true
+scope.member?("fe80::2%7")          #=> true; index 7 is declared as west
+scope.check("fe80::2%east").status  #=> :unknown_alias
+scope.check("fe80::2").status       #=> :missing_zone
+```
+
+`IPAddr::InterfaceScope#check` returns an
+`IPAddr::InterfaceMembership` result with a distinguishable `status`:
+`:matched`, `:missing_zone`, `:unknown_alias`, `:ambiguous_alias`,
+`:interface_mismatch`, `:out_of_range`, or `:family_mismatch`. Its
+`to_h` output records whether the original spelling was an interface
+name or numeric index and the resolved interface identity. An alias
+declared for multiple indexes produces `:ambiguous_alias` with the
+candidate indexes.
+Use `check!` when unresolved input should raise
+`IPAddr::MissingInterfaceZoneError`,
+`IPAddr::UnknownInterfaceAliasError`, or
+`IPAddr::AmbiguousInterfaceAliasError`.
+
+`split`, `lower_half`, `upper_half`, and `subrange` derive child scopes
+using the same frozen declaration snapshot and zone interpretation.
+`checkpoint` and `InterfaceCheckpoint#resume` save a continuation
+position. `IPAddr::InterfaceAliasRegistry#publish` creates a new
+immutable declaration snapshot; existing scopes and checkpoints keep
+using the snapshot they were created with. The complete in-memory
+two-generation scenario is runnable with
+`ruby examples/interface_scope_scenario.rb`.
+
 ## Alternative
 
 The [ipaddress](https://rubygems.org/gems/ipaddress) gem is a popular,
