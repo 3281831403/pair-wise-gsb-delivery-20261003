@@ -49,6 +49,16 @@ module Async
 				# This set may contain false positives, or resources which were okay but have since entered a state which is unusable.
 				@available = Set.new.compare_by_identity
 				
+				# Resources which have been requested to retire, but still have active users. They are not available for new acquisitions, and will be closed once the last user releases them:
+				@retiring = Set.new.compare_by_identity
+				
+				# Resources which are currently being closed. Used to ensure the physical close is only performed once, even if a final release races with an explicit close request:
+				@closing = Set.new.compare_by_identity
+				
+				# The generation of each resource, i.e. the order in which it was created relative to other resources in this pool:
+				@generation = 0
+				@generations = {}.compare_by_identity
+				
 				# Used to signal when a resource has been released:
 				@mutex = Thread::Mutex.new
 				@condition = Thread::ConditionVariable.new
@@ -127,6 +137,33 @@ module Async
 				@available.any?
 			end
 			
+			# Whether the given resource has been requested to retire, but is still waiting for active users to release it.
+			def retiring?(resource)
+				@retiring.include?(resource)
+			end
+			
+			# The lifecycle state of a resource.
+			#
+			# @returns [Symbol] `:active` if the resource can be acquired, `:retiring` if retirement has been requested but active users remain, or `:closed` if the resource is no longer managed by the pool (already closed or never acquired).
+			def resource_state(resource)
+				if @resources.key?(resource)
+					if @retiring.include?(resource)
+						:retiring
+					else
+						:active
+					end
+				else
+					:closed
+				end
+			end
+			
+			# The generation of the given resource, i.e. the order in which it was created relative to other resources in this pool. Resources created after a retirement have a higher generation than the resources they replace.
+			#
+			# @returns [Integer | Nil] The generation of the resource, or nil if the resource is not currently managed by the pool.
+			def generation_of(resource)
+				@generations[resource]
+			end
+			
 			# Wait until a pool resource has been freed.
 			# @deprecated Use {wait_until_free} instead.
 			def wait
@@ -171,7 +208,16 @@ module Async
 					return false
 				end
 				
-				if resource.reusable?
+				if @retiring.include?(resource)
+					# The resource is being retired, so it must not be acquired again, but it cannot be closed until all existing users have released it:
+					@available.delete(resource)
+					
+					if usage.zero?
+						finalize_retirement(resource)
+						resource = nil
+						return true
+					end
+				elsif resource.reusable?
 					@available.add(resource)
 				else
 					# The resource must not be acquired again, but it cannot be retired until all existing users have released it:
@@ -239,7 +285,7 @@ module Async
 				# Update availability list:
 				@available.clear
 				@resources.each do |resource, usage|
-					if usage < resource.concurrency and resource.reusable?
+					if usage < resource.concurrency and resource.reusable? and !@retiring.include?(resource)
 						@available << resource
 					end
 				end
@@ -253,9 +299,35 @@ module Async
 				
 				return false unless @resources.delete(resource)
 				
-				resource.close
+				@retiring.delete(resource)
+				@generations.delete(resource)
+				
+				close_resource(resource)
 				
 				@mutex.synchronize{@condition.broadcast}
+				
+				return true
+			end
+			
+			# Request that a specific resource be retired gracefully. The resource is removed from the available set so that no new acquisitions will use it, but it is not closed until the last active user releases it. Existing users continue to use the resource under its original constraints.
+			#
+			# This request is idempotent: repeated requests, as well as log sampling (e.g. {#to_s}), do not perform any physical action on the resource.
+			#
+			# @parameter resource [Object] The resource to retire.
+			# @returns [Boolean] Whether the retirement request was accepted, i.e. the resource is managed by this pool and was not already retiring.
+			def request_retirement(resource)
+				usage = @resources[resource]
+				return false unless usage
+				return false if @retiring.include?(resource)
+				
+				Console.debug(self){"Request retirement of #{resource}"}
+				
+				@retiring.add(resource)
+				@available.delete(resource)
+				
+				if usage.zero?
+					finalize_retirement(resource)
+				end
 				
 				return true
 			end
@@ -286,7 +358,7 @@ module Async
 			
 			def availability_summary
 				@resources.collect do |resource, usage|
-					"#{usage}/#{resource.concurrency}#{resource.viable? ? nil : '*'}/#{resource.count}"
+					"#{usage}/#{resource.concurrency}#{resource.viable? ? nil : '*'}#{@retiring.include?(resource) ? '!' : nil}/#{resource.count}"
 				end
 			end
 			
@@ -314,6 +386,7 @@ module Async
 				# This might return nil, which means creating the resource failed.
 				if resource = @constructor.call
 					@resources[resource] = 1
+					@generations[resource] = (@generation += 1)
 					
 					# Make the resource available if it can be used multiple times:
 					if resource.concurrency > 1
@@ -341,6 +414,43 @@ module Async
 			end
 			
 			private
+			
+			# Complete the retirement of a resource which no longer has any active users: remove it from the pool and close it exactly once.
+			def finalize_retirement(resource)
+				# If the resource has already been removed (e.g. by a racing {#retire}), the physical close is owned by the other caller:
+				return false unless @resources.delete(resource)
+				
+				@retiring.delete(resource)
+				@generations.delete(resource)
+				
+				close_resource(resource)
+				
+				@mutex.synchronize{@condition.broadcast}
+				
+				return true
+			end
+			
+			# Close the resource, ensuring the physical close is only performed once, even if a final release races with an explicit close request. The check-and-set does not yield, so concurrent callers cannot both pass the guard.
+			def close_resource(resource)
+				claimed = @mutex.synchronize do
+					if @closing.include?(resource)
+						false
+					else
+						@closing.add(resource)
+						true
+					end
+				end
+				
+				return false unless claimed
+				
+				begin
+					resource.close
+				ensure
+					@closing.delete(resource)
+				end
+				
+				return true
+			end
 			
 			def decrement_usage(resource)
 				usage = @resources[resource]

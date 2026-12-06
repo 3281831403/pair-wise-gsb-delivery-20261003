@@ -63,3 +63,33 @@ There are two key parameters to consider when using a pool:
 If the pool does not have any resources available, and the number of resources is less than the limit, a new resource will be created, otherwise the task will wait until a resource is available.
 
 Creating resources can take time, and if multiple tasks are waiting for resources, it may be beneficial to create resources concurrently. Simplex resources are probably better created concurrently, while multiplex resources may be better created serially, as after a resource is created, it can be used by multiple tasks.
+
+## Graceful Retirement
+
+Sometimes a resource needs to be phased out while it is still in use, e.g. a connection that should no longer serve new requests but is still being read by existing tasks. Rather than closing it immediately (as {ruby Async::Pool::Controller#retire} does), you can request its retirement:
+
+~~~ ruby
+pool = Async::Pool::Controller.wrap{Async::Pool::Resource.new(2)}
+
+resource = pool.acquire
+
+# Request that the resource be retired. It will not be handed out again, but
+# it is only closed once the last active user releases it:
+pool.request_retirement(resource)
+
+# The lifecycle state of a resource can be inspected at any time:
+pool.resource_state(resource) # => :retiring
+
+# Existing users continue to use the resource, and once released, it is
+# closed exactly once:
+pool.release(resource)
+pool.resource_state(resource) # => :closed
+~~~
+
+New acquisitions will use other available resources, or wait according to the pool limit. While waiting, you can distinguish plain resource contention (`:active`) from a resource which has entered retirement (`:retiring`).
+
+Each resource created by the pool is assigned a generation, so you can tell which generation a subsequent borrow came from:
+
+~~~ ruby
+pool.generation_of(resource) # => 1
+~~~
