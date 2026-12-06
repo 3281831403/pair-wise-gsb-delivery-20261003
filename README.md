@@ -44,6 +44,60 @@ p ipaddr2.to_s              #=> "3ffe:505:2::"
 ipaddr3 = IPAddr.new "192.168.2.0/24"
 
 p ipaddr3                   #=> #<IPAddr: IPv4:192.168.2.0/255.255.255.0>
+
+IPAddr.new("2001:db8::/64").reverse_network
+#=> "0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa"
+
+IPAddr.from_reverse("2.168.192.in-addr.arpa").cidr
+#=> "192.168.2.0/24"
+```
+
+## Reverse lookup plans
+
+`IPAddr#reverse` keeps its original host-oriented behavior.  Use
+`IPAddr#reverse_network` for the canonical reverse zone of an aligned
+IPv6 network (or octet-aligned IPv4 network).  If a prefix does not
+fall on a label boundary, `reverse_network` and `reverse_zones` return
+the exact split records, each carrying its actual network coverage.
+
+`IPAddr.reverse_plan` combines network requests, removes coverage that
+is already delegated, and emits only the zones this plan is responsible
+for.  Requests that overlap are unioned and adjacent label-aligned
+ranges are coalesced.  Existing delegations are retained as records with
+their owner.
+
+```ruby
+requests = ["2001:db8::/62"]
+delegations = [
+  ["2001:db8:0:2::/64", "other group"],
+]
+
+plan = IPAddr.reverse_plan(requests, delegations)
+plan.publish.map(&:to_s)
+#=> three /64 reverse zones
+
+plan.delegated.first.network.cidr
+#=> "2001:db8:0:2::/64"
+plan.delegated.first.owner
+#=> "other group"
+
+plan.readback.map(&:cidr)
+#=> the three published /64 networks, parsed back from their zone names
+plan.verified?
+#=> true
+```
+
+Plans also accept a request label or hash for provenance:
+
+```ruby
+plan = IPAddr.reverse_plan([
+  { network: "2001:db8::/65", name: "request-a" },
+  { network: "2001:db8:0:0:8000::/65", name: "request-b" },
+])
+plan.publish.first.source_ids
+#=> ["request-a", "request-b"]
+plan.readback.first.cidr
+#=> "2001:db8::/64"
 ```
 
 ## Alternative

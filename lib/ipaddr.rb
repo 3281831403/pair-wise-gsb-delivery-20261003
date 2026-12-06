@@ -145,6 +145,106 @@ class IPAddr
     new(0, family).mask(prefix).netmask
   end
 
+  # Parses an IPv4 or IPv6 reverse lookup domain name and returns the
+  # network it covers.  Each label represents one nibble (IPv6) or one
+  # octet (IPv4), so the number of labels also determines the prefix.
+  #
+  #   IPAddr.from_reverse("2.168.192.in-addr.arpa").cidr
+  #   #=> "192.168.2.0/24"
+  #
+  #   IPAddr.from_reverse("0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa").cidr
+  #   #=> "2001:db8::/64"
+  def self.from_reverse(domain)
+    unless domain.is_a?(String)
+      raise InvalidAddressError, "reverse lookup domain must be a string"
+    end
+
+    name = domain.strip
+    name = name[0...-1] if name.end_with?('.')
+    labels = name.split('.', -1)
+    if labels.empty? || labels.any?(&:empty?)
+      raise InvalidAddressError, "invalid reverse lookup domain: #{domain}"
+    end
+
+    kind =
+      case [labels[-2].to_s.downcase, labels[-1].downcase]
+      when ['ip6', 'arpa'], ['ip6', 'int']
+        :ipv6
+      when ['in-addr', 'arpa']
+        :ipv4
+      else
+        raise InvalidAddressError, "invalid reverse lookup domain: #{domain}"
+      end
+
+    address_labels = labels[0...-2]
+    case kind
+    when :ipv6
+      if address_labels.length > 32
+        raise InvalidAddressError, "invalid IPv6 reverse lookup domain: #{domain}"
+      end
+      address_labels.each do |label|
+        unless label.match?(/\A[0-9a-f]\z/i)
+          raise InvalidAddressError, "invalid IPv6 reverse label: #{label}"
+        end
+      end
+      prefixlen = address_labels.length * 4
+      prefix_hex = address_labels.reverse.join.downcase
+      full_hex = prefix_hex + ('0' * (32 - prefix_hex.length))
+      address = full_hex.scan(/\A(.{4})(.{4})(.{4})(.{4})(.{4})(.{4})(.{4})(.{4})\z/).first.join(':')
+      return new(address).mask(prefixlen)
+    when :ipv4
+      if address_labels.length > 4
+        raise InvalidAddressError, "invalid IPv4 reverse lookup domain: #{domain}"
+      end
+      octets = address_labels.reverse
+      octets.each do |label|
+        unless label.match?(/\A\d+\z/) && label.to_i < 256
+          raise InvalidAddressError, "invalid IPv4 reverse label: #{label}"
+        end
+      end
+      prefixlen = octets.length * 8
+      address = (octets + ['0'] * (4 - octets.length)).join('.')
+      return new(address).mask(prefixlen)
+    end
+  end
+
+  class << self
+    alias from_reverse_domain from_reverse
+    alias parse_reverse from_reverse
+    alias reverse_to_network from_reverse
+
+    def from_reverse_list(domains)
+      domains.map { |domain| from_reverse(domain) }
+    end
+
+    alias parse_reverse_list from_reverse_list
+    alias reverse_list_to_networks from_reverse_list
+
+    def reverse_network(value, prefixlen = nil)
+      network = value.is_a?(IPAddr) ? value : new(value)
+      network.reverse_network(prefixlen)
+    end
+
+    def reverse_zones(value, prefixlen = nil)
+      network = value.is_a?(IPAddr) ? value : new(value)
+      network.reverse_zones(prefixlen)
+    end
+
+    alias reverse_subdomain reverse_network
+    alias reverse_zone reverse_network
+    alias reverse_subdomains reverse_zones
+    alias reverse_networks reverse_zones
+    alias reverse_coverage reverse_zones
+
+    # Builds a reverse lookup publication plan for one or more networks.
+    def reverse_plan(requests, delegations = nil, **options)
+      ReversePlan.new(requests, delegations, **options)
+    end
+
+    alias reverse_dns_plan reverse_plan
+    alias plan_reverse reverse_plan
+  end
+
   # Returns a new ipaddr built by bitwise AND.
   def &(other)
     return self.clone.set(@addr & coerce_other(other).to_i)
@@ -542,6 +642,70 @@ class IPAddr
     return _reverse + ".ip6.int"
   end
 
+  # Returns the canonical reverse lookup subdomain for this network.
+  # Unlike #reverse, which always describes a single host, this method
+  # describes the network covered by the prefix.  A label-aligned
+  # prefix returns one string.  IPv6 prefixes aligned to a nibble (a
+  # multiple of 4 bits) and IPv4 prefixes aligned to an octet (a
+  # multiple of 8 bits) satisfy that directly; other prefixes return
+  # the exact records from #reverse_zones.
+  #
+  #   IPAddr.new("2001:db8::/64").reverse_network
+  #   #=> "0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa"
+  #
+  #   IPAddr.new("192.168.2.0/24").reverse_network
+  #   #=> "2.168.192.in-addr.arpa"
+  def reverse_network(prefixlen = nil)
+    network = prefixlen ? mask(prefixlen) : self
+    case network.family
+    when Socket::AF_INET
+      unless network.prefix % 8 == 0
+        return network.reverse_zones
+      end
+      octets = network.prefix / 8
+      labels = (0...octets).map { |i|
+        (network.to_i >> (24 - i * 8)) & 0xff
+      }.reverse
+      return (labels + ['in-addr.arpa']).join('.')
+    when Socket::AF_INET6
+      unless network.prefix % 4 == 0
+        return network.reverse_zones
+      end
+      nibbles = network.prefix / 4
+      labels = network.to_hex[0, nibbles].reverse.chars
+      return (labels + ['ip6.arpa']).join('.')
+    else
+      raise AddressFamilyError, "unsupported address family"
+    end
+  end
+
+  # Returns all canonical reverse lookup records needed to represent
+  # this network exactly.  Each record is string-compatible with its
+  # subdomain and exposes the actual network coverage through #network
+  # and #cidr.  A nibble-aligned IPv6 prefix produces one record; other
+  # prefixes are split at label boundaries without enumerating addresses.
+  #
+  #   IPAddr.new("2001:db8::/62").reverse_zones
+  #   #=> four "2001:db8:0:{0..3}::/64" reverse zones
+  def reverse_zones(prefixlen = nil)
+    network = prefixlen ? mask(prefixlen) : self
+    ReversePlan.new([network]).publish
+  end
+
+  alias reverse_subdomain reverse_network
+  alias reverse_zone reverse_network
+  alias reverse_network_name reverse_network
+  alias reverse_subdomains reverse_zones
+  alias reverse_networks reverse_zones
+  alias reverse_network_records reverse_zones
+  alias reverse_coverage reverse_zones
+
+  # Builds a reverse lookup publication plan using this network as its
+  # only request.
+  def reverse_plan(delegations = nil, **options)
+    ReversePlan.new([self], delegations, **options)
+  end
+
   # Returns the successor to the ipaddr.
   def succ
     return self.clone.set(@addr + 1, @family)
@@ -777,6 +941,19 @@ class IPAddr
   # in_addr value instead of an IPAddr object.
   def initialize(addr = '::', family = Socket::AF_UNSPEC)
     @mask_addr = nil
+    if addr.kind_of?(String) &&
+       (addr.match?(/\.(?:ip6\.(?:arpa|int)|in-addr\.arpa)\.?\z/i) ||
+        addr.match?(/\A(?:ip6\.(?:arpa|int)|in-addr\.arpa)\z/i))
+      reverse_network = IPAddr.from_reverse(addr)
+      if family != Socket::AF_UNSPEC && reverse_network.family != family
+        raise AddressFamilyError, "address family mismatch"
+      end
+      @addr = reverse_network.to_i
+      @family = reverse_network.family
+      @mask_addr = reverse_network.instance_variable_get(:@mask_addr)
+      @zone_id = nil
+      return
+    end
     if !addr.kind_of?(String)
       case family
       when Socket::AF_INET, Socket::AF_INET6
@@ -929,6 +1106,684 @@ class IPAddr
       raise AddressFamilyError, "unsupported address family"
     end
   end
+
+  # A deterministic publication plan for a set of reverse lookup
+  # requests and existing delegations.  Requests are normalized as
+  # intervals and are never expanded address by address.
+  class ReversePlan
+    include Enumerable
+
+    class Request < String
+      attr_reader :network, :id
+
+      def initialize(network, id = nil)
+        @network = network
+        @id = (id.nil? ? network.cidr : id.to_s)
+        super(@id)
+      end
+
+      alias name id
+      alias label id
+      alias source id
+
+      def prefix
+        @network.prefix
+      end
+
+      def coverage
+        @network
+      end
+
+      alias range coverage
+
+      def cidr
+        @network.cidr
+      end
+
+      def subdomain
+        quantum = @network.ipv4? ? 8 : 4
+        return nil unless @network.prefix % quantum == 0
+        @network.reverse_network
+      end
+
+      alias zone subdomain
+
+      def readback
+        subdomain && IPAddr.from_reverse(subdomain)
+      end
+
+      def to_s
+        @id
+      end
+
+      def to_h
+        { network: @network.cidr, id: @id }
+      end
+
+      def inspect
+        "#<#{self.class}: #{@network.cidr} #{@id.inspect}>"
+      end
+    end
+
+    class Delegation
+      attr_reader :network, :owner, :id
+
+      def initialize(network, owner = nil, id = nil)
+        @network = network
+        @owner = owner.nil? ? nil : owner.to_s
+        @id = (id.nil? ? @network.cidr : id.to_s)
+      end
+
+      alias name owner
+      alias group owner
+      alias delegated_to owner
+
+      def prefix
+        @network.prefix
+      end
+
+      def coverage
+        @network
+      end
+
+      alias range coverage
+
+      def cidr
+        @network.cidr
+      end
+
+      def subdomain
+        quantum = @network.ipv4? ? 8 : 4
+        return nil unless @network.prefix % quantum == 0
+        @network.reverse_network
+      end
+
+      alias zone subdomain
+
+      def readback
+        subdomain && IPAddr.from_reverse(subdomain)
+      end
+
+      def to_s
+        @id
+      end
+
+      def to_h
+        { network: @network.cidr, owner: @owner, id: @id }
+      end
+
+      def inspect
+        "#<#{self.class}: #{@network.cidr} #{@owner.inspect}>"
+      end
+    end
+
+    # A string-compatible record.  Entries compare like their canonical
+    # subdomain while also exposing the network, contributing requests,
+    # and delegation owner.
+    class Entry < String
+      attr_reader :network, :subdomain, :sources, :owners, :kind
+
+      def initialize(subdomain, network:, sources: [], owners: [], kind: :publish)
+        @subdomain = subdomain.nil? ? nil : subdomain.to_s
+        super(@subdomain || network.cidr)
+        @network = network
+        @sources = sources
+        @owners = owners.compact.map(&:to_s).sort
+        @kind = kind
+      end
+
+      alias name subdomain
+      alias zone subdomain
+      alias domain subdomain
+      alias reverse subdomain
+      alias coverage network
+      alias actual_coverage network
+      alias coverage_range network
+      alias range network
+
+      def prefix
+        @network.prefix
+      end
+
+      def cidr
+        @network.cidr
+      end
+
+      def family
+        @network.family
+      end
+
+      def to_i
+        @network.to_i
+      end
+
+      def [](key)
+        return to_h[key] if key.is_a?(Symbol) && to_h.key?(key)
+        super
+      end
+
+      def source_ids
+        @sources.map(&:id).sort
+      end
+
+      alias request_ids source_ids
+      alias request_labels source_ids
+
+      def requests
+        @sources
+      end
+
+      def delegated_to
+        return nil if @owners.empty?
+        @owners.length == 1 ? @owners[0] : @owners
+      end
+
+      alias owner delegated_to
+      alias covered_by delegated_to
+      alias delegation_owner delegated_to
+
+      def action
+        delegated? ? :delegated : :publish
+      end
+
+      alias status action
+      alias type action
+
+      def publish?
+        @kind == :publish
+      end
+
+      def delegated?
+        @kind == :delegation || @kind == :existing_delegation
+      end
+
+      def existing?
+        delegated?
+      end
+
+      def readback
+        @subdomain && IPAddr.from_reverse(@subdomain)
+      end
+
+      def verified?
+        readback && readback.cidr == @network.cidr
+      end
+
+      def to_h
+        {
+          kind: @kind,
+          network: @network.cidr,
+          subdomain: @subdomain,
+          sources: source_ids,
+          owners: @owners,
+          coverage: @network.cidr,
+        }
+      end
+
+      alias to_hash to_h
+
+      def inspect
+        "#<#{self.class}: #{to_s} #{@network.cidr} sources=#{source_ids.inspect} owners=#{@owners.inspect}>"
+      end
+    end
+
+    class << self
+      def partition(start_addr, end_addr, bits, quantum)
+        blocks = []
+        cursor = start_addr
+        while cursor <= end_addr
+          remaining = end_addr - cursor + 1
+          alignment = cursor.zero? ? bits : ((cursor & -cursor).bit_length - 1)
+          exponent = [remaining.bit_length - 1, alignment, bits].min
+          exponent = (exponent / quantum) * quantum
+          size = 1 << exponent
+          blocks << [cursor, cursor + size - 1]
+          cursor += size
+        end
+        blocks
+      end
+
+      def network_from_interval(start_addr, end_addr, bits, family)
+        length = end_addr - start_addr + 1
+        unless length > 0 && (length & (length - 1)) == 0 && (start_addr % length) == 0
+          raise InvalidAddressError, "interval is not a single network: #{start_addr}..#{end_addr}"
+        end
+        prefixlen = bits - (length.bit_length - 1)
+        IPAddr.new(start_addr, family).mask(prefixlen)
+      end
+
+      def union(intervals)
+        sorted = intervals.sort_by { |start_addr, end_addr| [start_addr, end_addr] }
+        merged = []
+        sorted.each do |start_addr, end_addr|
+          if merged.empty? || start_addr > merged[-1][1] + 1
+            merged << [start_addr, end_addr]
+          elsif end_addr > merged[-1][1]
+            merged[-1][1] = end_addr
+          end
+        end
+        merged
+      end
+
+      def subtract(intervals, cuts)
+        intervals = union(intervals)
+        cuts = union(cuts)
+        cuts.each do |cut_start, cut_end|
+          intervals = intervals.flat_map { |start_addr, end_addr|
+            next [[start_addr, end_addr]] if cut_end < start_addr || cut_start > end_addr
+            pieces = []
+            pieces << [start_addr, cut_start - 1] if start_addr < cut_start
+            pieces << [cut_end + 1, end_addr] if cut_end < end_addr
+            pieces
+          }
+        end
+        intervals
+      end
+
+      def intersects?(start_addr, end_addr, other_start, other_end)
+        start_addr <= other_end && other_start <= end_addr
+      end
+
+      def coerce_network(value, context = 'network')
+        if value.nil?
+          raise InvalidAddressError, "invalid #{context}: missing network"
+        end
+        case value
+        when IPAddr
+          value.mask(value.prefix)
+        when String
+          name = value.strip
+          if name.match?(/\.(?:ip6\.(?:arpa|int)|in-addr\.arpa)\z/i)
+            IPAddr.from_reverse(name)
+          else
+            IPAddr.new(name)
+          end
+        else
+          IPAddr.new(value)
+        end
+      rescue IPAddr::Error => error
+        raise error.class, "invalid #{context}: #{error.message}"
+      end
+
+      def network_hash?(value)
+        value.is_a?(Hash) &&
+          (%i[network ipaddr cidr range address].any? { |key| value.key?(key) } ||
+           (value[:prefix].is_a?(String) && value[:prefix].include?('/')))
+      end
+
+      def request_items(value)
+        case value
+        when nil
+          []
+        when Request
+          [value]
+        when Hash
+          if network_hash?(value)
+            [value]
+          else
+            value.map { |network, id| [network, id] }
+          end
+        when Array
+          if request_pair?(value)
+            [value]
+          else
+            value
+          end
+        else
+          [value]
+        end
+      end
+
+      def delegation_items(value)
+        case value
+        when nil
+          []
+        when Delegation
+          [value]
+        when Hash
+          if network_hash?(value)
+            [value]
+          else
+            value.map { |network, owner| [network, owner] }
+          end
+        when Array
+          if delegation_pair?(value)
+            [value]
+          else
+            value
+          end
+        else
+          [value]
+        end
+      end
+
+      def delegation_pair?(value)
+        return false unless value.length == 2
+        first = coerce_network(value[0], 'delegation') rescue nil
+        second = coerce_network(value[1], 'delegation') rescue nil
+        first && !second
+      end
+
+      def request_pair?(value)
+        return false unless value.length == 2
+        first = coerce_network(value[0], 'request') rescue nil
+        second = coerce_network(value[1], 'request') rescue nil
+        first && !second
+      end
+
+      def build_request(item)
+        return item if item.is_a?(Request)
+
+        case item
+        when Hash
+          network = item[:network] || item[:ipaddr] || item[:cidr] || item[:range]
+          network ||= item[:prefix] if item[:prefix].is_a?(String) && item[:prefix].include?('/')
+          if network.nil? && item[:address]
+            prefix = item[:prefixlen] || item[:prefix_length] || item[:prefix]
+            network = prefix ? "#{item[:address]}/#{prefix}" : item[:address]
+          end
+          id = item[:id] || item[:name] || item[:label] || item[:source]
+          Request.new(coerce_network(network, 'request'), id)
+        when Array
+          Request.new(coerce_network(item[0], 'request'), item[1])
+        else
+          Request.new(coerce_network(item, 'request'))
+        end
+      end
+
+      def build_delegation(item)
+        return item if item.is_a?(Delegation)
+
+        case item
+        when Hash
+          network = item[:network] || item[:ipaddr] || item[:cidr] || item[:range]
+          network ||= item[:prefix] if item[:prefix].is_a?(String) && item[:prefix].include?('/')
+          if network.nil? && item[:address]
+            prefix = item[:prefixlen] || item[:prefix_length] || item[:prefix]
+            network = prefix ? "#{item[:address]}/#{prefix}" : item[:address]
+          end
+          owner = item[:owner] || item[:group] || item[:name] || item[:delegated_to]
+          Delegation.new(coerce_network(network, 'delegation'), owner, item[:id])
+        when Array
+          Delegation.new(coerce_network(item[0], 'delegation'), item[1], item[2])
+        else
+          Delegation.new(coerce_network(item, 'delegation'))
+        end
+      end
+    end
+
+    attr_reader :requests, :family, :bits
+
+    def initialize(requests = nil, delegations = nil, **options)
+      if requests.nil?
+        requests = options[:requests] || options[:prefixes] || options[:networks]
+      end
+      if delegations.nil?
+        delegations = options[:delegations] || options[:existing_delegations] ||
+          options[:existing] || options[:delegation] || options[:delegated]
+      end
+      raise ArgumentError, 'requests are required' if requests.nil?
+
+      @requests = self.class.request_items(requests).map { |item|
+        self.class.build_request(item)
+      }.sort_by { |request|
+        [request.network.to_i, request.network.prefix, request.id]
+      }
+      @delegations = self.class.delegation_items(delegations).map { |item|
+        self.class.build_delegation(item)
+      }.sort_by { |delegation|
+        [delegation.network.to_i, delegation.network.prefix,
+         delegation.owner.to_s, delegation.id]
+      }
+
+      families = (@requests.map { |request| request.network.family } +
+                  @delegations.map { |delegation| delegation.network.family }).uniq
+      if families.length > 1
+        raise AddressFamilyError, "all networks must use the same address family"
+      end
+      @family = families[0] || Socket::AF_INET6
+      @bits = @family == Socket::AF_INET ? 32 : 128
+      @quantum = @family == Socket::AF_INET ? 8 : 4
+
+      build_entries
+    end
+
+    def input_delegations
+      @delegations
+    end
+
+    def delegations
+      delegated
+    end
+
+    alias existing_delegations delegations
+
+    def each(&block)
+      publish.each(&block)
+    end
+
+    def publish
+      @publish_entries
+    end
+
+    alias published publish
+    alias pending publish
+    alias publishable publish
+    alias to_publish publish
+    alias allocations publish
+
+    def delegated
+      @delegated_entries
+    end
+
+    alias covered delegated
+    alias preserved delegated
+    alias existing delegated
+    alias existing_entries delegated
+    alias covered_entries delegated
+
+    def entries
+      (@publish_entries + @delegated_entries).sort_by { |entry|
+        [entry.network.to_i, entry.network.prefix, entry.kind.to_s]
+      }
+    end
+
+    def records
+      entries
+    end
+
+    alias plan_records records
+
+    def subdomains
+      publish.map(&:subdomain)
+    end
+
+    alias names subdomains
+    alias publish_names subdomains
+    alias zones subdomains
+    alias publish_subdomains subdomains
+
+    def delegated_names
+      delegated.map(&:subdomain)
+    end
+
+    alias delegated_zones delegated_names
+
+    def networks
+      publish.map(&:network)
+    end
+
+    alias coverage networks
+    alias publish_coverage networks
+
+    def delegated_coverage
+      delegated.map(&:network)
+    end
+
+    def missing_coverage
+      planned = self.class.union(
+        (publish + delegated).map { |entry| interval(entry.network) },
+      )
+      requested = self.class.union(
+        @requests.map { |request| interval(request.network) },
+      )
+      self.class.subtract(requested, planned).flat_map { |start_addr, end_addr|
+        self.class.partition(start_addr, end_addr, @bits, @quantum).map { |block_start, block_end|
+          self.class.network_from_interval(block_start, block_end, @bits, @family)
+        }
+      }
+    end
+
+    alias uncovered_coverage missing_coverage
+
+    def complete?
+      missing_coverage.empty?
+    end
+
+    def readback
+      publish.map(&:readback)
+    end
+
+    alias readback_networks readback
+    alias read_back readback
+    alias read_back_networks readback
+
+    def delegated_readback
+      delegated.map(&:readback)
+    end
+
+    alias readback_delegated delegated_readback
+
+    def verified?
+      publish.all?(&:verified?) && delegated.all?(&:verified?)
+    end
+
+    def verify!
+      return self if verified?
+      invalid = (publish + delegated).reject(&:verified?)
+      raise InvalidAddressError, "reverse readback mismatch: #{invalid.map(&:to_s).join(', ')}"
+    end
+
+    def request_report
+      @requests.map { |request|
+        published = publish.select { |entry| entry.sources.include?(request) }
+        covered = delegated.select { |entry| entry.sources.include?(request) }
+        {
+          request: request.to_h,
+          publish: published.map(&:to_s),
+          delegated: covered.map(&:to_h),
+          fully_delegated: published.empty? && !covered.empty?,
+        }
+      }
+    end
+
+    def report
+      {
+        publish: publish,
+        published: subdomains,
+        delegated: delegated,
+        covered: delegated,
+        requests: request_report,
+        complete: complete?,
+        verified: verified?,
+      }
+    end
+
+    def to_h
+      {
+        publish: publish.map(&:to_h),
+        published: subdomains,
+        delegated: delegated.map(&:to_h),
+        covered: delegated.map(&:to_h),
+        requests: request_report,
+        complete: complete?,
+        verified: verified?,
+      }
+    end
+
+    def [](key)
+      report[key]
+    end
+
+    def inspect
+      "#<#{self.class}: publish=#{subdomains.inspect} delegated=#{delegated_names.inspect}>"
+    end
+
+    private
+
+    def interval(network)
+      length = 1 << (@bits - network.prefix)
+      [network.to_i, network.to_i + length - 1]
+    end
+
+    def build_entries
+      request_intervals = @requests.map { |request| interval(request.network) }
+      delegation_intervals = @delegations.map { |delegation| interval(delegation.network) }
+      delegation_cuts = self.class.union(delegation_intervals)
+      coverage = self.class.union(request_intervals)
+      remaining = self.class.subtract(coverage, delegation_cuts)
+
+      request_remaining = @requests.map { |request|
+        [request, self.class.subtract([interval(request.network)], delegation_cuts)]
+      }
+
+      @publish_entries = remaining.flat_map { |start_addr, end_addr|
+        self.class.partition(start_addr, end_addr, @bits, @quantum).map { |block_start, block_end|
+          network = self.class.network_from_interval(block_start, block_end, @bits, @family)
+          sources = request_remaining.select { |_request, pieces|
+            pieces.any? { |piece_start, piece_end|
+              self.class.intersects?(block_start, block_end, piece_start, piece_end)
+            }
+          }.map(&:first)
+          Entry.new(network.reverse_network, network: network, sources: sources)
+        }
+      }.sort_by { |entry| [entry.network.to_i, entry.network.prefix] }
+
+      delegated_by_key = {}
+      @delegations.each do |delegation|
+        delegation_start, delegation_end = interval(delegation.network)
+        coverage.each do |coverage_start, coverage_end|
+          start_addr = [delegation_start, coverage_start].max
+          end_addr = [delegation_end, coverage_end].min
+          next if start_addr > end_addr
+
+          self.class.partition(start_addr, end_addr, @bits, @quantum).each do |block_start, block_end|
+            network = self.class.network_from_interval(block_start, block_end, @bits, @family)
+            sources = @requests.select { |request|
+              request_start, request_end = interval(request.network)
+              self.class.intersects?(request_start, request_end, block_start, block_end)
+            }
+            key = [delegation.owner, block_start, block_end]
+            if delegated_by_key[key]
+              delegated_by_key[key][:sources] |= sources
+            else
+              delegated_by_key[key] = {
+                network: network,
+                sources: sources,
+                owners: [delegation.owner],
+              }
+            end
+          end
+        end
+      end
+
+      @delegated_entries = delegated_by_key.values.map { |data|
+        Entry.new(data[:network].reverse_network,
+                  network: data[:network],
+                  sources: data[:sources].sort_by { |request|
+                    [request.network.to_i, request.network.prefix, request.id]
+                  },
+                  owners: data[:owners],
+                  kind: :existing_delegation)
+      }.sort_by { |entry| [entry.network.to_i, entry.network.prefix, entry.owners] }
+    end
+  end
+
+  ReverseDNSPlan = ReversePlan
+  ReverseZonePlan = ReversePlan
+  ReverseSubdomainPlan = ReversePlan
+  ReversePlanner = ReversePlan
+  ReverseDNSPlanner = ReversePlan
 
 end
 
