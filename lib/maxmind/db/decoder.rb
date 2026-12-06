@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'maxmind/db/audit'
 require 'maxmind/db/errors'
 
 module MaxMind
@@ -112,12 +113,13 @@ module MaxMind
               'The MaxMind DB file\'s data section exceeds the maximum number of bytes'
       end
 
-      def decode_array(size, offset, budget)
+      def decode_array(size, offset, budget, trace = nil)
         raise_values_exceeded if (budget[BUDGET_VALUES] -= size) < 0
         raise_depth_exceeded if (budget[BUDGET_DEPTH] += 1) > @max_depth
         array = []
-        size.times do
-          value, offset = decode_with_budget(offset, budget)
+        size.times do |index|
+          value, offset = decode_with_budget(offset, budget, trace,
+                                             role: :array_element, index: index)
           array << value
         end
         budget[BUDGET_DEPTH] -= 1
@@ -202,14 +204,15 @@ module MaxMind
         [a | b, offset + size]
       end
 
-      def decode_map(size, offset, budget)
+      def decode_map(size, offset, budget, trace = nil)
         # A map entry decodes a key and a value, so it costs two values.
         raise_values_exceeded if (budget[BUDGET_VALUES] -= size * 2) < 0
         raise_depth_exceeded if (budget[BUDGET_DEPTH] += 1) > @max_depth
         container = {}
         size.times do
-          key, offset = decode_with_budget(offset, budget)
-          value, offset = decode_with_budget(offset, budget)
+          key, offset = decode_with_budget(offset, budget, trace, role: :map_key)
+          value, offset = decode_with_budget(offset, budget, trace,
+                                            role: :map_value, logical_key: key)
           container[key] = value
         end
         budget[BUDGET_DEPTH] -= 1
@@ -278,22 +281,78 @@ module MaxMind
               'The MaxMind DB file\'s data section exceeds the maximum depth'
       end
 
+      # Decode the data section starting at +offset+ while recording a
+      # read-only provenance audit.
+      #
+      # Unlike {#decode}, this returns an {AuditReport} that links each logical
+      # field to its original binary type, the exact byte ranges used, and any
+      # pointer reference/definition chain. The decoded values themselves go
+      # through the same bounded decode path as {#decode}; the trace only
+      # observes it and never changes the result.
+      #
+      # +fields+ optionally restricts the presented root fields to the given
+      # names or path arrays. The whole record is still decoded and traced, so
+      # selecting different fields never changes the decoded values.
+      #
+      # @param offset [Integer] location of the data structure to decode.
+      # @param fields [Array<String, Symbol, Array<String>>, nil] optional
+      #   field selection.
+      #
+      # @return [MaxMind::DB::AuditReport]
+      def audit(offset, selected_fields = nil, fields: nil, only: nil, paths: nil)
+        fields ||= selected_fields || only || paths
+        trace = Audit::Trace.new(pointer_base: @pointer_base)
+        decode_with_budget(offset, [@max_values - 1, 0, @max_payload_bytes],
+                          trace, role: :root)
+        AuditReport.new(trace, fields)
+      rescue *STACK_ERRORS
+        raise InvalidDatabaseError,
+              'The MaxMind DB file\'s data section exceeds the maximum depth'
+      end
+
+      # Alias for {#audit} for callers that prefer an explicit report name.
+      alias audit_report audit
+
+      # Alias for {#audit} focused on the encoded types.
+      alias type_audit audit
+
+      # Alias for {#audit} describing the traced decode.
+      alias decode_with_audit audit
+
       private
 
       # The dispatch below is one branch per data type, so the method's
       # cyclomatic complexity is above the cop's default. It is inlined here
       # for speed and the branches are uniform.
-      # rubocop:disable-next Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity
-      def decode_with_budget(offset, budget)
+      # The optional trace arguments carry audit provenance without changing
+      # the default decode path.
+      # rubocop:disable-next Metrics/CyclomaticComplexity, Metrics/PerceivedComplexity, Metrics/ParameterLists
+      def decode_with_budget(offset, budget, trace = nil, role: :value,
+                            logical_key: nil, index: nil)
+        audit_node = trace ? trace.begin_node(
+          offset, role: role, logical_key: logical_key, index: index
+        ) : nil
         pointer_return_offset = nil
+        pointer_context = nil
         new_offset = offset + 1
         ctrl_byte = @io.getbyte(offset)
         type_num = ctrl_byte >> 5
         type_num, new_offset = read_extended(new_offset) if type_num == 0
 
         size, new_offset = size_from_ctrl_byte(ctrl_byte, new_offset, type_num)
+        header_end = new_offset
         if type_num == 1
           pointer, pointer_return_offset = decode_pointer(size, new_offset)
+          if audit_node
+            trace.note_pointer(
+              audit_node,
+              site_end: pointer_return_offset,
+              size_code: size,
+              pointer_size_class: size >> 3,
+              wire_target: pointer - @pointer_base,
+              target_offset: pointer
+            )
+          end
           return [pointer, pointer_return_offset] if @pointer_test
 
           # The root or containing collection already charged the logical value
@@ -310,6 +369,12 @@ module MaxMind
           end
           type_num, new_offset = read_extended(new_offset) if type_num == 0
           size, new_offset = size_from_ctrl_byte(ctrl_byte, new_offset, type_num)
+          pointer_context = {
+            target_start: pointer,
+            target_type_num: type_num,
+            target_size: size,
+            target_header_end: new_offset,
+          }
         end
 
         # Direct case dispatch avoids looking the method up in a Hash and
@@ -320,17 +385,36 @@ module MaxMind
                  when 4 then decode_bytes(size, new_offset, budget)
                  when 5 then decode_uint16(size, new_offset, budget)
                  when 6 then decode_uint32(size, new_offset, budget)
-                 when 7 then decode_map(size, new_offset, budget)
+                 when 7 then decode_map(size, new_offset, budget, trace)
                  when 8 then decode_int32(size, new_offset, budget)
                  when 9 then decode_uint64(size, new_offset, budget)
                  when 10 then decode_uint128(size, new_offset, budget)
-                 when 11 then decode_array(size, new_offset, budget)
+                 when 11 then decode_array(size, new_offset, budget, trace)
                  when 14 then decode_boolean(size, new_offset)
                  when 15 then decode_float(size, new_offset)
                  else
                    raise InvalidDatabaseError,
                          "The MaxMind DB file's data section contains bad data (unknown data type #{type_num})"
                  end
+        if audit_node
+          if audit_node.pointer?
+            trace.complete_pointer(
+              audit_node,
+              value: result[0],
+              target_end: result[1],
+              **pointer_context
+            )
+          else
+            trace.complete_direct(
+              audit_node,
+              value: result[0],
+              end_offset: result[1],
+              type_num: type_num,
+              size: size,
+              header_end: header_end
+            )
+          end
+        end
         return result unless pointer_return_offset
 
         budget[BUDGET_DEPTH] -= 1

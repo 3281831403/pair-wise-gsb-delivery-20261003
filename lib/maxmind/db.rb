@@ -2,6 +2,7 @@
 
 require 'ipaddr'
 require 'maxmind/db/decoder'
+require 'maxmind/db/audit'
 require 'maxmind/db/errors'
 require 'maxmind/db/file_reader'
 require 'maxmind/db/memory_reader'
@@ -194,6 +195,64 @@ module MaxMind
       [resolve_data_pointer(pointer), depth]
     end
 
+    # Return a read-only {MaxMind::DB::AuditReport} for the record at
+    # +ip_address+.
+    #
+    # The report connects each logical field of the record to the binary type
+    # the generator encoded, the exact byte ranges used, and the pointer
+    # reference/definition locations for fields reached through pointers. The
+    # ordinary {#get} value is decoded separately and is unchanged; auditing
+    # never modifies the database or the decoded record.
+    #
+    # The optional +options+ may be an Array of field names/paths to present
+    # (`reader.audit('1.1.1.1', %w[a b])`) or a Hash with +:fields+, +:only+,
+    # or +:paths+ (`reader.audit('1.1.1.1', fields: ['c'])`). The whole record
+    # is always decoded and traced, so a field selection only filters the
+    # report and never affects {#get} or the evidence collected.
+    #
+    # If no record is found for the IP address, +nil+ is returned, matching
+    # {#get}.
+    #
+    # @param ip_address [String, IPAddr] IPv4 or IPv6 address.
+    #
+    # @param options [Array<String, Symbol, Array<String>>, Hash, nil]
+    #   optional field selection.
+    #
+    # @raise [ArgumentError] if you attempt to look up an IPv6 address in an
+    #   IPv4-only database.
+    #
+    # @raise [InvalidDatabaseError] if the database is corrupt or invalid.
+    #
+    # @return [MaxMind::DB::AuditReport, nil]
+    def audit(ip_address, options = {})
+      fields = audit_field_selection(options)
+      ip = ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
+
+      ip_version = ip.ipv6? ? 6 : 4
+      if ip_version == 6 && @ip_version == 4
+        raise ArgumentError,
+              "Error looking up #{ip}. You attempted to look up an IPv6 address in an IPv4-only database."
+      end
+
+      pointer, = find_address_in_tree(ip, ip_version)
+      return nil if pointer == 0
+
+      offset_in_file = pointer - @node_count + @search_tree_size
+      @decoder.audit(offset_in_file, fields: fields)
+    end
+
+    # Alias for {#audit} for callers that prefer the "audit record" wording.
+    alias audit_record audit
+
+    # Alias for {#audit} focused on the encoded types.
+    alias type_audit audit
+
+    # Alias for {#audit} returning the report object.
+    alias audit_report audit
+
+    # Alias for {#audit} wording it as a lookup that also returns the audit.
+    alias get_with_audit audit
+
     private
 
     IP_VERSION_TO_BIT_COUNT = {
@@ -303,6 +362,23 @@ module MaxMind
         limits[name] = value
       end
       limits
+    end
+
+    # Normalize the optional field selection passed to {#audit}. An Array is
+    # the selection itself; a Hash may use :fields, :only, or :paths.
+    def audit_field_selection(options)
+      case options
+      when nil
+        nil
+      when Array
+        options
+      when Hash
+        options[:fields] || options[:only] || options[:paths]
+      when String, Symbol
+        [options]
+      else
+        raise ArgumentError, 'audit options must be a field Array or a Hash'
+      end
     end
 
     def find_metadata_start
