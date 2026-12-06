@@ -46,6 +46,25 @@ ipaddr3 = IPAddr.new "192.168.2.0/24"
 p ipaddr3                   #=> #<IPAddr: IPv4:192.168.2.0/255.255.255.0>
 ```
 
+### Batch subtraction of reserved ranges
+
+`IPAddr::CIDRSet` subtracts a set of reserved ranges from a set of
+registered CIDRs and produces a minimal, non-overlapping CIDR coverage
+with per-address audit information.  Registrations may overlap and each
+declaration carries its own identifier, so every input stays traceable:
+
+```ruby
+set = IPAddr::CIDRSet.new
+set.register("net-a", "192.0.2.0/24")
+set.register("net-b", "192.0.2.128/25")
+set.exclude("res-1", "192.0.2.0/26")
+
+coverage = set.coverage
+coverage.cidrs                        #=> ["192.0.2.64/26", "192.0.2.128/25"]
+coverage.sources["192.0.2.128/25"]    #=> ["net-a", "net-b"]
+coverage.explain("192.0.2.32").status #=> :excluded
+```
+
 ## Alternative
 
 The [ipaddress](https://rubygems.org/gems/ipaddress) gem is a popular,

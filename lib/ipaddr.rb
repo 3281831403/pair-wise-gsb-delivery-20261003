@@ -932,6 +932,286 @@ class IPAddr
 
 end
 
+class IPAddr
+  # IPAddr::CIDRSet is a batch entry point for network inventory
+  # bookkeeping.  It subtracts a set of reserved ranges (exclusions) from
+  # a set of registered CIDRs and produces a minimal, non-overlapping CIDR
+  # coverage of the remaining address space, together with audit
+  # information that traces every covered block back to its registrations
+  # and every excluded address back to the exclusion declarations
+  # responsible for it.
+  #
+  # Registrations may overlap, and every declaration carries its own
+  # identifier, so each input stays individually traceable.  The coverage
+  # may merge across registration boundaries to minimize the address space
+  # description, but audit queries always resolve an address against the
+  # actual registration and exclusion boundaries.
+  #
+  # All computation is done on integer prefixes and intervals, so IPv6
+  # ranges are handled without enumerating individual addresses.  The
+  # single-address IPAddr#include? checks are not affected by this class.
+  #
+  # == Example
+  #
+  #   set = IPAddr::CIDRSet.new
+  #   set.register("net-a", "192.0.2.0/24")
+  #   set.register("net-b", "192.0.2.128/25")
+  #   set.exclude("res-1", "192.0.2.0/26")
+  #
+  #   coverage = set.coverage
+  #   coverage.cidrs                       #=> ["192.0.2.64/26", "192.0.2.128/25"]
+  #   coverage.sources["192.0.2.128/25"]   #=> ["net-a", "net-b"]
+  #   coverage.explain("192.0.2.32").status #=> :excluded
+  class CIDRSet
+    # A single registered or excluded CIDR declaration.  +id+ is the
+    # caller supplied identifier, +network+ is the IPAddr of the network
+    # address, and +first+/+last+ are the integer bounds of the range.
+    Entry = Struct.new(:id, :network, :first, :last) do
+      def cidr
+        network.cidr
+      end
+    end
+
+    # The registered declarations, in declaration order.
+    attr_reader :registrations
+
+    # The exclusion declarations, in declaration order.
+    attr_reader :exclusions
+
+    def initialize
+      @registrations = []
+      @exclusions = []
+    end
+
+    # Registers the network +cidr+ (a String or IPAddr) under the
+    # identifier +id+.  The same network may be registered more than once
+    # under different identifiers; each declaration stays traceable.
+    def register(id, cidr)
+      @registrations << build_entry(id, cidr)
+      self
+    end
+
+    # Declares the reserved range +cidr+ (a String or IPAddr) under the
+    # identifier +id+.  The range is subtracted from the registered
+    # networks when computing the coverage.
+    def exclude(id, cidr)
+      @exclusions << build_entry(id, cidr)
+      self
+    end
+
+    # Computes the minimal, non-overlapping CIDR coverage of the
+    # registered address space that remains after subtracting every
+    # applicable exclusion, and returns it as a Coverage.
+    #
+    # The result is deterministic: it does not depend on the order in
+    # which registrations and exclusions were declared.
+    def coverage
+      blocks = []
+      @registrations.group_by { |entry| entry.network.family }.each do |family, entries|
+        exclusions = @exclusions.select { |entry| entry.network.family == family }
+        union_intervals(entries).each do |first, last|
+          subtract_intervals(first, last, exclusions).each do |seg_first, seg_last|
+            blocks.concat(summarize(seg_first, seg_last, family))
+          end
+        end
+      end
+      blocks.sort_by! { |block| [block.family, block.to_i] }
+      sources = {}
+      blocks.each do |block|
+        sources[block.cidr] = source_ids(block)
+      end
+      missed = @exclusions.reject { |exclusion| hit?(exclusion) }
+      Coverage.new(blocks, sources, @registrations, @exclusions, missed)
+    end
+
+    private
+
+    def build_entry(id, cidr)
+      network = cidr.is_a?(IPAddr) ? cidr : IPAddr.new(cidr)
+      network = network.mask(network.prefix)
+      bits = network.ipv4? ? 32 : 128
+      first = network.to_i
+      Entry.new(id, network, first, first + (1 << (bits - network.prefix)) - 1)
+    end
+
+    # True when the exclusion range intersects at least one registered
+    # network of the same address family.  Families are compared strictly;
+    # ranges are never converted across families.
+    def hit?(exclusion)
+      @registrations.any? { |entry|
+        entry.network.family == exclusion.network.family &&
+          entry.first <= exclusion.last && exclusion.first <= entry.last
+      }
+    end
+
+    # The sorted identifiers of the registrations whose ranges intersect
+    # the given block, i.e. the registrations contributing address space
+    # to it.  Attribution follows the actual registration boundaries, not
+    # the merged coverage boundaries; use Coverage#explain for an exact
+    # per-address answer.
+    def source_ids(block)
+      bits = block.ipv4? ? 32 : 128
+      first = block.to_i
+      last = first + (1 << (bits - block.prefix)) - 1
+      @registrations.select { |entry|
+        entry.network.family == block.family && entry.first <= last && first <= entry.last
+      }.map(&:id).uniq.sort_by(&:to_s)
+    end
+
+    # Merges overlapping and adjacent entries into disjoint intervals.
+    def union_intervals(entries)
+      intervals = []
+      entries.sort_by { |entry| [entry.first, entry.last] }.each do |entry|
+        if !intervals.empty? && entry.first <= intervals.last[1] + 1
+          intervals.last[1] = entry.last if entry.last > intervals.last[1]
+        else
+          intervals << [entry.first, entry.last]
+        end
+      end
+      intervals
+    end
+
+    # Subtracts every overlapping exclusion from the interval
+    # [first, last] and returns the remaining sub-intervals.
+    def subtract_intervals(first, last, exclusions)
+      segments = [[first, last]]
+      exclusions.sort_by { |entry| [entry.first, entry.last] }.each do |exclusion|
+        next if exclusion.last < first || exclusion.first > last
+        segments = segments.flat_map { |seg_first, seg_last|
+          next [[seg_first, seg_last]] if exclusion.last < seg_first || exclusion.first > seg_last
+          rest = []
+          rest << [seg_first, exclusion.first - 1] if exclusion.first > seg_first
+          rest << [exclusion.last + 1, seg_last] if exclusion.last < seg_last
+          rest
+        }
+        break if segments.empty?
+      end
+      segments
+    end
+
+    # Splits the interval [first, last] into the minimal list of CIDR
+    # blocks, operating purely on integers.
+    def summarize(first, last, family)
+      bits = family == Socket::AF_INET ? 32 : 128
+      blocks = []
+      while first <= last
+        size = first.zero? ? 1 << bits : first & -first
+        size >>= 1 while size > last - first + 1
+        prefix = bits - (size.bit_length - 1)
+        blocks << IPAddr.new(first, family).mask(prefix)
+        first += size
+      end
+      blocks
+    end
+
+    # The result of CIDRSet#coverage: the minimal CIDR coverage plus the
+    # audit information needed to explain every block and address.
+    class Coverage
+      # The minimal, non-overlapping CIDR blocks remaining after the
+      # subtraction, as IPAddr instances sorted by family and address.
+      attr_reader :blocks
+
+      # Maps each covered block's CIDR string to the sorted identifiers of
+      # the registrations the block's address space belongs to.
+      attr_reader :sources
+
+      # The exclusion declarations whose range does not intersect any
+      # registered network of the same address family.
+      attr_reader :missed_exclusions
+
+      def initialize(blocks, sources, registrations, exclusions, missed_exclusions)
+        @blocks = blocks
+        @sources = sources
+        @registrations = registrations
+        @exclusions = exclusions
+        @missed_exclusions = missed_exclusions
+      end
+
+      # The minimal coverage as an array of CIDR strings.
+      def cidrs
+        @blocks.map(&:cidr)
+      end
+
+      # True when no address space remains after the subtraction.
+      def empty?
+        @blocks.empty?
+      end
+
+      # Explains +address+ (a String or IPAddr) in terms of the actual
+      # registration and exclusion boundaries, and returns an Explanation.
+      # The address family of the argument is used as-is; addresses are
+      # never converted across families.
+      def explain(address)
+        ip = address.is_a?(IPAddr) ? address : IPAddr.new(address)
+        addr = ip.to_i
+        registrations = @registrations.select { |entry|
+          entry.network.family == ip.family && entry.first <= addr && addr <= entry.last
+        }.sort_by { |entry| entry.id.to_s }
+        exclusions = @exclusions.select { |entry|
+          entry.network.family == ip.family && entry.first <= addr && addr <= entry.last
+        }.sort_by { |entry| entry.id.to_s }
+        Explanation.new(ip, registrations, exclusions)
+      end
+    end
+
+    # The audit explanation of a single address: which registrations
+    # cover it and which exclusion declarations subtract it.
+    class Explanation
+      # The queried address as an IPAddr.
+      attr_reader :address
+
+      # The registration entries (CIDRSet::Entry) covering the address.
+      attr_reader :registrations
+
+      # The exclusion entries (CIDRSet::Entry) covering the address.
+      attr_reader :exclusions
+
+      def initialize(address, registrations, exclusions)
+        @address = address
+        @registrations = registrations
+        @exclusions = exclusions
+      end
+
+      # The identifiers of the registrations covering the address.
+      def registration_ids
+        @registrations.map(&:id)
+      end
+
+      # The identifiers of the exclusion declarations covering the
+      # address.
+      def exclusion_ids
+        @exclusions.map(&:id)
+      end
+
+      # True when the address is registered and not excluded.
+      def covered?
+        !@registrations.empty? && @exclusions.empty?
+      end
+
+      # True when at least one exclusion declaration covers the address.
+      def excluded?
+        !@exclusions.empty?
+      end
+
+      # True when no registration covers the address.
+      def unregistered?
+        @registrations.empty?
+      end
+
+      # One of :covered, :excluded, or :unregistered.
+      def status
+        if unregistered?
+          :unregistered
+        elsif excluded?
+          :excluded
+        else
+          :covered
+        end
+      end
+    end
+  end
+end
+
 unless Socket.const_defined? :AF_INET6
   class Socket < BasicSocket
     # IPv6 protocol family
