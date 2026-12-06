@@ -14,8 +14,17 @@
 
 from __future__ import annotations
 
+from nats.publish_state import PublishStage
+
 from . import api
-from .client import JetStreamContext
+from .client import JetStreamContext, PublishAckFuture, PublishAttempt
 from .manager import JetStreamManager
 
-__all__ = ["api", "JetStreamManager", "JetStreamContext"]
+__all__ = [
+    "api",
+    "JetStreamManager",
+    "JetStreamContext",
+    "PublishAttempt",
+    "PublishAckFuture",
+    "PublishStage",
+]

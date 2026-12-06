@@ -51,6 +51,12 @@ from nats.js.object_store import (
     VALID_BUCKET_RE,
     ObjectStore,
 )
+from nats.publish_state import (
+    PublishSendEvidence,
+    PublishStage,
+    begin_send_evidence,
+    reset_send_evidence,
+)
 
 if TYPE_CHECKING:
     from nats import NATS
@@ -64,6 +70,55 @@ _CRLF_LEN_ = len(_CRLF_)
 KV_STREAM_TEMPLATE = "KV_{bucket}"
 KV_PRE_TEMPLATE = "$KV.{bucket}."
 Callback = Callable[["Msg"], Awaitable[None]]
+
+
+class PublishAttempt:
+    """Readable state for one logical ``publish_async`` attempt."""
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+        self.future: Optional[asyncio.Future[api.PubAck]] = None
+        self.stage = PublishStage.REGISTERED
+        self.evidence = PublishSendEvidence(stage=PublishStage.REGISTERED)
+        self.error: Optional[BaseException] = None
+        self.retryable = False
+        self.delivery_uncertain = False
+        self.caller_cancelled = False
+        self.slot_released = False
+        self.created_at = time.monotonic()
+        self.updated_at = self.created_at
+
+    def update(self, stage: Optional[PublishStage | str] = None, **changes: Any) -> None:
+        if stage is not None:
+            self.stage = stage if isinstance(stage, PublishStage) else PublishStage(stage)
+        for name, value in changes.items():
+            setattr(self, name, value)
+        self.updated_at = time.monotonic()
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "token": self.token,
+            "stage": self.stage.value,
+            "send_stage": self.evidence.stage.value,
+            "write_attempted": self.evidence.write_attempted,
+            "write_completed": self.evidence.write_completed,
+            "flush_completed": self.evidence.flush_completed,
+            "retryable": self.retryable,
+            "delivery_uncertain": self.delivery_uncertain,
+            "caller_cancelled": self.caller_cancelled,
+            "pending_ack": self.future is None or not self.future.done(),
+            "error_type": type(self.error).__name__ if self.error is not None else None,
+            "error": str(self.error) if self.error is not None else None,
+        }
+
+
+class PublishAckFuture(asyncio.Future):
+    """Future returned by :meth:`JetStreamContext.publish_async`."""
+
+    def __init__(self, attempt: PublishAttempt) -> None:
+        super().__init__()
+        self.publish_attempt = attempt
+
 
 # For JetStream the default pending limits are larger.
 DEFAULT_JS_SUB_PENDING_MSGS_LIMIT = 512 * 1024
@@ -120,6 +175,7 @@ class JetStreamContext(JetStreamManager):
 
         self._async_reply_prefix: Optional[bytearray] = None
         self._publish_async_futures: Dict[str, asyncio.Future] = {}
+        self._publish_async_attempts: Dict[str, PublishAttempt] = {}
 
         self._publish_async_completed_event = asyncio.Event()
         self._publish_async_completed_event.set()
@@ -136,6 +192,7 @@ class JetStreamContext(JetStreamManager):
 
     async def _init_async_reply(self) -> None:
         self._publish_async_futures = {}
+        self._publish_async_attempts = {}
 
         self._async_reply_prefix = self._nc._inbox_prefix[:]
         self._async_reply_prefix.extend(b".")
@@ -157,9 +214,16 @@ class JetStreamContext(JetStreamManager):
         if future.done():
             return
 
+        attempt = getattr(future, "publish_attempt", None)
+
         # Handle no responders
         if msg.headers and msg.headers.get(api.Header.STATUS) == NO_RESPONDERS_STATUS:
-            future.set_exception(nats.js.errors.NoStreamResponseError)
+            error = nats.js.errors.NoStreamResponseError()
+            if isinstance(attempt, PublishAttempt):
+                attempt.error = error
+                attempt.update(PublishStage.FAILED)
+            self._release_publish_attempt(attempt if isinstance(attempt, PublishAttempt) else None, token)
+            future.set_exception(error)
             return
 
         # Handle response errors
@@ -167,13 +231,79 @@ class JetStreamContext(JetStreamManager):
             resp = json.loads(msg.data)
             if "error" in resp:
                 err = nats.js.errors.APIError.from_error(resp["error"])
+                if isinstance(attempt, PublishAttempt):
+                    attempt.error = err
+                    attempt.update(PublishStage.FAILED)
+                self._release_publish_attempt(attempt if isinstance(attempt, PublishAttempt) else None, token)
                 future.set_exception(err)
                 return
 
             ack = api.PubAck.from_response(resp)
+            if isinstance(attempt, PublishAttempt):
+                attempt.update(PublishStage.ACKED)
+            self._release_publish_attempt(attempt if isinstance(attempt, PublishAttempt) else None, token)
             future.set_result(ack)
         except (asyncio.CancelledError, asyncio.InvalidStateError):
             pass
+
+    def _release_publish_attempt(
+        self,
+        attempt: Optional[PublishAttempt] = None,
+        token: Optional[str] = None,
+    ) -> None:
+        """Release the single quota ownership for one attempt, exactly once."""
+        if attempt is None and token is not None:
+            attempt = self._publish_async_attempts.get(token)
+        if attempt is not None and attempt.slot_released:
+            return
+
+        if attempt is not None:
+            attempt.slot_released = True
+            token = attempt.token
+
+        if token is not None:
+            self._publish_async_futures.pop(token, None)
+            self._publish_async_attempts.pop(token, None)
+
+        if len(self._publish_async_futures) == 0:
+            self._publish_async_completed_event.set()
+
+        self._publish_async_pending_semaphore.release()
+
+    def _is_definite_pre_write_failure(
+        self,
+        attempt: PublishAttempt,
+        error: Optional[BaseException],
+    ) -> bool:
+        evidence = attempt.evidence
+        if evidence.write_completed or evidence.flush_completed:
+            return False
+
+        marked_write_completed = getattr(error, "nats_write_completed", None)
+        if marked_write_completed is True:
+            return False
+        if getattr(error, "nats_definitely_not_sent", False) is True:
+            return True
+
+        marked_stage = getattr(error, "nats_publish_stage", None)
+        stage_value = marked_stage or evidence.stage.value
+        if stage_value == PublishStage.REJECTED_BEFORE_WRITE.value:
+            return True
+
+        if isinstance(
+            error,
+            (
+                nats.errors.ConnectionClosedError,
+                nats.errors.ConnectionDrainingError,
+                nats.errors.OutboundBufferLimitError,
+                nats.errors.MaxPayloadError,
+                nats.errors.BadSubjectError,
+                nats.errors.BadHeaderError,
+            ),
+        ):
+            return True
+
+        return False
 
     async def publish(
         self,
@@ -253,43 +383,110 @@ class JetStreamContext(JetStreamManager):
             # TTL header accepts seconds as integer or duration string
             hdr[api.Header.MSG_TTL] = str(int(msg_ttl))
 
-        try:
-            await asyncio.wait_for(self._publish_async_pending_semaphore.acquire(), timeout=wait_stall)
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            raise nats.js.errors.TooManyStalledMsgsError
+        if wait_stall is None:
+            await self._publish_async_pending_semaphore.acquire()
+        else:
+            try:
+                await asyncio.wait_for(
+                    self._publish_async_pending_semaphore.acquire(),
+                    timeout=wait_stall,
+                )
+            except asyncio.TimeoutError:
+                raise nats.js.errors.TooManyStalledMsgsError()
 
         # Use a new NUID + couple of unique token bytes to identify the request,
         # then use the future to get the response.
         token = self._nc._nuid.next()
         token.extend(token_hex(2).encode())
+        token_text = token.decode()
         inbox = self._async_reply_prefix[:]
         inbox.extend(token)
 
-        future: asyncio.Future = asyncio.Future()
+        attempt = PublishAttempt(token_text)
+        future = PublishAckFuture(attempt)
+        attempt.future = future
 
-        def handle_done(future):
-            self._publish_async_futures.pop(token.decode(), None)
-            if len(self._publish_async_futures) == 0:
-                self._publish_async_completed_event.set()
-
-            self._publish_async_pending_semaphore.release()
+        def handle_done(_done_future: asyncio.Future) -> None:
+            self._release_publish_attempt(attempt)
 
         future.add_done_callback(handle_done)
 
-        self._publish_async_futures[token.decode()] = future
+        self._publish_async_futures[token_text] = future
+        self._publish_async_attempts[token_text] = attempt
 
         if self._publish_async_completed_event.is_set():
             self._publish_async_completed_event.clear()
 
-        await self._nc.publish(subject, payload, reply=inbox.decode(), headers=hdr)
+        evidence, evidence_token = begin_send_evidence()
+        attempt.evidence = evidence
+        try:
+            await self._nc.publish(subject, payload, reply=inbox.decode(), headers=hdr)
+        except asyncio.CancelledError:
+            attempt.caller_cancelled = True
+            if self._is_definite_pre_write_failure(attempt, None):
+                attempt.update(PublishStage.CANCELLED)
+                if not future.done():
+                    future.cancel()
+                self._release_publish_attempt(attempt)
+            else:
+                stage = evidence.stage if evidence.write_attempted else PublishStage.CANCELLED
+                attempt.update(stage)
+            raise
+        except Exception as exc:
+            attempt.error = exc
+            if self._is_definite_pre_write_failure(attempt, exc):
+                attempt.retryable = True
+                attempt.delivery_uncertain = False
+                attempt.update(PublishStage.REJECTED_BEFORE_WRITE)
+                if not future.done():
+                    future.set_exception(exc)
+                self._release_publish_attempt(attempt)
+                return future
 
-        return future
+            attempt.retryable = False
+            attempt.delivery_uncertain = True
+            marked_stage = getattr(exc, "nats_publish_stage", None)
+            if marked_stage:
+                stage = marked_stage if isinstance(marked_stage, PublishStage) else PublishStage(marked_stage)
+            elif evidence.stage in {
+                PublishStage.WRITE_STARTED,
+                PublishStage.WRITE_COMPLETED,
+                PublishStage.FLUSH_COMPLETED,
+                PublishStage.INTERRUPTED_AFTER_WRITE,
+            }:
+                stage = evidence.stage
+            else:
+                stage = PublishStage.INTERRUPTED_AFTER_WRITE
+            attempt.update(stage)
+            return future
+        else:
+            attempt.update(PublishStage.ACK_PENDING)
+            return future
+        finally:
+            reset_send_evidence(evidence_token)
 
     def publish_async_pending(self) -> int:
         """
         returns the number of pending async publishes.
         """
         return len(self._publish_async_futures)
+
+    def publish_async_attempts(self) -> List[Dict[str, Any]]:
+        """Return readable snapshots of attempts still waiting for an acknowledgement."""
+        return [attempt.snapshot() for attempt in self._publish_async_attempts.values()]
+
+    def publish_async_attempt(self, token: str) -> Optional[Dict[str, Any]]:
+        """Return a readable snapshot for one pending attempt token."""
+        attempt = self._publish_async_attempts.get(token)
+        return attempt.snapshot() if attempt is not None else None
+
+    @staticmethod
+    def publish_async_stage(future: asyncio.Future) -> Optional[str]:
+        """Return the recorded stage attached to a Future returned by publish_async."""
+        attempt = getattr(future, "publish_attempt", None)
+        if isinstance(attempt, PublishAttempt):
+            return attempt.stage.value
+        return None
 
     async def publish_async_completed(self) -> None:
         """

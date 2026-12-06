@@ -50,6 +50,7 @@ from nats.protocol.parser import (
     STALE_CONNECTION,
     Parser,
 )
+from nats.publish_state import PublishStage, annotate_send_error, record_send_stage
 
 from .errors import ErrInvalidUserCredentials, ErrStaleConnection
 from .msg import Msg
@@ -1481,10 +1482,35 @@ class Client:
             # queueing a future that will never be resolved.
             if self._flusher_task is None or self._flusher_task.done():
                 if self._pending_data_size > 0:
-                    self._transport.writelines(self._pending[:])
+                    pending_chunks = self._pending[:]
+                    record_send_stage(PublishStage.WRITE_STARTED, write_attempted=True)
+                    try:
+                        self._transport.writelines(pending_chunks)
+                    except BaseException as exc:
+                        annotate_send_error(
+                            exc,
+                            PublishStage.REJECTED_BEFORE_WRITE,
+                            write_attempted=True,
+                            write_completed=False,
+                            flush_completed=False,
+                        )
+                        raise
+
+                    record_send_stage(PublishStage.WRITE_COMPLETED, write_completed=True)
                     self._pending = []
                     self._pending_data_size = 0
-                    await self._transport.drain()
+                    try:
+                        await self._transport.drain()
+                    except BaseException as exc:
+                        annotate_send_error(
+                            exc,
+                            PublishStage.INTERRUPTED_AFTER_WRITE,
+                            write_attempted=True,
+                            write_completed=True,
+                            flush_completed=False,
+                        )
+                        raise
+                    record_send_stage(PublishStage.FLUSH_COMPLETED, flush_completed=True)
                 future.set_result(None)
                 return future
 
