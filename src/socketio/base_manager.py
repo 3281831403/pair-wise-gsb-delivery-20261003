@@ -4,6 +4,8 @@ import json
 
 from bidict import bidict, ValueDuplicationError
 
+from .room_order import RoomCommand, RoomOrderLedger
+
 default_logger = logging.getLogger('socketio')
 
 
@@ -17,6 +19,10 @@ class BaseManager:
         self.pending_connect = {}
         self.pending_disconnect = {}
         self.json = json
+        # Ordering/deduplication is opt-in through room-command control
+        # fields.  Plain single-instance room operations keep their legacy
+        # direct path and payload shape.
+        self.room_ledger = RoomOrderLedger()
 
     def set_server(self, server):
         self.server = server
@@ -152,6 +158,7 @@ class BaseManager:
             self.pending_disconnect[namespace].remove(sid)
             if len(self.pending_disconnect[namespace]) == 0:
                 del self.pending_disconnect[namespace]
+        self.room_ledger.note_disconnect(sid, namespace)
 
     def is_sid_room(self, namespace, room):
         return room in self.rooms.get(namespace, {}).get(None, {})
@@ -219,3 +226,60 @@ class BaseManager:
             return self.server.logger
         else:
             return default_logger
+
+    def process_room_command(self, message=None, command=None,
+                             target_local=True, mutate=None, **fields):
+        """Process one generation-aware room join/leave command.
+
+        A message may be supplied as a dictionary or as a
+        :class:`~socketio.room_order.RoomCommand`.  The return value is a
+        :class:`~socketio.room_order.RoomEffect` explaining whether local
+        room membership actually changed, why a stale/duplicate command was
+        ignored, and the source instance that produced the effective copy.
+        """
+        if command is None:
+            if message is not None:
+                command = RoomCommand.from_message(message)
+            else:
+                command = RoomCommand.from_fields(**fields)
+        return self.room_ledger.process(
+            self, command, target_local=target_local, mutate=mutate)
+
+    apply_room_command = process_room_command
+    handle_room_command = process_room_command
+
+    def room_members(self, namespace='/', room=None):
+        """Return sids actually present in local room tables.
+
+        This reads the manager's own state and never infers membership from
+        broadcast traffic.  In a multi-instance deployment the result only
+        covers connections owned by this manager.
+        """
+        namespace_rooms = self.rooms.get(namespace, {})
+        if room is not None:
+            room_table = namespace_rooms.get(room)
+            return list(room_table.keys()) if room_table is not None else []
+        return {
+            name: list(table.keys())
+            for name, table in namespace_rooms.items()
+            if name is not None
+        }
+
+    get_room_members = room_members
+
+    def explain_room_command(self, command_id=None, message=None,
+                             fingerprint=None):
+        """Return the recorded reason/result for a room command."""
+        return self.room_ledger.explain(
+            command_id=command_id, message=message, fingerprint=fingerprint)
+
+    def room_command_history(self, namespace=None, room=None, sid=None,
+                             limit=100):
+        """Return recent room-command effects, newest last."""
+        return self.room_ledger.history(
+            namespace=namespace, room=room, sid=sid, limit=limit)
+
+    def room_order_frontier(self, namespace, room, sid, generation=None):
+        """Return the latest accepted sequence for one room scope."""
+        return self.room_ledger.frontier(
+            namespace, room, sid, generation=generation)

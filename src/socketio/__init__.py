@@ -2,6 +2,7 @@ from .client import Client
 from .simple_client import SimpleClient
 from .manager import Manager
 from .pubsub_manager import PubSubManager
+from .room_order import RoomCommand, RoomEffect, RoomOrderLedger
 from .kombu_manager import KombuManager
 from .redis_manager import RedisManager
 from .kafka_manager import KafkaManager
@@ -20,6 +21,7 @@ from .async_aiopika_manager import AsyncAioPikaManager
 from .asgi import ASGIApp
 
 __all__ = ['SimpleClient', 'Client', 'Server', 'Manager', 'PubSubManager',
+           'RoomCommand', 'RoomEffect', 'RoomOrderLedger',
            'KombuManager', 'RedisManager', 'ZmqManager', 'KafkaManager',
            'Namespace', 'ClientNamespace', 'WSGIApp', 'Middleware',
            'AsyncSimpleClient', 'AsyncClient', 'AsyncServer',

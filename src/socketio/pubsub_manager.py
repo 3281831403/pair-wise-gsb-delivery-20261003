@@ -4,6 +4,7 @@ import uuid
 
 from .manager import Manager
 from .packet import Packet
+from .room_order import RoomCommand
 
 
 class PubSubManager(Manager):
@@ -112,25 +113,95 @@ class PubSubManager(Manager):
         self._handle_disconnect(message)  # handle in this host
         self._publish(message)  # notify other hosts
 
-    def enter_room(self, sid, namespace, room, eio_sid=None):
-        if self.is_connected(sid, namespace) \
-                or self.is_pre_connected(sid, namespace):
+    def enter_room(self, sid, namespace, room, eio_sid=None, **kwargs):
+        """Add a client to a room.
+
+        Supplying ordering metadata (``sequence``/``generation``/
+        ``command_id`` or their documented aliases) engages the ordered
+        coordinator and returns a verifiable effect when the target is
+        local.  Without metadata the historical direct/publish behavior and
+        message shape are preserved.
+        """
+        namespace = namespace or '/'
+        command = RoomCommand.from_fields(
+            'enter_room', sid, room, namespace=namespace, **kwargs)
+        if command.has_control:
+            return self._dispatch_ordered_room_command(
+                command, eio_sid=eio_sid)
+        if self._room_target_is_local(sid, namespace):
             # client is in this server, so we can add to the room directly
             return super().enter_room(sid, namespace, room, eio_sid=eio_sid)
-        else:
-            message = {'method': 'enter_room', 'sid': sid, 'room': room,
-                       'namespace': namespace or '/', 'host_id': self.host_id}
-            self._publish(message)  # notify other hosts
+        message = {'method': 'enter_room', 'sid': sid, 'room': room,
+                   'namespace': namespace, 'host_id': self.host_id}
+        self._publish(message)  # notify other hosts
 
-    def leave_room(self, sid, namespace, room):
-        if self.is_connected(sid, namespace) \
-                or self.is_pre_connected(sid, namespace):
+    def enter_ordered_room(self, sid, namespace, room, *, sequence=None,
+                           generation=None, command_id=None, source=None,
+                           eio_sid=None, **metadata):
+        """Enter a room carrying ordering and provenance metadata."""
+        namespace = namespace or '/'
+        command = RoomCommand.from_fields(
+            'enter_room', sid, room, namespace=namespace,
+            sequence=sequence, generation=generation,
+            command_id=command_id, source=source, **metadata)
+        return self._dispatch_ordered_room_command(
+            command, eio_sid=eio_sid)
+
+    enter_room_ordered = enter_ordered_room
+    ordered_enter_room = enter_ordered_room
+
+    def leave_room(self, sid, namespace, room, **kwargs):
+        """Remove a client from a room.
+
+        Ordering metadata is optional; plain calls retain the legacy direct
+        or queued message behavior.
+        """
+        namespace = namespace or '/'
+        command = RoomCommand.from_fields(
+            'leave_room', sid, room, namespace=namespace, **kwargs)
+        if command.has_control:
+            return self._dispatch_ordered_room_command(command)
+        if self._room_target_is_local(sid, namespace):
             # client is in this server, so we can remove from the room directly
             return super().leave_room(sid, namespace, room)
-        else:
-            message = {'method': 'leave_room', 'sid': sid, 'room': room,
-                       'namespace': namespace or '/', 'host_id': self.host_id}
-            self._publish(message)  # notify other hosts
+        message = {'method': 'leave_room', 'sid': sid, 'room': room,
+                   'namespace': namespace, 'host_id': self.host_id}
+        self._publish(message)  # notify other hosts
+
+    def leave_ordered_room(self, sid, namespace, room, *, sequence=None,
+                           generation=None, command_id=None, source=None,
+                           **metadata):
+        """Leave a room carrying ordering and provenance metadata."""
+        namespace = namespace or '/'
+        command = RoomCommand.from_fields(
+            'leave_room', sid, room, namespace=namespace,
+            sequence=sequence, generation=generation,
+            command_id=command_id, source=source, **metadata)
+        return self._dispatch_ordered_room_command(command)
+
+    leave_room_ordered = leave_ordered_room
+    ordered_leave_room = leave_ordered_room
+
+    def _dispatch_ordered_room_command(self, command, eio_sid=None):
+        if command.source is None:
+            command.source = self.host_id
+        if self._room_target_is_local(command.sid, command.namespace):
+            if command.method == 'enter_room':
+                mutate = lambda: super(PubSubManager, self).enter_room(
+                    command.sid, command.namespace, command.room,
+                    eio_sid=eio_sid)
+            else:
+                mutate = lambda: super(PubSubManager, self).leave_room(
+                    command.sid, command.namespace, command.room)
+            return self.process_room_command(
+                command, target_local=True, mutate=mutate)
+        message = command.to_message(host_id=self.host_id)
+        self._publish(message)
+        return message
+
+    def _room_target_is_local(self, sid, namespace):
+        return self.is_connected(sid, namespace) or \
+            self.is_pre_connected(sid, namespace)
 
     def close_room(self, room, namespace=None):
         message = {'method': 'close_room', 'room': room,
@@ -210,6 +281,14 @@ class PubSubManager(Manager):
     def _handle_enter_room(self, message):
         sid = message.get('sid')
         namespace = message.get('namespace')
+        command = RoomCommand.from_message(message)
+        if command.has_control:
+            return self.process_room_command(
+                command,
+                target_local=self._room_target_is_local(
+                    command.sid, command.namespace),
+                mutate=lambda: super(PubSubManager, self).enter_room(
+                    command.sid, command.namespace, command.room))
         if self.is_connected(sid, namespace) \
                 or self.is_pre_connected(sid, namespace):
             super().enter_room(sid, namespace, message.get('room'))
@@ -217,6 +296,14 @@ class PubSubManager(Manager):
     def _handle_leave_room(self, message):
         sid = message.get('sid')
         namespace = message.get('namespace')
+        command = RoomCommand.from_message(message)
+        if command.has_control:
+            return self.process_room_command(
+                command,
+                target_local=self._room_target_is_local(
+                    command.sid, command.namespace),
+                mutate=lambda: super(PubSubManager, self).leave_room(
+                    command.sid, command.namespace, command.room))
         if self.is_connected(sid, namespace) \
                 or self.is_pre_connected(sid, namespace):
             super().leave_room(sid, namespace, message.get('room'))

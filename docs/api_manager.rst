@@ -9,6 +9,15 @@ Managers
    :members:
    :inherited-members:
 
+.. autoclass:: socketio.RoomCommand
+   :members:
+
+.. autoclass:: socketio.RoomEffect
+   :members:
+
+.. autoclass:: socketio.RoomOrderLedger
+   :members:
+
 .. autoclass:: socketio.KombuManager
    :members:
    :inherited-members:
