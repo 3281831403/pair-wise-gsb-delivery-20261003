@@ -3,6 +3,7 @@ import datetime
 import functools
 
 import mongomock
+from mongomock.change_tracker import ChangeTracker
 from mongomock.thread import RWLock
 
 
@@ -69,6 +70,7 @@ class CollectionStore:
         self._is_force_created = False
         self.name = name
         self._ttl_indexes = {}
+        self.change_tracker = ChangeTracker(namespace=name)
 
         # 694 - Lock for safely iterating and mutating OrderedDicts
         self._rwlock = RWLock()
@@ -85,6 +87,7 @@ class CollectionStore:
         self.indexes = {}
         self._ttl_indexes = {}
         self._is_force_created = False
+        self.change_tracker._drop_state()
 
     def create_index(self, index_name, index_dict):
         self.indexes[index_name] = index_dict

@@ -50,6 +50,7 @@ from sentinels import NOTHING
 import mongomock  # Used for utcnow - please see https://github.com/mongomock/mongomock#utcnow
 from mongomock import aggregate
 from mongomock import BulkWriteError
+from mongomock import change_tracker
 from mongomock import codec_options as mongomock_codec_options
 from mongomock import ConfigurationError
 from mongomock import DuplicateKeyError
@@ -395,28 +396,31 @@ class BulkOperationBuilder:
         has_update = False
         has_insert = False
         broken_nModified_info = False  # noqa: N806
-        for index, execute_func in enumerate(self.executors):
-            exec_name = execute_func.__name__
-            try:
-                op_result = execute_func()
-            except WriteError as error:
-                result['writeErrors'].append(
-                    {
-                        'index': index,
-                        'code': error.code,
-                        'errmsg': str(error),
-                    }
-                )
-                if self.ordered:
-                    break
-                continue
-            for key, value in op_result.items():
-                self.__aggregate_operation_result(result, key, value)
-            if exec_name == 'exec_update':
-                has_update = True
-                if 'nModified' not in op_result:
-                    broken_nModified_info = True  # noqa: N806
-            has_insert |= exec_name == 'exec_insert'
+        bulk_context = change_tracker._BulkWriteContext(change_tracker.new_batch_id())
+        with bulk_context:
+            for index, execute_func in enumerate(self.executors):
+                bulk_context.set_step(index)
+                exec_name = execute_func.__name__
+                try:
+                    op_result = execute_func()
+                except WriteError as error:
+                    result['writeErrors'].append(
+                        {
+                            'index': index,
+                            'code': error.code,
+                            'errmsg': str(error),
+                        }
+                    )
+                    if self.ordered:
+                        break
+                    continue
+                for key, value in op_result.items():
+                    self.__aggregate_operation_result(result, key, value)
+                if exec_name == 'exec_update':
+                    has_update = True
+                    if 'nModified' not in op_result:
+                        broken_nModified_info = True  # noqa: N806
+                has_insert |= exec_name == 'exec_insert'
 
         if broken_nModified_info:
             result.pop('nModified')
@@ -584,7 +588,33 @@ class Collection:
     def _store(self):
         return self._db_store[self._name]
 
-    def _insert(self, data, session=None, ordered=True):
+    @property
+    def change_tracker(self):
+        """Bound log of committed changes for this collection.
+
+        Only writes that actually changed a committed document occupy a
+        position; failed unique-index checks, no-op updates and deletes that
+        match nothing are absent from the log and consume no position.
+        """
+        tracker = self._store.change_tracker
+        tracker._namespace = f'{self.database.name}.{self._name}'
+        return tracker
+
+    def read_changes(self, last_position=0, batch_id=None):
+        """Read committed changes strictly after ``last_position``.
+
+        Returns deep-copied :class:`~mongomock.change_tracker.ChangeEvent`
+        objects, safe to hold while further writes happen. Raise
+        :class:`~mongomock.change_tracker.StalePositionError` when the saved
+        position has aged out of the retained history window.
+        """
+        return self.change_tracker.read_changes_after(last_position, batch_id=batch_id)
+
+    def current_view(self):
+        """Deep copy of every document currently stored in the collection."""
+        return [copy.deepcopy(doc) for doc in self._store.documents]
+
+    def _insert(self, data, session=None, ordered=True, _track_change=True):
         if session:
             raise_not_implemented('session', 'Mongomock does not handle sessions yet')
         if not isinstance(data, Mapping):
@@ -648,6 +678,12 @@ class Collection:
             # Rollback
             del self._store[object_id]
             raise
+        if _track_change:
+            self.change_tracker.record_change(
+                change_tracker.OPERATION_INSERT,
+                data['_id'],
+                data,
+            )
         return data['_id']
 
     def _ensure_uniques(self, new_data):
@@ -837,6 +873,9 @@ class Collection:
         upserted_id = None
         num_updated = 0
         num_matched = 0
+        is_replacement = not isinstance(document, list) and not any(
+            key in _updaters for key in document
+        )
         for existing_document in itertools.chain(self._iter_documents(spec), [None]):
             # we need was_insert for the setOnInsert update operation
             was_insert = False
@@ -868,8 +907,15 @@ class Collection:
                 self._apply_update_document(existing_document, spec, document, was_insert)
 
             if was_insert:
-                upserted_id = self._insert(existing_document)
+                upserted_id = self._insert(existing_document, _track_change=False)
                 num_updated += 1
+                self.change_tracker.record_change(
+                    change_tracker.OPERATION_REPLACE
+                    if is_replacement
+                    else change_tracker.OPERATION_UPDATE,
+                    existing_document['_id'],
+                    existing_document,
+                )
             elif existing_document != original_document_snapshot:
                 # Document has been modified in-place.
 
@@ -891,6 +937,16 @@ class Collection:
                     # Rollback.
                     self._store[original_document_snapshot['_id']] = original_document_snapshot
                     raise
+                self.change_tracker.record_change(
+                    change_tracker.OPERATION_REPLACE
+                    if is_replacement
+                    else change_tracker.OPERATION_UPDATE,
+                    existing_document['_id'],
+                    existing_document,
+                    changed_fields=change_tracker.compute_changed_fields(
+                        original_document_snapshot, existing_document
+                    ),
+                )
 
             if not multi:
                 break
@@ -1710,6 +1766,11 @@ class Collection:
             if isinstance(doc_id, dict):
                 doc_id = helpers.hashdict(doc_id)
             del self._store[doc_id]
+            self.change_tracker.record_change(
+                change_tracker.OPERATION_DELETE,
+                doc_id,
+                None,
+            )
             deleted_count += 1
             if not multi:
                 break

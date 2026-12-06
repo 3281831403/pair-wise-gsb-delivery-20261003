@@ -93,11 +93,17 @@ except ImportError:
 
 
 from .helpers import ObjectId, utcnow  # noqa
+
+from mongomock.change_tracker import ChangeEvent
+from mongomock.change_tracker import ChangeTracker
+from mongomock.change_tracker import StalePositionError
 from mongomock.__version__ import __version__
 
 
 __all__ = [
     '__version__',
+    'ChangeEvent',
+    'ChangeTracker',
     'Database',
     'DuplicateKeyError',
     'Collection',
@@ -111,6 +117,7 @@ __all__ = [
     'patch',
     'warn_on_feature',
     'SERVER_VERSION',
+    'StalePositionError',
 ]
 
 from mongomock.collection import Collection
