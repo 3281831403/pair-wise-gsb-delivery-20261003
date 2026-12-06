@@ -2249,11 +2249,35 @@ class Client:
                     self._server_pool.append(srv)
 
                 if not initial_connection and connect_urls and self._discovered_server_cb:
-                    await self._discovered_server_cb()
+                    await self._notify_info_observer(self._discovered_server_cb, "discovered_server")
 
         if not initial_connection and info.get("ldm", False):
             if self._lame_duck_mode_cb is not None:
-                await self._lame_duck_mode_cb()
+                await self._notify_info_observer(self._lame_duck_mode_cb, "lame_duck_mode")
+
+    async def _notify_info_observer(self, callback: Callback, phase: str) -> None:
+        """
+        Settle the non-critical notification phase of an accepted INFO.
+
+        The connection has already committed the state carried by the frame
+        (for example, newly discovered servers or lame-duck status).  A
+        failure in a monitoring/observer callback must therefore be reported
+        as its own failure through the normal error boundary: it must not
+        propagate back through the parser, replay the same INFO, or prevent
+        frames that followed it from being processed.  The original exception
+        object is preserved for callers and the default error callback.
+        """
+        try:
+            await callback()
+        except Exception as exc:
+            try:
+                await self._error_cb(exc)
+            except Exception:
+                _logger.error(
+                    "nats: INFO %s observer failed and error callback raised",
+                    phase,
+                    exc_info=True,
+                )
 
     def _host_is_ip(self, connect_url: Optional[str]) -> bool:
         if connect_url is None:

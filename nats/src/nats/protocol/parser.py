@@ -156,8 +156,14 @@ class Parser:
                 if info:
                     info_line = info.groups()[0]
                     srv_info = json.loads(info_line.decode())
-                    await self.nc._process_info(srv_info)
+                    # A complete, valid INFO frame owns its wire boundary.
+                    # Commit the consumed bytes before handing the frame to
+                    # the connection so a failure while applying the state or
+                    # notifying an observer cannot replay this INFO on the
+                    # next read, or hold back the ordinary frame that
+                    # followed it in the same buffer.
                     del self.buf[: info.end()]
+                    await self.nc._process_info(srv_info)
                     continue
 
                 if len(self.buf) < MAX_CONTROL_LINE_SIZE and _CRLF_ in self.buf:
