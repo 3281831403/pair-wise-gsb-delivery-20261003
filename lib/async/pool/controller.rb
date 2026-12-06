@@ -27,8 +27,8 @@ module Async
 			# Create a new resource pool.
 			#
 			# @parameter constructor [Proc] A block which creates a new resource.
-			# @parameter limit [Integer | Nil] The maximum number of resources that this pool can have at any given time. If nil, the pool can have an unlimited number of resources.
-			# @parameter concurrency [Integer] The maximum number of concurrent tasks that can be creating a new resource. Defaults to 1 to ensure the pool limit is enforced. Higher values may result in more resources being created than the limit under high load.
+			# @parameter limit [Integer | Nil] The maximum number of resources that this pool can have at any given time, including resources which are still being constructed. If nil, the pool can have an unlimited number of resources.
+			# @parameter concurrency [Integer] The maximum number of concurrent tasks that can be creating a new resource. Defaults to 1. Increasing this value allows resources to be constructed in parallel, while the physical limit is still enforced across both existing and in-flight resources.
 			# @parameter policy [Policy] The pool policy.
 			def initialize(constructor, limit: nil, concurrency: 1, policy: nil, tags: nil)
 				@constructor = constructor
@@ -52,13 +52,24 @@ module Async
 				# Used to signal when a resource has been released:
 				@mutex = Thread::Mutex.new
 				@condition = Thread::ConditionVariable.new
+				
+				# The number of resources which are currently being constructed. These reservations count towards the physical limit, but do not prevent other reservations from being made while there is capacity:
+				@creating = 0
 			end
 			
 			# @attribute [Proc] The constructor used to create new resources.
 			attr :constructor
 			
-			# @attribute [Integer] The maximum number of resources that this pool can have at any given time.
-			attr_accessor :limit
+			# @attribute [Integer] The maximum number of resources that this pool can have at any given time, including resources which are still being constructed.
+			attr_reader :limit
+			
+			# Set the maximum number of resources that this pool can have at any given time.
+			def limit= value
+				@limit = value
+				
+				# The limit may have increased, so waiting tasks should re-check whether they can create a resource:
+				@mutex.synchronize{@condition.broadcast}
+			end
 			
 			# Generate a human-readable representation of the pool.
 			def to_s
@@ -324,6 +335,8 @@ module Async
 				# @policy.created(self, resource)
 				
 				return resource
+			ensure
+				release_creation
 			end
 			
 			# @returns [Object] An existing resource in a "used" state.
@@ -390,10 +403,34 @@ module Async
 					end
 				end
 				
-				if @limit.nil? or @resources.size < @limit
+				if reserve_creation
 					Console.debug(self){"No available resources, allocating new one..."}
 					
 					return create_resource
+				end
+			end
+			
+			# Reserve one unit of physical capacity for a resource which is about to be constructed.
+			#
+			# The reservation is made before calling the constructor so that concurrent constructions observe each other's in-flight capacity. It is released by {release_creation}, even if the constructor fails or is cancelled.
+			#
+			# @returns [Boolean] whether the reservation was made.
+			def reserve_creation
+				@mutex.synchronize do
+					if @limit.nil? or (@resources.size + @creating) < @limit
+						@creating += 1
+						return true
+					end
+				end
+				
+				return false
+			end
+			
+			# Release a construction reservation and wake any tasks which might now be able to create or reuse a resource.
+			def release_creation
+				@mutex.synchronize do
+					@creating -= 1
+					@condition.broadcast
 				end
 			end
 		end

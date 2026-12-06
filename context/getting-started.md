@@ -57,9 +57,11 @@ end
 
 There are two key parameters to consider when using a pool:
 
-- `limit` is the maximum number of resources that can be acquired at once.
-- `concurrency` is the maximum number of resources that can be created concurrently.
+- `limit` is the maximum number of resources that can exist, including resources which are still being constructed.
+- `concurrency` is the maximum number of resources that can be created concurrently. It may allow parallel construction, but it does not allow the physical limit to be exceeded.
 
-If the pool does not have any resources available, and the number of resources is less than the limit, a new resource will be created, otherwise the task will wait until a resource is available.
+If the pool does not have any resources available, and the number of resources plus those being constructed is less than the limit, a new resource will be created, otherwise the task will wait until a resource is available.
 
 Creating resources can take time, and if multiple tasks are waiting for resources, it may be beneficial to create resources concurrently. Simplex resources are probably better created concurrently, while multiplex resources may be better created serially, as after a resource is created, it can be used by multiple tasks.
+
+Construction reservations are released immediately if construction fails or is cancelled. If `limit` is reduced while resources are being constructed, those constructions may finish, but new constructions will not start until the pool is below the new limit.
