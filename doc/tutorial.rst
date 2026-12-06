@@ -564,3 +564,58 @@ diff behavior. ``optimization=False`` disables moves but retains suffix
 detection. ``generate_test_ops=True`` also tests the original string before
 appending. As with custom operations, ``in_place=True, atomic=True`` uses
 the existing copy-based rollback fallback.
+
+Optimizing repeated configuration writes
+-----------------------------------------
+
+A release checklist may write the same configuration key several times in a
+row. ``jsonpatch.optimize_patch`` (or ``JsonPatch.optimize``) removes writes
+whose intermediate value is overwritten by a later write before any step can
+observe it. Intermediate ``test`` assertions and ``copy``/``move`` reads
+protect the writes they consume, so the visible sequence stays identical
+and a failure is still attributed to the original checklist step.
+
+The returned ``OptimizedPatch`` is a regular ``JsonPatch``: its ``patch``
+member is standard RFC 6902 and can be applied by any existing JsonPatch
+reader. Its ``steps`` and ``correspondence`` reports map every original step
+to the retained step (also via ``retained_to_original`` and
+``original_to_retained``), with a reason for every keep or merge decision.
+The original patch and source document are not modified, and repeated
+previews produce identical attribution.
+
+.. code-block:: python
+
+    >>> checklist = [
+    ...     {'op': 'replace', 'path': '/limit', 'value': 2},
+    ...     {'op': 'test', 'path': '/limit', 'value': 2},
+    ...     {'op': 'copy', 'from': '/limit', 'path': '/recorded'},
+    ...     {'op': 'replace', 'path': '/limit', 'value': 3},
+    ...     {'op': 'replace', 'path': '/independent', 'value': 4},
+    ...     {'op': 'replace', 'path': '/independent', 'value': 5},
+    ... ]
+    >>> source = {'limit': 1, 'independent': 1}
+    >>> preview = jsonpatch.optimize_patch(checklist, source)
+    >>> len(preview.patch)
+    5
+    >>> preview.retained_to_original
+    [0, 1, 2, 3, 5]
+    >>> preview.merged_into
+    {4: 5}
+    >>> result = preview.apply(source)
+    >>> result['limit'], result['recorded'], result['independent']
+    (3, 2, 5)
+    >>> jsonpatch.apply_patch(source, preview.patch) == result
+    True
+
+The first ``/limit`` write is retained because the ``test`` and the
+``copy`` observe the intermediate value ``2`` (so ``recorded`` ends up as
+``2``); only the two consecutive ``/independent`` writes, which no step
+reads, are coalesced into the final write of ``5``. Array identity is
+tracked positionally through moves, so equal ``name`` text after a reorder
+does not imply that two paths address the same item. When a step fails on
+the source document, applying the preview annotates the exception with
+``original_index`` and ``reason``; for the plain
+``jsonpatch.apply_patch(doc, preview.patch)`` reading path, call
+``preview.attribute_error(exc)`` to map the failure back to the original
+step. Without a source document, only adjacent identical ``replace`` steps
+are coalesced conservatively.

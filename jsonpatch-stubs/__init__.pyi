@@ -32,6 +32,10 @@ class JsonPatchException(Exception):
     # The failing operation: a PatchOperation, or the raw operation object if
     # none could be constructed from it, or None.
     op: Any
+    # Position of the failing operation within the applied patch, tagged by
+    # JsonPatch.apply; absent for failures raised outside that loop.
+    patch_index: int | None
+    operation_index: int | None
     def __init__(self, *args: object, op: Any = None) -> None: ...
 
 class InvalidJsonPatch(JsonPatchException): ...
@@ -53,6 +57,28 @@ def make_patch(
     pointer_cls: type[JsonPointer] = ...,
     generate_test_ops: bool = False,
 ) -> JsonPatch: ...
+def optimize_patch(
+    patch: JsonPatch | str | bytes | bytearray | Iterable[_Operation],
+    doc: Any = None,
+    *,
+    source: Any = None,
+    pointer_cls: type[JsonPointer] = ...,
+    verify: bool = True,
+) -> OptimizedPatch: ...
+def optimize(
+    patch: JsonPatch | str | bytes | bytearray | Iterable[_Operation],
+    doc: Any = None,
+    *,
+    source: Any = None,
+    pointer_cls: type[JsonPointer] = ...,
+    verify: bool = True,
+) -> OptimizedPatch: ...
+optimization_preview = optimize_patch
+preview_optimization = optimize_patch
+optimized_patch = optimize_patch
+compact_patch = optimize_patch
+optimize_json_patch = optimize_patch
+minimize_patch = optimize_patch
 def path_split(path: str, pointer_cls: type[JsonPointer] = ...) -> tuple[str, ...]: ...
 def path_join(parts: Iterable[str | int], pointer_cls: type[JsonPointer] = ...) -> str: ...
 
@@ -122,8 +148,80 @@ class JsonPatch:
     ) -> Self: ...
     def to_string(self, dumps: Callable[[Any], str] | None = None) -> str: ...
     def apply(self, obj: Any, in_place: bool = False, atomic: bool = False) -> Any: ...
+    def optimize(
+        self,
+        doc: Any = None,
+        *,
+        source: Any = None,
+        verify: bool = True,
+    ) -> OptimizedPatch: ...
+    def optimization_preview(
+        self,
+        doc: Any = None,
+        *,
+        source: Any = None,
+        verify: bool = True,
+    ) -> OptimizedPatch: ...
+    def preview_optimization(
+        self,
+        doc: Any = None,
+        *,
+        source: Any = None,
+        verify: bool = True,
+    ) -> OptimizedPatch: ...
+    def optimized(
+        self,
+        doc: Any = None,
+        *,
+        source: Any = None,
+        verify: bool = True,
+    ) -> OptimizedPatch: ...
 
 class JsonPatchWithAppend(JsonPatch): ...
+
+class OptimizedPatch(JsonPatch):
+    certified: bool
+    analysis: str | None
+    doc_provided: bool
+
+    def __init__(
+        self,
+        patch: Iterable[_Operation],
+        pointer_cls: type[JsonPointer] = ...,
+        *,
+        steps: list[dict[str, Any]] | None = None,
+        correspondence: list[dict[str, Any]] | None = None,
+        original_patch: Iterable[_Operation] | None = None,
+        retained_to_original: list[int] | None = None,
+        merged_into: dict[int, int] | None = None,
+        certified: bool = True,
+        analysis: str | None = None,
+        doc_provided: bool = True,
+        operations: MappingProxyType[str, type[PatchOperation]] | None = None,
+    ) -> None: ...
+    @property
+    def steps(self) -> list[dict[str, Any]]: ...
+    @property
+    def correspondence(self) -> list[dict[str, Any]]: ...
+    @property
+    def original_patch(self) -> list[dict[str, Any]]: ...
+    @property
+    def retained_to_original(self) -> list[int]: ...
+    @property
+    def original_to_retained(self) -> dict[int, int]: ...
+    @property
+    def merged_into(self) -> dict[int, int]: ...
+    @property
+    def mapping(self) -> dict[int, int]: ...
+    @property
+    def attribution(self) -> list[int]: ...
+    def __len__(self) -> int: ...
+    def attribute_error(self, ex: BaseException) -> dict[str, Any] | None: ...
+    def to_dict(self) -> dict[str, Any]: ...
+    def to_json(self, dumps: Callable[[Any], str] | None = None) -> str: ...
+    def render(self) -> str: ...
+
+OptimizationPreview = OptimizedPatch
 
 # Computes the operations for JsonPatch.from_diff; mostly an implementation
 # detail, so its internal methods are typed loosely.

@@ -4447,6 +4447,233 @@ class StandardAppendIsolationTests(unittest.TestCase):
                          {'message': 'canonical'})
 
 
+class PatchSequenceOptimizationTests(unittest.TestCase):
+    """Dead-write elimination with read-dependency and failure attribution."""
+
+    CANONICAL_DOC = {'limit': 1, 'independent': 1}
+    CANONICAL_PATCH = [
+        {'op': 'replace', 'path': '/limit', 'value': 2},
+        {'op': 'test', 'path': '/limit', 'value': 2},
+        {'op': 'copy', 'from': '/limit', 'path': '/recorded'},
+        {'op': 'replace', 'path': '/limit', 'value': 3},
+        {'op': 'replace', 'path': '/independent', 'value': 4},
+        {'op': 'replace', 'path': '/independent', 'value': 5},
+    ]
+
+    def canonical_preview(self, doc=None, patch=None):
+        return jsonpatch.optimize_patch(
+            copy.deepcopy(self.CANONICAL_PATCH if patch is None else patch),
+            copy.deepcopy(self.CANONICAL_DOC if doc is None else doc))
+
+    def test_canonical_limit_reads_kept_and_unread_pair_merged(self):
+        preview = self.canonical_preview()
+        self.assertIsInstance(preview, jsonpatch.OptimizedPatch)
+        self.assertIsInstance(preview, jsonpatch.JsonPatch)
+        self.assertEqual(len(preview.patch), 5)
+        self.assertEqual(preview.retained_to_original, [0, 1, 2, 3, 5])
+        self.assertEqual(preview.original_to_retained,
+                         {0: 0, 1: 1, 2: 2, 3: 3, 5: 4})
+        self.assertEqual(preview.merged_into, {4: 5})
+
+        dropped = preview.steps[4]
+        self.assertFalse(dropped['kept'])
+        self.assertIsNone(dropped['retained_index'])
+        self.assertEqual(dropped['reason_code'], 'overwritten_unobserved')
+        self.assertEqual(dropped['overwritten_by'], 5)
+
+        limit_write = preview.steps[0]
+        self.assertEqual(limit_write['reason_code'], 'read_before_overwrite')
+        self.assertEqual(limit_write['read_by'], 1)
+
+        doc = copy.deepcopy(self.CANONICAL_DOC)
+        expected = {'limit': 3, 'independent': 5, 'recorded': 2}
+        optimized_out = jsonpatch.apply_patch(doc, preview.patch)
+        original_out = jsonpatch.apply_patch(
+            copy.deepcopy(self.CANONICAL_DOC), self.CANONICAL_PATCH)
+        self.assertEqual(optimized_out, expected)
+        self.assertEqual(optimized_out['recorded'], 2)
+        self.assertEqual(optimized_out, original_out)
+
+        # The emitted patch is ordinary JSON Patch readable by a fresh
+        # JsonPatch and by a JSON round-trip of the shareable preview.
+        jsonpatch.JsonPatch(preview.patch)
+        shareable = json.loads(json.dumps(preview.to_dict(), ensure_ascii=False))
+        self.assertEqual(shareable['preview_format'],
+                         'json-patch-optimization/1')
+        self.assertEqual(len(shareable['patch']), 5)
+        self.assertEqual(
+            jsonpatch.apply_patch(copy.deepcopy(self.CANONICAL_DOC),
+                                   shareable['patch']),
+            expected)
+
+    def test_preview_is_deterministic_and_does_not_mutate_original(self):
+        original_patch = copy.deepcopy(self.CANONICAL_PATCH)
+        original_doc = copy.deepcopy(self.CANONICAL_DOC)
+        first = self.canonical_preview()
+        second = self.canonical_preview()
+        self.assertEqual(first.to_dict(), second.to_dict())
+        self.assertEqual(first.steps, first.steps)
+        self.assertEqual(first.correspondence, first.correspondence)
+        self.assertIn('merge into original #5', first.render())
+
+        patch_object = jsonpatch.JsonPatch(copy.deepcopy(self.CANONICAL_PATCH))
+        before = copy.deepcopy(patch_object.patch)
+        via_method = patch_object.optimize(self.CANONICAL_DOC)
+        self.assertEqual(via_method.retained_to_original, [0, 1, 2, 3, 5])
+        self.assertEqual(patch_object.patch, before)
+        self.assertEqual(self.CANONICAL_PATCH, original_patch)
+        self.assertEqual(self.CANONICAL_DOC, original_doc)
+
+    def test_failure_on_source_state_attributes_original_step(self):
+        # The dead pair is placed first so its merge shifts later retained
+        # positions; the threshold test then fails on the unsatisfied source.
+        patch = [
+            {'op': 'replace', 'path': '/independent', 'value': 1},
+            {'op': 'replace', 'path': '/independent', 'value': 5},
+            {'op': 'replace', 'path': '/limit', 'value': 2},
+            {'op': 'test', 'path': '/limit', 'value': 2},
+            {'op': 'test', 'path': '/threshold', 'value': 100},
+            {'op': 'copy', 'from': '/limit', 'path': '/recorded'},
+            {'op': 'replace', 'path': '/limit', 'value': 3},
+        ]
+        bad_doc = {'limit': 1, 'independent': 1, 'threshold': 10}
+        good_doc = {'limit': 1, 'independent': 1, 'threshold': 100}
+        preview = jsonpatch.optimize_patch(patch, bad_doc)
+        self.assertEqual(preview.retained_to_original, [1, 2, 3, 4, 5, 6])
+        self.assertEqual(preview.merged_into, {0: 1})
+
+        with self.assertRaises(jsonpatch.JsonPatchTestFailed) as caught:
+            preview.apply(copy.deepcopy(bad_doc))
+        error = caught.exception
+        self.assertEqual(error.patch_index, 3)
+        self.assertEqual(error.retained_index, 3)
+        self.assertEqual(error.original_index, 4)
+        self.assertEqual(error.source_index, 4)
+        self.assertEqual(error.original_operation['path'], '/threshold')
+        self.assertTrue(error.reason)
+        self.assertIsNotNone(error.step)
+
+        # The ordinary public reading path (apply_patch on the standard
+        # patch list) is unchanged; the report still maps the failure back.
+        with self.assertRaises(jsonpatch.JsonPatchException) as plain:
+            jsonpatch.apply_patch(copy.deepcopy(bad_doc), preview.patch)
+        self.assertEqual(plain.exception.patch_index, 3)
+        attribution = preview.attribute_error(plain.exception)
+        self.assertIsNotNone(attribution)
+        self.assertEqual(attribution['retained_index'], 3)
+        self.assertEqual(attribution['original_index'], 4)
+        self.assertEqual(attribution['original_operation']['path'],
+                         '/threshold')
+        self.assertTrue(attribution['reason'])
+
+        good_preview = jsonpatch.optimize_patch(patch, good_doc)
+        result = jsonpatch.apply_patch(copy.deepcopy(good_doc),
+                                       good_preview.patch)
+        self.assertEqual(result, {
+            'limit': 3, 'independent': 5, 'threshold': 100,
+            'recorded': 2})
+
+        with self.assertRaises(jsonpatch.JsonPatchTestFailed):
+            jsonpatch.apply_patch(copy.deepcopy(bad_doc), patch)
+
+    def test_array_reorder_equal_name_text_is_not_same_item(self):
+        doc = {'rules': [
+            {'name': 'same', 'weight': 1},
+            {'name': 'same', 'weight': 2}]}
+        patch = [
+            {'op': 'replace', 'path': '/rules/0/weight', 'value': 10},
+            {'op': 'move', 'from': '/rules/1', 'path': '/rules/0'},
+            {'op': 'replace', 'path': '/rules/0/weight', 'value': 20},
+        ]
+        preview = jsonpatch.optimize_patch(patch, doc)
+        # The two equal-text paths address different items around the move,
+        # so neither write may be dropped or coalesced.
+        self.assertEqual(len(preview.patch), 3)
+        self.assertEqual(preview.retained_to_original, [0, 1, 2])
+        result = jsonpatch.apply_patch(copy.deepcopy(doc), preview.patch)
+        self.assertEqual(result['rules'], [
+            {'name': 'same', 'weight': 20},
+            {'name': 'same', 'weight': 10}])
+
+        # A naive text-path coalescer would merge the two /rules/0/weight
+        # writes and corrupt the item that moved to index 1.
+        naive = [
+            op for index, op in enumerate(patch)
+            if not (op['op'] == 'replace'
+                    and op['path'] == '/rules/0/weight' and index == 0)]
+        naive_result = jsonpatch.apply_patch(copy.deepcopy(doc), naive)
+        self.assertEqual(naive_result['rules'], [
+            {'name': 'same', 'weight': 20},
+            {'name': 'same', 'weight': 1}])
+
+    def test_consecutive_writes_to_same_array_item_merge(self):
+        doc = {'items': [{'id': 'a', 'v': 1}]}
+        patch = [
+            {'op': 'replace', 'path': '/items/0/v', 'value': 2},
+            {'op': 'replace', 'path': '/items/0/v', 'value': 3},
+        ]
+        preview = jsonpatch.optimize_patch(patch, doc)
+        self.assertEqual(len(preview.patch), 1)
+        self.assertEqual(preview.patch[0]['value'], 3)
+        self.assertEqual(preview.merged_into, {0: 1})
+        self.assertEqual(
+            jsonpatch.apply_patch(copy.deepcopy(doc), preview.patch),
+            {'items': [{'id': 'a', 'v': 3}]})
+
+    def test_without_source_document_only_adjacent_replaces_coalesce(self):
+        preview = jsonpatch.optimize_patch(self.CANONICAL_PATCH)
+        self.assertFalse(preview.doc_provided)
+        self.assertEqual(preview.retained_to_original, [0, 1, 2, 3, 5])
+        self.assertEqual(preview.merged_into, {4: 5})
+        result = jsonpatch.apply_patch(
+            copy.deepcopy(self.CANONICAL_DOC), preview.patch)
+        self.assertEqual(result['recorded'], 2)
+        self.assertEqual(result['independent'], 5)
+        self.assertEqual(result['limit'], 3)
+
+    def test_optimization_preserves_outcome_across_scenarios(self):
+        scenarios = [
+            ({'k': 1}, [
+                {'op': 'replace', 'path': '/k', 'value': 1},
+                {'op': 'replace', 'path': '/k', 'value': 2},
+                {'op': 'replace', 'path': '/k', 'value': 9}], 1),
+            ({'k': 1}, [
+                {'op': 'replace', 'path': '/k', 'value': 2},
+                {'op': 'test', 'path': '/k', 'value': 2},
+                {'op': 'replace', 'path': '/k', 'value': 3}], 3),
+            ({'k': 1, 'dst': 0}, [
+                {'op': 'replace', 'path': '/k', 'value': 2},
+                {'op': 'copy', 'from': '/k', 'path': '/dst'},
+                {'op': 'replace', 'path': '/k', 'value': 3}], 3),
+            ({'k': 1, 'x': 1}, [
+                {'op': 'replace', 'path': '/k', 'value': 2},
+                {'op': 'replace', 'path': '/x', 'value': 1},
+                {'op': 'replace', 'path': '/k', 'value': 3},
+                {'op': 'replace', 'path': '/x', 'value': 2}], 2),
+        ]
+        for doc, patch, expected_count in scenarios:
+            with self.subTest(patch=patch):
+                preview = jsonpatch.optimize_patch(patch, doc)
+                original_out = jsonpatch.apply_patch(
+                    copy.deepcopy(doc), patch)
+                optimized_out = jsonpatch.apply_patch(
+                    copy.deepcopy(doc), preview.patch)
+                self.assertEqual(optimized_out, original_out)
+                self.assertEqual(len(preview.patch), expected_count)
+
+    def test_entry_points_accept_strings_and_swap_arguments(self):
+        patch_string = json.dumps(self.CANONICAL_PATCH)
+        preview = jsonpatch.optimization_preview(
+            patch_string, self.CANONICAL_DOC)
+        self.assertEqual(len(preview.patch), 5)
+        swapped = jsonpatch.optimize_patch(
+            self.CANONICAL_DOC, self.CANONICAL_PATCH)
+        self.assertEqual(swapped.retained_to_original, [0, 1, 2, 3, 5])
+        empty = jsonpatch.optimize_patch([], self.CANONICAL_DOC)
+        self.assertEqual(len(empty.patch), 0)
+        self.assertEqual(empty.to_dict()['steps'], [])
+
+
 def load_tests(loader, tests, pattern):
     """ Adds the doctests of jsonpatch to the tests of this module """
     tests.addTests(doctest.DocTestSuite(jsonpatch))

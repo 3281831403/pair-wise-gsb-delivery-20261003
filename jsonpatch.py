@@ -457,6 +457,24 @@ def _plain_operation(operation, pointer_cls):
     return operation if isinstance(operation, dict) else dict(operation)
 
 
+def _tag_failure_index(exc, index):
+    """Attach the position of the failing operation in the applied patch.
+
+    Additive metadata on the existing exception types; exception types,
+    messages and the public ``op`` attribute are unchanged.  It lets a
+    caller applying an optimized-but-standard patch map the failure back to
+    the retained step and, via the optimization report, to the original
+    checklist step.
+    """
+    if not hasattr(exc, 'patch_index'):
+        try:
+            exc.patch_index = index
+            exc.operation_index = index
+        except Exception:
+            pass
+    return exc
+
+
 class PatchOperation:
     """A single operation inside a JSON Patch."""
 
@@ -1093,6 +1111,37 @@ class JsonPatch:
         json_dumper = dumps or self.json_dumper
         return json_dumper(self.patch)
 
+    def optimize(self, doc=None, *, source=None, verify=True):
+        """Return a shareable preview with redundant writes removed.
+
+        Writes that are certainly overwritten before any later ``test``,
+        ``copy`` or ``move`` observes their value are dropped or coalesced;
+        intermediate checks and copies keep their original place and value.
+        The returned :class:`OptimizedPatch` is still an ordinary
+        :class:`JsonPatch`, and carries a step report mapping every original
+        operation to its retained operation (with a reason).  This patch is
+        not modified.
+
+        ``doc`` (or ``source``) is the current document the checklist runs
+        against; it lets the analysis follow array item identity through
+        moves and certify that the shortened patch has the same outcome.
+        Without a document, only adjacent same-path replacements are
+        coalesced.
+        """
+        return optimize_patch(self, doc, source=source, verify=verify)
+
+    def optimization_preview(self, doc=None, *, source=None, verify=True):
+        """Alias of :meth:`optimize` for a shareable optimization preview."""
+        return self.optimize(doc, source=source, verify=verify)
+
+    def preview_optimization(self, doc=None, *, source=None, verify=True):
+        """Alias of :meth:`optimize`."""
+        return self.optimize(doc, source=source, verify=verify)
+
+    def optimized(self, doc=None, *, source=None, verify=True):
+        """Alias of :meth:`optimize`."""
+        return self.optimize(doc, source=source, verify=verify)
+
     @property
     def _ops(self):
         return tuple(map(self._get_operation, self.patch))
@@ -1134,8 +1183,12 @@ class JsonPatch:
         ops = self._ops
 
         if not atomic:
-            for operation in ops:
-                obj = operation.apply(obj)
+            for index, operation in enumerate(ops):
+                try:
+                    obj = operation.apply(obj)
+                except Exception as ex:
+                    _tag_failure_index(ex, index)
+                    raise
             return obj
 
         if not all(map(_supports_journal, ops)):
@@ -1144,8 +1197,12 @@ class JsonPatch:
             saved = copy.deepcopy(obj)
             original = obj
             try:
-                for operation in ops:
-                    obj = operation.apply(obj)
+                for index, operation in enumerate(ops):
+                    try:
+                        obj = operation.apply(obj)
+                    except Exception as ex:
+                        _tag_failure_index(ex, index)
+                        raise
             except BaseException:
                 _restore(original, saved)
                 raise
@@ -1153,8 +1210,12 @@ class JsonPatch:
 
         journal = _Journal()
         try:
-            for operation in ops:
-                obj = operation._apply(obj, journal)
+            for index, operation in enumerate(ops):
+                try:
+                    obj = operation._apply(obj, journal)
+                except BaseException as ex:
+                    _tag_failure_index(ex, index)
+                    raise
         except BaseException:
             journal.rollback()
             raise
@@ -1207,6 +1268,853 @@ class JsonPatchWithAppend(JsonPatch):
         builder._compare_values((), None, src, dst)
         ops = _json_copy(list(builder.execute()))
         return cls(ops, pointer_cls=pointer_cls)
+
+
+# ---------------------------------------------------------------------------
+# Sequence optimization for release checklists
+#
+# Several checklist steps may write the same configuration key in a row.  A
+# write is redundant only when every value it introduced is overwritten by a
+# later write before any later operation observes it through ``test``,
+# ``copy`` or ``move``.  JSON Pointer paths are positional, and array
+# reordering can make the same text path address a different item (even when
+# the item's ``name`` text is identical), so identity is tracked with a
+# shadow token tree that follows values through moves and index shifts.
+#
+# The result is an :class:`OptimizedPatch`, which is an ordinary
+# :class:`JsonPatch` (its ``patch`` list is standard RFC 6902 and is readable
+# by any JsonPatch implementation) plus a report mapping every original step
+# to the retained step covering it and explaining each decision.  The
+# original patch and source document are never modified.
+# ---------------------------------------------------------------------------
+
+_OPT_WRITABLE_KINDS = frozenset(('add', 'replace', 'copy'))
+
+
+class _OptimizationMissing(Exception):
+    """Internal signal that a shadow pointer cannot be followed."""
+
+
+class _TokenNode:
+    """A node in a shadow identity tree.
+
+    Every value node owns a unique ``token`` object.  Tokens travel with
+    their value through moves, inserts and deletes, so two writes to the
+    same textual path on different array items are never conflated.
+    """
+
+    __slots__ = ('token', 'children')
+
+    def __init__(self, children):
+        self.token = object()
+        # dict[str, _TokenNode] for objects, list[_TokenNode] for arrays,
+        # or None for scalar/leaf values.
+        self.children = children
+
+    @classmethod
+    def from_value(cls, value, memo=None):
+        if memo is None:
+            memo = {}
+        if isinstance(value, Mapping):
+            marker = id(value)
+            if marker in memo:
+                return memo[marker]
+            node = cls({})
+            memo[marker] = node
+            node.children = {
+                key: cls.from_value(item, memo) for key, item in value.items()
+            }
+            return node
+        if isinstance(value, Sequence) and not isinstance(
+                value, (str, bytes, bytearray)):
+            marker = id(value)
+            if marker in memo:
+                return memo[marker]
+            node = cls([])
+            memo[marker] = node
+            node.children = [cls.from_value(item, memo) for item in value]
+            return node
+        return cls(None)
+
+    def clone(self, memo=None):
+        """Copy a subtree, giving every copied value a new identity."""
+        if memo is None:
+            memo = {}
+        marker = id(self)
+        if marker in memo:
+            return memo[marker]
+        if self.children is None:
+            clone = _TokenNode(None)
+        elif isinstance(self.children, dict):
+            clone = _TokenNode({})
+            memo[marker] = clone
+            clone.children = {
+                key: child.clone(memo) for key, child in self.children.items()
+            }
+        else:
+            clone = _TokenNode([])
+            memo[marker] = clone
+            clone.children = [child.clone(memo) for child in self.children]
+        memo[marker] = clone
+        return clone
+
+
+def _token_child(node, part):
+    children = node.children
+    if children is None:
+        raise _OptimizationMissing(part)
+    if isinstance(children, dict):
+        try:
+            return children[part]
+        except KeyError:
+            raise _OptimizationMissing(part)
+    if part == '-':
+        raise _OptimizationMissing(part)
+    try:
+        index = int(part)
+    except (TypeError, ValueError):
+        raise _OptimizationMissing(part)
+    if index < 0 or index >= len(children):
+        raise _OptimizationMissing(part)
+    return children[index]
+
+
+def _token_parent(root, parts):
+    node = root
+    for part in parts[:-1]:
+        node = _token_child(node, part)
+    return node, parts[-1]
+
+
+def _token_at(root, parts):
+    node = root
+    for part in parts:
+        node = _token_child(node, part)
+    return node
+
+
+def _token_ancestor_tokens(root, parts, include_target):
+    """Tokens along the resolution path; a read also sees its target."""
+    if not parts:
+        # With an empty pointer the root itself is the target, not a parent.
+        return {root.token} if include_target else set()
+    tokens = {root.token}
+    node = root
+    limit = len(parts) if include_target else max(0, len(parts) - 1)
+    for part in parts[:limit]:
+        node = _token_child(node, part)
+        tokens.add(node.token)
+    return tokens
+
+
+def _token_subtree_tokens(node):
+    tokens = set()
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        tokens.add(current.token)
+        children = current.children
+        if isinstance(children, dict):
+            pending.extend(children.values())
+        elif children is not None:
+            pending.extend(children)
+    return tokens
+
+
+def _token_set(root, parts, node):
+    if not parts:
+        return node
+    parent, part = _token_parent(root, parts)
+    if isinstance(parent.children, dict):
+        parent.children[part] = node
+    else:
+        parent.children[int(part)] = node
+    return root
+
+
+def _token_insert(root, parts, node):
+    if not parts:
+        return node
+    parent, part = _token_parent(root, parts)
+    if isinstance(parent.children, dict):
+        # Adding an existing object member replaces it (RFC 6902 add).
+        parent.children[part] = node
+    elif part == '-':
+        parent.children.append(node)
+    else:
+        parent.children.insert(int(part), node)
+    return root
+
+
+def _token_detach(root, parts):
+    parent, part = _token_parent(root, parts)
+    if isinstance(parent.children, dict):
+        return parent.children.pop(part)
+    return parent.children.pop(int(part))
+
+
+def _token_existing_target(root, parts):
+    """The node an add/copy/move target overwrites, if any.
+
+    Array inserts shift siblings and overwrite nothing at the given index;
+    object member adds replace the existing member.
+    """
+    if not parts:
+        return root
+    parent, part = _token_parent(root, parts)
+    if isinstance(parent.children, dict):
+        return parent.children.get(part)
+    if part == '-':
+        return None
+    try:
+        index = int(part)
+    except (TypeError, ValueError):
+        raise _OptimizationMissing(part)
+    if 0 <= index < len(parent.children):
+        return parent.children[index]
+    return None
+
+
+class _TokenEvent:
+    __slots__ = ('kind', 'reads', 'erases', 'written')
+
+    def __init__(self, kind, reads, erases, written):
+        self.kind = kind
+        self.reads = reads      # tokens observed by this operation
+        self.erases = erases    # tokens removed/overwritten by its write
+        self.written = written  # tokens introduced by its value write
+
+
+def _token_event_for(root, op_dict, typed_operation):
+    """Replay one operation on the shadow tree and describe its effects."""
+    kind = op_dict['op']
+    parts = list(typed_operation.pointer.parts)
+    empty = frozenset()
+
+    if kind == 'test':
+        target = _token_at(root, parts)
+        reads = (_token_ancestor_tokens(root, parts, True)
+                 | _token_subtree_tokens(target))
+        return root, _TokenEvent(kind, reads, empty, empty)
+
+    if kind in ('copy', 'move'):
+        from_parts = list(typed_operation._from_pointer().parts)
+        source = _token_at(root, from_parts)
+        reads = (_token_ancestor_tokens(root, from_parts, True)
+                 | _token_subtree_tokens(source)
+                 | _token_ancestor_tokens(root, parts, False))
+        if kind == 'copy':
+            existing = _token_existing_target(root, parts)
+            erases = (_token_subtree_tokens(existing)
+                      if existing is not None else empty)
+            node = source.clone()
+            root = _token_insert(root, parts, node)
+            return root, _TokenEvent(
+                kind, reads, erases, _token_subtree_tokens(node))
+
+        # move relocates the source identity; it introduces no new tokens.
+        existing = _token_existing_target(root, parts)
+        erases = (
+            _token_subtree_tokens(existing)
+            if existing is not None and parts != from_parts else empty)
+        if from_parts:
+            moved = _token_detach(root, from_parts)
+            root = _token_insert(root, parts, moved)
+        return root, _TokenEvent(kind, reads, erases, empty)
+
+    if kind == 'replace':
+        target = _token_at(root, parts)
+        erases = _token_subtree_tokens(target)
+        reads = _token_ancestor_tokens(root, parts, False)
+        node = _TokenNode.from_value(op_dict.get('value'))
+        root = _token_set(root, parts, node)
+        return root, _TokenEvent(
+            kind, reads, erases, _token_subtree_tokens(node))
+
+    if kind == 'add':
+        existing = _token_existing_target(root, parts)
+        erases = (_token_subtree_tokens(existing)
+                  if existing is not None else empty)
+        reads = _token_ancestor_tokens(root, parts, False)
+        node = _TokenNode.from_value(op_dict.get('value'))
+        root = _token_insert(root, parts, node)
+        return root, _TokenEvent(
+            kind, reads, erases, _token_subtree_tokens(node))
+
+    if kind == 'remove':
+        target = _token_at(root, parts)
+        erases = _token_subtree_tokens(target)
+        reads = _token_ancestor_tokens(root, parts, False)
+        _token_detach(root, parts)
+        return root, _TokenEvent(kind, reads, erases, empty)
+
+    # Unknown/custom operations (for example the optional string append) are
+    # not modeled: they neither propose nor are eligible for removal.
+    return root, _TokenEvent(kind, empty, empty, empty)
+
+
+def _build_token_events(ops, typed_ops, doc):
+    root = _TokenNode.from_value(copy.deepcopy(doc))
+    events = []
+    for op_dict, typed_operation in zip(ops, typed_ops):
+        try:
+            root, event = _token_event_for(root, op_dict, typed_operation)
+        except _OptimizationMissing:
+            break
+        events.append(event)
+    return events
+
+
+class _RunOutcome:
+    __slots__ = ('ok', 'value', 'fail_index', 'error_type', 'message',
+                 'error')
+
+    def __init__(self, ok, value=None, fail_index=None, error_type=None,
+                 message=None, error=None):
+        self.ok = ok
+        self.value = value
+        self.fail_index = fail_index
+        self.error_type = error_type
+        self.message = message
+        self.error = error
+
+
+def _run_indexed(sequence, doc, operations, pointer_cls):
+    """Apply ``[(original_index, op_dict), ...]`` on a private document copy."""
+    state = copy.deepcopy(doc)
+    for original_index, op_dict in sequence:
+        try:
+            operation = operations[op_dict['op']](
+                op_dict, pointer_cls=pointer_cls)
+            state = operation.apply(state)
+        except Exception as ex:  # reported for attribution, not swallowed
+            return _RunOutcome(False, fail_index=original_index,
+                               error_type=type(ex), message=str(ex),
+                               error=ex)
+    return _RunOutcome(True, value=state)
+
+
+def _same_outcome(first, second):
+    """Observational equivalence: equal result, or same original failure."""
+    if first.ok != second.ok:
+        return False
+    if first.ok:
+        return _json_equal(first.value, second.value)
+    return (first.fail_index == second.fail_index
+            and first.error_type is second.error_type
+            and first.message == second.message)
+
+
+class OptimizedPatch(JsonPatch):
+    """A standard JSON Patch plus a step-attribution report.
+
+    ``patch`` contains only ordinary RFC 6902 operations and can be applied
+    by any existing JsonPatch reader.  ``steps`` has one report entry for
+    every operation of the original patch, and ``retained_to_original`` /
+    ``original_to_retained`` give the correspondence in both directions.
+    Applying this object annotates raised exceptions with
+    ``original_index`` and ``reason``; :meth:`attribute_error` provides the
+    same attribution for an exception from applying ``patch`` directly.
+    """
+
+    def __init__(self, patch, pointer_cls=JsonPointer, *, steps=None,
+                 correspondence=None, original_patch=None,
+                 retained_to_original=None, merged_into=None,
+                 certified=True, analysis=None, doc_provided=True,
+                 operations=None):
+        self._steps = copy.deepcopy(list(steps or []))
+        self._correspondence = copy.deepcopy(list(correspondence or []))
+        self._original_patch = copy.deepcopy(list(
+            original_patch if original_patch is not None else patch))
+        self._retained_to_original = list(
+            retained_to_original if retained_to_original is not None
+            else range(len(patch)))
+        self._merged_into = dict(merged_into or {})
+        self.certified = bool(certified)
+        self.analysis = analysis
+        self.doc_provided = bool(doc_provided)
+        if operations is not None:
+            self.operations = MappingProxyType(dict(operations))
+        super().__init__(patch, pointer_cls=pointer_cls)
+        self._original_to_retained = {
+            original: retained
+            for retained, original in enumerate(self._retained_to_original)
+        }
+
+    @property
+    def steps(self):
+        """One JSON-safe report entry per original operation."""
+        return copy.deepcopy(self._steps)
+
+    @property
+    def correspondence(self):
+        """Explicit original-step -> retained-step records."""
+        return copy.deepcopy(self._correspondence)
+
+    @property
+    def original_patch(self):
+        """A deep copy of the original, unmodified patch operations."""
+        return copy.deepcopy(self._original_patch)
+
+    @property
+    def retained_to_original(self):
+        """Original index of each operation in the optimized ``patch``."""
+        return list(self._retained_to_original)
+
+    @property
+    def original_to_retained(self):
+        """Retained position of each kept original index (sparse map)."""
+        return dict(self._original_to_retained)
+
+    @property
+    def merged_into(self):
+        """Removed original index -> surviving original index it merged into."""
+        return dict(self._merged_into)
+
+    @property
+    def mapping(self):
+        """Alias of :attr:`original_to_retained`."""
+        return self.original_to_retained
+
+    @property
+    def attribution(self):
+        """Alias of :attr:`retained_to_original`."""
+        return self.retained_to_original
+
+    def __len__(self):
+        return len(self.patch)
+
+    def apply(self, obj, in_place=False, atomic=False):
+        try:
+            return super().apply(obj, in_place, atomic=atomic)
+        except Exception as ex:
+            self._annotate_exception(ex)
+            raise
+
+    def _retained_index_of(self, ex):
+        index = getattr(ex, 'patch_index', None)
+        if isinstance(index, int) and 0 <= index < len(
+                self._retained_to_original):
+            return index
+        operation = getattr(ex, 'op', None)
+        op_dict = getattr(operation, 'operation', operation)
+        if isinstance(op_dict, Mapping):
+            for position, retained_op in enumerate(self.patch):
+                if _json_equal(
+                        _plain_operation(retained_op, self.pointer_cls),
+                        _plain_operation(op_dict, self.pointer_cls)):
+                    return position
+        return None
+
+    def attribute_error(self, ex):
+        """Map a failure while applying this preview back to the original.
+
+        Works for exceptions raised by :meth:`apply` as well as by the
+        ordinary public ``jsonpatch.apply_patch(doc, preview.patch)``
+        reading path.  Returns ``None`` when the failing step cannot be
+        matched to this preview.
+        """
+        retained = self._retained_index_of(ex)
+        if retained is None:
+            return None
+        original = self._retained_to_original[retained]
+        step = self._steps[original] if original < len(self._steps) else None
+        return {
+            'retained_index': retained,
+            'original_index': original,
+            'reason_code': (step or {}).get('reason_code'),
+            'reason': (step or {}).get('reason'),
+            'original_operation': (
+                copy.deepcopy(self._original_patch[original])
+                if original < len(self._original_patch) else None),
+            'step': copy.deepcopy(step),
+        }
+
+    def _annotate_exception(self, ex):
+        info = self.attribute_error(ex)
+        if info is None:
+            return
+        ex.retained_index = info['retained_index']
+        ex.original_index = info['original_index']
+        ex.source_index = info['original_index']
+        ex.reason = info['reason']
+        ex.original_operation = info['original_operation']
+        ex.step = info['step']
+        ex.optimization_preview = self
+        operation = getattr(ex, 'op', None)
+        if isinstance(operation, PatchOperation):
+            try:
+                operation.original_index = info['original_index']
+                operation.retained_index = info['retained_index']
+            except Exception:
+                pass
+
+    def to_dict(self):
+        """Return a JSON-serializable, shareable optimization preview."""
+        return {
+            'preview_format': 'json-patch-optimization/1',
+            'patch': copy.deepcopy(self.patch),
+            'original_patch': copy.deepcopy(self._original_patch),
+            'steps': copy.deepcopy(self._steps),
+            'correspondence': copy.deepcopy(self._correspondence),
+            'original_to_retained': dict(self._original_to_retained),
+            'retained_to_original': list(self._retained_to_original),
+            'merged_into': dict(self._merged_into),
+            'certified': self.certified,
+            'analysis': self.analysis,
+            'doc_provided': self.doc_provided,
+        }
+
+    def to_json(self, dumps=None):
+        """Serialize the shareable preview report as a JSON string."""
+        return (dumps or json.dumps)(self.to_dict())
+
+    def render(self):
+        """Render a short human-readable step attribution preview."""
+        lines = [
+            'JSON Patch optimization: {kept} of {total} operations kept '
+            '({analysis})'.format(
+                kept=len(self.patch), total=len(self._original_patch),
+                analysis=self.analysis or 'unknown'),
+        ]
+        for step in self._steps:
+            if step['kept']:
+                status = 'keep #%s' % step['retained_index']
+            else:
+                status = 'merge into original #%s' % step.get(
+                    'merged_into_original')
+            lines.append('  [{index}] {op}: {status} -- {reason}'.format(
+                index=step['index'], op=step['operation'].get('op'),
+                status=status, reason=step['reason']))
+        return '\n'.join(lines)
+
+    def __repr__(self):
+        return '<OptimizedPatch {kept} of {total} operations kept>'.format(
+            kept=len(self.patch), total=len(self._original_patch))
+
+
+OptimizationPreview = OptimizedPatch
+
+
+def _build_preview(ops, kept, removed, merged_into, *, protected=None,
+                   erased_by=None, rejected=None, certified, analysis,
+                   doc_provided, pointer_cls=JsonPointer,
+                   operations=None):
+    protected = protected or {}
+    erased_by = erased_by or {}
+    rejected = rejected or {}
+    retained_position = {
+        original: position for position, original in enumerate(kept)}
+    steps = []
+    correspondence = []
+
+    for index, operation in enumerate(ops):
+        is_kept = index in retained_position
+        retained_index = retained_position.get(index)
+        survivor = merged_into.get(index)
+
+        if not is_kept:
+            code = 'overwritten_unobserved'
+            reason = (
+                'redundant write: the value it introduced is overwritten by '
+                'step #{eraser} before any later test/copy/move reads it; '
+                'this step is merged into original step #{survivor}'.format(
+                    eraser=erased_by.get(index, survivor),
+                    survivor=survivor if survivor is not None else '?'))
+            extra = {
+                'overwritten_by': erased_by.get(index),
+                'merged_into_original': survivor,
+            }
+        elif index in rejected:
+            code = 'equivalence_guard'
+            reason = 'retained: ' + rejected[index]
+            extra = {}
+        elif index in protected:
+            code = 'read_before_overwrite'
+            reason = (
+                'retained: step #{reader} reads the value written by this '
+                'step before it can be overwritten'.format(
+                    reader=protected[index]))
+            extra = {'read_by': protected[index]}
+        elif operation.get('op') == 'test':
+            code = 'assertion_preserved'
+            reason = 'retained: test checks the intermediate document state'
+            extra = {}
+        elif operation.get('op') in ('copy', 'move'):
+            code = 'read_dependency_preserved'
+            reason = (
+                'retained: {op} reads another location and participates in '
+                'the observable sequence'.format(op=operation.get('op')))
+            extra = {}
+        elif operation.get('op') == 'remove':
+            code = 'structural_remove'
+            reason = 'retained: removal changes the document structure'
+            extra = {}
+        elif operation.get('op') in _OPT_WRITABLE_KINDS:
+            code = 'terminal_write'
+            reason = (
+                'retained: no later operation overwrites this value without '
+                'an intervening read')
+            extra = {}
+        else:
+            code = 'operation_preserved'
+            reason = 'retained: operation is not a provably redundant write'
+            extra = {}
+
+        step = {
+            'index': index,
+            'operation': copy.deepcopy(operation),
+            'kept': is_kept,
+            'retained_index': retained_index,
+            'reason_code': code,
+            'reason': reason,
+        }
+        step.update({key: value for key, value in extra.items()
+                     if value is not None})
+        steps.append(step)
+
+        if is_kept:
+            retained_operation = copy.deepcopy(ops[kept[retained_index]])
+        elif survivor is not None:
+            retained_operation = copy.deepcopy(ops[survivor])
+        else:
+            retained_operation = None
+        correspondence.append({
+            'original_index': index,
+            'original_operation': copy.deepcopy(operation),
+            'status': 'kept' if is_kept else 'merged',
+            'retained_index': retained_index,
+            'retained_operation': retained_operation,
+            'merged_into_original': survivor,
+            'reason_code': code,
+            'reason': reason,
+        })
+
+    return OptimizedPatch(
+        [copy.deepcopy(ops[index]) for index in kept],
+        pointer_cls=pointer_cls,
+        steps=steps,
+        correspondence=correspondence,
+        original_patch=ops,
+        retained_to_original=list(kept),
+        merged_into=merged_into,
+        certified=certified,
+        analysis=analysis,
+        doc_provided=doc_provided,
+        operations=operations,
+    )
+
+
+def _optimize_sequence(ops, doc, typed_ops, operations, pointer_cls, verify):
+    original_outcome = _run_indexed(
+        list(enumerate(ops)), doc, operations, pointer_cls)
+    events = _build_token_events(ops, typed_ops, doc)
+
+    protected = {}
+    erased_by = {}
+    candidates = []
+    for index, event in enumerate(events):
+        if event.kind not in _OPT_WRITABLE_KINDS or not event.written:
+            continue
+        for later_index in range(index + 1, len(events)):
+            later = events[later_index]
+            if event.written & later.reads:
+                protected[index] = later_index
+                break
+            if event.written & later.erases:
+                erased_by[index] = later_index
+                candidates.append(index)
+                break
+
+    kept = list(range(len(ops)))
+    removed = set()
+    chain_next = {}
+    rejected = {}
+    current_outcome = original_outcome
+
+    for index in candidates:
+        trial_kept = [original for original in kept if original != index]
+        if verify:
+            trial = _run_indexed(
+                [(original, ops[original]) for original in trial_kept],
+                doc, operations, pointer_cls)
+            if not _same_outcome(current_outcome, trial):
+                rejected[index] = (
+                    'dropping this write changes the result on the source '
+                    'document or moves the failing step')
+                continue
+            current_outcome = trial
+        kept = trial_kept
+        removed.add(index)
+        chain_next[index] = erased_by.get(index)
+
+    def resolve_survivor(start):
+        seen = set()
+        node = start
+        while node in chain_next and node not in seen:
+            seen.add(node)
+            following = chain_next[node]
+            if following is None or following == node:
+                return node if node in kept else None
+            node = following
+        return node if node in kept else None
+
+    merged_into = {index: resolve_survivor(index) for index in removed}
+
+    certified = True
+    if verify:
+        final_outcome = _run_indexed(
+            [(original, ops[original]) for original in kept],
+            doc, operations, pointer_cls)
+        if not _same_outcome(original_outcome, final_outcome):
+            certified = False
+
+    if not certified:
+        # Defensive fallback: never ship a shortened patch whose observable
+        # outcome is not certified against the original sequence.
+        kept = list(range(len(ops)))
+        removed = set()
+        merged_into = {}
+        rejected = {index: 'optimization withheld: equivalence certificate '
+                           'failed' for index in candidates}
+
+    return _build_preview(
+        ops, kept, removed, merged_into,
+        protected=protected, erased_by=erased_by, rejected=rejected,
+        certified=certified,
+        analysis='read-dependency with positional identity tracking',
+        doc_provided=True, pointer_cls=pointer_cls, operations=operations)
+
+
+def _optimize_adjacent_without_doc(ops, operations, pointer_cls):
+    """Conservative doc-free pass: coalesce adjacent same-path replaces."""
+    removed = set()
+    merged_into = {}
+    erased_by = {}
+    index = 0
+    while index < len(ops):
+        operation = ops[index]
+        if operation.get('op') == 'replace':
+            path = operation.get('path')
+            end = index + 1
+            while (end < len(ops)
+                   and ops[end].get('op') == 'replace'
+                   and ops[end].get('path') == path):
+                end += 1
+            if end - index >= 2:
+                for dead in range(index, end - 1):
+                    removed.add(dead)
+                    merged_into[dead] = end - 1
+                    erased_by[dead] = dead + 1
+            index = end
+        else:
+            index += 1
+
+    kept = [index for index in range(len(ops)) if index not in removed]
+    return _build_preview(
+        ops, kept, removed, merged_into, erased_by=erased_by,
+        certified=True, analysis='adjacent-same-path syntactic coalescing',
+        doc_provided=False, pointer_cls=pointer_cls, operations=operations)
+
+
+def _optimization_is_patch(value):
+    if isinstance(value, JsonPatch):
+        return True
+    if isinstance(value, (str, bytes, bytearray)):
+        return True
+    if isinstance(value, Mapping):
+        return 'op' in value and 'path' in value
+    try:
+        items = list(value)
+    except TypeError:
+        return False
+    return bool(items) and all(
+        isinstance(item, Mapping) and 'op' in item for item in items)
+
+
+def optimize_patch(patch, doc=None, *, source=None, pointer_cls=JsonPointer,
+                   verify=True):
+    """Remove writes that are genuinely overwritten before any observation.
+
+    The returned :class:`OptimizedPatch` is a normal :class:`JsonPatch`
+    whose ``patch`` member is standard JSON Patch readable by the existing
+    library (and any RFC 6902 reader).  Its ``steps`` /
+    ``correspondence`` report gives, for every original step, whether it is
+    kept, its retained position and the reason; ``retained_to_original``
+    and ``original_to_retained`` are the two-way step correspondence.
+
+    Intermediate ``test`` assertions and ``copy``/``move`` reads protect the
+    writes they consume, so ``limit`` written to 2, checked, copied to
+    ``recorded`` and only then moved to 3 keeps all of those steps and
+    ``recorded`` stays 2.  Only a write whose intermediate value no later
+    operation reads and which a later write overwrites may be merged.
+    Array item identity is tracked positionally through reordering, so
+    equal ``name`` text does not make two items the same target.
+
+    The original patch and the source document are not mutated; calling this
+    repeatedly returns identical attribution.
+
+    :param patch: a :class:`JsonPatch`, an operation list, or a JSON string.
+    :param doc: the source document the patch is applied to.  Required for
+        identity tracking through array moves and outcome certification;
+        without it only adjacent identical ``replace`` steps are coalesced.
+    :param source: alias for ``doc``.
+
+    >>> patch = [
+    ...     {'op': 'replace', 'path': '/limit', 'value': 2},
+    ...     {'op': 'test', 'path': '/limit', 'value': 2},
+    ...     {'op': 'copy', 'from': '/limit', 'path': '/recorded'},
+    ...     {'op': 'replace', 'path': '/limit', 'value': 3},
+    ...     {'op': 'replace', 'path': '/independent', 'value': 4},
+    ...     {'op': 'replace', 'path': '/independent', 'value': 5},
+    ... ]
+    >>> preview = optimize_patch(patch, {'limit': 1, 'independent': 1})
+    >>> len(preview.patch)
+    5
+    >>> preview.retained_to_original
+    [0, 1, 2, 3, 5]
+    >>> preview.merged_into
+    {4: 5}
+    >>> preview.steps[4]['kept']
+    False
+    >>> result = apply_patch({'limit': 1, 'independent': 1}, preview.patch)
+    >>> (result['limit'], result['recorded'], result['independent'])
+    (3, 2, 5)
+    """
+    if doc is not None and source is not None:
+        raise TypeError(
+            "optimize_patch() takes either 'doc' or 'source', not both")
+    if doc is None:
+        doc = source
+
+    # Tolerate the swapped convenience call optimize_patch(doc, patch).
+    if _optimization_is_patch(doc) and not _optimization_is_patch(patch):
+        patch, doc = doc, patch
+
+    if isinstance(patch, (str, bytes, bytearray)):
+        patch_obj = JsonPatch.from_string(patch, pointer_cls=pointer_cls)
+    elif isinstance(patch, JsonPatch):
+        patch_obj = patch
+        pointer_cls = patch_obj.pointer_cls
+    else:
+        patch_obj = JsonPatch(patch, pointer_cls=pointer_cls)
+
+    ops = copy.deepcopy(patch_obj.patch)
+    if doc is None:
+        return _optimize_adjacent_without_doc(
+            ops, patch_obj.operations, patch_obj.pointer_cls)
+    return _optimize_sequence(
+        ops, copy.deepcopy(doc), patch_obj._ops, patch_obj.operations,
+        patch_obj.pointer_cls, verify)
+
+
+optimize = optimize_patch
+optimization_preview = optimize_patch
+preview_optimization = optimize_patch
+optimized_patch = optimize_patch
+compact_patch = optimize_patch
+optimize_json_patch = optimize_patch
+minimize_patch = optimize_patch
 
 
 class DiffBuilder:
