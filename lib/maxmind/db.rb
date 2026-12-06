@@ -55,6 +55,11 @@ module MaxMind
     METADATA_MAX_SIZE = 131_072
     private_constant :METADATA_MAX_SIZE
 
+    Selection = Decoder::Selection
+    SelectionResult = Selection
+    Selected = Decoder::Selected
+    Source = Decoder::Source
+
     # Return the metadata associated with the {MaxMind
     # DB}[https://maxmind.github.io/MaxMind-DB/]
     #
@@ -154,8 +159,15 @@ module MaxMind
     # @raise [InvalidDatabaseError] if the database is corrupt or invalid.
     #
     # @return [Object, nil]
-    def get(ip_address)
-      record, = get_with_prefix_length(ip_address)
+    def get(ip_address, selection = nil, **options)
+      unless selection.nil? || selection.is_a?(Array) ||
+             selection.is_a?(Hash) || selection.is_a?(Symbol) ||
+             selection.is_a?(Integer)
+        raise ArgumentError,
+              "wrong number of arguments (given 2, expected 1)"
+      end
+
+      record, = get_with_prefix_length(ip_address, selection, **options)
 
       record
     end
@@ -176,7 +188,9 @@ module MaxMind
     # @raise [InvalidDatabaseError] if the database is corrupt or invalid.
     #
     # @return [Array<(Object, Integer)>]
-    def get_with_prefix_length(ip_address)
+    def get_with_prefix_length(ip_address, selection = nil, fields: nil,
+                               paths: nil, path: nil, field: nil, select: nil,
+                               only: nil)
       ip = ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
 
       # We could check the IP has the correct prefix (32 or 128) but I do not
@@ -191,8 +205,112 @@ module MaxMind
       pointer, depth = find_address_in_tree(ip, ip_version)
       return nil, depth if pointer == 0
 
+      requested = selection || fields || paths || path || field || select || only
+      if requested
+        offset = data_offset_for_pointer(pointer)
+        return [@decoder.decode_selected(offset, requested), depth]
+      end
+
       [resolve_data_pointer(pointer), depth]
     end
+
+    # Return only the record fields at +paths+ for +ip_address+. +paths+ is a
+    # list of paths; each path is an array of map keys and array indexes. A
+    # dot-separated String may be used for a map-only path. The return value
+    # has the same partial-record shape as +get+, but omitted fields are
+    # distinguishable from values that exist and are empty.
+    #
+    # @param ip_address [String, IPAddr]
+    # @param paths [Array]
+    # @return [MaxMind::DB::Decoder::Selection, nil]
+    def get_fields(ip_address, selection = nil, fields: nil, paths: nil,
+                   path: nil, field: nil, select: nil, only: nil)
+      record, = get_fields_with_prefix_length(
+        ip_address,
+        selection,
+        fields: fields,
+        paths: paths,
+        path: path,
+        field: field,
+        select: select,
+        only: only
+      )
+      record
+    end
+
+    # Return the selected fields and the network prefix length. The result is
+    # +nil+ for the record when the address is not in the database.
+    #
+    # @param ip_address [String, IPAddr]
+    # @param paths [Array]
+    # @return [Array<(MaxMind::DB::Decoder::Selection, Integer)>]
+    def get_fields_with_prefix_length(ip_address, selection = nil, fields: nil,
+                                      paths: nil, path: nil, field: nil,
+                                      select: nil, only: nil)
+      ip = ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
+
+      ip_version = ip.ipv6? ? 6 : 4
+      if ip_version == 6 && @ip_version == 4
+        raise ArgumentError,
+              "Error looking up #{ip}. You attempted to look up an IPv6 address in an IPv4-only database."
+      end
+
+      pointer, depth = find_address_in_tree(ip, ip_version)
+      return nil, depth if pointer == 0
+
+      requested = selection || fields || paths || path || field || select || only
+      raise ArgumentError, 'a field selection is required' if requested.nil?
+
+      [@decoder.decode_selected(data_offset_for_pointer(pointer), requested), depth]
+    end
+
+    # Return the value at +path+ for +ip_address+, or +nil+ when the address
+    # is absent or the path is not present.
+    def get_field(ip_address, selection = nil, path: nil, field: nil)
+      value, = get_field_with_prefix_length(
+        ip_address,
+        selection,
+        path: path,
+        field: field
+      )
+      value
+    end
+
+    # Return the value at +path+ and the network prefix length.
+    def get_field_with_prefix_length(ip_address, selection = nil, path: nil,
+                                     field: nil)
+      requested = selection || path || field
+      raise ArgumentError, 'a field path is required' if requested.nil?
+
+      ip = ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
+
+      ip_version = ip.ipv6? ? 6 : 4
+      if ip_version == 6 && @ip_version == 4
+        raise ArgumentError,
+              "Error looking up #{ip}. You attempted to look up an IPv6 address in an IPv4-only database."
+      end
+
+      pointer, depth = find_address_in_tree(ip, ip_version)
+      return nil, depth if pointer == 0
+
+      [@decoder.decode_path(data_offset_for_pointer(pointer), requested), depth]
+    end
+
+    alias get_selected get_fields
+    alias get_selected_with_prefix_length get_fields_with_prefix_length
+    alias get_path get_field
+    alias get_path_with_prefix_length get_field_with_prefix_length
+    alias get_with_fields get_fields
+    alias get_with_fields_with_prefix_length get_fields_with_prefix_length
+    alias get_paths get_fields
+    alias get_paths_with_prefix_length get_fields_with_prefix_length
+    alias get_selected_fields get_fields
+    alias get_selected_fields_with_prefix_length get_fields_with_prefix_length
+    alias select get_fields
+    alias select_with_prefix_length get_fields_with_prefix_length
+    alias project get_fields
+    alias project_fields get_fields
+    alias project_paths get_fields
 
     private
 
@@ -276,6 +394,13 @@ module MaxMind
     end
 
     def resolve_data_pointer(pointer)
+      offset_in_file = data_offset_for_pointer(pointer)
+
+      data, = @decoder.decode(offset_in_file)
+      data
+    end
+
+    def data_offset_for_pointer(pointer)
       offset_in_file = pointer - @node_count + @search_tree_size
 
       if offset_in_file >= @size
@@ -283,8 +408,7 @@ module MaxMind
               'The MaxMind DB file\'s search tree is corrupt'
       end
 
-      data, = @decoder.decode(offset_in_file)
-      data
+      offset_in_file
     end
 
     LIMIT_OPTIONS = %i[max_values max_payload_bytes max_depth].freeze

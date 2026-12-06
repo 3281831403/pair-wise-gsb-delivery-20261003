@@ -54,7 +54,15 @@ module MaxMind
 
         buf = @fh.pread(size, offset)
 
-        raise InvalidDatabaseError, 'The MaxMind DB file contains bad data' if buf.nil? || buf.length != size
+        if buf.nil? || buf.length != size
+          available = [@size - offset, 0].max
+          raise InvalidDatabaseError.new(
+            'The MaxMind DB file contains bad data',
+            offset: offset,
+            length: size,
+            available: available
+          )
+        end
 
         buf
       end

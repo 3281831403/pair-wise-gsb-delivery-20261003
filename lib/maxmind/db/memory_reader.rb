@@ -28,21 +28,27 @@ module MaxMind
 
       # Return the byte at +offset+ as an Integer without allocating a String.
       def getbyte(offset)
-        @buf.getbyte(offset) || raise_bad_data
+        @buf.getbyte(offset) || raise_bad_data(offset, 1)
       end
 
       def read(offset, size)
         return ''.b if size == 0
 
-        raise_bad_data if offset + size > @buf.length
+        raise_bad_data(offset, size) if offset + size > @buf.length
 
         @buf.byteslice(offset, size)
       end
 
       private
 
-      def raise_bad_data
-        raise InvalidDatabaseError, 'The MaxMind DB file contains bad data'
+      def raise_bad_data(offset, size)
+        available = [@buf.length - offset, 0].max
+        raise InvalidDatabaseError.new(
+          'The MaxMind DB file contains bad data',
+          offset: offset,
+          length: size,
+          available: available
+        )
       end
     end
   end

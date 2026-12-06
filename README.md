@@ -26,9 +26,29 @@ else
   puts record['country']['iso_code']
   puts record['country']['names']['en']
 end
+```
+
+To read only selected fields without decoding the rest of the record, pass
+paths to `get_fields`. Map keys and array indexes form a path:
+
+```ruby
+record = reader.get_fields(
+  '1.1.1.1',
+  [
+    ['country', 'iso_code'],
+    ['country', 'names', 'en'],
+  ],
+)
+
+puts record['country']['iso_code']
+puts record['country']['names']['en']
 
 reader.close
 ```
+
+Unselected values are stepped over without reading their payload. The
+matching `get_field` returns a single value. `get` without a field selection
+and `Decoder#decode` continue to return complete records.
 
 For more information see the
 [documentation](https://www.rubydoc.info/gems/maxmind-db).
