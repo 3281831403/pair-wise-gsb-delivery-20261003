@@ -1,5 +1,4 @@
 import sys
-import time
 
 from . import base_socket
 from . import exceptions
@@ -9,6 +8,17 @@ from . import payload
 
 class Socket(base_socket.BaseSocket):
     """An Engine.IO socket."""
+    def _current_transport(self):
+        return 'websocket' if self.upgraded else 'polling'
+
+    def _mark_packets_delivered(self, packets):
+        # The packets are leaving the queue and being written to the client,
+        # so a ping included in this batch is now actually on the wire and
+        # its reply window can start.
+        for pkt in packets:
+            if pkt is not None and pkt.packet_type == packet.PING:
+                self.ping.mark_sent(self._current_transport())
+
     def poll(self):
         """Wait for packets to send to the client."""
         queue_empty = self.server.get_queue_empty_exception()
@@ -30,9 +40,10 @@ class Socket(base_socket.BaseSocket):
                 packets.append(pkt)
             except queue_empty:
                 break
+        self._mark_packets_delivered(packets)
         return packets
 
-    def receive(self, pkt):
+    def receive(self, pkt, transport=None):
         """Receive packet from the client."""
         packet_name = packet.packet_names[pkt.packet_type] \
             if pkt.packet_type < len(packet.packet_names) else 'UNKNOWN'
@@ -41,7 +52,8 @@ class Socket(base_socket.BaseSocket):
                                 pkt.data if not isinstance(pkt.data, bytes)
                                 else '<binary>')
         if pkt.packet_type == packet.PONG:
-            self.schedule_ping()
+            if self.ping.ack(transport=transport):
+                self.schedule_ping()
         elif pkt.packet_type == packet.MESSAGE:
             self.server._trigger_event('message', self.sid, pkt.data,
                                        run_async=self.server.async_handlers)
@@ -57,8 +69,8 @@ class Socket(base_socket.BaseSocket):
         """Make sure the client is still responding to pings."""
         if self.closed:
             raise exceptions.SocketIsClosedError()
-        last_ping = self.last_ping
-        if last_ping and time.time() - last_ping > self.server.ping_timeout:
+        if self.ping.check_timeout(self.server.ping_timeout):
+            self.ping.mark_timed_out()
             self.server.logger.info('%s: Client is gone, closing socket',
                                     self.sid)
             # Passing abort=False here will cause close() to write a
@@ -112,7 +124,7 @@ class Socket(base_socket.BaseSocket):
             body = environ['wsgi.input'].read(length).decode('utf-8')
             p = payload.Payload(encoded_payload=body)
             for pkt in p.packets:
-                self.receive(pkt)
+                self.receive(pkt, transport='polling')
 
     def close(self, wait=True, abort=False, reason=None):
         """Close the socket connection."""
@@ -130,15 +142,18 @@ class Socket(base_socket.BaseSocket):
                 self.queue.join()
 
     def schedule_ping(self):
-        # only schedule a new ping if the previous ping wait cycle completed
-        if self.last_ping:
-            self.last_ping = None
+        # only schedule a new ping once the previous ping wait cycle is done
+        if self.ping.status == base_socket.PingState.IDLE:
+            self.ping.schedule(self._current_transport())
             self.server.start_background_task(self._send_ping)
 
     def _send_ping(self):
         self.server.sleep(self.server.ping_interval)
-        if not self.closing and not self.closed:
-            self.last_ping = time.time()
+        if self.closing or self.closed:
+            self.ping.reset()
+        else:
+            # The ping is queued now, but its reply window only starts once
+            # poll() actually delivers it to the client.
             self.send(packet.Packet(packet.PING))
 
     def _upgrade_websocket(self, environ, start_response):
@@ -238,7 +253,7 @@ class Socket(base_socket.BaseSocket):
                 break
             pkt = packet.Packet(encoded_packet=p)
             try:
-                self.receive(pkt)
+                self.receive(pkt, transport='websocket')
             except exceptions.UnknownPacketError:  # pragma: no cover
                 pass
             except exceptions.SocketIsClosedError:  # pragma: no cover

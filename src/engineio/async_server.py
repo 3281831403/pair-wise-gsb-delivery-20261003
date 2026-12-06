@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import time
 import urllib
 
 from . import base_server
@@ -420,6 +421,10 @@ class AsyncServer(base_server.BaseServer):
         Note: this method is a coroutine.
         """
         return await asyncio.sleep(seconds)
+
+    def monotonic(self):
+        """Return a monotonic time value, unaffected by wall clock changes."""
+        return time.monotonic()
 
     def create_queue(self, *args, **kwargs):
         """Create a queue object using the appropriate async model.

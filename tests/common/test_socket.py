@@ -10,9 +10,45 @@ from engineio import payload
 from engineio import socket
 
 
+class FakeMonotonicClock:
+    """A controllable monotonic clock, independent of the wall clock."""
+    def __init__(self, start=1000.0):
+        self.current = start
+
+    def now(self):
+        return self.current
+
+    def advance(self, seconds):
+        self.current += seconds
+
+
+class RecordingTransport:
+    """Local fake transport that records the actual wire delivery time.
+
+    It mimics a polling client by holding packets in an outgoing queue until
+    ``deliver()`` is explicitly called, which is when the packets are treated
+    as having left on the wire.
+    """
+    def __init__(self, sock, clock):
+        self.sock = sock
+        self.clock = clock
+        self.deliveries = []
+
+    def queue_ping(self):
+        self.sock.ping.schedule(transport='polling')
+        self.sock.send(packet.Packet(packet.PING))
+
+    def deliver(self):
+        packets = self.sock.poll()
+        for pkt in packets:
+            self.deliveries.append((pkt, self.clock.now()))
+        return packets
+
+
 class TestSocket:
     def setup_method(self):
         self.bg_tasks = []
+        self.clock = FakeMonotonicClock()
 
     def _get_mock_server(self):
         mock_server = mock.Mock()
@@ -22,6 +58,7 @@ class TestSocket:
         mock_server.async_handlers = True
         mock_server.max_http_buffer_size = 128
         mock_server.sleep = time.sleep
+        mock_server.monotonic = self.clock.now
 
         try:
             import queue
@@ -99,14 +136,21 @@ class TestSocket:
         mock_server = self._get_mock_server()
         mock_server.ping_interval = 0.01
         s = socket.Socket(mock_server, 'sid')
-        s.send = mock.MagicMock()
         s.schedule_ping()
         for _ in range(10):
             time.sleep(0.05)
-            if s.last_ping is not None:
+            if s.ping_status == 'pending':
                 break
+        # The ping is queued but has not been delivered yet, so the reply
+        # window must not have started.
+        assert s.ping_status == 'pending'
+        assert s.last_ping is None
+        assert s.queue.qsize() == 1
+        # Delivering the queued ping starts the waiting window.
+        queued = s.poll()
+        assert queued[0].encode() == '2'
+        assert s.ping_status == 'waiting'
         assert s.last_ping is not None
-        assert s.send.call_args_list[0][0][0].encode() == '2'
 
     def test_schedule_ping_twice(self):
         mock_server = self._get_mock_server()
@@ -114,11 +158,14 @@ class TestSocket:
         s = socket.Socket(mock_server, 'sid')
         s.send = mock.MagicMock()
         s.schedule_ping()
+        assert s.ping_status == 'pending'
         assert s.last_ping is None
         time.sleep(0.01)
+        # A second request while a ping is already scheduled must not start
+        # another ping cycle.
         s.schedule_ping()
         time.sleep(0.2)
-        assert s.last_ping is not None
+        assert s.ping_status == 'pending'
         assert s.send.call_count == 1
 
     def test_schedule_ping_closed_socket(self):
@@ -129,6 +176,7 @@ class TestSocket:
         s.closed = True
         s.schedule_ping()
         time.sleep(0.05)
+        assert s.ping_status == 'idle'
         assert s.last_ping is None
         s.send.assert_not_called()
 
@@ -136,6 +184,8 @@ class TestSocket:
         mock_server = self._get_mock_server()
         s = socket.Socket(mock_server, 'sid')
         s.schedule_ping = mock.MagicMock()
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
         s.receive(packet.Packet(packet.PONG))
         s.schedule_ping.assert_called_once_with()
 
@@ -164,14 +214,17 @@ class TestSocket:
 
     def test_timeout(self):
         mock_server = self._get_mock_server()
-        mock_server.ping_interval = 6
-        mock_server.ping_interval_grace_period = 2
+        mock_server.ping_timeout = 5
         s = socket.Socket(mock_server, 'sid')
-        s.last_ping = time.time() - 9
+        # A delivered ping starts its deadline on the monotonic clock.
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
         s.close = mock.MagicMock()
+        self.clock.advance(6)
         s.send('packet')
         s.close.assert_called_once_with(wait=False, abort=False,
                                         reason=mock_server.reason.PING_TIMEOUT)
+        assert s.ping_status == 'timed_out'
 
     def test_polling_read(self):
         mock_server = self._get_mock_server()
@@ -550,3 +603,130 @@ class TestSocket:
         s.queue = mock.MagicMock()
         s.close(wait=False)
         assert s.queue.join.call_count == 0
+
+    def test_queued_ping_not_timed_out_before_delivery(self):
+        # A fake clock fast-forwards 6 seconds while the ping is still in the
+        # outgoing queue. It must not be considered timed out because it was
+        # never delivered.
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = socket.Socket(mock_server, 'sid')
+        transport = RecordingTransport(s, self.clock)
+        transport.queue_ping()
+        assert s.ping_status == 'pending'
+        self.clock.advance(6)
+        assert s.check_ping_timeout()
+        assert s.ping_status == 'pending'
+        assert s.ping_generation == 1
+
+    def test_deadline_starts_only_after_delivery(self):
+        # After the queued ping is actually delivered, its own reply deadline
+        # begins and it can then time out.
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = socket.Socket(mock_server, 'sid')
+        transport = RecordingTransport(s, self.clock)
+        transport.queue_ping()
+        self.clock.advance(6)
+        packets = transport.deliver()
+        assert packets[0].packet_type == packet.PING
+        assert transport.deliveries[0][1] == self.clock.now()
+        assert s.ping_status == 'waiting'
+        assert s.check_ping_timeout()
+        self.clock.advance(6)
+        s.close = mock.MagicMock()
+        assert not s.check_ping_timeout()
+        s.close.assert_called_once_with(
+            wait=False, abort=False, reason=mock_server.reason.PING_TIMEOUT)
+        assert s.ping_status == 'timed_out'
+
+    def test_wall_clock_jump_does_not_change_confirmed_window(self):
+        # The monotonic clock only advances one second even though the wall
+        # clock jumps. A delivered ping inside its window stays healthy.
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = socket.Socket(mock_server, 'sid')
+        wall_clock = FakeMonotonicClock(start=5000.0)
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        sent_monotonic = s.ping.sent_at
+        wall_clock.advance(60)  # wall clock jump, irrelevant to the window
+        self.clock.advance(1)   # only one real (monotonic) second passes
+        assert s.ping.sent_at == sent_monotonic
+        assert s.check_ping_timeout()
+
+    def test_late_pong_from_old_transport_keeps_new_window(self):
+        # A new ping is scheduled on the new transport after a switch. A late
+        # pong arriving on the old transport must not reset the new window.
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        old_generation = s.ping_generation
+        # old transport answers, cycle completes
+        assert s.ping.ack(transport='polling')
+        # switch to websocket and start a fresh generation
+        s.upgraded = True
+        s.schedule_ping()
+        s.ping.mark_sent(transport='websocket')
+        assert s.ping_generation == old_generation + 1
+        assert s.ping.transport == 'websocket'
+        # a stale polling pong (old transport) is rejected
+        assert not s.ping.ack(transport='polling')
+        assert s.ping_status == 'waiting'
+        # the matching websocket pong is accepted
+        assert s.ping.ack(transport='websocket')
+        assert s.ping_status == 'idle'
+
+    def test_stale_generation_pong_is_ignored(self):
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        current = s.ping_generation
+        assert not s.ping.ack(generation=current - 1)
+        assert s.ping_status == 'waiting'
+        assert s.ping.ack(generation=current)
+        assert s.ping_status == 'idle'
+
+    def test_upgrade_probe_keeps_old_window_and_pending_ping(self):
+        # When the monotonic clock reaches the old window's deadline but the
+        # probe/switch is not complete yet, the old ack conclusion and the
+        # probe state must both be retained, and an unsent next heartbeat must
+        # not count as a lost connection.
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = socket.Socket(mock_server, 'sid')
+        # old transport: a delivered ping already answered -> idle
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        assert s.ping.ack(transport='polling')
+        old_generation = s.ping_generation
+        # probe switch in progress; the next heartbeat is queued but unsent
+        s.upgrading = True
+        s.ping.schedule(transport='polling')
+        s.send(packet.Packet(packet.PING))
+        assert s.ping_status == 'pending'
+        self.clock.advance(mock_server.ping_timeout + 1)
+        # unsent pending ping is not a timeout
+        assert s.check_ping_timeout()
+        assert s.ping_status == 'pending'
+        assert s.ping_generation == old_generation + 1
+        assert s.upgrading
+
+    def test_ping_state_defensive_branches(self):
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        # mark_sent while idle is a no-op
+        s.ping.mark_sent(transport='polling')
+        assert s.ping_status == 'idle'
+        assert s.last_ping is None
+        # an ack with nothing in flight is rejected
+        assert not s.ping.ack(transport='polling')
+        # legacy setter can force a delivered timestamp and clear it
+        s.last_ping = self.clock.now()
+        assert s.ping_status == 'waiting'
+        assert s.last_ping is not None
+        s.last_ping = None
+        assert s.ping_status == 'idle'
+        assert s.last_ping is None

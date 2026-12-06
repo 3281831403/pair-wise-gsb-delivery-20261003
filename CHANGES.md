@@ -1,5 +1,17 @@
 # python-engineio change log
 
+**Unreleased**
+
+- Separate the scheduled and wire-delivery moments of a server ping: the
+  reply deadline only starts once the ping is actually sent, so a ping held
+  in the polling output queue can never time out early
+- Track ping lifecycle and timeouts with a monotonic clock so wall clock
+  changes cannot alter an already confirmed window, and tag each ping with a
+  generation and transport so a late pong from an old transport cannot reset
+  the new window
+- Expose the operator-facing `ping_status` (`idle`, `pending`, `waiting`,
+  `timed_out`) and `ping_generation` socket attributes
+
 **Release 4.15.1** - 2026-10-28
 
 - Reject requests before the connection completes ([commit](https://code.miguelgrinberg.com/miguelgrinberg/python-engineio.git/commit/89ce40654dcb23405e7f78b04d9b38aacf05987c))

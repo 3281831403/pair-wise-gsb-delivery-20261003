@@ -1,5 +1,4 @@
 import asyncio
-import time
 from unittest import mock
 
 import pytest
@@ -10,7 +9,40 @@ from engineio import packet
 from engineio import payload
 
 
+class FakeMonotonicClock:
+    """A controllable monotonic clock, independent of the wall clock."""
+    def __init__(self, start=1000.0):
+        self.current = start
+
+    def now(self):
+        return self.current
+
+    def advance(self, seconds):
+        self.current += seconds
+
+
+class RecordingTransport:
+    """Local fake transport recording actual wire delivery time."""
+    def __init__(self, sock, clock):
+        self.sock = sock
+        self.clock = clock
+        self.deliveries = []
+
+    async def queue_ping(self):
+        self.sock.ping.schedule(transport='polling')
+        await self.sock.queue.put(packet.Packet(packet.PING))
+
+    async def deliver(self):
+        packets = await self.sock.poll()
+        for pkt in packets:
+            self.deliveries.append((pkt, self.clock.now()))
+        return packets
+
+
 class TestSocket:
+    def setup_method(self):
+        self.clock = FakeMonotonicClock()
+
     def _get_read_mock_coro(self, payload):
         mock_input = mock.MagicMock()
         mock_input.read = mock.AsyncMock()
@@ -24,6 +56,7 @@ class TestSocket:
         mock_server.ping_interval_grace_period = 0.001
         mock_server.async_handlers = False
         mock_server.max_http_buffer_size = 128
+        mock_server.monotonic = self.clock.now
         mock_server._async = {
             'asyncio': True,
             'create_route': mock.MagicMock(),
@@ -93,37 +126,39 @@ class TestSocket:
         mock_server = self._get_mock_server()
         mock_server.ping_interval = 0.01
         s = async_socket.AsyncSocket(mock_server, 'sid')
-        s.send = mock.AsyncMock()
 
         async def schedule_ping_and_sleep():
             s.schedule_ping()
             await asyncio.sleep(0.05)
 
         await schedule_ping_and_sleep()
+        assert s.ping_status == 'pending'
+        assert s.last_ping is None
+        queued = await s.poll()
+        assert queued[0].encode() == '2'
+        assert s.ping_status == 'waiting'
         assert s.last_ping is not None
-        assert s.send.await_args_list[0][0][0].encode() == '2'
 
     async def test_schedule_ping_twice(self):
         mock_server = self._get_mock_server()
         mock_server.ping_interval = 0.1
         s = async_socket.AsyncSocket(mock_server, 'sid')
-        s.send = mock.AsyncMock()
 
         async def schedule_ping_and_sleep():
             s.schedule_ping()
             await asyncio.sleep(0.2)
 
         s.schedule_ping()
+        assert s.ping_status == 'pending'
         assert s.last_ping is None
         await schedule_ping_and_sleep()
-        assert s.last_ping is not None
-        assert s.send.await_count == 1
+        assert s.ping_status == 'pending'
+        assert s.queue.qsize() == 1
 
     async def test_schedule_ping_closed_socket(self):
         mock_server = self._get_mock_server()
         mock_server.ping_interval = 0.01
         s = async_socket.AsyncSocket(mock_server, 'sid')
-        s.send = mock.AsyncMock()
         s.closed = True
 
         async def schedule_ping():
@@ -131,13 +166,15 @@ class TestSocket:
             await asyncio.sleep(0.05)
 
         await schedule_ping()
+        assert s.ping_status == 'idle'
         assert s.last_ping is None
-        s.send.assert_not_awaited()
 
     async def test_pong(self):
         mock_server = self._get_mock_server()
         s = async_socket.AsyncSocket(mock_server, 'sid')
         s.schedule_ping = mock.MagicMock()
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
         await s.receive(packet.Packet(packet.PONG, data='abc'))
         s.schedule_ping.assert_called_once_with()
 
@@ -166,14 +203,16 @@ class TestSocket:
 
     async def test_timeout(self):
         mock_server = self._get_mock_server()
-        mock_server.ping_interval = 6
-        mock_server.ping_interval_grace_period = 2
+        mock_server.ping_timeout = 5
         s = async_socket.AsyncSocket(mock_server, 'sid')
-        s.last_ping = time.time() - 9
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
         s.close = mock.AsyncMock()
+        self.clock.advance(6)
         await s.send('packet')
         s.close.assert_awaited_once_with(
             wait=False, abort=False, reason=mock_server.reason.PING_TIMEOUT)
+        assert s.ping_status == 'timed_out'
 
     async def test_polling_read(self):
         mock_server = self._get_mock_server()
@@ -574,3 +613,108 @@ class TestSocket:
         s.queue.join = mock.AsyncMock()
         await s.close(wait=False)
         assert s.queue.join.await_count == 0
+
+    async def test_queued_ping_not_timed_out_before_delivery(self):
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        transport = RecordingTransport(s, self.clock)
+        await transport.queue_ping()
+        assert s.ping_status == 'pending'
+        self.clock.advance(6)
+        assert await s.check_ping_timeout()
+        assert s.ping_status == 'pending'
+        assert s.ping_generation == 1
+
+    async def test_deadline_starts_only_after_delivery(self):
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        transport = RecordingTransport(s, self.clock)
+        await transport.queue_ping()
+        self.clock.advance(6)
+        packets = await transport.deliver()
+        assert packets[0].packet_type == packet.PING
+        assert transport.deliveries[0][1] == self.clock.now()
+        assert s.ping_status == 'waiting'
+        assert await s.check_ping_timeout()
+        self.clock.advance(6)
+        s.close = mock.AsyncMock()
+        assert not await s.check_ping_timeout()
+        s.close.assert_awaited_once_with(
+            wait=False, abort=False, reason=mock_server.reason.PING_TIMEOUT)
+        assert s.ping_status == 'timed_out'
+
+    async def test_wall_clock_jump_does_not_change_confirmed_window(self):
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        wall_clock = FakeMonotonicClock(start=5000.0)
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        sent_monotonic = s.ping.sent_at
+        wall_clock.advance(60)
+        self.clock.advance(1)
+        assert s.ping.sent_at == sent_monotonic
+        assert await s.check_ping_timeout()
+
+    async def test_late_pong_from_old_transport_keeps_new_window(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        old_generation = s.ping_generation
+        assert s.ping.ack(transport='polling')
+        s.upgraded = True
+        s.schedule_ping()
+        s.ping.mark_sent(transport='websocket')
+        assert s.ping_generation == old_generation + 1
+        assert s.ping.transport == 'websocket'
+        assert not s.ping.ack(transport='polling')
+        assert s.ping_status == 'waiting'
+        assert s.ping.ack(transport='websocket')
+        assert s.ping_status == 'idle'
+
+    async def test_stale_generation_pong_is_ignored(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        current = s.ping_generation
+        assert not s.ping.ack(generation=current - 1)
+        assert s.ping_status == 'waiting'
+        assert s.ping.ack(generation=current)
+        assert s.ping_status == 'idle'
+
+    async def test_upgrade_probe_keeps_old_window_and_pending_ping(self):
+        mock_server = self._get_mock_server()
+        mock_server.ping_timeout = 5
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.ping.schedule(transport='polling')
+        s.ping.mark_sent(transport='polling')
+        assert s.ping.ack(transport='polling')
+        old_generation = s.ping_generation
+        s.upgrading = True
+        s.ping.schedule(transport='polling')
+        await s.send(packet.Packet(packet.PING))
+        assert s.ping_status == 'pending'
+        self.clock.advance(mock_server.ping_timeout + 1)
+        assert await s.check_ping_timeout()
+        assert s.ping_status == 'pending'
+        assert s.ping_generation == old_generation + 1
+        assert s.upgrading
+
+    async def test_ping_state_defensive_branches(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.ping.mark_sent(transport='polling')
+        assert s.ping_status == 'idle'
+        assert s.last_ping is None
+        assert not s.ping.ack(transport='polling')
+        s.last_ping = self.clock.now()
+        assert s.ping_status == 'waiting'
+        assert s.last_ping is not None
+        s.last_ping = None
+        assert s.ping_status == 'idle'
+        assert s.last_ping is None
+

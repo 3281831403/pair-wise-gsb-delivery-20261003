@@ -1,4 +1,5 @@
 import logging
+import time
 import urllib
 
 from . import base_server
@@ -403,6 +404,10 @@ class Server(base_server.BaseServer):
         selected async mode.
         """
         return self._async['sleep'](seconds)
+
+    def monotonic(self):
+        """Return a monotonic time value, unaffected by wall clock changes."""
+        return time.monotonic()
 
     def _handle_connect(self, environ, start_response, transport,
                         jsonp_index=None):
