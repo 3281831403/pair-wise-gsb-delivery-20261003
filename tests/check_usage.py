@@ -5,6 +5,11 @@ from pathspec import (
 	GitIgnoreSpec)
 from pathspec.patterns.gitignore.basic import (
 	GitIgnoreBasicPattern)
+from pathspec.util import (
+	EntryMatch,
+	EntryType,
+	ScanEntry,
+	TreeEntry)
 
 
 def check_gi_1():
@@ -47,3 +52,17 @@ def check_ps_4():
 
 	spec = PathSpec.from_lines(pattern_factory, ['**'])
 	return spec
+
+
+def check_ps_5_scan_entries(entries: list[TreeEntry]) -> list[EntryMatch]:
+	spec = PathSpec.from_lines('gitignore', ['build/'])
+	scan_entries = [
+		ScanEntry.directory(entries[0]),
+		ScanEntry.link(entries[1]),
+		ScanEntry.unknown(entries[2], OSError('unreadable target')),
+	]
+	matches = list(spec.match_scan_entries(scan_entries))
+	for match in matches:
+		if match.entry_type is EntryType.unknown:
+			assert match.error is not None
+	return matches

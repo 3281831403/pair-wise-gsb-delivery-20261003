@@ -17,6 +17,8 @@ from collections.abc import (
 	Sequence)
 from dataclasses import (
 	dataclass)
+from enum import (
+	Enum)
 from typing import (
 	Any,
 	Callable,  # Replaced by `collections.abc.Callable` in 3.9.2.
@@ -866,6 +868,298 @@ class CheckResult(Generic[TStrPath]):
 	*index* (:class:`int` or :data:`None`) is the index of the last pattern that
 	matched. If :data:`None`, no pattern matched.
 	"""
+
+
+class EntryType(Enum):
+	"""
+	The :class:`EntryType` enumeration contains the type of a tree entry as
+	observed by the scanner. Unlike :meth:`.TreeEntry.is_dir` and
+	:meth:`.TreeEntry.is_file`, these values record a single point-in-time
+	observation so directory-limited rules can be applied without re-visiting the
+	file-system or guessing the target of a symbolic link.
+	"""
+
+	directory = 'directory'
+	"""
+	The scanner confirmed the entry (or the target of a symbolic link) is a
+	directory.
+	"""
+
+	file = 'file'
+	"""
+	The scanner confirmed the entry (or the target of a symbolic link) is a
+	regular file.
+	"""
+
+	link = 'link'
+	"""
+	The entry is a symbolic link and the scanner did not follow it, so its target
+	was never accessed.
+	"""
+
+	unknown = 'unknown'
+	"""
+	The entry's type could not be determined. This is either because the scanner
+	failed while reading the target (see :attr:`.ScanEntry.error`), or because the
+	target type is not a directory or regular file.
+	"""
+
+
+class ScanEntry:
+	"""
+	The :class:`ScanEntry` class pairs a :class:`.TreeEntry` with the type the
+	scanner observed for it. It lets a caller hand the result of a single, possibly
+	symlink-aware scan to :meth:`.PathSpec.match_scan_entries` without the
+	path-spec having to inspect the file-system again.
+
+	Two scan entries may share the same lexical :attr:`.TreeEntry.path`; each
+	instance still records its own observation so different scans of the same path
+	can be distinguished.
+	"""
+
+	# Make the class dict-less.
+	__slots__ = (
+		'entry',
+		'entry_type',
+		'error',
+	)
+
+	def __init__(
+		self,
+		entry: TreeEntry,
+		entry_type: EntryType,
+		error: Optional[OSError] = None,
+	) -> None:
+		"""
+		Initialize the :class:`ScanEntry` instance.
+
+		*entry* (:class:`.TreeEntry`) is the tree entry produced by the scanner.
+
+		*entry_type* (:class:`.EntryType`) is the type observed for *entry* during
+		the scan.
+
+		*error* (:class:`OSError` or :data:`None`) is the error raised while
+		reading the entry's target, if any.
+		"""
+		if not isinstance(entry, TreeEntry):
+			raise TypeError(f"entry:{entry!r} is not a TreeEntry.")
+		if not isinstance(entry_type, EntryType):
+			raise TypeError(f"entry_type:{entry_type!r} is not an EntryType.")
+		if error is not None and not isinstance(error, OSError):
+			raise TypeError(f"error:{error!r} is not an OSError.")
+
+		object.__setattr__(self, 'entry', entry)
+		"""
+		*entry* (:class:`.TreeEntry`) is the tree entry produced by the scanner.
+		"""
+
+		object.__setattr__(self, 'entry_type', entry_type)
+		"""
+		*entry_type* (:class:`.EntryType`) is the type observed for :attr:`.entry`
+		during the scan.
+		"""
+
+		object.__setattr__(self, 'error', error)
+		"""
+		*error* (:class:`OSError` or :data:`None`) is the error raised while
+		reading the entry's target, if any. This is only set when
+		:attr:`.entry_type` is :attr:`.EntryType.unknown` because the target could
+		not be read.
+		"""
+
+	def __delattr__(self, name: str) -> None:
+		raise AttributeError(f"{self.__class__.__name__!r} is immutable.")
+
+	def __setattr__(self, name: str, value: Any) -> None:
+		raise AttributeError(f"{self.__class__.__name__!r} is immutable.")
+
+	def __getstate__(self) -> tuple[TreeEntry, EntryType, Optional[OSError]]:
+		return self.entry, self.entry_type, self.error
+
+	def __setstate__(self, state: tuple[TreeEntry, EntryType, Optional[OSError]]) -> None:
+		entry, entry_type, error = state
+		object.__setattr__(self, 'entry', entry)
+		object.__setattr__(self, 'entry_type', entry_type)
+		object.__setattr__(self, 'error', error)
+
+	def __eq__(self, other: object) -> bool:
+		if isinstance(other, ScanEntry):
+			return self.entry == other.entry and self.entry_type is other.entry_type
+		return NotImplemented
+
+	def __hash__(self) -> int:
+		return hash((self.entry, self.entry_type))
+
+	def __repr__(self) -> str:
+		return f"{self.__class__.__name__}({self.entry!r}, {self.entry_type!r}, {self.error!r})"
+
+	@classmethod
+	def directory(cls, entry: TreeEntry) -> ScanEntry:
+		"""
+		Create a scan record whose target was confirmed to be a directory.
+
+		*entry* (:class:`.TreeEntry`) is the scanned tree entry.
+
+		Returns the scan entry (:class:`.ScanEntry`).
+		"""
+		return cls(entry, EntryType.directory)
+
+	@classmethod
+	def file(cls, entry: TreeEntry) -> ScanEntry:
+		"""
+		Create a scan record whose target was confirmed to be a regular file.
+
+		*entry* (:class:`.TreeEntry`) is the scanned tree entry.
+
+		Returns the scan entry (:class:`.ScanEntry`).
+		"""
+		return cls(entry, EntryType.file)
+
+	@classmethod
+	def link(cls, entry: TreeEntry) -> ScanEntry:
+		"""
+		Create a scan record for a symbolic link whose target was not followed.
+
+		*entry* (:class:`.TreeEntry`) is the scanned tree entry.
+
+		Returns the scan entry (:class:`.ScanEntry`).
+		"""
+		return cls(entry, EntryType.link)
+
+	@classmethod
+	def unknown(
+		cls,
+		entry: TreeEntry,
+		error: Optional[OSError] = None,
+	) -> ScanEntry:
+		"""
+		Create a scan record whose target type could not be determined.
+
+		*entry* (:class:`.TreeEntry`) is the scanned tree entry.
+
+		*error* (:class:`OSError` or :data:`None`) is the error raised while
+		reading the target, if any.
+
+		Returns the scan entry (:class:`.ScanEntry`).
+		"""
+		return cls(entry, EntryType.unknown, error)
+
+	@classmethod
+	def from_tree_entry(
+		cls,
+		entry: TreeEntry,
+		follow_links: Optional[bool] = None,
+	) -> ScanEntry:
+		"""
+		Derive a scan record from a :class:`.TreeEntry` using its cached stat
+		results. This does not access the file-system; it only reads the stat
+		results already captured on the entry.
+
+		*entry* (:class:`.TreeEntry`) is the tree entry.
+
+		*follow_links* (:class:`bool` or :data:`None`) is whether symbolic links
+		were followed during the scan. When :data:`False`, a symbolic link is
+		reported as :attr:`.EntryType.link`. Default is :data:`None` for
+		:data:`True`.
+
+		Returns the scan entry (:class:`.ScanEntry`).
+		"""
+		if follow_links is None:
+			follow_links = True
+
+		if not follow_links and entry.is_symlink():
+			return cls.link(entry)
+		if entry.is_dir(follow_links=follow_links):
+			return cls.directory(entry)
+		if entry.is_file(follow_links=follow_links):
+			return cls.file(entry)
+		return cls.unknown(entry)
+
+
+class EntryMatch:
+	"""
+	The :class:`EntryMatch` class contains a tree entry that matched a path-spec
+	together with the scanner observation that was used to match it.
+	"""
+
+	# Make the class dict-less.
+	__slots__ = (
+		'entry',
+		'entry_type',
+		'error',
+	)
+
+	def __init__(
+		self,
+		entry: TreeEntry,
+		entry_type: EntryType,
+		error: Optional[OSError] = None,
+	) -> None:
+		"""
+		Initialize the :class:`EntryMatch` instance.
+
+		*entry* (:class:`.TreeEntry`) is the tree entry that matched.
+
+		*entry_type* (:class:`.EntryType`) is the scanner observation used when
+		matching *entry*.
+
+		*error* (:class:`OSError` or :data:`None`) is the scanner error recorded
+		for *entry*, if any.
+		"""
+		object.__setattr__(self, 'entry', entry)
+		"""
+		*entry* (:class:`.TreeEntry`) is the tree entry that matched.
+		"""
+
+		object.__setattr__(self, 'entry_type', entry_type)
+		"""
+		*entry_type* (:class:`.EntryType`) is the scanner observation used when
+		matching :attr:`.entry`. Directory-limited rules were applied based on
+		this value.
+		"""
+
+		object.__setattr__(self, 'error', error)
+		"""
+		*error* (:class:`OSError` or :data:`None`) is the scanner error recorded
+		for :attr:`.entry`, if any.
+		"""
+
+	def __delattr__(self, name: str) -> None:
+		raise AttributeError(f"{self.__class__.__name__!r} is immutable.")
+
+	def __setattr__(self, name: str, value: Any) -> None:
+		raise AttributeError(f"{self.__class__.__name__!r} is immutable.")
+
+	def __getstate__(self) -> tuple[TreeEntry, EntryType, Optional[OSError]]:
+		return self.entry, self.entry_type, self.error
+
+	def __setstate__(self, state: tuple[TreeEntry, EntryType, Optional[OSError]]) -> None:
+		entry, entry_type, error = state
+		object.__setattr__(self, 'entry', entry)
+		object.__setattr__(self, 'entry_type', entry_type)
+		object.__setattr__(self, 'error', error)
+
+	def __eq__(self, other: object) -> bool:
+		if isinstance(other, EntryMatch):
+			return self.entry == other.entry and self.entry_type is other.entry_type
+		return NotImplemented
+
+	def __hash__(self) -> int:
+		return hash((self.entry, self.entry_type))
+
+	def __repr__(self) -> str:
+		return f"{self.__class__.__name__}({self.entry!r}, {self.entry_type!r}, {self.error!r})"
+
+	@classmethod
+	def from_scan_entry(cls, scan_entry: ScanEntry) -> EntryMatch:
+		"""
+		Build a match result from a scan entry.
+
+		*scan_entry* (:class:`.ScanEntry`) is the scan record that matched.
+
+		Returns the entry match (:class:`.EntryMatch`).
+		"""
+		return cls(scan_entry.entry, scan_entry.entry_type, scan_entry.error)
 
 
 class MatchDetail(object):

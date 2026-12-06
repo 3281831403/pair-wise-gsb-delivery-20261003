@@ -19,6 +19,7 @@ API changes:
 
 New features:
 
+- Added `EntryType`, `ScanEntry`, and `EntryMatch` to `pathspec.util`, along with `PathSpec.match_scan_entries()`. This optional entry point accepts tree entries paired with the type the scanner observed (confirmed directory, confirmed regular file, unfollowed symbolic link, or unknown target), so directory-limited rules use that point-in-time observation without re-visiting the file-system. Results yield the original `TreeEntry` together with the observation (and any error) used to match it. Callers not using the new entry point are unaffected.
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
 

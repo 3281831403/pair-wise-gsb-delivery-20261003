@@ -43,6 +43,9 @@ from pathspec._typing import (
 	deprecated)  # Added in 3.13.
 from pathspec.util import (
 	CheckResult,
+	EntryMatch,
+	EntryType,
+	ScanEntry,
 	StrPath,
 	TPattern,
 	TPattern_co,
@@ -393,6 +396,64 @@ class PathSpec(Generic[TPattern_co]):
 
 			if include:
 				yield entry
+
+	def match_scan_entries(
+		self,
+		scan_entries: Iterable[ScanEntry],
+		separators: Optional[Collection[str]] = None,
+		*,
+		negate: Optional[bool] = None,
+	) -> Iterator[EntryMatch]:
+		"""
+		Matches scanner-observed entries to this path-spec.
+
+		Unlike :meth:`.match_entries`, the directory state of each entry is taken
+		from the scanner's observation (:attr:`.ScanEntry.entry_type`) instead of
+		from the entry's cached stat results. This makes matching deterministic for
+		symbolic links: an unfollowed link (:attr:`.EntryType.link`) and an entry
+		whose target could not be read (:attr:`.EntryType.unknown`) are never treated
+		as directories, while a confirmed directory (:attr:`.EntryType.directory`)
+		always is. The file-system is not accessed again, so consuming part of a
+		one-time entry source never triggers additional reads.
+
+		*scan_entries* (:class:`~collections.abc.Iterable` of :class:`.ScanEntry`)
+		contains the scanner records to be matched against
+		:attr:`self.patterns <.PathSpec.patterns>`. Confirmed directory entries are
+		matched with a trailing path separator, without changing their
+		:attr:`~.TreeEntry.path` attributes.
+
+		*separators* (:class:`~collections.abc.Collection` of :class:`str`; or
+		:data:`None`) optionally contains the path separators to normalize. See
+		:func:`.normalize_file` for more information.
+
+		*negate* (:class:`bool` or :data:`None`) is whether to negate the match
+		results of the patterns. If :data:`True`, a pattern matching a file will
+		exclude the file rather than include it. Default is :data:`None` for
+		:data:`False`.
+
+		Returns the matched entries (:class:`~collections.abc.Iterator` of
+		:class:`.EntryMatch`) containing the original entry and the observation used
+		to match it.
+		"""
+		if not _is_iterable(scan_entries):
+			raise TypeError(f"scan_entries:{scan_entries!r} is not an iterable.")
+
+		for scan_entry in scan_entries:
+			if not isinstance(scan_entry, ScanEntry):
+				raise TypeError(f"scan_entry:{scan_entry!r} is not a ScanEntry.")
+
+			entry = scan_entry.entry
+			norm_file = normalize_file(entry.path, separators)
+			if scan_entry.entry_type is EntryType.directory and not norm_file.endswith('/'):
+				norm_file += '/'
+
+			include, _index = self._backend.match_file(norm_file)
+
+			if negate:
+				include = not include
+
+			if include:
+				yield EntryMatch.from_scan_entry(scan_entry)
 
 	def match_file(
 		self,
