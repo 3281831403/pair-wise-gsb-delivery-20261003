@@ -3527,6 +3527,224 @@ class CollectionAPITest(TestCase):
             list(actual),
         )
 
+    def test__aggregate_graph_lookup_diagnostics_shared_successor(self):
+        self.db.a.insert_one({'_id': 1, 'start': ['B', 'C']})
+        self.db.b.insert_many(
+            [
+                {'_id': 'B', 'next': 'D'},
+                {'_id': 'C', 'next': 'D'},
+                {'_id': 'D', 'next': 'B'},
+            ]
+        )
+        actual = list(
+            self.db.a.aggregate(
+                [
+                    {
+                        '$graphLookup': {
+                            'from': 'b',
+                            'startWith': '$start',
+                            'connectFromField': 'next',
+                            'connectToField': '_id',
+                            'depthField': 'depth',
+                            'as': 'reachable',
+                            'diagnostics': {'as': 'diag'},
+                        }
+                    }
+                ]
+            )
+        )
+        self.assertEqual(1, len(actual))
+        # The formal result still holds each node exactly once, at its
+        # shortest discovery depth.
+        self.assertEqual(
+            [
+                {'_id': 'B', 'next': 'D', 'depth': 0},
+                {'_id': 'C', 'next': 'D', 'depth': 0},
+                {'_id': 'D', 'next': 'B', 'depth': 1},
+            ],
+            actual[0]['reachable'],
+        )
+        diag = actual[0]['diag']
+        self.assertTrue(diag['complete'])
+        self.assertIsNone(diag['truncatedBy'])
+        self.assertEqual(2, diag['maxDepthReached'])
+        nodes = {node['_id']: node for node in diag['nodes']}
+        self.assertEqual({'B', 'C', 'D'}, set(nodes))
+        # D was found at the same depth through two different edges; both
+        # predecessors are kept as readable evidence.
+        self.assertEqual(1, nodes['D']['depth'])
+        self.assertEqual(
+            [
+                {'from': 'B', 'value': 'D'},
+                {'from': 'C', 'value': 'D'},
+            ],
+            nodes['D']['foundVia'],
+        )
+        # The edge cycling back from D to B does not rewrite the shortest
+        # discovery reason of B.
+        self.assertEqual(0, nodes['B']['depth'])
+        self.assertEqual([{'from': 1, 'value': ['B', 'C']}], nodes['B']['foundVia'])
+
+    def test__aggregate_graph_lookup_diagnostics_after_edge_removal(self):
+        self.db.a.insert_one({'_id': 1, 'start': ['B', 'C']})
+        self.db.b.insert_many(
+            [
+                {'_id': 'B', 'next': 'D'},
+                {'_id': 'C', 'next': 'D'},
+                {'_id': 'D'},
+            ]
+        )
+        self.db.b.update_one({'_id': 'C'}, {'$unset': {'next': ''}})
+
+        def _run():
+            return list(
+                self.db.a.aggregate(
+                    [
+                        {
+                            '$graphLookup': {
+                                'from': 'b',
+                                'startWith': '$start',
+                                'connectFromField': 'next',
+                                'connectToField': '_id',
+                                'as': 'reachable',
+                                'diagnostics': {'as': 'diag'},
+                            }
+                        }
+                    ]
+                )
+            )[0]
+
+        doc = _run()
+        nodes = {node['_id']: node for node in doc['diag']['nodes']}
+        # Only the actually confirmed edge remains as evidence.
+        self.assertEqual([{'from': 'B', 'value': 'D'}], nodes['D']['foundVia'])
+        self.assertTrue(doc['diag']['complete'])
+
+    def test__aggregate_graph_lookup_diagnostics_work_budget(self):
+        self.db.a.insert_one({'_id': 1, 'start': ['B', 'C']})
+        self.db.b.insert_many(
+            [
+                {'_id': 'B', 'next': 'D'},
+                {'_id': 'C', 'next': 'E'},
+                {'_id': 'D'},
+                {'_id': 'E'},
+            ]
+        )
+        actual = list(
+            self.db.a.aggregate(
+                [
+                    {
+                        '$graphLookup': {
+                            'from': 'b',
+                            'startWith': '$start',
+                            'connectFromField': 'next',
+                            'connectToField': '_id',
+                            'as': 'reachable',
+                            'diagnostics': {'as': 'diag', 'maxWork': 1},
+                        }
+                    }
+                ]
+            )
+        )[0]
+        # The budget stopped the traversal after expanding a single node, so
+        # the branch through C was never inspected: the diagnostics report a
+        # truncated run instead of claiming E does not exist.
+        self.assertFalse(actual['diag']['complete'])
+        self.assertEqual('workBudget', actual['diag']['truncatedBy'])
+        self.assertEqual(1, actual['diag']['workUsed'])
+        self.assertEqual({'B', 'C', 'D'}, {doc['_id'] for doc in actual['reachable']})
+        self.assertEqual(
+            {'B', 'C', 'D'}, {node['_id'] for node in actual['diag']['nodes']}
+        )
+
+    def test__aggregate_graph_lookup_diagnostics_max_depth_truncates(self):
+        self.db.a.insert_one({'_id': 1, 'start': 'B'})
+        self.db.b.insert_many(
+            [
+                {'_id': 'B', 'next': 'D'},
+                {'_id': 'D'},
+            ]
+        )
+        actual = list(
+            self.db.a.aggregate(
+                [
+                    {
+                        '$graphLookup': {
+                            'from': 'b',
+                            'startWith': '$start',
+                            'connectFromField': 'next',
+                            'connectToField': '_id',
+                            'maxDepth': 0,
+                            'as': 'reachable',
+                            'diagnostics': {'as': 'diag'},
+                        }
+                    }
+                ]
+            )
+        )[0]
+        self.assertEqual([{'_id': 'B', 'next': 'D'}], actual['reachable'])
+        self.assertFalse(actual['diag']['complete'])
+        self.assertEqual('maxDepth', actual['diag']['truncatedBy'])
+        self.assertEqual(0, actual['diag']['maxDepthReached'])
+
+    def test__aggregate_graph_lookup_diagnostics_exhausted_is_complete(self):
+        self.db.a.insert_one({'_id': 1, 'start': 'B'})
+        self.db.b.insert_many(
+            [
+                {'_id': 'B', 'next': 'D'},
+                {'_id': 'D'},
+            ]
+        )
+        actual = list(
+            self.db.a.aggregate(
+                [
+                    {
+                        '$graphLookup': {
+                            'from': 'b',
+                            'startWith': '$start',
+                            'connectFromField': 'next',
+                            'connectToField': '_id',
+                            'as': 'reachable',
+                            'diagnostics': {'as': 'diag', 'maxWork': 10},
+                        }
+                    }
+                ]
+            )
+        )[0]
+        # The traversal ended because there was no next frontier, not because
+        # of the budget: the whole graph was inspected.
+        self.assertTrue(actual['diag']['complete'])
+        self.assertIsNone(actual['diag']['truncatedBy'])
+        self.assertEqual(2, actual['diag']['workUsed'])
+
+    def test__aggregate_graph_lookup_diagnostics_invalid_options(self):
+        self.db.a.insert_one({'_id': 1, 'start': 'B'})
+        self.db.b.insert_one({'_id': 'B'})
+        for diagnostics, message in [
+            ('diag', "Argument 'diagnostics' to $graphLookup must be a Dictionary"),
+            ({}, "Must specify 'as' field for $graphLookup diagnostics"),
+            (
+                {'as': 'diag', 'maxWork': -1},
+                "Argument 'maxWork' to $graphLookup diagnostics must be a non-negative number",
+            ),
+        ]:
+            with self.assertRaises(mongomock.OperationFailure) as err:
+                self.db.a.aggregate(
+                    [
+                        {
+                            '$graphLookup': {
+                                'from': 'b',
+                                'startWith': '$start',
+                                'connectFromField': 'next',
+                                'connectToField': '_id',
+                                'as': 'reachable',
+                                'diagnostics': diagnostics,
+                            }
+                        }
+                    ]
+                )
+            self.assertEqual(message, str(err.exception))
+
     def test__aggregate_graph_lookup_restrict_search(self):
         self.db.a.insert_one({'_id': 1, 'item': 2})
         self.db.b.insert_many(

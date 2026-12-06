@@ -1274,42 +1274,118 @@ def _handle_graph_lookup_stage(in_collection, database, options, user_vars):
     max_depth = options.get('maxDepth', None)
     depth_field = options.get('depthField', None)
     restrict_search_with_match = options.get('restrictSearchWithMatch', {})
+    diagnostics = options.get('diagnostics', None)
+    diagnostics_as = None
+    max_work = None
+    if diagnostics is not None:
+        if not isinstance(diagnostics, dict):
+            raise OperationFailure(
+                "Argument 'diagnostics' to $graphLookup must be a Dictionary"
+            )
+        diagnostics_as = diagnostics.get('as')
+        if not isinstance(diagnostics_as, str):
+            raise OperationFailure("Must specify 'as' field for $graphLookup diagnostics")
+        max_work = diagnostics.get('maxWork', None)
+        if max_work is not None and (not isinstance(max_work, int) or max_work < 0):
+            raise OperationFailure(
+                "Argument 'maxWork' to $graphLookup diagnostics must be a non-negative number"
+            )
     foreign_collection = database.get_collection(foreign_name)
     out_doc = copy.deepcopy(in_collection)  # TODO(pascal): speed the deep copy
 
-    def _find_matches_for_depth(query):
-        if isinstance(query, list):
-            query = {'$in': query}
-        matches = foreign_collection.find({connect_to_field: query})
-        new_matches = []
-        for new_match in matches:
-            if (
-                filtering.filter_applies(restrict_search_with_match, new_match)
-                and new_match['_id'] not in found_items
-            ):
-                if depth_field is not None:
-                    new_match = collections.OrderedDict(new_match, **{depth_field: depth})
-                new_matches.append(new_match)
-                found_items.add(new_match['_id'])
-        return new_matches
-
     for doc in out_doc:
-        found_items = set()
+        found_depths = {}
+        discovery_order = []
+        evidence = collections.defaultdict(list)
         depth = 0
+        work_used = 0
+        truncated_by = None
+
+        def _find_matches_for_depth(query, predecessor=None):
+            if isinstance(query, list):
+                query = {'$in': query}
+            matches = foreign_collection.find({connect_to_field: query})
+            new_matches = []
+            for new_match in matches:
+                if not filtering.filter_applies(restrict_search_with_match, new_match):
+                    continue
+                match_id = new_match['_id']
+                known_depth = found_depths.get(match_id)
+                if known_depth is None:
+                    found_depths[match_id] = depth
+                    discovery_order.append(match_id)
+                    if predecessor is not None:
+                        evidence[match_id].append(predecessor)
+                    if depth_field is not None:
+                        new_match = collections.OrderedDict(new_match, **{depth_field: depth})
+                    new_matches.append(new_match)
+                elif known_depth == depth and predecessor is not None:
+                    # Same-depth alternate discovery: keep the extra evidence, but
+                    # do not turn it into a duplicate formal result.
+                    evidence[match_id].append(predecessor)
+                # Matches first seen at a shallower depth (e.g. an edge that cycles
+                # back) do not add evidence for the already recorded shortest depth.
+            return new_matches
+
         try:
             result = _parse_expression(start_with, doc, user_vars=user_vars)
         except KeyError:
+            if diagnostics_as is not None:
+                doc[diagnostics_as] = {
+                    'complete': True,
+                    'truncatedBy': None,
+                    'maxDepthReached': 0,
+                    'workUsed': 0,
+                    'nodes': [],
+                }
             continue
-        origin_matches = doc[local_name] = _find_matches_for_depth(result)
-        while origin_matches and (max_depth is None or depth < max_depth):
+        origin_predecessor = None
+        if diagnostics_as is not None:
+            origin_predecessor = {'from': doc.get('_id'), 'value': result}
+        origin_matches = doc[local_name] = _find_matches_for_depth(
+            result, predecessor=origin_predecessor
+        )
+        while origin_matches:
+            if max_depth is not None and depth >= max_depth:
+                truncated_by = 'maxDepth'
+                break
+            if max_work is not None and work_used >= max_work:
+                truncated_by = 'workBudget'
+                break
             depth += 1
             newly_discovered_matches = []
             for match in origin_matches:
+                if max_work is not None and work_used >= max_work:
+                    truncated_by = 'workBudget'
+                    break
+                work_used += 1
                 nested_fields = connect_from_field.split('.')
                 for match_target in _recursive_get(match, nested_fields):
-                    newly_discovered_matches += _find_matches_for_depth(match_target)
+                    predecessor = None
+                    if diagnostics_as is not None:
+                        predecessor = {'from': match.get('_id'), 'value': match_target}
+                    newly_discovered_matches += _find_matches_for_depth(
+                        match_target, predecessor=predecessor
+                    )
             doc[local_name] += newly_discovered_matches
+            if truncated_by is not None:
+                break
             origin_matches = newly_discovered_matches
+        if diagnostics_as is not None:
+            doc[diagnostics_as] = {
+                'complete': truncated_by is None,
+                'truncatedBy': truncated_by,
+                'maxDepthReached': depth,
+                'workUsed': work_used,
+                'nodes': [
+                    {
+                        '_id': match_id,
+                        'depth': found_depths[match_id],
+                        'foundVia': evidence[match_id],
+                    }
+                    for match_id in discovery_order
+                ],
+            }
     return out_doc
 
 
