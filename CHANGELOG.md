@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.4.0] - tbd
 ### Added
+- Add optional `read_time`/`read_at` point-in-time anchor for `find`,
+  `find_one` and `aggregate`; the anchor is inherited by `$lookup` and
+  `$graphLookup` stages so a clock advancing mid-query cannot mix TTL
+  versions. Snapshot reads record per-index observation receipts without
+  deleting documents, while explicit `CollectionStore.cleanup_expired`
+  runs record committed per-index cleanup receipts and cancellable read
+  leases; the default eager TTL trigger path is unchanged.
 - Add support for Python 3.13
 
 ### Changed

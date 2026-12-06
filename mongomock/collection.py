@@ -61,6 +61,9 @@ from mongomock import OperationFailure
 from mongomock import WriteError
 from mongomock.filtering import filter_applies
 from mongomock.not_implemented import raise_for_feature as raise_not_implemented
+from mongomock.read_time import current_read_time
+from mongomock.read_time import normalize_read_time
+from mongomock.read_time import pop_read_time_kwargs
 from mongomock.results import BulkWriteResult
 from mongomock.results import DeleteResult
 from mongomock.results import InsertManyResult
@@ -1281,23 +1284,42 @@ class Collection:
         session=None,
         max_time_ms=None,
         allow_disk_use=False,
+        read_time=None,
         **kwargs,
     ):
         spec = filter
         if spec is None:
             spec = {}
         validate_is_mapping('filter', spec)
+        if read_time is None:
+            read_time = pop_read_time_kwargs(kwargs)
+        else:
+            # Consume any alias spellings so they are not rejected as
+            # unrecognized fields.
+            pop_read_time_kwargs(kwargs)
+        if read_time is None:
+            read_time = current_read_time()
+        read_time = normalize_read_time(read_time)
         for kwarg, value in kwargs.items():
             if value:
                 raise OperationFailure(f"Unrecognized field '{kwarg}'")
         return (
-            Cursor(self, spec, sort, projection, skip, limit, collation=collation)
+            Cursor(
+                self,
+                spec,
+                sort,
+                projection,
+                skip,
+                limit,
+                collation=collation,
+                read_time=read_time,
+            )
             .max_time_ms(max_time_ms)
             .allow_disk_use(allow_disk_use)
         )
 
-    def _get_dataset(self, spec, sort, fields, as_class):
-        dataset = self._iter_documents(spec)
+    def _get_dataset(self, spec, sort, fields, as_class, read_time=None):
+        dataset = self._iter_documents(spec, read_time)
         if sort:
             if isinstance(sort, dict):
                 sort = sort.items()
@@ -1528,7 +1550,19 @@ class Collection:
         field_name = field_name_parts[-1]
         updater(doc, field_name, field_value, codec_options=self.codec_options)
 
-    def _iter_documents(self, filter):
+    def _iter_documents(self, filter, read_time=None):
+        if read_time is not None:
+            # Logical observation at the explicit anchor: evaluate TTL
+            # visibility against that time only, without physical deletion.
+            documents = self._store.documents_at(read_time)
+            # Validate the filter even if the snapshot has no documents.
+            filter_applies(filter, {})
+            return (
+                document
+                for document in documents
+                if filter_applies(filter, document)
+            )
+
         # Validate the filter even if no documents can be returned.
         if self._store.is_empty:
             filter_applies(filter, {})
@@ -2092,9 +2126,30 @@ class Collection:
             ret_array = ret_array_copy
             return ret_array
 
-    def aggregate(self, pipeline, session=None, **unused_kwargs):
-        in_collection = list(self.find())
-        return aggregate.process_pipeline(in_collection, self.database, pipeline, session)
+    def aggregate(self, pipeline, session=None, read_time=None, **unused_kwargs):
+        anchor = (
+            read_time
+            if read_time is not None
+            else pop_read_time_kwargs(unused_kwargs)
+        )
+        if anchor is None:
+            anchor = current_read_time()
+        if anchor is None:
+            # No explicit read point: keep the original default TTL trigger
+            # path and pipeline behavior exactly as before.
+            in_collection = list(self.find())
+            return aggregate.process_pipeline(
+                in_collection, self.database, pipeline, session
+            )
+        anchor = normalize_read_time(anchor)
+        in_collection = list(self.find(read_time=anchor))
+        return aggregate.process_pipeline(
+            in_collection,
+            self.database,
+            pipeline,
+            session,
+            read_time=anchor,
+        )
 
     def with_options(
         self, codec_options=None, read_preference=None, write_concern=None, read_concern=None
@@ -2195,6 +2250,7 @@ class Cursor:
         no_cursor_timeout=False,
         batch_size=0,
         session=None,
+        read_time=None,
     ):
         super().__init__()
         self.collection = collection
@@ -2205,7 +2261,15 @@ class Cursor:
         self._skip = skip
         self._factory_last_generated_results = None
         self._results = None
-        self._factory = functools.partial(collection._get_dataset, spec, sort, projection, dict)
+        self._read_time = normalize_read_time(read_time)
+        self._factory = functools.partial(
+            collection._get_dataset,
+            spec,
+            sort,
+            projection,
+            dict,
+            read_time=self._read_time,
+        )
         # pymongo limit defaults to 0, returning everything
         self._limit = limit if limit != 0 else None
         self._collation = collation
@@ -2236,7 +2300,13 @@ class Cursor:
 
     def clone(self):
         cursor = Cursor(
-            self.collection, self._spec, self._sort, self._projection, self._skip, self._limit
+            self.collection,
+            self._spec,
+            self._sort,
+            self._projection,
+            self._skip,
+            self._limit,
+            read_time=self._read_time,
         )
         cursor._factory = self._factory
         return cursor
@@ -2260,7 +2330,12 @@ class Cursor:
             raise ValueError('key_or_list must not be the empty list')
         self._sort = sort
         self._factory = functools.partial(
-            self.collection._get_dataset, self._spec, self._sort, self._projection, dict
+            self.collection._get_dataset,
+            self._spec,
+            self._sort,
+            self._projection,
+            dict,
+            read_time=self._read_time,
         )
         return self
 

@@ -23,6 +23,7 @@ from mongomock import command_cursor
 from mongomock import filtering
 from mongomock import helpers
 from mongomock import OperationFailure
+from mongomock import read_time as read_time_support
 
 
 try:
@@ -1189,6 +1190,7 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
     pipeline = options.get('pipeline')
     let = options.get('let')
     foreign_collection = database.get_collection(foreign_name)
+    read_time = read_time_support.current_read_time()
 
     for doc in in_collection:
         if local_field and foreign_field:
@@ -1203,7 +1205,7 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
         else:
             query = {}
 
-        matches = foreign_collection.find(query)
+        matches = foreign_collection.find(query, read_time=read_time)
 
         if pipeline:
             if let:
@@ -1219,6 +1221,7 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
                 pipeline,
                 None,
                 user_vars=doc_user_vars,
+                read_time=read_time,
             )
 
         doc[local_name] = list(matches)
@@ -1276,11 +1279,14 @@ def _handle_graph_lookup_stage(in_collection, database, options, user_vars):
     restrict_search_with_match = options.get('restrictSearchWithMatch', {})
     foreign_collection = database.get_collection(foreign_name)
     out_doc = copy.deepcopy(in_collection)  # TODO(pascal): speed the deep copy
+    read_time = read_time_support.current_read_time()
 
     def _find_matches_for_depth(query):
         if isinstance(query, list):
             query = {'$in': query}
-        matches = foreign_collection.find({connect_to_field: query})
+        matches = foreign_collection.find(
+            {connect_to_field: query}, read_time=read_time
+        )
         new_matches = []
         for new_match in matches:
             if (
@@ -1712,26 +1718,39 @@ _PIPELINE_HANDLERS = {
 }
 
 
-def process_pipeline(collection, database, pipeline, session, user_vars=None):
+def process_pipeline(
+    collection, database, pipeline, session, user_vars=None, read_time=None
+):
     if session:
         raise NotImplementedError('Mongomock does not handle sessions yet')
 
-    for stage in pipeline:
-        for operator, options in stage.items():
-            try:
-                handler = _PIPELINE_HANDLERS[operator]
-            except KeyError as err:
-                raise NotImplementedError(
-                    f'{operator} is not a valid operator for the aggregation pipeline. '
-                    f'See http://docs.mongodb.org/manual/meta/aggregation-quick-reference/ '
-                    f'for a complete list of valid operators.'
-                ) from err
-            if not handler:
-                raise NotImplementedError(
-                    f"Although '{operator}' is a valid operator for the aggregation pipeline, "
-                    f'it is currently not implemented in Mongomock.'
-                )
-            collection = handler(collection, database, options, user_vars)
+    if read_time is None:
+        read_time = read_time_support.current_read_time()
+    token = (
+        read_time_support.set_current_read_time(read_time)
+        if read_time is not None
+        else None
+    )
+    try:
+        for stage in pipeline:
+            for operator, options in stage.items():
+                try:
+                    handler = _PIPELINE_HANDLERS[operator]
+                except KeyError as err:
+                    raise NotImplementedError(
+                        f'{operator} is not a valid operator for the aggregation pipeline. '
+                        f'See http://docs.mongodb.org/manual/meta/aggregation-quick-reference/ '
+                        f'for a complete list of valid operators.'
+                    ) from err
+                if not handler:
+                    raise NotImplementedError(
+                        f"Although '{operator}' is a valid operator for the aggregation pipeline, "
+                        f'it is currently not implemented in Mongomock.'
+                    )
+                collection = handler(collection, database, options, user_vars)
+    finally:
+        if token is not None:
+            read_time_support.reset_current_read_time(token)
 
     return command_cursor.CommandCursor(collection)
 
