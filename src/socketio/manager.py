@@ -48,8 +48,9 @@ class Manager(base_manager.BaseManager):
                        for p in encoded_packet]
             for sid, eio_sid in self.get_participants(namespace, room):
                 if sid not in skip_sid:
-                    for p in eio_pkt:
-                        self.server._send_eio_packet(eio_sid, p)
+                    self.server._send_eio_packets(
+                        eio_sid, eio_pkt,
+                        description='event "%s"' % event)
         else:
             # callbacks are used, so each recipient must be sent a packet that
             # contains a unique callback id

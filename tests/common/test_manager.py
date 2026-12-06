@@ -243,10 +243,14 @@ class TestBaseManager:
         sid = self.bm.connect('123', '/foo')
         self.bm.connect('456', '/foo')
         self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo', to=sid)
-        assert self.bm.server._send_eio_packet.call_count == 1
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        assert self.bm.server._send_eio_packets.call_args_list[0][1] == \
+            {'description': 'event "my event"'}
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_to_room(self):
         sid1 = self.bm.connect('123', '/foo')
@@ -255,12 +259,16 @@ class TestBaseManager:
         self.bm.enter_room(sid2, '/foo', 'bar')
         self.bm.connect('789', '/foo')
         self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo', room='bar')
-        assert self.bm.server._send_eio_packet.call_count == 2
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        assert self.bm.server._send_eio_packet.call_args_list[1][0][0] == '456'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[1][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 2
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        assert self.bm.server._send_eio_packets.call_args_list[1][0][0] == \
+            '456'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[1][0][1][0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_to_rooms(self):
         sid1 = self.bm.connect('123', '/foo')
@@ -272,14 +280,20 @@ class TestBaseManager:
         self.bm.enter_room(sid3, '/foo', 'baz')
         self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
                      room=['bar', 'baz'])
-        assert self.bm.server._send_eio_packet.call_count == 3
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        assert self.bm.server._send_eio_packet.call_args_list[1][0][0] == '456'
-        assert self.bm.server._send_eio_packet.call_args_list[2][0][0] == '789'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[1][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[2][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 3
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        assert self.bm.server._send_eio_packets.call_args_list[1][0][0] == \
+            '456'
+        assert self.bm.server._send_eio_packets.call_args_list[2][0][0] == \
+            '789'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[1][0][1][0]
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[2][0][1][0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_to_all(self):
         sid1 = self.bm.connect('123', '/foo')
@@ -289,14 +303,20 @@ class TestBaseManager:
         self.bm.connect('789', '/foo')
         self.bm.connect('abc', '/bar')
         self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo')
-        assert self.bm.server._send_eio_packet.call_count == 3
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        assert self.bm.server._send_eio_packet.call_args_list[1][0][0] == '456'
-        assert self.bm.server._send_eio_packet.call_args_list[2][0][0] == '789'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[1][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[2][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 3
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        assert self.bm.server._send_eio_packets.call_args_list[1][0][0] == \
+            '456'
+        assert self.bm.server._send_eio_packets.call_args_list[2][0][0] == \
+            '789'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[1][0][1][0]
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[2][0][1][0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_to_all_skip_one(self):
         sid1 = self.bm.connect('123', '/foo')
@@ -308,12 +328,16 @@ class TestBaseManager:
         self.bm.emit(
             'my event', {'foo': 'bar'}, namespace='/foo', skip_sid=sid2
         )
-        assert self.bm.server._send_eio_packet.call_count == 2
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        assert self.bm.server._send_eio_packet.call_args_list[1][0][0] == '789'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt == self.bm.server._send_eio_packet.call_args_list[1][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 2
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        assert self.bm.server._send_eio_packets.call_args_list[1][0][0] == \
+            '789'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0] == \
+            self.bm.server._send_eio_packets.call_args_list[1][0][1][0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_to_all_skip_two(self):
         sid1 = self.bm.connect('123', '/foo')
@@ -328,10 +352,12 @@ class TestBaseManager:
             namespace='/foo',
             skip_sid=[sid1, sid3],
         )
-        assert self.bm.server._send_eio_packet.call_count == 1
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '456'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '456'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     def test_emit_with_callback(self):
         sid = self.bm.connect('123', '/foo')
@@ -355,34 +381,41 @@ class TestBaseManager:
     def test_emit_with_tuple(self):
         sid = self.bm.connect('123', '/foo')
         self.bm.emit('my event', ('foo', 'bar'), namespace='/foo', room=sid)
-        assert self.bm.server._send_eio_packet.call_count == 1
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event","foo","bar"]'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event","foo","bar"]'
 
     def test_emit_with_list(self):
         sid = self.bm.connect('123', '/foo')
         self.bm.emit('my event', ['foo', 'bar'], namespace='/foo', room=sid)
-        assert self.bm.server._send_eio_packet.call_count == 1
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",["foo","bar"]]'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",["foo","bar"]]'
 
     def test_emit_with_none(self):
         sid = self.bm.connect('123', '/foo')
         self.bm.emit('my event', None, namespace='/foo', room=sid)
-        assert self.bm.server._send_eio_packet.call_count == 1
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event"]'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event"]'
 
     def test_emit_binary(self):
         sid = self.bm.connect('123', '/')
         self.bm.emit('my event', b'my binary data', namespace='/', room=sid)
-        assert self.bm.server._send_eio_packet.call_count == 2
-        assert self.bm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '451-["my event",{"_placeholder":true,"num":0}]'
-        assert self.bm.server._send_eio_packet.call_args_list[1][0][0] == '123'
-        pkt = self.bm.server._send_eio_packet.call_args_list[1][0][1]
-        assert pkt.encode() == b'my binary data'
+        assert self.bm.server._send_eio_packets.call_count == 1
+        assert self.bm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        pkts = self.bm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 2
+        assert pkts[0].encode() == \
+            '451-["my event",{"_placeholder":true,"num":0}]'
+        assert pkts[1].encode() == b'my binary data'

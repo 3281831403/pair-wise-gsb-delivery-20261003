@@ -1,12 +1,39 @@
+import collections
 import logging
+import threading
 
 import engineio
 
 from . import manager
 from . import base_namespace
+from . import exceptions
 from . import packet
 
 default_logger = logging.getLogger('socketio.server')
+
+
+class _SendEntry:
+    """A unit of outgoing traffic queued for a connection.
+
+    An entry holds one or more encoded packets that must be written to the
+    transport contiguously, without interleaving packets from other entries
+    queued for the same connection.
+    """
+    def __init__(self, packets, raw, description):
+        self.packets = packets
+        self.raw = raw
+        self.description = description
+        self.started = False
+        self.error = None
+        self.done = None
+
+
+class _ConnectionSendState:
+    """Send queue state for a client connection."""
+    def __init__(self):
+        self.queue = collections.deque()
+        self.draining = False
+        self.error = None
 
 
 class BaseServer:
@@ -42,6 +69,8 @@ class BaseServer:
         self.not_handled = object()
 
         self._binary_packet = {}
+        self._send_states = {}
+        self._send_lock = threading.Lock()
 
         if not isinstance(logger, bool):
             self.logger = logger
@@ -264,3 +293,73 @@ class BaseServer:
 
     def _engineio_server_class(self):  # pragma: no cover
         raise NotImplementedError('Must be implemented in subclasses')
+
+    def _packet_description(self, pkt):
+        """Return a short human-readable description of a packet."""
+        if pkt.packet_type in (packet.EVENT, packet.BINARY_EVENT) and \
+                pkt.data:
+            return 'event "%s"' % pkt.data[0]
+        return '%s packet' % packet.packet_names[pkt.packet_type]
+
+    def _break_send_queue(self, eio_sid, state, entry, exc):
+        """Put a connection's send queue in the broken cleanup state.
+
+        The entry that failed may have been partially written to the
+        transport, so the connection cannot assume the client received
+        nothing. Queued entries that never started are failed, and any
+        future sends on this connection are rejected until the connection
+        is closed. Nothing is resent automatically.
+
+        Note: the sync server must call this method with ``_send_lock``
+        held.
+        """
+        pending = list(state.queue)
+        state.queue.clear()
+        state.draining = False
+        error = exceptions.QueuedSendError(
+            'send queue for connection %s is broken: %s was only partially '
+            'sent' % (eio_sid, entry.description),
+            events=[e.description for e in pending])
+        error.__cause__ = exc
+        state.error = error
+        entry.error = error
+        entry.done.set()
+        for e in pending:
+            e.error = error
+            e.done.set()
+        self.logger.error(
+            'Send queue for connection %s is broken after %s was partially '
+            'sent: %s', eio_sid, entry.description, exc)
+
+    def _close_send_queue(self, eio_sid):
+        """Close the send queue of a connection.
+
+        Queued entries that never started transmission are failed with a
+        ``QueuedSendError`` that identifies them. Entries that already
+        started are left untouched, so that any bytes already committed to
+        the transport keep their acknowledgment basis and are never resent.
+
+        Returns the descriptions of the events that never started.
+
+        Note: the sync server must call this method with ``_send_lock``
+        held.
+        """
+        state = self._send_states.pop(eio_sid, None)
+        if state is None:
+            return []
+        pending = [e for e in state.queue if not e.started]
+        state.queue.clear()
+        if not pending:
+            return []
+        error = exceptions.QueuedSendError(
+            'connection %s was closed with %d event(s) never sent' % (
+                eio_sid, len(pending)),
+            events=[e.description for e in pending])
+        for e in pending:
+            e.error = error
+            e.done.set()
+        self.logger.warning(
+            'Connection %s closed with %d event(s) never sent: %s',
+            eio_sid, len(pending),
+            ', '.join(e.description for e in pending))
+        return [e.description for e in pending]

@@ -165,11 +165,11 @@ class AsyncServer(base_server.BaseServer):
                              to always leave this parameter with its default
                              value of ``False``.
 
-        Note: this method is not designed to be used concurrently. If multiple
-        tasks are emitting at the same time to the same client connection, then
-        messages composed of multiple packets may end up being sent in an
-        incorrect sequence. Use standard concurrency solutions (such as a Lock
-        object) to prevent this situation.
+        Note: events destined to the same client connection are written to
+        the transport one at a time, in the order in which they were
+        emitted, so events composed of multiple packets (such as events
+        with binary data) are never interleaved with other packets on the
+        same connection, even when multiple tasks emit at the same time.
 
         Note 2: this method is a coroutine.
         """
@@ -257,11 +257,11 @@ class AsyncServer(base_server.BaseServer):
                              to always leave this parameter with its default
                              value of ``False``.
 
-        Note: this method is not designed to be used concurrently. If multiple
-        tasks are emitting at the same time to the same client connection, then
-        messages composed of multiple packets may end up being sent in an
-        incorrect sequence. Use standard concurrency solutions (such as a Lock
-        object) to prevent this situation.
+        Note: events destined to the same client connection are written to
+        the transport one at a time, in the order in which they were
+        emitted, so events composed of multiple packets (such as events
+        with binary data) are never interleaved with other packets on the
+        same connection, even when multiple tasks emit at the same time.
 
         Note 2: this method is a coroutine.
         """
@@ -524,15 +524,84 @@ class AsyncServer(base_server.BaseServer):
     async def _send_packet(self, eio_sid, pkt):
         """Send a Socket.IO packet to a client."""
         encoded_packet = pkt.encode()
-        if isinstance(encoded_packet, list):
-            for ep in encoded_packet:
-                await self.eio.send(eio_sid, ep)
-        else:
-            await self.eio.send(eio_sid, encoded_packet)
+        if not isinstance(encoded_packet, list):
+            encoded_packet = [encoded_packet]
+        await self._queue_send(eio_sid, base_server._SendEntry(
+            encoded_packet, raw=False,
+            description=self._packet_description(pkt)))
 
     async def _send_eio_packet(self, eio_sid, eio_pkt):
         """Send a raw Engine.IO packet to a client."""
-        await self.eio.send_packet(eio_sid, eio_pkt)
+        await self._send_eio_packets(eio_sid, [eio_pkt])
+
+    async def _send_eio_packets(self, eio_sid, eio_pkts, description=None):
+        """Send one or more raw Engine.IO packets to a client as a unit.
+
+        All the packets given are written to the connection contiguously,
+        without interleaving packets from other sends.
+
+        Note: this method is a coroutine.
+        """
+        await self._queue_send(eio_sid, base_server._SendEntry(
+            list(eio_pkts), raw=True,
+            description=description or 'raw Engine.IO packet(s)'))
+
+    async def _queue_send(self, eio_sid, entry):
+        """Queue an entry for sending on a connection.
+
+        Entries are written to the transport one at a time, in the order in
+        which they were queued, so that events composed of multiple packets
+        are never interleaved with other packets on the same connection.
+        Sends on other connections are not affected.
+
+        Note: this method is a coroutine.
+        """
+        entry.done = asyncio.Event()
+        state = self._send_states.get(eio_sid)
+        if state is None:
+            state = self._send_states[eio_sid] = \
+                base_server._ConnectionSendState()
+        if state.error is not None:
+            raise exceptions.QueuedSendError(
+                'cannot send %s: %s' % (entry.description, state.error),
+                events=[entry.description])
+        state.queue.append(entry)
+        if state.draining:
+            drainer = False
+        else:
+            state.draining = True
+            drainer = True
+        if drainer:
+            await self._drain_send_queue(eio_sid, state)
+        else:
+            # if this wait is cancelled, the entry stays queued and is
+            # still written by the drainer, so any bytes already committed
+            # to the transport keep their acknowledgment basis
+            await entry.done.wait()
+        if entry.error is not None:
+            raise entry.error
+
+    async def _drain_send_queue(self, eio_sid, state):
+        """Write the queued entries of a connection to the transport.
+
+        Note: this method is a coroutine.
+        """
+        while True:
+            if not state.queue:
+                state.draining = False
+                return
+            entry = state.queue.popleft()
+            entry.started = True
+            send = self.eio.send_packet if entry.raw else self.eio.send
+            try:
+                for p in entry.packets:
+                    await send(eio_sid, p)
+            except BaseException as exc:
+                self._break_send_queue(eio_sid, state, entry, exc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                return
+            entry.done.set()
 
     async def _handle_connect(self, eio_sid, namespace, data):
         """Handle a client connection request."""
@@ -732,6 +801,7 @@ class AsyncServer(base_server.BaseServer):
         """Handle Engine.IO disconnect event."""
         for n in list(self.manager.get_namespaces()).copy():
             await self._handle_disconnect(eio_sid, n, reason)
+        self._close_send_queue(eio_sid)
         if eio_sid in self.environ:
             del self.environ[eio_sid]
 

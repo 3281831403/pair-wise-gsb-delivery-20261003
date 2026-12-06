@@ -1,5 +1,9 @@
 # python-socketio change log
 
+**Unreleased**
+
+- Server: serialize the packets sent to each client connection, so that events composed of multiple packets (such as events with binary attachments) are never interleaved with unrelated packets sent on the same connection
+
 **Release 5.18.1** - 2026-11-03
 
 - Fix enter/leave room in connect handler, when a message queue is used (regression introduced in v5.18.0) [#10008](https://code.miguelgrinberg.com/miguelgrinberg/python-socketio.git/issues/10008) ([commit](https://code.miguelgrinberg.com/miguelgrinberg/python-socketio.git/commit/f12552a405a39f7f47e930830655f05d5e702cbb))

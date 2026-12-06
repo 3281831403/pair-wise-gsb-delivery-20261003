@@ -289,6 +289,199 @@ class TestAsyncServer:
         pkt = s.eio.send_packet.await_args_list[0][0][1]
         assert pkt.encode() == '4hello'
 
+    async def test_send_packet_binary_not_interleaved(self, eio):
+        s = async_server.AsyncServer()
+        writes = []
+        desc_written = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fake_send(eio_sid, data):
+            writes.append((eio_sid, data))
+            if eio_sid == '123' and \
+                    len([w for w in writes if w[0] == '123']) == 1:
+                # the binary description was committed to the transport,
+                # hold the attachments back until released
+                desc_written.set()
+                await release.wait()
+
+        s.eio.send = fake_send
+        binary_pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo', b'bar'])
+        t1 = asyncio.create_task(s._send_packet('123', binary_pkt))
+        await asyncio.wait_for(desc_written.wait(), 5)
+
+        t2 = asyncio.create_task(s._send_packet(
+            '123', packet.Packet(packet.EVENT, data=['queued-a'])))
+        t3 = asyncio.create_task(s._send_packet(
+            '456', packet.Packet(packet.EVENT, data=['other-b'])))
+        await asyncio.wait_for(t3, 5)
+
+        # the event for the other connection completed before the
+        # attachments of the binary event went out, while the event for
+        # the same connection is still waiting
+        assert not t2.done()
+        assert [w[1] for w in writes if w[0] == '123'] == [
+            binary_pkt.encode()[0]]
+
+        release.set()
+        await asyncio.wait_for(t1, 5)
+        await asyncio.wait_for(t2, 5)
+
+        # the parts of the binary event were written contiguously, and the
+        # queued event for the same connection went out after them
+        assert [w[1] for w in writes if w[0] == '123'] == [
+            binary_pkt.encode()[0], b'foo', b'bar', '2["queued-a"]']
+        assert writes.index(('456', '2["other-b"]')) < \
+            writes.index(('123', b'foo'))
+
+    async def test_send_packet_binary_partial_failure(self, eio):
+        s = async_server.AsyncServer()
+        writes = []
+
+        async def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 2:
+                raise OSError('transport is gone')
+
+        s.eio.send = fake_send
+        pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo', b'bar'])
+        with pytest.raises(exceptions.QueuedSendError) as exc_info:
+            await s._send_packet('123', pkt)
+        assert 'partially sent' in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, OSError)
+        assert len(writes) == 2
+
+        # the connection is left in the broken cleanup state, since the
+        # client may have received the first part of the event
+        assert s._send_states['123'].error is not None
+
+        # sending again on the broken connection has a clear result
+        with pytest.raises(exceptions.QueuedSendError):
+            await s._send_packet(
+                '123', packet.Packet(packet.EVENT, data=['later']))
+        assert len(writes) == 2
+
+    async def test_close_connection_reports_unsent_events(self, eio):
+        s = async_server.AsyncServer()
+        writes = []
+        desc_written = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 1:
+                desc_written.set()
+                await release.wait()
+
+        s.eio.send = fake_send
+        binary_pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo'])
+        t1 = asyncio.create_task(s._send_packet('123', binary_pkt))
+        await asyncio.wait_for(desc_written.wait(), 5)
+
+        t2 = asyncio.create_task(s._send_packet(
+            '123', packet.Packet(packet.EVENT, data=['queued event'])))
+        for _ in range(100):
+            if len(s._send_states['123'].queue) == 1:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError('event was not queued')
+
+        # closing the connection reports the events that never started
+        unsent = s._close_send_queue('123')
+        assert unsent == ['event "queued event"']
+        with pytest.raises(exceptions.QueuedSendError) as exc_info:
+            await t2
+        assert exc_info.value.events == ['event "queued event"']
+
+        # the in-flight binary event is not affected by the close
+        release.set()
+        await asyncio.wait_for(t1, 5)
+        assert writes == [binary_pkt.encode()[0], b'foo']
+
+    async def test_cancelled_wait_keeps_committed_event(self, eio):
+        s = async_server.AsyncServer()
+        writes = []
+        desc_written = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 1:
+                desc_written.set()
+                await release.wait()
+
+        s.eio.send = fake_send
+        binary_pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo'])
+        t1 = asyncio.create_task(s._send_packet('123', binary_pkt))
+        await asyncio.wait_for(desc_written.wait(), 5)
+
+        # queue a second event, then cancel the task waiting for it
+        t2 = asyncio.create_task(s._send_packet(
+            '123', packet.Packet(packet.EVENT, data=['queued event'])))
+        for _ in range(100):
+            if len(s._send_states['123'].queue) == 1:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError('event was not queued')
+        t2.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t2
+
+        # the cancelled event is not lost: it is still written after the
+        # in-flight event completes, and nothing is resent
+        release.set()
+        await asyncio.wait_for(t1, 5)
+        for _ in range(100):
+            if len(writes) == 3:
+                break
+            await asyncio.sleep(0.01)
+        assert writes == [binary_pkt.encode()[0], b'foo',
+                          '2["queued event"]']
+
+    async def test_close_connection_keeps_committed_event_ack(self, eio):
+        s = async_server.AsyncServer()
+        writes = []
+        desc_written = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 1:
+                desc_written.set()
+                await release.wait()
+
+        s.eio.send = fake_send
+        sid = await s.manager.connect('123', '/')
+        callback = mock.MagicMock()
+        t1 = asyncio.create_task(s.manager.emit(
+            'my event', b'data', '/', room=sid, callback=callback))
+        await asyncio.wait_for(desc_written.wait(), 5)
+
+        # the binary description was committed with an ack id registered
+        assert sid in s.manager.callbacks
+        assert len([k for k in s.manager.callbacks[sid] if k != 0]) == 1
+
+        # closing the connection neither drops the ack registration of the
+        # committed event nor resends the event to finish it
+        assert s._close_send_queue('123') == []
+        assert sid in s.manager.callbacks
+        release.set()
+        await asyncio.wait_for(t1, 5)
+        assert len(writes) == 2
+        assert writes.count(writes[0]) == 1
+        assert writes[1] == b'data'
+
+    async def test_handle_eio_disconnect_closes_send_queue(self, eio):
+        s = async_server.AsyncServer()
+        s._close_send_queue = mock.MagicMock()
+        await s._handle_eio_disconnect('123', 'foo')
+        s._close_send_queue.assert_called_once_with('123')
+
     async def test_transport(self, eio):
         eio.return_value.send = mock.AsyncMock()
         s = async_server.AsyncServer()

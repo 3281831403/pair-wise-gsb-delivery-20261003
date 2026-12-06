@@ -154,11 +154,11 @@ class Server(base_server.BaseServer):
                              to always leave this parameter with its default
                              value of ``False``.
 
-        Note: this method is not thread safe. If multiple threads are emitting
-        at the same time to the same client, then messages composed of
-        multiple packets may end up being sent in an incorrect sequence. Use
-        standard concurrency solutions (such as a Lock object) to prevent this
-        situation.
+        Note: events destined to the same client connection are written to
+        the transport one at a time, in the order in which they were
+        emitted, so events composed of multiple packets (such as events
+        with binary data) are never interleaved with other packets on the
+        same connection, even when multiple threads emit at the same time.
         """
         namespace = namespace or '/'
         room = to or room
@@ -243,11 +243,11 @@ class Server(base_server.BaseServer):
                              to always leave this parameter with its default
                              value of ``False``.
 
-        Note: this method is not thread safe. If multiple threads are emitting
-        at the same time to the same client, then messages composed of
-        multiple packets may end up being sent in an incorrect sequence. Use
-        standard concurrency solutions (such as a Lock object) to prevent this
-        situation.
+        Note: events destined to the same client connection are written to
+        the transport one at a time, in the order in which they were
+        emitted, so events composed of multiple packets (such as events
+        with binary data) are never interleaved with other packets on the
+        same connection, even when multiple threads emit at the same time.
         """
         if to is None and sid is None:
             raise ValueError('Cannot use call() to broadcast.')
@@ -505,15 +505,79 @@ class Server(base_server.BaseServer):
     def _send_packet(self, eio_sid, pkt):
         """Send a Socket.IO packet to a client."""
         encoded_packet = pkt.encode()
-        if isinstance(encoded_packet, list):
-            for ep in encoded_packet:
-                self.eio.send(eio_sid, ep)
-        else:
-            self.eio.send(eio_sid, encoded_packet)
+        if not isinstance(encoded_packet, list):
+            encoded_packet = [encoded_packet]
+        self._queue_send(eio_sid, base_server._SendEntry(
+            encoded_packet, raw=False,
+            description=self._packet_description(pkt)))
 
     def _send_eio_packet(self, eio_sid, eio_pkt):
         """Send a raw Engine.IO packet to a client."""
-        self.eio.send_packet(eio_sid, eio_pkt)
+        self._send_eio_packets(eio_sid, [eio_pkt])
+
+    def _send_eio_packets(self, eio_sid, eio_pkts, description=None):
+        """Send one or more raw Engine.IO packets to a client as a unit.
+
+        All the packets given are written to the connection contiguously,
+        without interleaving packets from other sends.
+        """
+        self._queue_send(eio_sid, base_server._SendEntry(
+            list(eio_pkts), raw=True,
+            description=description or 'raw Engine.IO packet(s)'))
+
+    def _queue_send(self, eio_sid, entry):
+        """Queue an entry for sending on a connection.
+
+        Entries are written to the transport one at a time, in the order in
+        which they were queued, so that events composed of multiple packets
+        are never interleaved with other packets on the same connection.
+        Sends on other connections are not affected.
+        """
+        entry.done = self.eio.create_event()
+        with self._send_lock:
+            state = self._send_states.get(eio_sid)
+            if state is None:
+                state = self._send_states[eio_sid] = \
+                    base_server._ConnectionSendState()
+            if state.error is not None:
+                raise exceptions.QueuedSendError(
+                    'cannot send %s: %s' % (entry.description, state.error),
+                    events=[entry.description])
+            state.queue.append(entry)
+            if state.draining:
+                drainer = False
+            else:
+                state.draining = True
+                drainer = True
+        if drainer:
+            self._drain_send_queue(eio_sid, state)
+        else:
+            entry.done.wait()
+        if entry.error is not None:
+            raise entry.error
+
+    def _drain_send_queue(self, eio_sid, state):
+        """Write the queued entries of a connection to the transport."""
+        while True:
+            with self._send_lock:
+                if not state.queue:
+                    state.draining = False
+                    return
+                entry = state.queue.popleft()
+                entry.started = True
+            send = self.eio.send_packet if entry.raw else self.eio.send
+            try:
+                for p in entry.packets:
+                    send(eio_sid, p)
+            except Exception as exc:
+                with self._send_lock:
+                    self._break_send_queue(eio_sid, state, entry, exc)
+                return
+            entry.done.set()
+
+    def _close_send_queue(self, eio_sid):
+        with self._send_lock:
+            return super()._close_send_queue(eio_sid)
 
     def _handle_connect(self, eio_sid, namespace, data):
         """Handle a client connection request."""
@@ -693,6 +757,7 @@ class Server(base_server.BaseServer):
         """Handle Engine.IO disconnect event."""
         for n in list(self.manager.get_namespaces()).copy():
             self._handle_disconnect(eio_sid, n, reason)
+        self._close_send_queue(eio_sid)
         if eio_sid in self.environ:
             del self.environ[eio_sid]
 

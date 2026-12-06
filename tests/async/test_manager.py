@@ -16,6 +16,7 @@ class TestAsyncManager:
         mock_server = mock.MagicMock()
         mock_server._send_packet = mock.AsyncMock()
         mock_server._send_eio_packet = mock.AsyncMock()
+        mock_server._send_eio_packets = mock.AsyncMock()
         mock_server.eio.generate_id = generate_id
         mock_server.packet_class = packet.Packet
         self.bm = async_manager.AsyncManager()
@@ -227,11 +228,14 @@ class TestAsyncManager:
         await self.bm.emit(
             'my event', {'foo': 'bar'}, namespace='/foo', to=sid
         )
-        assert self.bm.server._send_eio_packet.await_count == 1
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.server._send_eio_packets.await_args_list[0][1] == \
+            {'description': 'event "my event"'}
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_to_room(self):
         sid1 = await self.bm.connect('123', '/foo')
@@ -242,15 +246,16 @@ class TestAsyncManager:
         await self.bm.emit(
             'my event', {'foo': 'bar'}, namespace='/foo', room='bar'
         )
-        assert self.bm.server._send_eio_packet.await_count == 2
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 2
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][0] \
             == '456'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][1] \
-            == pkt
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][1][0] \
+            == pkts[0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_to_rooms(self):
         sid1 = await self.bm.connect('123', '/foo')
@@ -262,19 +267,20 @@ class TestAsyncManager:
         await self.bm.enter_room(sid3, '/foo', 'baz')
         await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
                            room=['bar', 'baz'])
-        assert self.bm.server._send_eio_packet.await_count == 3
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 3
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][0] \
             == '456'
-        assert self.bm.server._send_eio_packet.await_args_list[2][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[2][0][0] \
             == '789'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][1] \
-            == pkt
-        assert self.bm.server._send_eio_packet.await_args_list[2][0][1] \
-            == pkt
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][1][0] \
+            == pkts[0]
+        assert self.bm.server._send_eio_packets.await_args_list[2][0][1][0] \
+            == pkts[0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_to_all(self):
         sid1 = await self.bm.connect('123', '/foo')
@@ -284,19 +290,20 @@ class TestAsyncManager:
         await self.bm.connect('789', '/foo')
         await self.bm.connect('abc', '/bar')
         await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo')
-        assert self.bm.server._send_eio_packet.await_count == 3
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 3
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][0] \
             == '456'
-        assert self.bm.server._send_eio_packet.await_args_list[2][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[2][0][0] \
             == '789'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][1] \
-            == pkt
-        assert self.bm.server._send_eio_packet.await_args_list[2][0][1] \
-            == pkt
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][1][0] \
+            == pkts[0]
+        assert self.bm.server._send_eio_packets.await_args_list[2][0][1][0] \
+            == pkts[0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_to_all_skip_one(self):
         sid1 = await self.bm.connect('123', '/foo')
@@ -308,15 +315,16 @@ class TestAsyncManager:
         await self.bm.emit(
             'my event', {'foo': 'bar'}, namespace='/foo', skip_sid=sid2
         )
-        assert self.bm.server._send_eio_packet.await_count == 2
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 2
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] \
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][0] \
             == '789'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][1] \
-            == pkt
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert self.bm.server._send_eio_packets.await_args_list[1][0][1][0] \
+            == pkts[0]
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_to_all_skip_two(self):
         sid1 = await self.bm.connect('123', '/foo')
@@ -331,11 +339,12 @@ class TestAsyncManager:
             namespace='/foo',
             skip_sid=[sid1, sid3],
         )
-        assert self.bm.server._send_eio_packet.await_count == 1
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '456'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",{"foo":"bar"}]'
 
     async def test_emit_with_callback(self):
         sid = await self.bm.connect('123', '/foo')
@@ -363,45 +372,47 @@ class TestAsyncManager:
         await self.bm.emit(
             'my event', ('foo', 'bar'), namespace='/foo', room=sid
         )
-        assert self.bm.server._send_eio_packet.await_count == 1
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event","foo","bar"]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event","foo","bar"]'
 
     async def test_emit_with_list(self):
         sid = await self.bm.connect('123', '/foo')
         await self.bm.emit(
             'my event', ['foo', 'bar'], namespace='/foo', room=sid
         )
-        assert self.bm.server._send_eio_packet.await_count == 1
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event",["foo","bar"]]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event",["foo","bar"]]'
 
     async def test_emit_with_none(self):
         sid = await self.bm.connect('123', '/foo')
         await self.bm.emit(
             'my event', None, namespace='/foo', room=sid
         )
-        assert self.bm.server._send_eio_packet.await_count == 1
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42/foo,["my event"]'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42/foo,["my event"]'
 
     async def test_emit_binary(self):
         sid = await self.bm.connect('123', '/')
         await self.bm.emit(
             'my event', b'my binary data', namespace='/', room=sid
         )
-        assert self.bm.server._send_eio_packet.await_count == 2
-        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.bm.server._send_eio_packets.await_count == 1
+        assert self.bm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '451-["my event",{"_placeholder":true,"num":0}]'
-        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] \
-            == '123'
-        pkt = self.bm.server._send_eio_packet.await_args_list[1][0][1]
-        assert pkt.encode() == b'my binary data'
+        pkts = self.bm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 2
+        assert pkts[0].encode() == \
+            '451-["my event",{"_placeholder":true,"num":0}]'
+        assert pkts[1].encode() == b'my binary data'

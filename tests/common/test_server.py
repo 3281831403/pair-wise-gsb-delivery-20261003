@@ -1,4 +1,5 @@
 import logging
+import threading
 from unittest import mock
 from datetime import datetime, timezone, timedelta
 
@@ -289,6 +290,192 @@ class TestServer:
         assert s.eio.send_packet.call_args_list[0][0][0] == '123'
         pkt = s.eio.send_packet.call_args_list[0][0][1]
         assert pkt.encode() == '4hello'
+
+    def test_send_packet_binary_not_interleaved(self, eio):
+        s = server.Server()
+        s.eio.create_event = threading.Event
+        writes = []
+        desc_written = threading.Event()
+        release = threading.Event()
+
+        def fake_send(eio_sid, data):
+            writes.append((eio_sid, data))
+            if eio_sid == '123' and \
+                    len([w for w in writes if w[0] == '123']) == 1:
+                # the binary description was committed to the transport,
+                # hold the attachments back until released
+                desc_written.set()
+                release.wait(timeout=5)
+
+        s.eio.send = fake_send
+        binary_pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo', b'bar'])
+        t1 = threading.Thread(target=s._send_packet, args=('123',
+                                                           binary_pkt))
+        t1.start()
+        assert desc_written.wait(timeout=5)
+
+        results = {}
+
+        def send_normal(eio_sid, name):
+            try:
+                s._send_packet(eio_sid, packet.Packet(
+                    packet.EVENT, data=[name]))
+                results[name] = None
+            except Exception as exc:  # pragma: no cover
+                results[name] = exc
+
+        t2 = threading.Thread(target=send_normal, args=('123', 'queued-a'))
+        t3 = threading.Thread(target=send_normal, args=('456', 'other-b'))
+        t2.start()
+        t3.start()
+        t3.join(timeout=5)
+
+        # the event for the other connection completed before the
+        # attachments of the binary event went out
+        assert not t3.is_alive()
+        assert results['other-b'] is None
+        # the event for the same connection is still waiting
+        assert [w[1] for w in writes if w[0] == '123'] == [
+            binary_pkt.encode()[0]]
+
+        release.set()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        assert not t1.is_alive()
+        assert not t2.is_alive()
+        assert results['queued-a'] is None
+
+        # the parts of the binary event were written contiguously, and the
+        # queued event for the same connection went out after them
+        assert [w[1] for w in writes if w[0] == '123'] == [
+            binary_pkt.encode()[0], b'foo', b'bar', '2["queued-a"]']
+        assert writes.index(('456', '2["other-b"]')) < \
+            writes.index(('123', b'foo'))
+
+    def test_send_packet_binary_partial_failure(self, eio):
+        s = server.Server()
+        s.eio.create_event = threading.Event
+        writes = []
+
+        def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 2:
+                raise OSError('transport is gone')
+
+        s.eio.send = fake_send
+        pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo', b'bar'])
+        with pytest.raises(exceptions.QueuedSendError) as exc_info:
+            s._send_packet('123', pkt)
+        assert 'partially sent' in str(exc_info.value)
+        assert isinstance(exc_info.value.__cause__, OSError)
+        assert len(writes) == 2
+
+        # the connection is left in the broken cleanup state, since the
+        # client may have received the first part of the event
+        assert s._send_states['123'].error is not None
+
+        # sending again on the broken connection has a clear result
+        with pytest.raises(exceptions.QueuedSendError):
+            s._send_packet('123', packet.Packet(packet.EVENT, data=['later']))
+        assert len(writes) == 2
+
+    def test_close_connection_reports_unsent_events(self, eio):
+        s = server.Server()
+        s.eio.create_event = threading.Event
+        writes = []
+        desc_written = threading.Event()
+        release = threading.Event()
+
+        def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 1:
+                desc_written.set()
+                release.wait(timeout=5)
+
+        s.eio.send = fake_send
+        binary_pkt = packet.Packet(
+            packet.EVENT, data=['my event', b'foo'])
+        t1 = threading.Thread(target=s._send_packet, args=('123',
+                                                           binary_pkt))
+        t1.start()
+        assert desc_written.wait(timeout=5)
+
+        errors = []
+
+        def send_queued():
+            try:
+                s._send_packet('123', packet.Packet(
+                    packet.EVENT, data=['queued event']))
+            except exceptions.QueuedSendError as exc:
+                errors.append(exc)
+
+        t2 = threading.Thread(target=send_queued)
+        t2.start()
+        for _ in range(100):
+            if len(s._send_states['123'].queue) == 1:
+                break
+            threading.Event().wait(0.01)
+        else:
+            raise AssertionError('event was not queued')
+
+        # closing the connection reports the events that never started
+        unsent = s._close_send_queue('123')
+        assert unsent == ['event "queued event"']
+        t2.join(timeout=5)
+        assert len(errors) == 1
+        assert errors[0].events == ['event "queued event"']
+
+        # the in-flight binary event is not affected by the close
+        release.set()
+        t1.join(timeout=5)
+        assert writes == [binary_pkt.encode()[0], b'foo']
+
+    def test_close_connection_keeps_committed_event_ack(self, eio):
+        s = server.Server()
+        s.eio.create_event = threading.Event
+        writes = []
+        desc_written = threading.Event()
+        release = threading.Event()
+
+        def fake_send(eio_sid, data):
+            writes.append(data)
+            if len(writes) == 1:
+                desc_written.set()
+                release.wait(timeout=5)
+
+        s.eio.send = fake_send
+        sid = s.manager.connect('123', '/')
+        callback = mock.MagicMock()
+
+        def emit_binary():
+            s.manager.emit('my event', b'data', '/', room=sid,
+                           callback=callback, ignore_queue=True)
+
+        t1 = threading.Thread(target=emit_binary)
+        t1.start()
+        assert desc_written.wait(timeout=5)
+
+        # the binary description was committed with an ack id registered
+        assert sid in s.manager.callbacks
+        assert len([k for k in s.manager.callbacks[sid] if k != 0]) == 1
+
+        # closing the connection neither drops the ack registration of the
+        # committed event nor resends the event to finish it
+        assert s._close_send_queue('123') == []
+        assert sid in s.manager.callbacks
+        release.set()
+        t1.join(timeout=5)
+        assert len(writes) == 2
+        assert writes.count(writes[0]) == 1
+        assert writes[1] == b'data'
+
+    def test_handle_eio_disconnect_closes_send_queue(self, eio):
+        s = server.Server()
+        s._close_send_queue = mock.MagicMock()
+        s._handle_eio_disconnect('123', 'foo')
+        s._close_send_queue.assert_called_once_with('123')
 
     def test_transport(self, eio):
         s = server.Server()

@@ -323,10 +323,12 @@ class TestPubSubManager:
             'foo', 'bar', room=sid, namespace='/', ignore_queue=True
         )
         self.pm._publish.assert_not_called()
-        assert self.pm.server._send_eio_packet.call_count == 1
-        assert self.pm.server._send_eio_packet.call_args_list[0][0][0] == '123'
-        pkt = self.pm.server._send_eio_packet.call_args_list[0][0][1]
-        assert pkt.encode() == '42["foo","bar"]'
+        assert self.pm.server._send_eio_packets.call_count == 1
+        assert self.pm.server._send_eio_packets.call_args_list[0][0][0] == \
+            '123'
+        pkts = self.pm.server._send_eio_packets.call_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42["foo","bar"]'
 
     def test_can_disconnect(self):
         sid = self.pm.connect('123', '/')

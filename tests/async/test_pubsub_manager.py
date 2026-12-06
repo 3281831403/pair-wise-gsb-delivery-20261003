@@ -26,6 +26,7 @@ class TestAsyncPubSubManager:
         mock_server.packet_class = packet.Packet
         mock_server._send_packet = mock.AsyncMock()
         mock_server._send_eio_packet = mock.AsyncMock()
+        mock_server._send_eio_packets = mock.AsyncMock()
         mock_server.disconnect = mock.AsyncMock()
         self.pm = async_pubsub_manager.AsyncPubSubManager()
         self.pm._publish = mock.AsyncMock()
@@ -311,11 +312,12 @@ class TestAsyncPubSubManager:
             'foo', 'bar', room=sid, namespace='/', ignore_queue=True
         )
         self.pm._publish.assert_not_awaited()
-        assert self.pm.server._send_eio_packet.await_count == 1
-        assert self.pm.server._send_eio_packet.await_args_list[0][0][0] \
+        assert self.pm.server._send_eio_packets.await_count == 1
+        assert self.pm.server._send_eio_packets.await_args_list[0][0][0] \
             == '123'
-        pkt = self.pm.server._send_eio_packet.await_args_list[0][0][1]
-        assert pkt.encode() == '42["foo","bar"]'
+        pkts = self.pm.server._send_eio_packets.await_args_list[0][0][1]
+        assert len(pkts) == 1
+        assert pkts[0].encode() == '42["foo","bar"]'
 
     async def test_can_disconnect(self):
         sid = await self.pm.connect('123', '/')
