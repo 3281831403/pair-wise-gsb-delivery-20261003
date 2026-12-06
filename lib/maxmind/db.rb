@@ -177,22 +177,73 @@ module MaxMind
     #
     # @return [Array<(Object, Integer)>]
     def get_with_prefix_length(ip_address)
-      ip = ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
+      ip = normalize_ip_address(ip_address)
 
       # We could check the IP has the correct prefix (32 or 128) but I do not
       # for performance reasons.
 
       ip_version = ip.ipv6? ? 6 : 4
-      if ip_version == 6 && @ip_version == 4
-        raise ArgumentError,
-              "Error looking up #{ip}. You attempted to look up an IPv6 address in an IPv4-only database."
-      end
+      reject_ipv6_in_ipv4!(ip, ip_version)
 
       pointer, depth = find_address_in_tree(ip, ip_version)
       return nil, depth if pointer == 0
 
       [resolve_data_pointer(pointer), depth]
     end
+
+    # Return an array containing the record and network prefix length for each
+    # IP address in a batch. The results are in input order and repeated
+    # addresses are retained.
+    #
+    # Search-tree nodes are read at most once per batch when different
+    # addresses share a path, and records at the same data pointer are
+    # decoded once. A missing network has a +nil+ record and the prefix length
+    # at which the search ended, as +get_with_prefix_length+ does.
+    #
+    # The addresses may be passed as an array or as separate arguments.
+    #
+    # @param ip_addresses [Array<String, IPAddr>, Enumerable] IPv4 or IPv6
+    #   addresses. When separate arguments are used, the first address is the
+    #   first result.
+    #
+    # @raise [BatchAddressError] if one of the addresses cannot be looked up.
+    #
+    # @raise [BatchLookupError] if the database is corrupt or invalid while
+    #   processing the batch. The error identifies every original request
+    #   that resolved to the failing path or data record.
+    #
+    # @return [Array<Array<(Object, Integer)>>]
+    def get_many_with_prefix_length(ip_addresses, *additional_ip_addresses)
+      addresses = batch_addresses(ip_addresses, additional_ip_addresses)
+      node_cache = {}
+      lookups = []
+
+      addresses.each_with_index do |ip_address, index|
+        ip = normalize_ip_address(ip_address)
+        ip_version = ip.ipv6? ? 6 : 4
+        reject_ipv6_in_ipv4!(ip, ip_version)
+
+        pointer, depth = find_address_in_tree(ip, ip_version, node_cache)
+        lookups << [index, ip_address, pointer, depth]
+      rescue ArgumentError => e
+        raise e if e.is_a?(BatchAddressError)
+
+        raise BatchAddressError,
+              [BatchAddressError::Request.new(index: index, ip_address: ip_address, error: e)]
+      rescue InvalidDatabaseError => e
+        raise e if e.is_a?(BatchLookupError)
+
+        raise BatchLookupError,
+              [BatchLookupError::Request.new(index: index, ip_address: ip_address, error: e)]
+      end
+
+      resolve_batch_records(lookups)
+    end
+
+    alias get_many get_many_with_prefix_length
+    alias get_many_with_prefix_len get_many_with_prefix_length
+    alias get_many_with_prefix_lengths get_many_with_prefix_length
+    alias get_with_prefix_length_many get_many_with_prefix_length
 
     private
 
@@ -202,7 +253,28 @@ module MaxMind
     }.freeze
     private_constant :IP_VERSION_TO_BIT_COUNT
 
-    def find_address_in_tree(ip_address, ip_version)
+    def normalize_ip_address(ip_address)
+      ip_address.is_a?(IPAddr) ? ip_address : IPAddr.new(ip_address)
+    end
+
+    def reject_ipv6_in_ipv4!(ip, ip_version)
+      return unless ip_version == 6 && @ip_version == 4
+
+      raise ArgumentError,
+            "Error looking up #{ip}. You attempted to look up an IPv6 address in an IPv4-only database."
+    end
+
+    def batch_addresses(ip_addresses, additional_ip_addresses)
+      return [ip_addresses, *additional_ip_addresses] unless additional_ip_addresses.empty?
+
+      return ip_addresses if ip_addresses.is_a?(Array)
+      return [ip_addresses] if ip_addresses.is_a?(String) || ip_addresses.is_a?(IPAddr)
+      return ip_addresses.to_a if ip_addresses.respond_to?(:to_a)
+
+      raise ArgumentError, 'ip_addresses must be an array or enumerable of addresses'
+    end
+
+    def find_address_in_tree(ip_address, ip_version, node_cache = nil)
       packed = ip_address.hton
 
       bit_count = IP_VERSION_TO_BIT_COUNT[ip_version]
@@ -216,7 +288,7 @@ module MaxMind
 
         c = packed[depth >> 3].ord
         bit = 1 & (c >> (7 - (depth % 8)))
-        node = read_node(node, bit)
+        node = node_cache ? read_node_cached(node_cache, node, bit) : read_node(node, bit)
         depth += 1
       end
 
@@ -225,6 +297,65 @@ module MaxMind
       return node, depth if node > node_count
 
       raise InvalidDatabaseError, 'Invalid node in search tree'
+    end
+
+    def read_node_cached(cache, node_number, index)
+      key = (node_number << 1) | index
+      cache.fetch(key) do
+        cache[key] = read_node(node_number, index)
+      end
+    end
+
+    def resolve_batch_records(lookups)
+      records = {}
+      failures = {}
+      failed_requests = []
+      results = Array.new(lookups.length)
+
+      lookups.each do |lookup|
+        resolve_batch_record(lookup, records, failures, failed_requests, results)
+      end
+
+      unless failed_requests.empty?
+        raise BatchLookupError, failed_requests,
+              cause: failed_requests.first.error
+      end
+
+      results
+    end
+
+    def resolve_batch_record(lookup, records, failures, failed_requests, results)
+      index, ip_address, pointer, depth = lookup
+      if pointer == 0
+        results[index] = [nil, depth]
+        return
+      end
+
+      if failures.key?(pointer)
+        failed_requests << batch_failure(index, ip_address, failures[pointer], pointer)
+        return
+      end
+
+      unless records.key?(pointer)
+        begin
+          records[pointer] = resolve_data_pointer(pointer)
+        rescue InvalidDatabaseError => e
+          failures[pointer] = e
+          failed_requests << batch_failure(index, ip_address, e, pointer)
+          return
+        end
+      end
+
+      results[index] = [records[pointer], depth]
+    end
+
+    def batch_failure(index, ip_address, error, pointer)
+      BatchLookupError::Request.new(
+        index: index,
+        ip_address: ip_address,
+        error: error,
+        pointer: pointer,
+      )
     end
 
     def start_node(length)

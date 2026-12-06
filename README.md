@@ -27,6 +27,11 @@ else
   puts record['country']['names']['en']
 end
 
+results = reader.get_many_with_prefix_length(['1.1.1.1', '1.1.1.1', '2001::'])
+results.each do |record, prefix_length|
+  puts "#{record.inspect} at prefix length #{prefix_length}"
+end
+
 reader.close
 ```
 
