@@ -170,10 +170,42 @@ class Re2GiBackend(Re2PsBackend):
 		whether to ask if an ancestor directory of *file* is excluded; see
 		:meth:`_match_ancestor` for why it can be skipped.
 		"""
+		dir_include, dir_index, file_include, file_index = self._match_groups(file)
+
+		if check_ancestors and (dir_include is not None or file_include is not None):
+			# Neither file nor directory negations override an excluded ancestor.
+			# Some patterns (e.g. "a/**") match without a directory marker.
+			ancestor_index = self._match_ancestor(file)
+			if ancestor_index is not None:
+				return (True, ancestor_index)
+
+		if file_include is not None:
+			return (file_include, file_index)
+		elif dir_include:
+			# An ancestor matched an exclude pattern, but the spec as a whole
+			# re-includes that ancestor, so the rule does not apply.
+			return (None, None)
+		else:
+			return (dir_include, dir_index)
+
+	def _match_groups(
+		self, file: str,
+	) -> tuple[Optional[bool], Optional[int], Optional[bool], Optional[int]]:
+		"""
+		Resolve the directory and file matches of *file* separately.
+
+		*file* (:class:`str`) is the normalized file path to check.
+
+		Returns a :class:`tuple` containing whether to include *file* by a
+		directory pattern (:class:`bool` or :data:`None`), the directory pattern
+		index (:class:`int` or :data:`None`), whether to include *file* by a file
+		pattern (:class:`bool` or :data:`None`), and the file pattern index
+		(:class:`int` or :data:`None`).
+		"""
 		# Find best match.
 		match_ids: Optional[list[int]] = self._set.Match(file)  # type: ignore[assignment]
 		if not match_ids:
-			return (None, None)
+			return (None, None, None, None)
 
 		# Resolve the ancestor directory and the file separately: a file negation
 		# only applies while no ancestor directory is excluded.
@@ -201,21 +233,12 @@ class Re2GiBackend(Re2PsBackend):
 				file_index = index
 
 		assert dir_index != -1 or file_index != -1, (dir_index, file_index)
-		if check_ancestors and (dir_include is not None or file_include is not None):
-			# Neither file nor directory negations override an excluded ancestor.
-			# Some patterns (e.g. "a/**") match without a directory marker.
-			ancestor_index = self._match_ancestor(file)
-			if ancestor_index is not None:
-				return (True, ancestor_index)
-
-		if file_include is not None:
-			return (file_include, file_index)
-		elif dir_include:
-			# An ancestor matched an exclude pattern, but the spec as a whole
-			# re-includes that ancestor, so the rule does not apply.
-			return (None, None)
-		else:
-			return (dir_include, dir_index)
+		return (
+			dir_include,
+			dir_index if dir_index != -1 else None,
+			file_include,
+			file_index if file_index != -1 else None,
+		)
 
 	def _match_ancestor(self, file: str) -> Optional[int]:
 		"""

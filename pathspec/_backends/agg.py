@@ -21,6 +21,9 @@ from pathspec.pattern import (
 from ._utils import (
 	is_native_compatible)
 
+from .hybrid import (
+	make_hybrid_gi_backend,
+	make_hybrid_ps_backend)
 from .hyperscan.base import (
 	hyperscan_error)
 from .hyperscan.gitignore import (
@@ -69,9 +72,12 @@ def make_gitignore_backend(
 	if name == 'best':
 		name = _BEST_BACKEND
 		if name != 'simple' and not all(map(is_native_compatible, patterns)):
-			# Only the simple backend supports custom patterns and compile flags that
-			# cannot be translated.
-			name = 'simple'
+			# Only the simple backend supports custom patterns and compile flags
+			# that cannot be translated. Let the native backend keep the rest.
+			if name == 'hyperscan':
+				return make_hybrid_gi_backend(name, HyperscanGiBackend, patterns)
+			else:
+				return make_hybrid_gi_backend(name, Re2GiBackend, patterns)
 
 	if name == 'hyperscan':
 		return HyperscanGiBackend(cast(Sequence[RegexPattern], patterns))
@@ -101,9 +107,12 @@ def make_pathspec_backend(
 	if name == 'best':
 		name = _BEST_BACKEND
 		if name != 'simple' and not all(map(is_native_compatible, patterns)):
-			# Only the simple backend supports custom patterns and compile flags that
-			# cannot be translated.
-			name = 'simple'
+			# Only the simple backend supports custom patterns and compile flags
+			# that cannot be translated. Let the native backend keep the rest.
+			if name == 'hyperscan':
+				return make_hybrid_ps_backend(name, HyperscanPsBackend, patterns)
+			else:
+				return make_hybrid_ps_backend(name, Re2PsBackend, patterns)
 
 	if name == 'hyperscan':
 		return HyperscanPsBackend(cast(Sequence[RegexPattern], patterns))

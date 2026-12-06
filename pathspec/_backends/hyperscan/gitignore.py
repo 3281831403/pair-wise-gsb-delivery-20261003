@@ -226,18 +226,8 @@ class HyperscanGiBackend(HyperscanPsBackend):
 		whether to ask if an ancestor directory of *file* is excluded; see
 		:meth:`_match_ancestor` for why it can be skipped.
 		"""
-		# NOTICE: According to benchmarking, a method callback is 13% faster than
-		# using a closure here.
-		db = self._db
-		if db is None:
-			# Database was not initialized because there were no patterns. Return no
-			# match.
-			return (None, None)
+		dir_include, dir_index, file_include, file_index = self._match_groups(file)
 
-		self._out = (None, -1, None, -1)
-		db.scan(file.encode('utf8'), match_event_handler=self.__on_match)
-
-		dir_include, dir_index, file_include, file_index = self._out
 		if check_ancestors and (dir_include is not None or file_include is not None):
 			# Neither file nor directory negations override an excluded ancestor.
 			# Some patterns (e.g. "a/**") match without a directory marker.
@@ -246,15 +236,46 @@ class HyperscanGiBackend(HyperscanPsBackend):
 				return (True, ancestor_index)
 
 		if file_include is not None:
-			out_include, out_index = file_include, file_index
+			return (file_include, file_index)
 		elif dir_include:
 			# An ancestor matched an exclude pattern, but the spec as a whole
 			# re-includes that ancestor, so the rule does not apply.
-			out_include, out_index = None, -1
+			return (None, None)
 		else:
-			out_include, out_index = dir_include, dir_index
+			return (dir_include, dir_index)
 
-		return (out_include, out_index if out_index != -1 else None)
+	def _match_groups(
+		self, file: str,
+	) -> tuple[Optional[bool], Optional[int], Optional[bool], Optional[int]]:
+		"""
+		Resolve the directory and file matches of *file* separately.
+
+		*file* (:class:`str`) is the normalized file path to check.
+
+		Returns a :class:`tuple` containing whether to include *file* by a
+		directory pattern (:class:`bool` or :data:`None`), the directory pattern
+		index (:class:`int` or :data:`None`), whether to include *file* by a file
+		pattern (:class:`bool` or :data:`None`), and the file pattern index
+		(:class:`int` or :data:`None`).
+		"""
+		# NOTICE: According to benchmarking, a method callback is 13% faster than
+		# using a closure here.
+		db = self._db
+		if db is None:
+			# Database was not initialized because there were no patterns. Return no
+			# match.
+			return (None, None, None, None)
+
+		self._out = (None, -1, None, -1)
+		db.scan(file.encode('utf8'), match_event_handler=self.__on_match)
+
+		dir_include, dir_index, file_include, file_index = self._out
+		return (
+			dir_include,
+			dir_index if dir_index != -1 else None,
+			file_include,
+			file_index if file_index != -1 else None,
+		)
 
 	def _match_ancestor(self, file: str) -> Optional[int]:
 		"""

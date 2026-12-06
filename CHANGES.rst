@@ -21,6 +21,7 @@ New features:
 
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
+- The "best" backend no longer demotes every pattern to the "simple" backend when some pattern cannot be matched by a native backend (e.g., a custom pattern or untranslatable compile flags). Only the unsupported patterns are matched by the "simple" backend, and a warning explains which patterns are affected and why.
 
 Bug fixes:
 

@@ -26,6 +26,33 @@ Type hint for the test backend factory argument.
 """
 
 
+class _PatternRejectedError(ValueError):
+	"""
+	.. warning:: This class is not part of the public API. It is subject to
+		change.
+
+	The :class:`_PatternRejectedError` class is raised by a backend when it
+	cannot accept the pattern at :attr:`pattern_index`, even though the pattern
+	was expected to be compatible. The hybrid backend demotes only that pattern
+	to the simple backend and retries construction with the remaining patterns.
+	"""
+
+	def __init__(self, pattern_index: int, message: str) -> None:
+		"""
+		Initialize the :class:`_PatternRejectedError` instance.
+
+		*pattern_index* (:class:`int`) is the index of the rejected pattern.
+
+		*message* (:class:`str`) is the error message.
+		"""
+		super().__init__(message)
+
+		self.pattern_index = pattern_index
+		"""
+		*pattern_index* (:class:`int`) is the index of the rejected pattern.
+		"""
+
+
 class _Backend(object):
 	"""
 	.. warning:: This class is not part of the public API. It is subject to

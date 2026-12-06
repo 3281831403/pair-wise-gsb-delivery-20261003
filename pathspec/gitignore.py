@@ -117,7 +117,8 @@ class GitIgnoreSpec(PathSpec[GitIgnoreSpecPattern]):
 		*backend* (:class:`str` or :data:`None`) is the pattern (regular expression)
 		matching backend to use. Default is :data:`None` for "best" to use the best
 		available backend. Priority of backends is: "re2", "hyperscan", "simple".
-		The "simple" backend is always available.
+		The "simple" backend is always available. Patterns a native backend cannot
+		faithfully support are matched with the "simple" backend.
 
 		Returns the :class:`GitIgnoreSpec` instance.
 		"""

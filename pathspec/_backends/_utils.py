@@ -12,6 +12,7 @@ from collections.abc import (
 from functools import (
 	reduce)
 from typing import (
+	Optional,  # Replaced by `X | None` in 3.10.
 	Union,  # Replaced by `X | Y` in 3.10.
 	TypeVar,
 	overload)
@@ -73,6 +74,16 @@ _INCOMPATIBLE_FLAGS = ~(
 The compile flags that the Hyperscan and RE2 backends do not support.
 """
 
+_FLAG_NAMES = [
+	(int(re.VERBOSE), 're.VERBOSE'),
+	(int(re.LOCALE), 're.LOCALE'),
+	(int(re.TEMPLATE), 're.TEMPLATE'),
+]
+"""
+The names of the compile flags that the native backends do not support, used
+for diagnostics.
+"""
+
 TPattern = TypeVar("TPattern", bound=Pattern)
 
 
@@ -114,21 +125,54 @@ def is_native_compatible(pattern: Pattern) -> bool:
 
 	Returns the answer (:class:`bool`).
 	"""
+	return native_incompatibility_reason(pattern) is None
+
+
+def native_incompatibility_reason(pattern: Pattern) -> Optional[str]:
+	"""
+	Explain why a native backend cannot match the pattern faithfully, for
+	diagnostics.
+
+	*pattern* (:class:`.Pattern`) is the pattern.
+
+	Returns the reason (:class:`str`), or :data:`None` when a native backend
+	can match the pattern faithfully.
+	"""
 	if pattern.include is None:
 		# Null patterns are never compiled by a backend.
-		return True
+		return None
 
 	if not isinstance(pattern, RegexPattern):
 		# Custom patterns can only be matched by calling them.
-		return False
+		return "custom pattern can only be matched by calling it"
 
 	regex = pattern.regex
 	if not isinstance(regex, re.Pattern):
 		# The pattern was not compiled by Python's *re* module. Its flags and
 		# options are unknown, and only the simple backend can use it faithfully.
-		return False
+		return "expression was not compiled by the re module"
 
-	return supports_regex_flags(regex.flags)
+	flags = regex.flags
+	if supports_regex_flags(flags):
+		return None
+
+	problems = []
+	bad_flags = flags & _INCOMPATIBLE_FLAGS
+	if bad_flags:
+		names = [__name for __flag, __name in _FLAG_NAMES if bad_flags & __flag]
+		known_flags = reduce(operator.or_, [__flag for __flag, __name in _FLAG_NAMES], 0)
+		unknown_flags = bad_flags & ~known_flags
+		if unknown_flags:
+			names.append(f"0x{unknown_flags:x}")
+
+		problems.append(f"unsupported compile flags {'|'.join(names)}")
+
+	if flags & re.ASCII and flags & re.IGNORECASE:
+		problems.append(
+			"re.ASCII cannot be faithfully combined with re.IGNORECASE"
+		)
+
+	return "; ".join(problems)
 
 
 @overload

@@ -75,9 +75,11 @@ class PathSpec(Generic[TPattern_co]):
 		*backend* (:class:`str` or :data:`None`) is the pattern (regular expression)
 		matching backend to use. Default is :data:`None` for "best" to use the best
 		available backend. Priority of backends is: "re2", "hyperscan", "simple".
-		The "simple" backend is always available. Automatic selection uses "simple"
-		when any pattern is not a :class:`.RegexPattern`. Native backends only
-		support regular expressions.
+		The "simple" backend is always available. Native backends only support
+		regular expressions, so automatic selection matches the patterns a native
+		backend cannot faithfully support (e.g., custom patterns or untranslatable
+		compile flags) with the "simple" backend, and the rest with the native
+		backend.
 		"""
 		if isinstance(patterns, Sequence):
 			use_patterns = patterns
@@ -312,7 +314,8 @@ class PathSpec(Generic[TPattern_co]):
 		*backend* (:class:`str` or :data:`None`) is the pattern (or regular
 		expression) matching backend to use. Default is :data:`None` for "best" to
 		use the best available backend. Priority of backends is: "re2", "hyperscan",
-		"simple". The "simple" backend is always available.
+		"simple". The "simple" backend is always available. Patterns a native
+		backend cannot faithfully support are matched with the "simple" backend.
 
 		Returns the :class:`PathSpec` instance.
 		"""
