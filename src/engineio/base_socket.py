@@ -8,6 +8,7 @@ class BaseSocket:
         self.server = server
         self.sid = sid
         self.queue = self.server.create_queue()
+        self.poll_id = 0
         self.last_ping = time.time()
         self.connected = False
         self.upgrading = False
@@ -15,3 +16,7 @@ class BaseSocket:
         self.closing = False
         self.closed = False
         self.session = {}
+
+    def _new_poll_id(self):
+        self.poll_id += 1
+        return self.poll_id

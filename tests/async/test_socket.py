@@ -322,6 +322,97 @@ class TestSocket:
         assert (await s.queue.get()).packet_type == packet.NOOP
         assert not s.upgraded
 
+    async def test_failed_upgrade_ends_old_poll_only(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.connected = True
+        old_poll_id = s._new_poll_id()
+        probe = 'probe'
+        ws = mock.MagicMock()
+        ws.send = mock.AsyncMock()
+        ws.wait = mock.AsyncMock()
+        ws.wait.side_effect = [
+            packet.Packet(packet.PING, data=probe).encode(),
+            packet.Packet(packet.NOOP).encode(),
+        ]
+        await s._websocket_handler(ws)
+
+        assert not s.upgraded
+        assert not s.upgrading
+        assert (await s.poll(old_poll_id))[0].packet_type == packet.NOOP
+
+        pkt1 = packet.Packet(packet.MESSAGE, data='first')
+        pkt2 = packet.Packet(packet.MESSAGE, data='second')
+        await s.send(pkt1)
+        await s.send(pkt2)
+        environ = {'REQUEST_METHOD': 'GET', 'QUERY_STRING': 'sid=sid'}
+        packets = await s.handle_get_request(environ)
+        assert packets == [pkt1, pkt2]
+
+    async def test_failed_upgrade_without_active_poll(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.connected = True
+        probe = 'probe'
+        ws = mock.MagicMock()
+        ws.send = mock.AsyncMock()
+        ws.wait = mock.AsyncMock()
+        ws.wait.side_effect = [
+            packet.Packet(packet.PING, data=probe).encode(),
+            packet.Packet(packet.NOOP).encode(),
+        ]
+        await s._websocket_handler(ws)
+
+        pkt = packet.Packet(packet.MESSAGE, data='queued later')
+        await s.send(pkt)
+        environ = {'REQUEST_METHOD': 'GET', 'QUERY_STRING': 'sid=sid'}
+        packets = await s.handle_get_request(environ)
+        assert packets == [pkt]
+
+    async def test_successful_upgrade_skips_stale_poll_noop(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.connected = True
+        s.queue.join = mock.AsyncMock(return_value=None)
+        probe = 'probe'
+        pkt = packet.Packet(packet.MESSAGE, data='queued during upgrade')
+        await s.send(pkt)
+        ws = mock.MagicMock()
+        ws.send = mock.AsyncMock()
+        ws.wait = mock.AsyncMock()
+        ws.wait.side_effect = [
+            packet.Packet(packet.PING, data=probe).encode(),
+            packet.Packet(packet.UPGRADE).encode(),
+            None,
+        ]
+        ws.close = mock.AsyncMock()
+        await s._websocket_handler(ws)
+
+        assert s.upgraded
+        assert not s.upgrading
+        assert ws.send.await_args_list == [
+            mock.call(packet.Packet(packet.PONG, data=probe).encode()),
+            mock.call(pkt.encode()),
+        ]
+
+    async def test_upgrade_fails_on_first_probe(self):
+        mock_server = self._get_mock_server()
+        s = async_socket.AsyncSocket(mock_server, 'sid')
+        s.connected = True
+        ws = mock.MagicMock()
+        ws.send = mock.AsyncMock()
+        ws.wait = mock.AsyncMock()
+        ws.wait.return_value = packet.Packet(packet.NOOP).encode()
+        await s._websocket_handler(ws)
+
+        assert not s.upgraded
+        assert not s.upgrading
+        pkt = packet.Packet(packet.MESSAGE, data='still polling')
+        await s.send(pkt)
+        environ = {'REQUEST_METHOD': 'GET', 'QUERY_STRING': 'sid=sid'}
+        packets = await s.handle_get_request(environ)
+        assert packets == [pkt]
+
     async def test_upgrade_not_supported(self):
         mock_server = self._get_mock_server()
         mock_server._async['websocket'] = None

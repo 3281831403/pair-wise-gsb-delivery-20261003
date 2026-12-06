@@ -9,17 +9,24 @@ from . import payload
 
 
 class AsyncSocket(base_socket.BaseSocket):
-    async def poll(self):
+    async def poll(self, poll_id=None):
         """Wait for packets to send to the client."""
-        try:
-            packets = [await asyncio.wait_for(
-                self.queue.get(),
-                self.server.ping_interval + self.server.ping_timeout)]
-            self.queue.task_done()
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            raise exceptions.QueueEmpty()
-        if packets == [None]:
-            return []
+        if poll_id is None:
+            poll_id = self._new_poll_id()
+        packets = []
+        while True:
+            try:
+                pkt = await asyncio.wait_for(
+                    self.queue.get(),
+                    self.server.ping_interval + self.server.ping_timeout)
+                self.queue.task_done()
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                raise exceptions.QueueEmpty()
+            if pkt is None:
+                return []
+            if not self._is_stale_poll_noop(pkt, poll_id):
+                packets.append(pkt)
+                break
         while True:
             try:
                 pkt = self.queue.get_nowait()
@@ -27,10 +34,20 @@ class AsyncSocket(base_socket.BaseSocket):
                 if pkt is None:
                     self.queue.put_nowait(None)
                     break
-                packets.append(pkt)
+                if not self._is_stale_poll_noop(pkt, poll_id):
+                    packets.append(pkt)
             except asyncio.QueueEmpty:
                 break
         return packets
+
+    def _is_stale_poll_noop(self, pkt, poll_id):
+        pkt_poll_id = getattr(pkt, '_poll_id', None)
+        return pkt_poll_id is not None and pkt_poll_id != poll_id
+
+    async def _end_poll(self):
+        pkt = packet.Packet(packet.NOOP)
+        pkt._poll_id = self.poll_id
+        await self.queue.put(pkt)
 
     async def receive(self, pkt):
         """Receive packet from the client."""
@@ -94,7 +111,7 @@ class AsyncSocket(base_socket.BaseSocket):
             # through the polling endpoint
             return [packet.Packet(packet.NOOP)]
         try:
-            packets = await self.poll()
+            packets = await self.poll(self._new_poll_id())
         except exceptions.QueueEmpty:
             exc = sys.exc_info()
             await self.close(wait=False,
@@ -163,35 +180,35 @@ class AsyncSocket(base_socket.BaseSocket):
             self.upgrading = True  # hold packet sends during the upgrade
 
             try:
-                pkt = await websocket_wait()
-            except OSError:  # pragma: no cover
-                return
-            decoded_pkt = packet.Packet(encoded_packet=pkt)
-            if decoded_pkt.packet_type != packet.PING or \
-                    decoded_pkt.data != 'probe':
-                self.server.logger.info(
-                    '%s: Failed websocket upgrade, no PING packet', self.sid)
-                self.upgrading = False
-                return
-            await ws.send(packet.Packet(packet.PONG, data='probe').encode())
-            await self.queue.put(packet.Packet(packet.NOOP))  # end poll
+                try:
+                    pkt = await websocket_wait()
+                except OSError:  # pragma: no cover
+                    return
+                decoded_pkt = packet.Packet(encoded_packet=pkt)
+                if decoded_pkt.packet_type != packet.PING or \
+                        decoded_pkt.data != 'probe':
+                    self.server.logger.info(
+                        '%s: Failed websocket upgrade, no PING packet',
+                        self.sid)
+                    return
+                await ws.send(
+                    packet.Packet(packet.PONG, data='probe').encode())
+                await self._end_poll()
 
-            try:
-                pkt = await websocket_wait()
-            except OSError:  # pragma: no cover
+                try:
+                    pkt = await websocket_wait()
+                except OSError:  # pragma: no cover
+                    return
+                decoded_pkt = packet.Packet(encoded_packet=pkt)
+                if decoded_pkt.packet_type != packet.UPGRADE:
+                    self.server.logger.info(
+                        ('%s: Failed websocket upgrade, expected UPGRADE '
+                         'packet, received %s instead.'),
+                        self.sid, pkt)
+                    return
+                self.upgraded = True
+            finally:
                 self.upgrading = False
-                return
-            decoded_pkt = packet.Packet(encoded_packet=pkt)
-            if decoded_pkt.packet_type != packet.UPGRADE:
-                self.upgraded = False
-                self.server.logger.info(
-                    ('%s: Failed websocket upgrade, expected UPGRADE packet, '
-                     'received %s instead.'),
-                    self.sid, pkt)
-                self.upgrading = False
-                return
-            self.upgraded = True
-            self.upgrading = False
         else:
             self.connected = True
             self.upgraded = True
