@@ -19,6 +19,10 @@ module Async
 	module Pool
 		# A resource pool controller.
 		class Controller
+			# Raised when attempting to acquire a resource from a pool which has been closed.
+			class ClosedError < RuntimeError
+			end
+			
 			# Create a new resource pool, using the given block to create new resources.
 			def self.wrap(**options, &block)
 				self.new(block, **options)
@@ -52,6 +56,21 @@ module Async
 				# Used to signal when a resource has been released:
 				@mutex = Thread::Mutex.new
 				@condition = Thread::ConditionVariable.new
+				
+				# The number of constructors which are currently running. These have not produced a tracked resource yet, so they must be counted separately when deciding whether the pool has fully settled:
+				@constructing = 0
+				
+				# Set once the pool has been closed. Resources whose construction started before this point but finishes afterwards belong to the closing generation and are retired instead of being handed out:
+				@closed = false
+				
+				# The first construction failure observed while the pool was closing. It is re-raised by {#close} so the closer gets a readable ending instead of the failure being mistaken for a successful physical close:
+				@construction_error = nil
+				
+				# Allows code running inside {#close} (e.g. a resource's close callback) to still acquire resources:
+				@closing = false
+				
+				# Whether a previous {#close} has fully completed, making subsequent close calls a no-op:
+				@close_completed = false
 			end
 			
 			# @attribute [Proc] The constructor used to create new resources.
@@ -152,8 +171,16 @@ module Async
 				@resources.empty?
 			end
 			
+			# Whether the pool has been closed. Once true, new acquisitions fail immediately with {ClosedError} and any resources which finish constructing are retired by the pool.
+			def closed?
+				@closed
+			end
+			
 			# Acquire a resource from the pool. If a block is provided, the resource will be released after the block has been executed.
 			def acquire
+				# New requests after the pool has closed must learn the fact immediately rather than queuing behind existing waiters. Acquisitions made while closing (e.g. from a resource's own close callback) remain allowed:
+				raise ClosedError, "Cannot acquire a resource from a closed pool!" if @closed and !@closing
+				
 				resource = wait_for_resource
 				
 				return resource unless block_given?
@@ -205,11 +232,45 @@ module Async
 			end
 			
 			# Drain the pool, clear all resources, and stop the gardener.
+			#
+			# Constructors which were already running when the pool was closed are part of the closing generation. The pool waits for them to settle and retires the resources they produce, so a connection can never surface after the pool has reported itself closed. If such a constructor fails, the failure is re-raised here rather than being reported as a successful physical close.
 			def close
-				self.drain
+				# Closing is idempotent: the gardener's termination also calls close, so a construction failure which was already reported must not be raised a second time:
+				return if @close_completed
+				
+				@mutex.synchronize do
+					# Mark the generation boundary. Any constructor which finishes after this point belongs to the closing generation:
+					@closed = true
+					@closing = true
+					
+					# Wake every waiter so they can observe the closed state instead of sleeping until a resource is released:
+					@condition.broadcast
+				end
+				
+				begin
+					# Drain any tracked resources, waiting for those which are still in use:
+					self.drain
+					
+					# In-flight constructors have no tracked resource yet, so drain cannot see them. Wait for the closing generation to settle; the constructors themselves retire any late resources before the count reaches zero:
+					@mutex.synchronize do
+						@condition.wait(@mutex) while @constructing > 0
+					end
+					
+					# Late resources are retired by their constructor, but run the final drain to cover anything observed in between:
+					self.drain
+				ensure
+					@closing = false
+				end
 				
 				@available.clear
+				# Mark close as complete before stopping the gardener. Its termination also invokes close from an ensure block, and that re-entrant call must be a no-op (otherwise a construction failure would be reported a second time as an unhandled exception):
+				@close_completed = true
 				@gardener&.stop
+				
+				# A constructor which failed while the pool was closing gets a readable ending here, rather than the failure being mistaken for a successful physical close:
+				if error = @construction_error
+					raise error
+				end
 			end
 			
 			# Retire (and close) all unused resources. If a block is provided, it should implement the desired functionality for unused resources.
@@ -301,7 +362,12 @@ module Async
 			def wait_for_resource
 				# If we fail to create a resource (below), we will end up waiting for one to become resources.
 				until resource = available_resource
-					@mutex.synchronize{@condition.wait(@mutex)}
+					@mutex.synchronize do
+						# Once the pool is closing there is no point queuing: every remaining resource is being retired and any in-flight construction belongs to the closing generation:
+						raise ClosedError, "Cannot acquire a resource from a closed pool!" if @closed and !@closing
+						
+						@condition.wait(@mutex)
+					end
 				end
 				# Be careful not to context switch or fail here.
 				return resource
@@ -311,23 +377,66 @@ module Async
 			def create_resource
 				self.start_gardener
 				
-				# This might return nil, which means creating the resource failed.
-				if resource = @constructor.call
-					@resources[resource] = 1
+				resource = nil
+				late = false
+				entered_closing = false
+				
+				# The constructor is part of the pool's workload even before it produces a tracked resource:
+				@mutex.synchronize do
+					# Record which generation this construction belongs to. A constructor started while the pool was already running its close process (e.g. an acquisition made from a close callback) is re-entrant and delivered normally:
+					entered_closing = @closing
 					
-					# Make the resource available if it can be used multiple times:
-					if resource.concurrency > 1
-						@available.add(resource)
-					end
+					# Only constructions which pre-date the close process extend the close boundary. A re-entrant construction started by close itself completes synchronously within that call stack and must not make close wait on itself:
+					@constructing += 1 unless entered_closing
+					@condition.broadcast
 				end
 				
-				# @policy.created(self, resource)
-				
-				return resource
+				begin
+					# This might raise or return nil, which means creating the resource failed:
+					resource = @constructor.call
+					
+					@mutex.synchronize do
+						if @closed and !entered_closing
+							# The construction started before the close process ran, but finishes after the generation boundary. It must never be handed to a waiter or tracked; it is closed exactly once below:
+							late = true
+						elsif resource
+							@resources[resource] = 1
+							
+							# Make the resource available if it can be used multiple times:
+							if resource.concurrency > 1
+								@available.add(resource)
+							end
+						end
+					end
+					
+					# @policy.created(self, resource)
+					
+					return late ? nil : resource
+				rescue Exception => error
+					# Cancellation is control flow (e.g. the waiting task was stopped), not a construction failure. Other failures are reported to the closer only when the construction pre-dated the close process and the pool has since closed:
+					unless error.is_a?(Async::Stop)
+						@mutex.synchronize do
+							@construction_error ||= error if @closed and !entered_closing
+						end
+					end
+					
+					raise
+				ensure
+					@mutex.synchronize do
+						@constructing -= 1 unless entered_closing
+						@condition.broadcast
+					end
+					
+					# Close outside the mutex since closing a resource may context switch (e.g. sending GOAWAY):
+					resource.close if late and resource
+				end
 			end
 			
 			# @returns [Object] An existing resource in a "used" state.
 			def available_resource
+				# Once closed, never start another construction on behalf of an external waiter. Re-entrant acquisitions made from within the close process itself remain allowed:
+				raise ClosedError, "Cannot acquire a resource from a closed pool!" if @closed and !@closing
+				
 				resource = nil
 				
 				@guard.acquire do
