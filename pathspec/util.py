@@ -280,6 +280,8 @@ def iter_tree_entries(
 	on_error: Optional[Callable[[OSError], None]] = None,
 	follow_links: Optional[bool] = None,
 	subdir: Optional[StrPath] = None,
+	prune: Optional[Callable[[TreeEntry], bool]] = None,
+	on_prune: Optional[Callable[[TreeEntry], None]] = None,
 ) -> Iterator[TreeEntry]:
 	"""
 	Walks the specified directory for all files and directories.
@@ -300,6 +302,18 @@ def iter_tree_entries(
 	treated as relative to *root*. If an absolute path, it must be a descendant of
 	*root*. Default is :data:`None` to search the entire *root* directory tree.
 
+	*prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally is
+	called for each directory entry with its :class:`.TreeEntry`. Returning
+	:data:`True` skips the directory: neither the entry nor any of its
+	descendants are read or yielded. It is only ever called for entries confirmed
+	to be directories, so a path whose type changes between walks is re-confirmed
+	before a pruning decision is made. Default is :data:`None` to never prune.
+
+	*on_prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally is
+	called with the :class:`.TreeEntry` of each directory skipped by *prune*,
+	before its subtree is discarded. This records which scopes were actually
+	skipped. Default is :data:`None`.
+
 	Raises :exc:`.RecursivePathError` if recursion is detected.
 
 	Returns an :class:`~collections.abc.Iterator` yielding each file or directory
@@ -307,6 +321,12 @@ def iter_tree_entries(
 	"""
 	if on_error is not None and not callable(on_error):
 		raise TypeError(f"on_error:{on_error!r} is not callable.")
+
+	if prune is not None and not callable(prune):
+		raise TypeError(f"prune:{prune!r} is not callable.")
+
+	if on_prune is not None and not callable(on_prune):
+		raise TypeError(f"on_prune:{on_prune!r} is not callable.")
 
 	if follow_links is None:
 		follow_links = True
@@ -319,7 +339,8 @@ def iter_tree_entries(
 	else:
 		dir_rel = ''
 
-	yield from _iter_tree_entries_next(root_abs, dir_rel, {}, on_error, follow_links)
+	yield from _iter_tree_entries_next(
+		root_abs, dir_rel, {}, on_error, follow_links, prune, on_prune)
 
 
 def _iter_tree_entries_next(
@@ -328,6 +349,8 @@ def _iter_tree_entries_next(
 	memo: dict[str, str],
 	on_error: Optional[Callable[[OSError], None]],
 	follow_links: bool,
+	prune: Optional[Callable[[TreeEntry], bool]],
+	on_prune: Optional[Callable[[TreeEntry], None]],
 ) -> Iterator[TreeEntry]:
 	"""
 	Scan the directory for all descendant files.
@@ -345,6 +368,12 @@ def _iter_tree_entries_next(
 
 	*follow_links* (:class:`bool`) is whether to walk symbolic links that resolve
 	to directories.
+
+	*prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally
+	decides whether to skip a confirmed directory entry.
+
+	*on_prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally
+	records each skipped directory entry.
 
 	Yields each entry (:class:`.TreeEntry`).
 	"""
@@ -398,9 +427,19 @@ def _iter_tree_entries_next(
 			if is_dir:
 				# Child node is a directory, recurse into it and yield its descendant
 				# files.
-				yield TreeEntry(node_ent.name, node_rel, node_lstat, node_stat)
+				node_entry = TreeEntry(node_ent.name, node_rel, node_lstat, node_stat)
 
-				yield from _iter_tree_entries_next(root_full, node_rel, memo, on_error, follow_links)
+				if prune is not None and prune(node_entry):
+					# The directory is proven to have no needed descendants. Do not
+					# open it and do not yield it or anything below it.
+					if on_prune is not None:
+						on_prune(node_entry)
+					continue
+
+				yield node_entry
+
+				yield from _iter_tree_entries_next(
+					root_full, node_rel, memo, on_error, follow_links, prune, on_prune)
 
 			elif is_file:
 				# Child node is a file, yield it.
@@ -424,6 +463,8 @@ def iter_tree_files(
 	on_error: Optional[Callable[[OSError], None]] = None,
 	follow_links: Optional[bool] = None,
 	subdir: Optional[StrPath] = None,
+	prune: Optional[Callable[[str], bool]] = None,
+	on_prune: Optional[Callable[[str], None]] = None,
 ) -> Iterator[str]:
 	"""
 	Walks the specified directory for all files.
@@ -445,6 +486,19 @@ def iter_tree_files(
 	treated as relative to *root*. If an absolute path, it must be a descendant of
 	*root*. Default is :data:`None` to search the entire *root* directory tree.
 
+	*prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally is
+	called with the relative path of each confirmed directory. Returning
+	:data:`True` skips the directory so it is never opened and none of its
+	descendant files are read or yielded. It is only ever called for entries
+	confirmed to be directories, so a path whose type changes between walks is
+	re-confirmed before a pruning decision is made. Default is :data:`None` to
+	never prune.
+
+	*on_prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally is
+	called with the relative path of each directory skipped by *prune*, before
+	its subtree is discarded. This records which scopes were actually skipped.
+	Default is :data:`None`.
+
 	Raises :exc:`.RecursivePathError` if recursion is detected.
 
 	Returns an :class:`~collections.abc.Iterator` yielding the path to each file
@@ -452,6 +506,12 @@ def iter_tree_files(
 	"""
 	if on_error is not None and not callable(on_error):
 		raise TypeError(f"on_error:{on_error!r} is not callable.")
+
+	if prune is not None and not callable(prune):
+		raise TypeError(f"prune:{prune!r} is not callable.")
+
+	if on_prune is not None and not callable(on_prune):
+		raise TypeError(f"on_prune:{on_prune!r} is not callable.")
 
 	if follow_links is None:
 		follow_links = True
@@ -464,7 +524,8 @@ def iter_tree_files(
 	else:
 		dir_rel = ''
 
-	yield from _iter_tree_files_next(root_abs, dir_rel, {}, on_error, follow_links)
+	yield from _iter_tree_files_next(
+		root_abs, dir_rel, {}, on_error, follow_links, prune, on_prune)
 
 
 def _iter_tree_files_next(
@@ -473,6 +534,8 @@ def _iter_tree_files_next(
 	memo: dict[str, str],
 	on_error: Optional[Callable[[OSError], None]],
 	follow_links: bool,
+	prune: Optional[Callable[[str], bool]],
+	on_prune: Optional[Callable[[str], None]],
 ) -> Iterator[str]:
 	"""
 	Scan the directory for all descendant files.
@@ -490,6 +553,12 @@ def _iter_tree_files_next(
 
 	*follow_links* (:class:`bool`) is whether to walk symbolic links that resolve
 	to directories.
+
+	*prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally
+	decides whether to skip a confirmed directory path.
+
+	*on_prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally
+	records each skipped directory path.
 
 	Yields each file path (:class:`str`).
 	"""
@@ -530,7 +599,15 @@ def _iter_tree_files_next(
 			if is_dir:
 				# Child node is a directory, recurse into it and yield its descendant
 				# files.
-				yield from _iter_tree_files_next(root_full, node_rel, memo, on_error, follow_links)
+				if prune is not None and prune(node_rel):
+					# The directory is proven to have no needed files. Do not open it
+					# and do not yield any file below it.
+					if on_prune is not None:
+						on_prune(node_rel)
+					continue
+
+				yield from _iter_tree_files_next(
+					root_full, node_rel, memo, on_error, follow_links, prune, on_prune)
 
 			elif is_file:
 				# Child node is a file, yield it.

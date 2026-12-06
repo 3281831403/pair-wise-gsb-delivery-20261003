@@ -35,6 +35,16 @@ pathspec.gitignore
 
 	.. autoclass:: Self
 
+pathspec.prune
+--------------
+
+.. automodule:: pathspec.prune
+
+	.. autoclass:: TreePruner
+		:members:
+		:show-inheritance:
+		:special-members: __init__
+
 pathspec.backend
 ----------------
 

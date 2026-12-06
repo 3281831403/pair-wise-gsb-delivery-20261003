@@ -21,6 +21,7 @@ New features:
 
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
+- Added optional tree pruning. `iter_tree_files()` / `iter_tree_entries()` now accept *prune* and *on_prune* callbacks so a confirmed directory can be skipped without opening its descendants, and `on_prune` records which scopes were actually skipped. Added `pathspec.prune.TreePruner` and `GitIgnoreSpec.prune_tree_files()` which keep the root rules and a separately registered negation (exception) list apart: a directory is pruned only when the root rules ignore it and no exception can reach it. A negation whose scope cannot be proven (e.g. a wildcard) forces a safe full scan instead of dropping reads.
 
 Bug fixes:
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import (
 	Iterable,
+	Iterator,
 	Sequence)
 from typing import (
 	Callable,  # Replaced by `collections.abc.Callable` in 3.9.2.
@@ -36,6 +37,7 @@ from pathspec._typing import (
 	AnyStr,  # Removed in 3.18.
 	override)  # Added in 3.12.
 from pathspec.util import (
+	StrPath,
 	_is_iterable,
 	lookup_pattern)
 
@@ -170,3 +172,57 @@ class GitIgnoreSpec(PathSpec[GitIgnoreSpecPattern]):
 		Returns the backend (:class:`._Backend`).
 		"""
 		return make_gitignore_backend(name, patterns)
+
+	def prune_tree_files(
+		self,
+		root: StrPath,
+		exceptions: Optional[Iterable[str]] = None,
+		*,
+		on_error: Optional[Callable[[OSError], None]] = None,
+		follow_links: Optional[bool] = None,
+		subdir: Optional[StrPath] = None,
+		on_prune: Optional[Callable[[str], None]] = None,
+	) -> Iterator[str]:
+		"""
+		Walks *root* and yields the kept file paths while pruning directories that
+		the root rules exclude and no pre-registered exception can reach.
+
+		This is separate from :meth:`.PathSpec.match_tree_files`, which always
+		reads the whole tree first. The root rules keep their original
+		:class:`GitIgnoreSpec` meaning here; *exceptions* is an independent
+		negation list (see :class:`.TreePruner`) that re-includes individual paths
+		such as a deep file inside an otherwise excluded directory.
+
+		*root* (:class:`str` or :class:`os.PathLike`) is the root directory to
+		search.
+
+		*exceptions* (:class:`~collections.abc.Iterable` of :class:`str` or
+		:data:`None`) optionally yields the pre-registered gitignore negations.
+
+		*on_error* (:class:`~collections.abc.Callable` or :data:`None`) is the
+		file-system error handler forwarded to the tree walk.
+
+		*follow_links* (:class:`bool` or :data:`None`) is whether to follow
+		symbolic links to directories.
+
+		*subdir* (:class:`str`, :class:`os.PathLike`, or :data:`None`) constrains
+		the walk to a sub directory of *root*.
+
+		*on_prune* (:class:`~collections.abc.Callable` or :data:`None`) optionally
+		receives the relative path of each directory that was actually skipped
+		without opening its descendants.
+
+		Returns an :class:`~collections.abc.Iterator` yielding each kept file path
+		(:class:`str`) relative to *root*.
+		"""
+		from pathspec.prune import (
+			TreePruner)
+
+		pruner = TreePruner(self, exceptions)
+		yield from pruner.walk_files(
+			root,
+			on_error=on_error,
+			follow_links=follow_links,
+			subdir=subdir,
+			on_prune=on_prune,
+		)

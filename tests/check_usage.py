@@ -3,6 +3,8 @@
 from pathspec import (
 	PathSpec,
 	GitIgnoreSpec)
+from pathspec.prune import (
+	TreePruner)
 from pathspec.patterns.gitignore.basic import (
 	GitIgnoreBasicPattern)
 
@@ -47,3 +49,15 @@ def check_ps_4():
 
 	spec = PathSpec.from_lines(pattern_factory, ['**'])
 	return spec
+
+
+def check_gi_prune_1():
+	spec = GitIgnoreSpec.from_lines(['build/'])
+	pruner = TreePruner(spec, ['!build/keep.txt'])
+	return pruner
+
+
+def check_gi_prune_2():
+	spec = GitIgnoreSpec.from_lines(['build/'])
+	pruned: list[str] = []
+	return list(spec.prune_tree_files('.', ['!build/keep.txt'], on_prune=pruned.append))
