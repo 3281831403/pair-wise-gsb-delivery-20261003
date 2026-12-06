@@ -6,6 +6,7 @@ import sys
 import warnings
 
 from .config import Config
+from .config_layers import preview_config
 from .run import run
 
 sentinel = object()
@@ -20,6 +21,95 @@ def _load_config(config_path: str | None) -> Config:
         return Config.from_pyfile(config_path[len("file:") :])
     else:
         return Config.from_toml(config_path)
+
+
+def _cli_explicit_mapping(args: argparse.Namespace) -> dict[str, object]:
+    """Map only the command-line fields explicitly provided to Config names.
+
+    The parser uses :data:`sentinel` as the default for scalar options so that
+    an absent flag is distinguishable from an explicit value (including an
+    explicit ``0``, ``False`` or empty string).  Append-style list options are
+    only present when the flag was supplied at least once.
+    """
+    overrides: dict[str, object] = {}
+
+    if args.access_log is not sentinel:
+        overrides["accesslog"] = args.access_log
+    if args.access_logfile is not sentinel:
+        overrides["accesslog"] = args.access_logfile
+    if args.access_logformat is not sentinel:
+        overrides["access_log_format"] = args.access_logformat
+    if args.backlog is not sentinel:
+        overrides["backlog"] = args.backlog
+    if args.ca_certs is not sentinel:
+        overrides["ca_certs"] = args.ca_certs
+    if args.certfile is not sentinel:
+        overrides["certfile"] = args.certfile
+    if args.cert_reqs is not sentinel:
+        overrides["cert_reqs"] = args.cert_reqs
+    if args.ciphers is not sentinel:
+        overrides["ciphers"] = args.ciphers
+    if args.daemon is not sentinel:
+        overrides["daemon"] = args.daemon
+    if args.debug is not sentinel:
+        overrides["debug"] = args.debug
+    if args.error_log is not sentinel:
+        overrides["errorlog"] = args.error_log
+    if args.error_logfile is not sentinel:
+        overrides["errorlog"] = args.error_logfile
+    if args.graceful_timeout is not sentinel:
+        overrides["graceful_timeout"] = args.graceful_timeout
+    if args.read_timeout is not sentinel:
+        overrides["read_timeout"] = args.read_timeout
+    if args.group is not sentinel:
+        overrides["group"] = args.group
+    if args.keep_alive is not sentinel:
+        overrides["keep_alive_timeout"] = args.keep_alive
+    if args.keyfile is not sentinel:
+        overrides["keyfile"] = args.keyfile
+    if args.keyfile_password is not sentinel:
+        overrides["keyfile_password"] = args.keyfile_password
+    if args.log_config is not sentinel:
+        overrides["logconfig"] = args.log_config
+    if args.log_level is not sentinel:
+        overrides["loglevel"] = args.log_level
+    if args.max_requests is not sentinel:
+        overrides["max_requests"] = args.max_requests
+    if args.max_requests_jitter is not sentinel:
+        overrides["max_requests_jitter"] = args.max_requests_jitter
+    if args.pid is not sentinel:
+        overrides["pid_path"] = args.pid
+    if args.root_path is not sentinel:
+        overrides["root_path"] = args.root_path
+    if args.reload is not sentinel:
+        overrides["use_reloader"] = args.reload
+    if args.statsd_host is not sentinel:
+        overrides["statsd_host"] = args.statsd_host
+    if args.statsd_prefix is not sentinel:
+        overrides["statsd_prefix"] = args.statsd_prefix
+    if args.umask is not sentinel:
+        overrides["umask"] = args.umask
+    if args.user is not sentinel:
+        overrides["user"] = args.user
+    if args.worker_class is not sentinel:
+        overrides["worker_class"] = args.worker_class
+    if args.verify_mode is not sentinel:
+        overrides["verify_mode"] = args.verify_mode
+    if args.websocket_ping_interval is not sentinel:
+        overrides["websocket_ping_interval"] = args.websocket_ping_interval
+    if args.workers is not sentinel:
+        overrides["workers"] = args.workers
+
+    if args.binds:
+        overrides["bind"] = args.binds
+    if args.insecure_binds:
+        overrides["insecure_bind"] = args.insecure_binds
+    if args.quic_binds:
+        overrides["quic_bind"] = args.quic_binds
+    if args.server_names:
+        overrides["server_names"] = args.server_names
+
+    return overrides
 
 
 def main(sys_args: list[str] | None = None) -> int:
@@ -60,6 +150,34 @@ def main(sys_args: list[str] | None = None) -> int:
         "--config",
         help="Location of a TOML config file, or when prefixed with `file:` a Python file, or when prefixed with `python:` a Python module.",  # noqa: E501
         default=None,
+    )
+    parser.add_argument(
+        "--runtime-config",
+        "--override-config",
+        dest="runtime_config",
+        help=(
+            "Location of the runtime-location override config layered above the "
+            "base --config file and below the explicit command line fields. "
+            "Same format/prefix rules as --config."
+        ),
+        default=None,
+    )
+    parser.add_argument(
+        "--preview",
+        help=(
+            "Build the base/runtime/command-line layered configuration and print a "
+            "provenance preview (final values, adopted layer and overridden "
+            "originals) without starting the server. Exits non-zero if the "
+            "preview has validation errors."
+        ),
+        action="store_true",
+        default=False,
+    )
+    parser.add_argument(
+        "--preview-json",
+        help="With --preview, emit the layered preview as JSON instead of text.",
+        action="store_true",
+        default=False,
     )
     parser.add_argument(
         "-D",
@@ -182,7 +300,9 @@ def main(sys_args: list[str] | None = None) -> int:
     parser.add_argument(
         "--statsd-host", help="The host:port of the statsd server", default=sentinel
     )
-    parser.add_argument("--statsd-prefix", help="Prefix for all statsd messages", default="")
+    parser.add_argument(
+        "--statsd-prefix", help="Prefix for all statsd messages", default=sentinel
+    )
     parser.add_argument(
         "-m",
         "--umask",
@@ -222,6 +342,21 @@ def main(sys_args: list[str] | None = None) -> int:
         type=int,
     )
     args = parser.parse_args(sys_args or sys.argv[1:])
+
+    if args.preview:
+        cli_mapping = _cli_explicit_mapping(args)
+        preview = preview_config(
+            base=args.config,
+            runtime=args.runtime_config,
+            cli=cli_mapping,
+            application_path=args.application,
+        )
+        if args.preview_json:
+            print(preview.to_json())
+        else:
+            print(preview.report())
+        return 0 if preview.ok else 1
+
     config = _load_config(args.config)
     config.application_path = args.application
 

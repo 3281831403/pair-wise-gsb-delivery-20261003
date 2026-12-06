@@ -15,3 +15,11 @@ dist/
 pdm.lock
 .idea/
 .DS_Store
+
+# Local layered-config test/scratch work directories
+tests/_layer_work/
+_smoke_inputs/
+.pttmp*/
+.scratch_tmp/
+/tmp*/
+pytest-cache-files-*/

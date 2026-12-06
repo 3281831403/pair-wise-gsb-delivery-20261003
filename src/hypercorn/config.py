@@ -408,3 +408,52 @@ class Config:
             if not isinstance(getattr(instance, key), types.ModuleType) and not key.startswith("__")
         }
         return cls.from_mapping(mapping)
+
+
+_LAYERED_EXPORTS = frozenset(
+    {
+        "ABSENT",
+        "BASE_LAYER",
+        "CLI_LAYER",
+        "CLEAR",
+        "DEFAULT_LAYER",
+        "RUNTIME_LAYER",
+        "WITHDRAW",
+        "ActivationResult",
+        "ConfigIssue",
+        "ConfigLayer",
+        "ConfigPreview",
+        "ConfigPreviewError",
+        "ConfigurationRelease",
+        "FieldDeclaration",
+        "FieldTrace",
+        "Layer",
+        "LayeredConfig",
+        "LayeredPreview",
+        "OverriddenValue",
+        "PreviewResult",
+        "activate_preview",
+        "apply_preview",
+        "build_layered_config",
+        "load_config_layers",
+        "load_declarations",
+        "load_layered_config",
+        "layered_preview",
+        "preview_config",
+        "preview_layered_config",
+        "preview_layers",
+        "publish_preview",
+        "render_report",
+        "validate_config",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    # Lazy re-export of the explicit layered configuration entry point so
+    # ``from hypercorn.config import preview_config`` resolves the same API.
+    if name in _LAYERED_EXPORTS:
+        from . import config_layers
+
+        return getattr(config_layers, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
