@@ -131,6 +131,43 @@ The multi-key operations (`get_multi`, `get_multi_cas`, `get_multi_with_metadata
 
 A retried `get_multi` or `get_multi_cas` starts the batch again, so a block passed to either can be yielded a key it was already yielded before the error. Make the block safe to call twice for a key, or call the method without a block and use the Hash it returns. `get_multi_with_metadata` yields only after every server has replied, so its block sees each key once.
 
+## Stats Sampling
+
+`Client#stats` stays the point-in-time read: it returns each server's current
+stats Hash, or `nil` for a server it could not reach. A dashboard that compares
+stats between runs should use `Client#stats_report` instead:
+
+```ruby
+report = dc.stats_report
+node = report[:servers]['cache-a:11211']
+
+node[:current]             # this run's stats, or nil if unavailable
+node[:previous]            # last successful stats, kept only for display
+node[:sampled_at]          # when this run's reply completed
+node[:previous_sampled_at] # when the previous reply completed
+node[:comparable]          # true only when the interval is proven continuous
+node[:generation]          # increments after a reset or process replacement
+node[:interval][:delta]    # counter differences, only when comparable
+```
+
+Sampling is still sequential, so every server has its own completion time and
+its intervals use those timestamps, not one timestamp for the whole round. A
+missing read leaves `:current` as `nil`; it never copies the prior stats into
+the current field. Prior counts remain visible under `:previous`.
+
+An interval is comparable only when both reads succeeded, no sampling round
+was missed between them, the same server instance was observed (from stats
+such as `pid`, `uptime` and `time`), no cumulative counter moved backwards,
+and time advanced between the reads. A visible counter reset or a changed
+process identity starts a new generation. After a missed round, the recovery
+read is a new baseline rather than an average over the gap. If the identity
+cannot be established, the report keeps the uncertainty and does not produce
+an interval.
+
+`report[:aggregate]` (also `dc.stats_health`) includes only those proven
+intervals. Servers that were unavailable, reset, replaced, or whose identity
+is unknown are listed in `:excluded` and do not contribute deltas or rates.
+
 ## Security Note
 
 By default, Dalli uses Ruby's Marshal for serialization. Deserializing untrusted data with Marshal can lead to remote code execution. If you cache user-controlled data, consider using a safer serializer:

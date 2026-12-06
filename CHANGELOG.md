@@ -7,6 +7,7 @@ Unreleased
 New features:
 
 - TCP keepalive timing can be set per client with `keepalive_idle`, `keepalive_interval` and `keepalive_count`, which set `TCP_KEEPIDLE` (`TCP_KEEPALIVE` on macOS), `TCP_KEEPINTVL` and `TCP_KEEPCNT` where the platform supports them. By default Dalli now lowers the idle time before the first probe to 120 seconds, leaving a lower host setting alone; Linux and macOS wait 7200 seconds, longer than EC2 Nitro v6 connection tracking (350 seconds by default) and many firewalls keep an idle connection, so pooled connections were dropped silently and the next request waited out `socket_timeout`. `keepalive_idle: false` keeps the kernel's idle time (#1341, proposed by @KieranP in #1340)
+- `Client#stats_report` (and `#stats_health`) adds a per-server sampling history alongside the unchanged `#stats` API. Each report separates the current read from the previous successful read, records the time each reply completed, and only offers a counter interval for health aggregation when instance identity and counter continuity are proven. Missing reads, `#reset_stats`, restarts and counter resets keep prior counts visible without treating them as current or continuous
 
 5.4.0
 ==========

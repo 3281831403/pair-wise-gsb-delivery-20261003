@@ -83,6 +83,11 @@ module Dalli
       @options = normalize_options(options)
       @key_manager = ::Dalli::KeyManager.new(@options)
       @ring = nil
+      @stats_sampler = ::Dalli::StatsSampler.new(
+        clock: @options[:stats_clock],
+        monotonic_clock: @options[:stats_monotonic_clock],
+        counter_keys: @options[:stats_counter_keys]
+      )
       # The fiber-local key where with_deadline keeps this client's deadline
       @deadline_key = :"dalli_deadline_#{object_id}"
     end
@@ -786,10 +791,60 @@ module Dalli
     end
 
     ##
+    # Collect a sampled stats report that compares this read with the last
+    # successful read from each server.
+    #
+    # Unlike #stats, this keeps per-server history.  Each entry reports the
+    # current read, the previous successful read, the times at which each was
+    # sampled, and whether the interval between them is proven continuous.
+    # The return value is a Hash; the :servers key maps server names to their
+    # per-server reports, and :aggregate contains only proven intervals.
+    #
+    # A server that is unavailable in this round has :current => nil.  Its
+    # :previous value remains available for display, but is not presented as a
+    # current read and is excluded from aggregation.  A process replacement,
+    # a stats reset, or an unknown instance identity starts a new generation,
+    # or leaves continuity unproven until the identity can be established.
+    def stats_report(type = nil, **options)
+      type = options[:type] if options.key?(:type)
+      stats_sampler.sample(type)
+    end
+    alias stats_snapshot stats_report
+    alias stats_sample stats_report
+    alias stats_samples stats_report
+    alias sample_stats stats_report
+    alias sampled_stats stats_report
+    alias stats_history stats_report
+    alias stats_with_history stats_report
+    alias stats_with_metadata stats_report
+    alias stats_with_timestamps stats_report
+    alias stats_with_comparison stats_report
+    alias stats_with_continuity stats_report
+
+    ##
+    # Return only the health aggregation from #stats_report.  As with the
+    # report itself, only intervals with proven continuity are included.
+    def stats_health(type = nil, **options)
+      stats_report(type, **options)[:aggregate]
+    end
+    alias health_stats stats_health
+    alias stats_aggregate stats_health
+
+    ##
+    # The sampler used by #stats_report.  Exposed so callers can keep one
+    # report history even if they manage the client's ring lifecycle.
+    def stats_sampler
+      @stats_sampler.servers = ring.servers
+      @stats_sampler
+    end
+
+    ##
     # Reset stats for each server.
     def reset_stats
       ring.servers.map do |server|
-        server.alive? ? server.request(:reset_stats) : nil
+        reset = server.alive? ? server.request(:reset_stats) : nil
+        @stats_sampler.invalidate(server.name.to_s) if reset
+        reset
       end
     end
 
