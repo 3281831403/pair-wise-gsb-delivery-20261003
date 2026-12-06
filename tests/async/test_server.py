@@ -9,6 +9,7 @@ import pytest
 
 from socketio import async_server
 from socketio import async_namespace
+from socketio import ack_tracker
 from socketio import exceptions
 from socketio import namespace
 from socketio import packet
@@ -142,6 +143,46 @@ class TestAsyncServer:
             skip_sid='123',
             callback='cb',
             ignore_queue=True,
+        )
+
+    async def test_emit_and_track(self, eio):
+        mgr = self._get_mock_manager()
+        s = async_server.AsyncServer(client_manager=mgr)
+        tracker = await s.emit_and_track(
+            'my event',
+            {'foo': 'bar'},
+            to='room',
+            skip_sid='123',
+            namespace='/foo',
+        )
+        assert isinstance(tracker, ack_tracker.AsyncAckTracker)
+        assert tracker.namespace == '/foo'
+        assert tracker.room == 'room'
+        s.manager.emit.assert_awaited_once_with(
+            'my event',
+            {'foo': 'bar'},
+            '/foo',
+            room='room',
+            skip_sid='123',
+            tracker=tracker,
+            ignore_queue=False,
+        )
+
+    async def test_emit_and_track_default_namespace(self, eio):
+        mgr = self._get_mock_manager()
+        s = async_server.AsyncServer(client_manager=mgr)
+        tracker = await s.emit_and_track('my event', {'foo': 'bar'},
+                                         room='room')
+        assert isinstance(tracker, ack_tracker.AsyncAckTracker)
+        assert tracker.namespace == '/'
+        s.manager.emit.assert_awaited_once_with(
+            'my event',
+            {'foo': 'bar'},
+            '/',
+            room='room',
+            skip_sid=None,
+            tracker=tracker,
+            ignore_queue=False,
         )
 
     async def test_send(self, eio):

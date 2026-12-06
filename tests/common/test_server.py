@@ -7,6 +7,7 @@ from engineio import packet as eio_packet
 import pytest
 
 from socketio import exceptions
+from socketio import ack_tracker
 from socketio import msgpack_packet
 from socketio import namespace
 from socketio import packet
@@ -149,6 +150,45 @@ class TestServer:
             skip_sid='123',
             callback='cb',
             ignore_queue=True,
+        )
+
+    def test_emit_and_track(self, eio):
+        mgr = mock.MagicMock()
+        s = server.Server(client_manager=mgr)
+        tracker = s.emit_and_track(
+            'my event',
+            {'foo': 'bar'},
+            to='room',
+            skip_sid='123',
+            namespace='/foo',
+        )
+        assert isinstance(tracker, ack_tracker.AckTracker)
+        assert tracker.namespace == '/foo'
+        assert tracker.room == 'room'
+        s.manager.emit.assert_called_once_with(
+            'my event',
+            {'foo': 'bar'},
+            '/foo',
+            room='room',
+            skip_sid='123',
+            tracker=tracker,
+            ignore_queue=False,
+        )
+
+    def test_emit_and_track_default_namespace(self, eio):
+        mgr = mock.MagicMock()
+        s = server.Server(client_manager=mgr)
+        tracker = s.emit_and_track('my event', {'foo': 'bar'}, room='room')
+        assert isinstance(tracker, ack_tracker.AckTracker)
+        assert tracker.namespace == '/'
+        s.manager.emit.assert_called_once_with(
+            'my event',
+            {'foo': 'bar'},
+            '/',
+            room='room',
+            skip_sid=None,
+            tracker=tracker,
+            ignore_queue=False,
         )
 
     def test_send(self, eio):

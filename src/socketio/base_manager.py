@@ -14,6 +14,7 @@ class BaseManager:
         self.rooms = {}  # self.rooms[namespace][room][sio_sid] = eio_sid
         self.eio_to_sid = {}
         self.callbacks = {}
+        self.ack_trackers = []
         self.pending_connect = {}
         self.pending_disconnect = {}
         self.json = json
@@ -142,6 +143,8 @@ class BaseManager:
             self.basic_leave_room(sid, namespace, room)
         if sid in self.callbacks:
             del self.callbacks[sid]
+        for tracker in self.ack_trackers:
+            tracker._record_disconnect(sid)
         if namespace in self.pending_connect and \
                 sid in self.pending_connect[namespace]:
             self.pending_connect[namespace].remove(sid)

@@ -2,6 +2,7 @@ import logging
 
 import engineio
 
+from . import ack_tracker
 from . import base_server
 from . import exceptions
 from . import packet
@@ -268,6 +269,61 @@ class Server(base_server.BaseServer):
         return callback_args[0] if len(callback_args[0]) > 1 \
             else callback_args[0][0] if len(callback_args[0]) == 1 \
             else None
+
+    def emit_and_track(self, event, data=None, to=None, room=None,
+                       skip_sid=None, namespace=None, ignore_queue=False):
+        """Emit a custom event to one or more clients and track their
+        acknowledgments.
+
+        This method works like :func:`emit`, but instead of a single
+        callback function it returns an :class:`.AckTracker` instance that
+        records which of the recipients acknowledged the event, which
+        disconnected before acknowledging and which did not respond in time.
+        Acknowledgments that arrive after the tracking round has ended are
+        kept in the tracker's diagnostic list.
+
+        :param event: The event name. It can be any string. The event names
+                      ``'connect'``, ``'message'`` and ``'disconnect'`` are
+                      reserved and should not be used.
+        :param data: The data to send to the client or clients. Data can be of
+                     type ``str``, ``bytes``, ``list`` or ``dict``. To send
+                     multiple arguments, use a tuple where each element is of
+                     one of the types indicated above.
+        :param to: The recipient of the message. This can be set to the
+                   session ID of a client to address only that client, to any
+                   custom room created by the application to address all
+                   the clients in that room, or to a list of custom room
+                   names. If this argument is omitted the event is broadcasted
+                   to all connected clients.
+        :param room: Alias for the ``to`` parameter.
+        :param skip_sid: The session ID of a client to skip when broadcasting
+                         to a room or to all clients. This can be used to
+                         prevent a message from being sent to the sender. To
+                         skip multiple sids, pass a list.
+        :param namespace: The Socket.IO namespace for the event. If this
+                          argument is omitted the event is emitted to the
+                          default namespace.
+        :param ignore_queue: Only used when a message queue is configured. If
+                             set to ``True``, the event is emitted to the
+                             clients directly, without going through the
+                             queue. This is more efficient, but only works
+                             when a single server process is used. It is
+                             recommended to always leave this parameter with
+                             its default value of ``False``.
+
+        Note: acknowledgment tracking is only supported with the default
+        client manager, since the responses from the clients must be seen by
+        the server that emitted the event.
+        """
+        namespace = namespace or '/'
+        room = to or room
+        tracker = ack_tracker.AckTracker(namespace, room)
+        self.logger.info('emitting event "%s" to %s [%s]', event,
+                         room or 'all', namespace)
+        self.manager.emit(event, data, namespace, room=room,
+                          skip_sid=skip_sid, tracker=tracker,
+                          ignore_queue=ignore_queue)
+        return tracker
 
     def enter_room(self, sid, room, namespace=None):
         """Enter a room.

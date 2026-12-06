@@ -9,6 +9,12 @@ Servers
    :members:
    :inherited-members:
 
+.. autoclass:: socketio.AckTracker
+   :members:
+
+.. autoclass:: socketio.AsyncAckTracker
+   :members:
+
 .. autoclass:: socketio.exceptions.ConnectionRefusedError
    :members:
 

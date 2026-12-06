@@ -20,7 +20,7 @@ class Manager(base_manager.BaseManager):
         return self.is_connected(sid, namespace)
 
     def emit(self, event, data, namespace, room=None, skip_sid=None,
-             callback=None, to=None, **kwargs):
+             callback=None, to=None, tracker=None, **kwargs):
         """Emit a message to a single client, a room, or all the clients
         connected to the namespace."""
         room = to or room
@@ -36,7 +36,7 @@ class Manager(base_manager.BaseManager):
             data = []
         if not isinstance(skip_sid, list):
             skip_sid = [skip_sid]
-        if not callback:
+        if not callback and tracker is None:
             # when callbacks aren't used the packets sent to each recipient are
             # identical, so they can be generated once and reused
             pkt = self.server.packet_class(
@@ -55,9 +55,16 @@ class Manager(base_manager.BaseManager):
             # contains a unique callback id
             # note that callbacks when addressing a group of people are
             # implemented but not tested or supported
+            if tracker is not None:
+                self.ack_trackers.append(tracker)
             for sid, eio_sid in self.get_participants(namespace, room):
                 if sid not in skip_sid:  # pragma: no branch
-                    id = self._generate_ack_id(sid, callback)
+                    cb = callback
+                    if tracker is not None:
+                        cb = tracker._make_callback(sid)
+                    id = self._generate_ack_id(sid, cb)
+                    if tracker is not None:
+                        tracker._add_target(sid, id)
                     pkt = self.server.packet_class(
                         packet.EVENT, namespace=namespace, data=[event] + data,
                         id=id)
@@ -87,6 +94,8 @@ class Manager(base_manager.BaseManager):
         except KeyError:
             # if we get an unknown callback we just ignore it
             self._get_logger().warning('Unknown callback received, ignoring.')
+            for tracker in self.ack_trackers:
+                tracker._record_late_ack(sid, id, data)
         else:
             del self.callbacks[sid][id]
         if callback is not None:

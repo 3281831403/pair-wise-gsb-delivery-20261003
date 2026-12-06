@@ -356,6 +356,28 @@ the client will be passed as arguments to this function::
 
     sio.emit('my event', {'data': 'foobar'}, to=user_sid, callback=my_callback)
 
+When an event is addressed to a room or to all clients, the
+:func:`socketio.Server.emit_and_track` method can be used to keep track of
+the acknowledgements received from each recipient. This method returns an
+:class:`socketio.AckTracker` instance that records which recipients
+acknowledged the event, which disconnected before acknowledging and which
+did not respond in time::
+
+    tracker = sio.emit_and_track('my event', {'data': 'foobar'}, to=my_room)
+    if not tracker.wait(timeout=5):
+        # some recipients did not respond yet; the application can continue
+        # waiting, or end the tracking round
+        tracker.finalize()
+    print('acknowledged:', tracker.acknowledged)
+    print('disconnected:', tracker.disconnected)
+    print('timed out:', tracker.timed_out)
+
+The ``results`` attribute of the tracker provides the detail of each
+recipient, including the session ID, the acknowledgement ID that was assigned
+to it and the namespace and room the event was dispatched on. Acknowledgements
+that arrive after a recipient has reached a final state or after the tracking
+round has been finalized are kept in the ``late_acks`` diagnostic list.
+
 Rooms
 -----
 
