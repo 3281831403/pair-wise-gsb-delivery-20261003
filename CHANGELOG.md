@@ -10,6 +10,8 @@ only add here if you are working on a PR
 
 ### Fixed
 
+- `ParallelTests::Pids` now records each worker add/remove as an append-only, token-identified event under an inter-process lock instead of rewriting a shared pid array, so concurrent writers no longer overwrite each other, reused pids keep distinct generations, and a partially written line falls back to the last verifiable roster instead of reporting that everything exited
+
 ## 5.9.0 - 2026-10-31
 
 ### Fixed
