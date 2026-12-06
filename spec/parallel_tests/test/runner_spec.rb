@@ -622,6 +622,101 @@ describe ParallelTests::Test::Runner do
     end
   end
 
+  describe ".capture_output" do
+    def call(*args)
+      ParallelTests::Test::Runner.send(:capture_output, *args)
+    end
+
+    def chunked_reader(*chunks)
+      reader = Object.new
+      reader.define_singleton_method(:readpartial) do |_size|
+        raise EOFError if chunks.empty?
+
+        chunks.shift
+      end
+      reader
+    end
+
+    def capture_stdout
+      original_stdout = $stdout
+      $stdout = StringIO.new
+      result = yield
+      [$stdout.string, result]
+    ensure
+      $stdout = original_stdout
+    end
+
+    let(:env) { { "TEST_ENV_NUMBER" => "2" } }
+
+    it "prefixes each logical line once across chunks and returns the raw output" do
+      chunks = ["first line\n", "half", " rest\nlast"]
+      stdout, result = capture_stdout do
+        call(chunked_reader(*chunks), env, prefix_output_with_test_env_number: true)
+      end
+
+      expect(stdout).to eq(
+        "[TEST GROUP 2] first line\n" \
+        "[TEST GROUP 2] half rest\n" \
+        "[TEST GROUP 2] last"
+      )
+      expect(result).to eq(chunks.join)
+    end
+
+    it "keeps split multibyte characters and color sequences intact" do
+      character = "\u4E2D"
+      chunks = [
+        "\e[3",
+        "1m#{character.byteslice(0, 1)}",
+        "#{character.byteslice(1, 2)} line\n",
+        "next"
+      ]
+      stdout, result = capture_stdout do
+        call(chunked_reader(*chunks), env, prefix_output_with_test_env_number: true)
+      end
+
+      expect(stdout).to eq("[TEST GROUP 2] \e[31m\u4E2D line\n[TEST GROUP 2] next")
+      expect(stdout).to be_valid_encoding
+      expect(result.bytes).to eq(chunks.join.bytes)
+    end
+
+    it "prints unfinished lines before EOF so a failed run keeps the tail visible" do
+      chunks = ["start\nunfinished"]
+      observed_stdout = nil
+      calls = 0
+      reader = Object.new
+      reader.define_singleton_method(:readpartial) do |_size|
+        calls += 1
+        next chunks.first if calls == 1
+
+        observed_stdout = $stdout.string
+        raise EOFError
+      end
+      stdout, result = capture_stdout do
+        call(reader, env, prefix_output_with_test_env_number: true)
+      end
+
+      expect(observed_stdout).to eq("[TEST GROUP 2] start\n[TEST GROUP 2] unfinished")
+      expect(stdout).to eq(observed_stdout)
+      expect(stdout).not_to end_with("\n")
+      expect(result).to eq(chunks.join)
+    end
+
+    it "only records the raw output when serializing stdout" do
+      chunks = ["first\n", "second"]
+      stdout, result = capture_stdout do
+        call(
+          chunked_reader(*chunks),
+          env,
+          serialize_stdout: true,
+          prefix_output_with_test_env_number: true
+        )
+      end
+
+      expect(stdout).to eq("")
+      expect(result).to eq(chunks.join)
+    end
+  end
+
   describe ".command_with_seed" do
     def call(*args)
       base = ["ruby", "-Ilib:test", "test/minitest/test_minitest_unit.rb"]

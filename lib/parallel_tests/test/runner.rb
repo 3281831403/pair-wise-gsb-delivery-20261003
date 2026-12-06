@@ -200,6 +200,8 @@ module ParallelTests
         # read output of the process and print it in chunks
         def capture_output(out, env, options = {})
           result = +""
+          prefix = "[TEST GROUP #{env['TEST_ENV_NUMBER']}] " if options[:prefix_output_with_test_env_number]
+          line_start = true
           begin
             loop do
               read = out.readpartial(1000000) # read whatever chunk we can get
@@ -208,8 +210,17 @@ module ParallelTests
               end
               result << read
               unless options[:serialize_stdout]
-                message = read
-                message = "[TEST GROUP #{env['TEST_ENV_NUMBER']}] #{message}" if options[:prefix_output_with_test_env_number]
+                if prefix
+                  message = read.dup.clear
+                  read.each_line("\n") do |line|
+                    message << prefix if line_start
+                    message << line
+                    line_start = line.end_with?("\n")
+                  end
+                else
+                  message = read
+                  line_start = read.end_with?("\n")
+                end
                 $stdout.print message
                 $stdout.flush
               end
