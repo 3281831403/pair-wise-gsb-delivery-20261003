@@ -100,6 +100,724 @@ class IPAddr
   # Raised when the address is an invalid length.
   class InvalidPrefixError < InvalidAddressError; end
 
+  # A routing declaration used by IPAddr#coverage_report.
+  #
+  # The +network+ is the address range covered by the declaration.  The
+  # +target+ identifies the routing result, +priority+ is compared before the
+  # prefix length, and +source+ is kept as-is so callers can trace the
+  # declaration back to its origin.  +original+ stores the object supplied to
+  # coverage_report, if any.
+  class RouteDeclaration
+    attr_reader :network, :target, :priority, :source, :name, :id, :original, :index
+
+    def initialize(network = nil, target = nil, priority: 0, source: nil, name: nil,
+                   id: nil, original: nil, index: nil, **options)
+      if network.is_a?(Hash) && target.nil?
+        options = network.merge(options)
+        network = nil
+      end
+
+      if network.nil?
+        network = self.class.value(options, :network, :prefix, :cidr,
+                                   :address, :subnet, :range)
+      end
+      if target.nil?
+        target = self.class.value(options, :target, :destination, :action,
+                                  :route, :gateway, :value)
+      end
+      if priority.nil? || priority.to_i.zero?
+        option_priority = self.class.value(options, :priority, :precedence,
+                                           :weight, :rank)
+        priority = option_priority unless option_priority.nil?
+      end
+      source = self.class.value(options, :source, :origin, :from, :label,
+                                :rule) if source.nil?
+      name = self.class.value(options, :name, :rule_name) if name.nil?
+      id = self.class.value(options, :id, :identifier) if id.nil?
+      original = self.class.value(options, :original) if original.nil?
+
+      if network.nil?
+        raise InvalidAddressError, "declaration network is missing"
+      end
+
+      @network = network.is_a?(IPAddr) ? network.clone : IPAddr.new(network)
+      @target = target
+      @priority = priority.nil? ? 0 : priority
+      @source = source
+      @name = name
+      @id = id
+      @original = original
+      @index = index
+    end
+
+    def self.from(value, index: nil)
+      case value
+      when RouteDeclaration
+        value
+      when Hash
+        network = self.value(value, :network, :prefix, :cidr, :address,
+                             :subnet, :range)
+        target = self.value(value, :target, :destination, :action, :route,
+                            :gateway, :value)
+        priority = self.value(value, :priority, :precedence, :weight, :rank)
+        source = self.value(value, :source, :origin, :from, :label, :rule)
+        name = self.value(value, :name, :rule_name)
+        id = self.value(value, :id, :identifier)
+        new(network, target, priority: priority, source: source,
+            name: name, id: id, original: value, index: index)
+      when Array
+        new(value[0], value[1], priority: value[2], source: value[3],
+            name: value[4], id: value[5], original: value, index: index)
+      else
+        network = self.object_value(value, :network, :prefix, :cidr,
+                                    :address, :subnet, :range)
+        target = self.object_value(value, :target, :destination, :action,
+                                   :route, :gateway, :value)
+        priority = self.object_value(value, :priority, :precedence,
+                                     :weight, :rank)
+        source = self.object_value(value, :source, :origin, :from, :label,
+                                   :rule)
+        name = self.object_value(value, :name, :rule_name)
+        id = self.object_value(value, :id, :identifier)
+        if network.nil? && value.respond_to?(:to_range)
+          network = value.to_range
+        end
+        new(network, target, priority: priority, source: source,
+            name: name, id: id, original: value, index: index)
+      end
+    end
+
+    def self.value(hash, *names)
+      names.each do |name|
+        return hash[name] if hash.key?(name)
+        string_name = name.to_s
+        return hash[string_name] if hash.key?(string_name)
+      end
+      nil
+    end
+
+    def self.object_value(object, *names)
+      names.each do |name|
+        return object.public_send(name) if object.respond_to?(name)
+      end
+      nil
+    end
+
+    def prefix
+      network.prefix
+    end
+
+    def family
+      network.family
+    end
+
+    def begin_addr
+      range.begin
+    end
+
+    def end_addr
+      range.end
+    end
+
+    def range
+      network.to_range
+    end
+
+    def priority_value
+      if priority.is_a?(Numeric)
+        priority
+      elsif priority.respond_to?(:to_f)
+        priority.to_f
+      else
+        0
+      end
+    end
+
+    def to_h
+      {
+        network: network,
+        target: target,
+        priority: priority,
+        source: source,
+        name: name,
+        id: id,
+        index: index,
+        original: original
+      }
+    end
+
+    def [](key)
+      hash = to_h
+      return hash[key] if hash.key?(key)
+      hash[key.to_s.to_sym]
+    end
+
+    def inspect
+      "#<#{self.class.name}: #{network} target=#{target.inspect} " \
+        "priority=#{priority.inspect} source=#{source.inspect}>"
+    end
+  end
+
+  # One actual-boundary interval in a coverage report.
+  #
+  # +candidates+ contains the declarations with the highest priority and the
+  # longest matching prefix.  If they all have the same target, the segment is
+  # resolved and +winners+ contains all declarations that contributed to that
+  # target.  Otherwise the segment is a conflict and +target+ is nil.
+  class CoverageSegment
+    include Comparable
+
+    attr_reader :begin_addr, :end_addr, :state, :candidates, :winners,
+                :declarations, :target, :priority, :prefix, :parts
+
+    def initialize(first, last, declarations = [], family = nil)
+      first = IPAddr.new(first.to_i, family) unless first.is_a?(IPAddr)
+      last = IPAddr.new(last.to_i, family) unless last.is_a?(IPAddr)
+      if first.family != last.family
+        raise AddressFamilyError, "address family mismatch"
+      end
+      if first.to_i > last.to_i
+        raise ArgumentError, "segment end precedes segment begin"
+      end
+
+      @begin_addr = first
+      @end_addr = last
+      @range = first..last
+      @parts = [self]
+      resolve!(declarations, family)
+    end
+
+    def family
+      begin_addr.family
+    end
+
+    def range
+      @range
+    end
+
+    alias interval range
+    alias span range
+    alias first_addr begin_addr
+    alias last_addr end_addr
+
+    def covered?
+      !uncovered?
+    end
+
+    def uncovered?
+      state == :uncovered
+    end
+
+    def resolved?
+      state == :resolved
+    end
+
+    def conflict?
+      state == :conflict
+    end
+
+    alias ambiguous? conflict?
+    alias unresolved? conflict?
+    alias has_conflict? conflict?
+
+    def effective
+      target
+    end
+
+    alias selected_target effective
+    alias winning_target effective
+
+    def selected
+      winners.first
+    end
+
+    alias winner selected
+    alias effective_declaration selected
+    alias selected_declaration selected
+
+    def selected_original
+      declaration = selected
+      declaration && declaration.original
+    end
+
+    def candidate_declarations
+      candidates
+    end
+
+    def effective_declarations
+      winners
+    end
+
+    alias rules declarations
+    alias rule_declarations declarations
+
+    def sources
+      declarations.map(&:source)
+    end
+
+    alias candidate_sources sources
+    alias declaration_sources sources
+
+    def source
+      selected && selected.source
+    end
+
+    def originals
+      declarations.map(&:original)
+    end
+
+    alias source_declarations originals
+
+    def candidates_only?
+      conflict?
+    end
+
+    def reason
+      case state
+      when :uncovered
+        "no declaration covers this range"
+      when :conflict
+        "conflict among candidates: #{sources.map(&:inspect).join(', ')}"
+      else
+        declaration = selected
+        "resolved by #{declaration.source.inspect} " \
+          "(priority #{declaration.priority.inspect}, prefix #{declaration.prefix})"
+      end
+    end
+
+    alias explanation reason
+
+    def mergeable_with?(other)
+      return false unless other.is_a?(CoverageSegment)
+      return false unless family == other.family
+      return false unless end_addr.to_i + 1 == other.begin_addr.to_i
+      return false unless state == other.state
+      return true if uncovered?
+      return false if conflict?
+
+      same_target?(target, other.target)
+    end
+
+    def merge_with(other)
+      unless mergeable_with?(other)
+        raise ArgumentError, "segments cannot be merged"
+      end
+
+      merged = self.class.allocate
+      merged.send(:initialize_merged, begin_addr, other.end_addr,
+                  parts + other.parts, state, candidates + other.candidates,
+                  winners + other.winners, target, priority, prefix)
+      merged
+    end
+
+    def <=>(other)
+      return nil unless other.is_a?(CoverageSegment)
+      begin_addr <=> other.begin_addr
+    end
+
+    def to_h
+      {
+        begin_addr: begin_addr,
+        end_addr: end_addr,
+        range: range,
+        state: state,
+        reason: reason,
+        target: target,
+        effective: target,
+        selected: selected,
+        winner: selected,
+        candidates: candidates,
+        declarations: declarations,
+        rules: declarations,
+        winners: winners,
+        sources: sources,
+        conflict: conflict?,
+        ambiguous: conflict?,
+        uncovered: uncovered?,
+        resolved: resolved?,
+        covered: covered?,
+        priority: priority,
+        prefix: prefix,
+        parts: parts
+      }
+    end
+
+    def [](key)
+      hash = to_h
+      return hash[key] if hash.key?(key)
+      hash[key.to_s.to_sym]
+    end
+
+    def inspect
+      "#<#{self.class.name}: #{range} #{state} target=#{target.inspect} " \
+        "candidates=#{candidates.map(&:source).inspect}>"
+    end
+
+    protected
+
+    def initialize_merged(first, last, parts, state, candidates, winners,
+                          target, priority, prefix)
+      @begin_addr = first
+      @end_addr = last
+      @range = first..last
+      @parts = parts
+      @state = state
+      @candidates = stable_declarations(candidates).uniq
+      @winners = stable_declarations(winners).uniq
+      @declarations = state == :conflict ? @candidates : @winners
+      @target = target
+      @priority = priority
+      @prefix = prefix
+    end
+
+    private
+
+    def resolve!(declarations, family)
+      if family && declarations.any? { |declaration| declaration.family != family }
+        raise AddressFamilyError, "address family mismatch"
+      end
+
+      @candidates = rank(declarations)
+      if @candidates.empty?
+        @winners = []
+        @declarations = []
+        @target = nil
+        @priority = nil
+        @prefix = nil
+        @state = :uncovered
+        return
+      end
+
+      @priority = @candidates.first.priority
+      @prefix = @candidates.first.prefix
+      @winners = same_targets?(@candidates) ? @candidates : []
+      @declarations = @winners.empty? ? @candidates : @winners
+      @target = @winners.empty? ? nil : @winners.first.target
+      @state = @winners.empty? ? :conflict : :resolved
+    end
+
+    def rank(declarations)
+      return [] if declarations.empty?
+
+      max_priority = declarations.map(&:priority_value).max
+      priority_winners = declarations.select do |declaration|
+        declaration.priority_value == max_priority
+      end
+      max_prefix = priority_winners.map(&:prefix).max
+      contenders = priority_winners.select do |declaration|
+        declaration.prefix == max_prefix
+      end
+      stable_declarations(contenders)
+    end
+
+    def stable_declarations(declarations)
+      declarations.sort_by do |declaration|
+        [
+          declaration.source.to_s,
+          declaration.name.to_s,
+          declaration.id.to_s,
+          declaration.network.to_s,
+          declaration.target.to_s,
+          declaration.original.object_id
+        ]
+      end
+    end
+
+    def same_targets?(declarations)
+      declarations.all? do |declaration|
+        same_target?(declarations.first.target, declaration.target)
+      end
+    end
+
+    def same_target?(left, right)
+      left == right
+    rescue
+      false
+    end
+  end
+
+  # The read-only result of IPAddr#coverage_report.
+  class CoverageReport
+    include Enumerable
+    include Comparable
+
+    attr_reader :range, :declarations, :segments, :unmerged_segments
+
+    def initialize(range, declarations, merge: false)
+      @range, @first_addr, @last_addr =
+        self.class.normalize_range(range)
+      @merge = merge
+      @source_declarations, @declarations =
+        self.class.normalize_declarations(declarations)
+      @unmerged_segments = build_segments
+      @segments = @merge ? merge_segments(@unmerged_segments) : @unmerged_segments
+    end
+
+    def self.normalize_range(range)
+      case range
+      when IPAddr
+        network_range = range.to_range
+        first = IPAddr.new(network_range.begin.to_i, range.family)
+        last = IPAddr.new(network_range.end.to_i, range.family)
+      when Range
+        first = normalize_endpoint(range.begin)
+        last = normalize_endpoint(range.end)
+        if first.family != last.family
+          raise AddressFamilyError, "address family mismatch"
+        end
+        last = last - 1 if range.exclude_end?
+      else
+        if range.respond_to?(:to_range)
+          first = normalize_endpoint(range.to_range.begin)
+          last = normalize_endpoint(range.to_range.end)
+        else
+          ipaddr = IPAddr.new(range)
+          network_range = ipaddr.to_range
+          first = IPAddr.new(network_range.begin.to_i, ipaddr.family)
+          last = IPAddr.new(network_range.end.to_i, ipaddr.family)
+        end
+      end
+
+      if first.to_i > last.to_i
+        raise ArgumentError, "range end precedes range begin"
+      end
+
+      [first..last, first, last]
+    end
+
+    def self.normalize_endpoint(value)
+      if value.is_a?(IPAddr)
+        IPAddr.new(value.to_i, value.family)
+      else
+        IPAddr.new(value)
+      end
+    end
+
+    def self.normalize_declarations(declarations)
+      unless declarations
+        return [[], []]
+      end
+
+      list = if declarations.is_a?(Array)
+               declarations
+             elsif !declarations.is_a?(Hash) &&
+                   !declarations.is_a?(RouteDeclaration) &&
+                   declarations.respond_to?(:to_a)
+               declarations.to_a
+             else
+               [declarations]
+             end
+
+      originals = []
+      normalized = list.each_with_index.map do |declaration, index|
+        original = declaration.is_a?(RouteDeclaration) ?
+          declaration.original : declaration
+        originals << (original || declaration)
+        RouteDeclaration.from(declaration, index: index)
+      end
+
+      [originals, normalized]
+    end
+
+    def family
+      @first_addr.family
+    end
+
+    def begin_addr
+      @first_addr
+    end
+
+    def end_addr
+      @last_addr
+    end
+
+    alias first_addr begin_addr
+    alias last_addr end_addr
+
+    def each(&block)
+      segments.each(&block)
+    end
+
+    def to_ary
+      segments
+    end
+
+    def size
+      segments.size
+    end
+
+    alias length size
+
+    def empty?
+      segments.empty?
+    end
+
+    def [](key)
+      if key.is_a?(Integer)
+        segments[key]
+      else
+        hash = to_h
+        return hash[key] if hash.key?(key)
+        hash[key.to_s.to_sym]
+      end
+    end
+
+    def at(address)
+      address = self.class.normalize_endpoint(address)
+      unmerged_segments.find do |segment|
+        segment.begin_addr.to_i <= address.to_i &&
+          segment.end_addr.to_i >= address.to_i
+      end
+    end
+
+    alias for at
+    alias lookup at
+
+    def declarations_for(address)
+      segment = at(address)
+      segment ? segment.declarations : []
+    end
+
+    def uncovered?
+      unmerged_segments.any?(&:uncovered?)
+    end
+
+    def conflict?
+      conflicts.any?
+    end
+
+    alias conflicts? conflict?
+    alias has_conflicts? conflict?
+
+    def conflicts
+      unmerged_segments.select(&:conflict?)
+    end
+
+    alias ambiguous conflicts
+    alias conflict_segments conflicts
+
+    def uncovered
+      unmerged_segments.select(&:uncovered?)
+    end
+
+    alias uncovered_segments uncovered
+
+    def winners
+      unmerged_segments.map(&:winners).flatten.uniq
+    end
+
+    def rules
+      declarations
+    end
+
+    alias ranges segments
+    alias entries segments
+    alias effective_segments segments
+    alias effective_ranges segments
+
+    def source_declarations
+      @source_declarations
+    end
+
+    alias originals source_declarations
+    alias input_declarations source_declarations
+
+    def sources
+      declarations.map(&:source)
+    end
+
+    alias declaration_sources sources
+
+    def merged?
+      @segments != @unmerged_segments
+    end
+
+    alias unmerged unmerged_segments
+
+    def to_h
+      {
+        range: range,
+        begin_addr: begin_addr,
+        end_addr: end_addr,
+        segments: segments,
+        unmerged_segments: unmerged_segments,
+        declarations: declarations,
+        rules: declarations,
+        source_declarations: source_declarations,
+        conflicts: conflicts,
+        conflict: conflict?,
+        uncovered: uncovered,
+        covered: !uncovered?,
+        merged: merged?
+      }
+    end
+
+    def inspect
+      "#<#{self.class.name}: #{range} segments=#{segments.size}>"
+    end
+
+    private
+
+    def build_segments
+      first = begin_addr.to_i
+      last = end_addr.to_i
+      boundaries = [first, last + 1]
+
+      declarations.each do |declaration|
+        declaration_range = declaration.range
+        declaration_first = declaration_range.begin.to_i
+        declaration_last = declaration_range.end.to_i
+        if declaration.family != family
+          raise AddressFamilyError, "address family mismatch"
+        end
+        next if declaration_last < first || declaration_first > last
+
+        boundaries << [declaration_first, first].max
+        boundaries << [declaration_last + 1, last + 1].min
+      end
+
+      boundaries.sort!
+      boundaries.uniq!
+
+      segments = []
+      (boundaries.length - 1).times do |index|
+        segment_first = boundaries[index]
+        segment_last = boundaries[index + 1] - 1
+        next if segment_first > segment_last
+
+        covering = declarations.select do |declaration|
+          declaration_range = declaration.range
+          declaration_range.begin.to_i <= segment_first &&
+            declaration_range.end.to_i >= segment_last
+        end
+        segments << CoverageSegment.new(
+          IPAddr.new(segment_first, family),
+          IPAddr.new(segment_last, family),
+          covering,
+          family
+        )
+      end
+      segments
+    end
+
+    def merge_segments(segments)
+      segments.each_with_object([]) do |segment, merged|
+        if merged.last && merged.last.mergeable_with?(segment)
+          merged[-1] = merged.last.merge_with(segment)
+        else
+          merged << segment
+        end
+      end
+    end
+  end
+
+  Declaration = RouteDeclaration
+  CoverageDeclaration = RouteDeclaration
+  CoverageRange = CoverageSegment
+  Segment = CoverageSegment
+  RouteCoverage = CoverageReport
+  RouteCoverageReport = CoverageReport
+
   # Returns the address family of this IP address.
   attr_reader :family
 
@@ -217,6 +935,88 @@ class IPAddr
     begin_addr <= other.begin_addr && end_addr >= other.end_addr
   end
   alias === include?
+
+  # Returns a read-only IPAddr::CoverageReport for the declarations that
+  # overlap this network's range.
+  #
+  # Declarations may be IPAddr::RouteDeclaration objects, hashes, arrays, or
+  # objects with network/target/priority/source accessors.  For a hash, keys
+  # may be symbols or strings.  A declaration's +network+ (also accepted as
+  # +prefix+, +cidr+, +address+, +subnet+, or +range+) is required; +target+,
+  # +priority+, +source+, +name+, and +id+ are optional.
+  #
+  # Selection uses the highest priority first, then the longest matching
+  # prefix.  If the remaining declarations have different targets, the
+  # segment is a conflict and all of them are exposed as candidates.  If they
+  # have the same target, every declaration remains in +winners+ so distinct
+  # sources with the same name are not collapsed.
+  #
+  # By default the report keeps the exact effective boundaries.  Pass
+  # <tt>merge: true</tt> to coalesce adjacent resolved segments with the same
+  # target.  This only changes presentation: +unmerged_segments+ and
+  # +declarations+ retain the original rule facts.
+  #
+  #   declarations = [
+  #     {network: "192.0.2.0/24", target: :default, source: "base"},
+  #     {network: "192.0.2.128/25", target: :left, source: "rule-a"},
+  #     {network: "192.0.2.128/25", target: :right, source: "rule-b"},
+  #   ]
+  #   report = IPAddr.new("192.0.2.0/24").coverage_report(declarations)
+  #   report.segments[0].target   #=> :default
+  #   report.segments[1].conflict? #=> true
+  #
+  # The report neither installs nor mutates routing state.
+  def coverage_report(declarations = nil, options = nil, merge: nil, **keywords)
+    merge = merge_option(options, merge, keywords)
+    CoverageReport.new(self, declarations, merge: merge)
+  end
+
+  alias route_coverage coverage_report
+  alias route_report coverage_report
+  alias coverage coverage_report
+  alias coverage_ranges coverage_report
+  alias route_coverage_report coverage_report
+
+  class << self
+    def coverage_report(range, declarations = nil, options = nil, merge: nil, **keywords)
+      merge = merge_option(options, merge, keywords)
+      CoverageReport.new(range, declarations, merge: merge)
+    end
+
+    alias route_coverage coverage_report
+    alias route_report coverage_report
+    alias coverage coverage_report
+    alias coverage_ranges coverage_report
+    alias route_coverage_report coverage_report
+
+    private
+
+    def merge_option(options, merge, keywords)
+      if merge.nil?
+        merge = if options.is_a?(Hash)
+                  options[:merge] || options["merge"] ||
+                    options[:merge_ranges] || options["merge_ranges"] ||
+                    options[:merge_adjacent] || options["merge_adjacent"] ||
+                    options[:coalesce] || options["coalesce"]
+                elsif options == true || options == false
+                  options
+                end
+      end
+      if merge.nil?
+        merge = keywords[:merge] || keywords[:merge_ranges] ||
+          keywords[:merge_adjacent] || keywords[:coalesce]
+      end
+      !!merge
+    end
+  end
+
+  private
+
+  def merge_option(options, merge, keywords)
+    self.class.send(:merge_option, options, merge, keywords)
+  end
+
+  public
 
   # Returns the integer representation of the ipaddr.
   def to_i

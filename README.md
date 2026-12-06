@@ -46,6 +46,36 @@ ipaddr3 = IPAddr.new "192.168.2.0/24"
 p ipaddr3                   #=> #<IPAddr: IPv4:192.168.2.0/255.255.255.0>
 ```
 
+### Coverage reports
+
+`IPAddr#coverage_report` (also available as `route_coverage`, `route_report`,
+and `coverage`) checks an address range against in-memory declarations without
+installing or changing routing state:
+
+```ruby
+declarations = [
+  {network: "192.0.2.0/24", target: :default, source: "base"},
+  {network: "192.0.2.128/25", target: :left, source: "rule-left"},
+  {network: "192.0.2.128/25", target: :right, source: "rule-right"},
+]
+
+report = IPAddr.new("192.0.2.0/24").route_coverage(declarations)
+
+report.segments.each do |segment|
+  p [segment.range, segment.state, segment.target, segment.sources]
+end
+#=> [192.0.2.0..192.0.2.127, :resolved, :default, ["base"]]
+#=> [192.0.2.128..192.0.2.255, :conflict, nil, ["rule-left", "rule-right"]]
+```
+
+A higher `priority` wins before the longest matching prefix is considered.
+Conflicting declarations at the winning priority and prefix are exposed as
+`candidates`; if they have the same target, all distinct declarations remain
+available as `winners`. `merge: true` coalesces adjacent resolved segments with
+the same target for display, while `unmerged_segments` and `declarations` keep
+the original boundaries and rule facts for review. `IPAddr#include?` retains its
+existing single-network behavior.
+
 ## Alternative
 
 The [ipaddress](https://rubygems.org/gems/ipaddress) gem is a popular,
