@@ -12,6 +12,12 @@ The following classes are exposed from the root of the `pathspec` package:
 
 -	:class:`pathspec.pattern.RegexPattern`
 
+-	:class:`pathspec.roots.RootSpec`
+
+-	:class:`pathspec.roots.RootedPathSpec`
+
+-	:class:`pathspec.roots.RootedCheckResult`
+
 -	:class:`pathspec.util.RecursivePathError`
 
 The following functions are also exposed:
@@ -37,6 +43,10 @@ from .gitignore import (
 	GitIgnoreSpec)
 from .pathspec import (
 	PathSpec)
+from .roots import (
+	RootedCheckResult,
+	RootedPathSpec,
+	RootSpec)
 from .pattern import (
 	Pattern,
 	RegexPattern)
@@ -65,6 +75,9 @@ __all__ = [
 	'Pattern',
 	'RecursivePathError',
 	'RegexPattern',
+	'RootedCheckResult',
+	'RootedPathSpec',
+	'RootSpec',
 	'__author__',
 	'__copyright__',
 	'__credits__',

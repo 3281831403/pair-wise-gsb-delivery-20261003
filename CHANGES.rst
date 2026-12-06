@@ -19,6 +19,7 @@ API changes:
 
 New features:
 
+- Added optional rooted matching in `pathspec.roots` (`RootSpec`, `RootedPathSpec`, and `RootedCheckResult`). A manifest entry is attributed to the deepest declared build root (a Windows volume path such as `C:/release/pkg` or a UNC path such as `//lab/share/pkg`) using purely lexical, host-independent normalization, then evaluated against that root's `GitIgnoreSpec`. Each root declares its own case convention and either independent rules or inheritance of its nearest ancestor's rules. The result retains the original entry, the owning root, the relative name evaluated, and which rule (and pattern index) decided it. The existing `normalize_file()` and single-`PathSpec` entry points are unchanged.
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
 

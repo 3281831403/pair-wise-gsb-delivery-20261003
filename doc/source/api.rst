@@ -35,6 +35,31 @@ pathspec.gitignore
 
 	.. autoclass:: Self
 
+pathspec.roots
+--------------
+
+.. automodule:: pathspec.roots
+
+	.. autoclass:: RootSpec
+		:members:
+		:show-inheritance:
+		:special-members: __init__
+
+	.. autoclass:: RootedPathSpec
+		:members:
+		:show-inheritance:
+		:special-members: __init__
+
+	.. autoclass:: RootedCheckResult
+		:members:
+		:show-inheritance:
+
+	.. autoclass:: LexicalPath
+		:members:
+		:show-inheritance:
+
+	.. autofunction:: lex_path
+
 pathspec.backend
 ----------------
 
