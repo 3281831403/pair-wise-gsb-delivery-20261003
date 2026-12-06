@@ -33,6 +33,34 @@ See the [tutorial](https://python-json-patch.readthedocs.io/en/latest/tutorial.h
 for examples.
 Both sender and receiver must support the extension.
 
+Rebasing concurrent patches
+---------------------------
+`jsonpatch.rebase(first_patch, second_patch, base=document)` realigns a
+second patch that was created against the same base version as a first patch.
+It follows array items by identity rather than by their old index or value,
+so `copy` and `move` keep reading the item they originally referred to.
+The result is a regular patch that can be applied to the first patch's
+result:
+
+```python
+base = ['A', 'B']
+first = jsonpatch.JsonPatch([
+    {'op': 'add', 'path': '/0', 'value': 'X'},
+])
+second = jsonpatch.JsonPatch([
+    {'op': 'test', 'path': '/1', 'value': 'B'},
+    {'op': 'copy', 'from': '/0', 'path': '/-'},
+])
+rebased = jsonpatch.rebase(first, second, base=base)
+assert rebased.apply(first.apply(base)) == ['X', 'A', 'B', 'A']
+```
+
+`rebased.preview` shows the original and realigned `path`/`from` of every
+operation. If one patch deletes the item another patch reads, rebasing raises
+`JsonPatchRebaseConflict`; its `first_op`/`second_op` and
+`first_index`/`second_index` identify the operations on both sides. Ordinary
+`JsonPatch.apply()` behavior is unchanged.
+
 Type hints
 ----------
 jsonpatch ships type stubs (in the `jsonpatch-stubs` directory, as

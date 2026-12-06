@@ -4447,6 +4447,186 @@ class StandardAppendIsolationTests(unittest.TestCase):
                          {'message': 'canonical'})
 
 
+class RebaseTests(unittest.TestCase):
+
+    def test_rebases_test_and_copy_source_by_item_identity(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'add', 'path': '/0', 'value': 'X'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'test', 'path': '/1', 'value': 'B'},
+            {'op': 'copy', 'from': '/0', 'path': '/2'},
+        ])
+
+        rebased = jsonpatch.rebase(first, second, base=base)
+        self.assertEqual(rebased.patch, [
+            {'op': 'test', 'path': '/2', 'value': 'B'},
+            {'op': 'copy', 'from': '/1', 'path': '/3'},
+        ])
+        self.assertEqual(
+            rebased.apply(first.apply(base)), ['X', 'A', 'B', 'A'])
+        self.assertEqual(rebased.preview[0]['original_path'], '/1')
+        self.assertEqual(rebased.preview[0]['realigned_path'], '/2')
+        self.assertEqual(rebased.preview[1]['original_from'], '/0')
+        self.assertEqual(rebased.preview[1]['realigned_from'], '/1')
+        self.assertEqual(rebased.preview[1]['original_path'], '/2')
+        self.assertEqual(rebased.preview[1]['realigned_path'], '/3')
+
+    def test_does_not_use_an_equal_value_inserted_by_first_patch(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'add', 'path': '/0', 'value': 'A'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'test', 'path': '/1', 'value': 'B'},
+            {'op': 'copy', 'from': '/0', 'path': '/2'},
+        ])
+
+        rebased = jsonpatch.rebase(first, second, base=base)
+        self.assertEqual(rebased.patch[1]['from'], '/1')
+        self.assertEqual(
+            rebased.apply(first.apply(base)), ['A', 'A', 'B', 'A'])
+        self.assertEqual(rebased.preview[1]['original_from'], '/0')
+        self.assertEqual(rebased.preview[1]['realigned_from'], '/1')
+
+    def test_reports_both_operations_when_copy_source_was_removed(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'remove', 'path': '/0'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'copy', 'from': '/0', 'path': '/-'},
+        ])
+        saved_base = copy.deepcopy(base)
+        saved_first = copy.deepcopy(first.patch)
+        saved_second = copy.deepcopy(second.patch)
+
+        with self.assertRaises(jsonpatch.JsonPatchRebaseConflict) as caught:
+            jsonpatch.rebase(first, second, base=base)
+
+        conflict = caught.exception
+        self.assertEqual(conflict.first_index, 0)
+        self.assertEqual(conflict.second_index, 0)
+        self.assertEqual(conflict.first_op.operation,
+                         {'op': 'remove', 'path': '/0'})
+        self.assertEqual(conflict.second_op.operation,
+                         {'op': 'copy', 'from': '/0', 'path': '/-'})
+        self.assertIn("operation 0", str(conflict))
+        self.assertIn("at '/0'", str(conflict))
+        self.assertEqual(base, saved_base)
+        self.assertEqual(first.patch, saved_first)
+        self.assertEqual(second.patch, saved_second)
+
+    def test_reports_both_operations_when_move_source_was_removed(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'remove', 'path': '/0'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'move', 'from': '/0', 'path': '/-'},
+        ])
+
+        with self.assertRaises(jsonpatch.JsonPatchRebaseConflict) as caught:
+            jsonpatch.rebase(first, second, base=base)
+
+        conflict = caught.exception
+        self.assertEqual(conflict.first_index, 0)
+        self.assertEqual(conflict.second_index, 0)
+        self.assertEqual(conflict.first_op.operation,
+                         {'op': 'remove', 'path': '/0'})
+        self.assertEqual(conflict.second_op.operation,
+                         {'op': 'move', 'from': '/0', 'path': '/-'})
+
+    def test_reports_conflict_when_equal_value_replaces_removed_source(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'remove', 'path': '/0'},
+            {'op': 'add', 'path': '/0', 'value': 'A'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'copy', 'from': '/0', 'path': '/-'},
+        ])
+
+        with self.assertRaises(jsonpatch.JsonPatchRebaseConflict):
+            jsonpatch.rebase(first, second, base=base)
+
+    def test_rebases_move_source_and_destination_after_removal(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'add', 'path': '/0', 'value': 'X'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'move', 'from': '/0', 'path': '/-'},
+        ])
+
+        rebased = jsonpatch.rebase(first, second, base=base)
+        self.assertEqual(rebased.patch, [
+            {'op': 'move', 'from': '/1', 'path': '/-'},
+        ])
+        self.assertEqual(
+            rebased.apply(first.apply(base)), ['X', 'B', 'A'])
+
+    def test_follows_copy_source_moved_by_first_patch(self):
+        base = ['A', 'B', 'C']
+        first = jsonpatch.JsonPatch([
+            {'op': 'move', 'from': '/2', 'path': '/0'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'copy', 'from': '/0', 'path': '/-'},
+        ])
+
+        rebased = jsonpatch.rebase(first, second, base=base)
+        self.assertEqual(rebased.patch, [
+            {'op': 'copy', 'from': '/1', 'path': '/-'},
+        ])
+        self.assertEqual(
+            rebased.apply(first.apply(base)), ['C', 'A', 'B', 'A'])
+
+    def test_empty_rebase_has_an_empty_preview(self):
+        base = []
+        first = jsonpatch.JsonPatch([])
+        second = jsonpatch.JsonPatch([])
+
+        rebased = jsonpatch.rebase(first, second, base=base)
+        self.assertEqual(rebased.patch, [])
+        self.assertEqual(rebased.preview, [])
+        self.assertEqual(rebased.apply([]), [])
+
+    def test_base_first_and_explicit_bases_are_supported(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'add', 'path': '/0', 'value': 'X'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'copy', 'from': '/0', 'path': '/-'},
+        ])
+
+        for rebased in (
+                jsonpatch.rebase(base, first, second),
+                jsonpatch.rebase_patches(base, first, second),
+                jsonpatch.rebase(first, second,
+                                 first_base=base, second_base=base),
+                jsonpatch.realign(first, second, base=base)):
+            self.assertEqual(
+                rebased.apply(first.apply(base)), ['X', 'A', 'B', 'A'])
+
+    def test_ordinary_apply_is_not_changed(self):
+        base = ['A', 'B']
+        first = jsonpatch.JsonPatch([
+            {'op': 'add', 'path': '/0', 'value': 'X'},
+        ])
+        second = jsonpatch.JsonPatch([
+            {'op': 'test', 'path': '/1', 'value': 'B'},
+        ])
+
+        patched = first.apply(base)
+        with self.assertRaises(jsonpatch.JsonPatchTestFailed):
+            second.apply(patched, in_place=True)
+        self.assertEqual(patched, ['X', 'A', 'B'])
+        self.assertEqual(second.apply(base), ['A', 'B'])
+
+
 def load_tests(loader, tests, pattern):
     """ Adds the doctests of jsonpatch to the tests of this module """
     tests.addTests(doctest.DocTestSuite(jsonpatch))

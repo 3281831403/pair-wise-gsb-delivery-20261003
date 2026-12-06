@@ -564,3 +564,45 @@ diff behavior. ``optimization=False`` disables moves but retains suffix
 detection. ``generate_test_ops=True`` also tests the original string before
 appending. As with custom operations, ``in_place=True, atomic=True`` uses
 the existing copy-based rollback fallback.
+
+
+Rebasing patches made against the same base
+-------------------------------------------
+
+Two independent patches can be created from the same document version. The
+second patch cannot simply be applied to the first patch's result when the
+first patch changed array positions. :func:`jsonpatch.rebase` maps the second
+patch's paths to the first result by following array items themselves, not
+their old indices or equal values.
+
+.. code-block:: python
+
+    >>> base = ['A', 'B']
+    >>> first = jsonpatch.JsonPatch([
+    ...     {'op': 'add', 'path': '/0', 'value': 'X'},
+    ... ])
+    >>> second = jsonpatch.JsonPatch([
+    ...     {'op': 'test', 'path': '/1', 'value': 'B'},
+    ...     {'op': 'copy', 'from': '/0', 'path': '/-'},
+    ... ])
+    >>> rebased = jsonpatch.rebase(first, second, base=base)
+    >>> rebased.patch
+    [{'op': 'test', 'path': '/2', 'value': 'B'}, {'op': 'copy', 'from': '/1', 'path': '/-'}]
+    >>> rebased.apply(first.apply(base))
+    ['X', 'A', 'B', 'A']
+
+The original test still checks the original ``B``, and the copy still reads
+the original ``A``. ``rebased.preview`` contains both the original and
+realigned ``path``/``from`` members:
+
+.. code-block:: python
+
+    >>> rebased.preview[1]['original_from'], rebased.preview[1]['realigned_from']
+    ('/0', '/1')
+
+If the first patch removed the item a second-patch ``copy`` or ``move`` read,
+rebasing raises :class:`jsonpatch.JsonPatchRebaseConflict`. The exception's
+``first_op``, ``second_op``, ``first_index`` and ``second_index`` locate the
+operations on both sides. A successful result is an ordinary
+``JsonPatch`` subclass, so normal :meth:`jsonpatch.JsonPatch.apply` behavior
+and ordinary sequential patch application remain separate.

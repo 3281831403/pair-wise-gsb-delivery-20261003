@@ -48,6 +48,9 @@ from jsonpointer import JsonPointer, JsonPointerException
 _ST_ADD = 0
 _ST_REMOVE = 1
 
+# Distinguishes an omitted argument from a JSON null document.
+_UNSET = object()
+
 # Up to which product of their lengths DiffBuilder matches up all equal items
 # of two lists
 _EXACT_MATCH_LIMIT = 500 ** 2
@@ -114,6 +117,41 @@ class JsonPatchPathNotFound(JsonPatchConflict):
 
 class JsonPatchTestFailed(JsonPatchException, AssertionError):
     """ A Test operation failed """
+
+
+class JsonPatchRebaseConflict(JsonPatchConflict):
+    """Raised when a patch cannot be rebased onto another patch.
+
+    Both operations are exposed for diagnostics: ``first_op`` is the
+    operation in the patch whose base is being kept, and ``second_op`` is the
+    operation being rebased. Their zero-based positions are available as
+    ``first_index`` and ``second_index``.
+    """
+
+    def __init__(self, *args, first_op=None, second_op=None,
+                 first_index=None, second_index=None, path=None,
+                 from_path=None, **kwargs):
+        super().__init__(*args, op=second_op, **kwargs)
+        self.first_op = first_op
+        self.second_op = second_op
+        self.left_op = first_op
+        self.right_op = second_op
+        self.first_operation = getattr(first_op, 'operation', first_op)
+        self.second_operation = getattr(second_op, 'operation', second_op)
+        self.left_operation = self.first_operation
+        self.right_operation = self.second_operation
+        self.first_index = first_index
+        self.second_index = second_index
+        self.left_index = first_index
+        self.right_index = second_index
+        self.path = path
+        self.from_path = from_path
+        self.first_path = getattr(first_op, 'location', None)
+        self.second_path = getattr(second_op, 'location', None)
+
+
+JsonPatchRealignConflict = JsonPatchRebaseConflict
+RebaseConflict = JsonPatchRebaseConflict
 
 
 def multidict(ordered_pairs):
@@ -892,6 +930,295 @@ def _supports_journal(operation):
     return True
 
 
+class _UIDAllocator:
+    def __init__(self):
+        self.next = 0
+
+    def allocate(self):
+        uid = self.next
+        self.next += 1
+        return uid
+
+
+class _TrackedNode:
+    """The position-independent identity of one value in a document.
+
+    Only the shape of arrays and objects is kept. JSON Patch rebasing needs
+    the identities of items, not their values, so equal values never become
+    interchangeable.
+    """
+
+    __slots__ = ('uid', 'kind', 'children', 'parent', 'key')
+
+    def __init__(self, uid, kind):
+        self.uid = uid
+        self.kind = kind
+        self.children = {} if kind == 'map' else [] if kind == 'seq' else None
+        self.parent = None
+        self.key = None
+
+    def path_parts(self):
+        parts = []
+        node = self
+        while node.parent is not None:
+            parts.append(node.key)
+            node = node.parent
+        return tuple(reversed(parts))
+
+
+def _tracked_tree(value, uids):
+    if isinstance(value, Mapping):
+        node = _TrackedNode(uids.allocate(), 'map')
+        for key, child in value.items():
+            item = _tracked_tree(child, uids)
+            item.parent = node
+            item.key = key
+            node.children[key] = item
+    elif isinstance(value, Sequence) and not isinstance(
+            value, (str, bytes, bytearray)):
+        node = _TrackedNode(uids.allocate(), 'seq')
+        for index, child in enumerate(value):
+            item = _tracked_tree(child, uids)
+            item.parent = node
+            item.key = index
+            node.children.append(item)
+    else:
+        node = _TrackedNode(uids.allocate(), 'scalar')
+    return node
+
+
+def _clone_tracked_tree(node, uids, preserve_uids):
+    clone = _TrackedNode(node.uid if preserve_uids else uids.allocate(),
+                         node.kind)
+    if node.kind == 'map':
+        for key, child in node.children.items():
+            item = _clone_tracked_tree(child, uids, preserve_uids)
+            item.parent = clone
+            item.key = key
+            clone.children[key] = item
+    elif node.kind == 'seq':
+        for index, child in enumerate(node.children):
+            item = _clone_tracked_tree(child, uids, preserve_uids)
+            item.parent = clone
+            item.key = index
+            clone.children.append(item)
+    return clone
+
+
+def _sequence_index(part, length, allow_end=False):
+    if part == '-':
+        if allow_end:
+            return length
+        raise JsonPatchConflict("invalid array index '-'")
+    try:
+        index = int(part)
+    except (TypeError, ValueError):
+        raise JsonPatchConflict("invalid array index '{0}'".format(part))
+    if index < 0 or index > length or (not allow_end and index == length):
+        raise JsonPatchConflict("can't access outside of list")
+    return index
+
+
+class _TrackedModel:
+    """A mutable, identity-preserving skeleton of a JSON document."""
+
+    def __init__(self, root, uids, pointer_cls):
+        self.root = root
+        self.uids = uids
+        self.pointer_cls = pointer_cls
+        self.removed_by = {}
+        self.by_uid = {}
+        self._register(root)
+
+    @classmethod
+    def from_value(cls, value, uids, pointer_cls):
+        return cls(_tracked_tree(value, uids), uids, pointer_cls)
+
+    def clone(self):
+        return _TrackedModel(
+            _clone_tracked_tree(self.root, self.uids, True),
+            self.uids, self.pointer_cls)
+
+    def _register(self, node):
+        self.by_uid[node.uid] = node
+        if node.kind == 'map':
+            for child in node.children.values():
+                self._register(child)
+        elif node.kind == 'seq':
+            for child in node.children:
+                self._register(child)
+
+    def _unregister(self, node):
+        self.by_uid.pop(node.uid, None)
+        if node.kind == 'map':
+            for child in node.children.values():
+                self._unregister(child)
+        elif node.kind == 'seq':
+            for child in node.children:
+                self._unregister(child)
+
+    def _record_removed(self, node, op, index, skip_uid=None):
+        if node.uid != skip_uid:
+            self.removed_by.setdefault(node.uid, (op, index))
+        if node.kind == 'map':
+            for child in node.children.values():
+                self._record_removed(child, op, index, skip_uid)
+        elif node.kind == 'seq':
+            for child in node.children:
+                self._record_removed(child, op, index, skip_uid)
+
+    def path_for(self, node):
+        return node.path_parts()
+
+    def resolve(self, parts):
+        node = self.root
+        for part in parts:
+            if node.kind == 'map':
+                try:
+                    node = node.children[part]
+                except KeyError:
+                    raise JsonPatchPathNotFound(
+                        "can't resolve object member '{0}'".format(part))
+            elif node.kind == 'seq':
+                index = _sequence_index(part, len(node.children))
+                node = node.children[index]
+            else:
+                raise JsonPatchConflict(
+                    "can't resolve a part inside a scalar value")
+        return node
+
+    def _child_slot(self, parent, part, allow_end=False):
+        if parent.kind == 'map':
+            return part
+        if parent.kind == 'seq':
+            return _sequence_index(part, len(parent.children), allow_end)
+        raise JsonPatchConflict(
+            "can't resolve a part inside a scalar value")
+
+    def resolve_parent(self, parts, allow_end=False):
+        parent = self.resolve(parts[:-1])
+        return parent, self._child_slot(parent, parts[-1], allow_end)
+
+    def _attach(self, parent, key, node, replace_uid=None, op=None,
+                op_index=None, overwrite_identity=None):
+        if parent.kind == 'map':
+            old = parent.children.get(key)
+            if old is not None:
+                self._unregister(old)
+                if overwrite_identity == 'new':
+                    self._record_removed(old, op, op_index)
+                else:
+                    self._record_removed(old, op, op_index, skip_uid=old.uid)
+                    if replace_uid is not None:
+                        node.uid = old.uid
+            parent.children[key] = node
+        elif parent.kind == 'seq':
+            length = len(parent.children)
+            if key < 0 or key > length:
+                raise JsonPatchConflict("can't insert outside of list")
+            parent.children.insert(key, node)
+            for index in range(key + 1, len(parent.children)):
+                parent.children[index].key = index
+        else:
+            raise JsonPatchConflict(
+                "can't add a child to a scalar value")
+        node.parent = parent
+        node.key = key
+        self._register(node)
+        return node
+
+    def _detach(self, node, op=None, op_index=None, record=True):
+        parent = node.parent
+        key = node.key
+        if parent is None:
+            raise JsonPatchConflict("can't remove the whole document")
+        if parent.kind == 'map':
+            del parent.children[key]
+        else:
+            del parent.children[key]
+            for index in range(key, len(parent.children)):
+                parent.children[index].key = index
+        self._unregister(node)
+        if record:
+            self._record_removed(node, op, op_index)
+        node.parent = None
+        node.key = None
+        return node
+
+    def add_value(self, parts, value, op, op_index):
+        node = _tracked_tree(value, self.uids)
+        return self.add_node(parts, node, op, op_index)
+
+    def add_node(self, parts, node, op, op_index, overwrite_identity='keep'):
+        if not parts:
+            return self._replace_root(node, op, op_index, preserve_uid=True)
+        parent, key = self.resolve_parent(parts, allow_end=True)
+        return self._attach(parent, key, node, replace_uid=key,
+                            op=op, op_index=op_index,
+                            overwrite_identity=overwrite_identity)
+
+    def _replace_root(self, node, op, op_index, preserve_uid):
+        old = self.root
+        self._unregister(old)
+        self._record_removed(old, op, op_index,
+                             skip_uid=old.uid if preserve_uid else None)
+        if preserve_uid:
+            node.uid = old.uid
+        node.parent = None
+        node.key = None
+        self.root = node
+        self._register(node)
+        return node
+
+    def replace_value(self, parts, value, op, op_index):
+        node = _tracked_tree(value, self.uids)
+        return self.replace_node(parts, node, op, op_index)
+
+    def replace_node(self, parts, node, op, op_index):
+        if not parts:
+            return self._replace_root(node, op, op_index, preserve_uid=True)
+        old = self.resolve(parts)
+        return self._replace_node(old, node, op, op_index)
+
+    def _replace_node(self, old, node, op, op_index):
+        parent = old.parent
+        key = old.key
+        self._unregister(old)
+        self._record_removed(old, op, op_index, skip_uid=old.uid)
+        node.uid = old.uid
+        node.parent = parent
+        node.key = key
+        if parent.kind == 'map':
+            parent.children[key] = node
+        else:
+            parent.children[key] = node
+        self._register(node)
+        return node
+
+    def remove(self, parts, op, op_index):
+        node = self.resolve(parts)
+        return self._detach(node, op, op_index)
+
+    def move(self, from_parts, path_parts, op, op_index):
+        if path_parts != from_parts and \
+                path_parts[:len(from_parts)] == from_parts and \
+                len(path_parts) > len(from_parts):
+            raise JsonPatchConflict(
+                'Cannot move values into their own children')
+        node = self.resolve(from_parts)
+        if path_parts == from_parts:
+            return node
+        self._detach(node, op, op_index, record=False)
+        parent, key = self.resolve_parent(path_parts, allow_end=True)
+        return self._attach(parent, key, node, op=op, op_index=op_index,
+                            overwrite_identity='new')
+
+    def copy(self, from_parts, path_parts, op, op_index):
+        source = self.resolve(from_parts)
+        node = _clone_tracked_tree(source, self.uids, False)
+        return self.add_node(path_parts, node, op, op_index)
+
+
 class JsonPatch:
     """A JSON Patch is an iterable of Patch Operations.
 
@@ -1093,6 +1420,22 @@ class JsonPatch:
         json_dumper = dumps or self.json_dumper
         return json_dumper(self.patch)
 
+    def rebase(self, other, base=_UNSET, **kwargs):
+        """Rebases ``other`` onto this patch. See :func:`rebase`."""
+        return globals()['rebase'](self, other, base=base, **kwargs)
+
+    def rebase_onto(self, onto, base=_UNSET, **kwargs):
+        """Rebases this patch onto ``onto``. See :func:`rebase`."""
+        return globals()['rebase'](onto, self, base=base, **kwargs)
+
+    def realign(self, other, base=_UNSET, **kwargs):
+        """Alias of :meth:`rebase`."""
+        return self.rebase(other, base=base, **kwargs)
+
+    def realign_onto(self, onto, base=_UNSET, **kwargs):
+        """Alias of :meth:`rebase_onto`."""
+        return self.rebase_onto(onto, base=base, **kwargs)
+
     @property
     def _ops(self):
         return tuple(map(self._get_operation, self.patch))
@@ -1207,6 +1550,554 @@ class JsonPatchWithAppend(JsonPatch):
         builder._compare_values((), None, src, dst)
         ops = _json_copy(list(builder.execute()))
         return cls(ops, pointer_cls=pointer_cls)
+
+
+class RebasedPatch(JsonPatch):
+    """A patch produced by :func:`rebase`, applicable like any ``JsonPatch``.
+
+    ``preview`` describes every operation before and after realignment. It is
+    informational metadata; ``list(rebased)`` and ``rebased.apply(doc)`` use
+    only the ordinary rebased operations.
+    """
+
+    def __init__(self, patch, preview, first_patch, second_patch,
+                 first_base, second_base, pointer_cls=JsonPointer):
+        super().__init__(patch, pointer_cls=pointer_cls)
+        self.preview = preview
+        self.previews = self.preview
+        self.first_patch = first_patch
+        self.second_patch = second_patch
+        self.first_base = first_base
+        self.second_base = second_base
+        self.rebased_operations = self.patch
+        self.realigned_operations = self.patch
+        self.actual_operations = self.patch
+        self.preview_operations = self.patch
+        self.original_operations = copy.deepcopy(second_patch.patch)
+        self.changes = self.preview
+
+    def as_patch(self):
+        """Returns this result as a plain :class:`JsonPatch`."""
+        return JsonPatch(self.patch, pointer_cls=self.pointer_cls)
+
+
+class _Rebaser:
+    def __init__(self, first_patch, second_patch, first_base, second_base):
+        self.first_patch = first_patch
+        self.second_patch = second_patch
+        self.first_base = first_base
+        self.second_base = second_base
+        self.first_pointer_cls = first_patch.pointer_cls
+        self.second_pointer_cls = second_patch.pointer_cls
+        self.uids = _UIDAllocator()
+        self.second_model = _TrackedModel.from_value(
+            second_base, self.uids, self.second_pointer_cls)
+        self.target_model = self.second_model.clone()
+        self.first_ops = first_patch._ops
+        self.second_ops = second_patch._ops
+        self.preview = []
+        self.rebased_ops = []
+
+    def _parts(self, path, pointer_cls):
+        if isinstance(path, pointer_cls):
+            return path.parts
+        return pointer_cls(path).parts
+
+    def _first_parts(self, path):
+        return self._parts(path, self.first_pointer_cls)
+
+    def _second_parts(self, path):
+        return self._parts(path, self.second_pointer_cls)
+
+    def _path(self, parts):
+        return path_join(parts, self.second_pointer_cls)
+
+    def _first_pass(self):
+        for index, operation in enumerate(self.first_ops):
+            op = operation.operation
+            name = op['op']
+            parts = self._first_parts(op['path'])
+            if name == 'add':
+                self.target_model.add_value(
+                    parts, op['value'], operation, index)
+            elif name == 'remove':
+                self.target_model.remove(parts, operation, index)
+            elif name == 'replace':
+                self.target_model.replace_value(
+                    parts, op['value'], operation, index)
+            elif name == 'test':
+                self.target_model.resolve(parts)
+            elif name == 'copy':
+                from_parts = self._first_parts(op['from'])
+                self.target_model.copy(
+                    from_parts, parts, operation, index)
+            elif name == 'move':
+                from_parts = self._first_parts(op['from'])
+                self.target_model.move(
+                    from_parts, parts, operation, index)
+            elif name == 'append':
+                self.target_model.resolve(parts)
+            else:
+                raise InvalidJsonPatch(
+                    "Unknown operation {0!r}".format(name), op=operation)
+
+    def _missing_conflict(self, source_node, path, from_path, op_index,
+                          operation, parent=False):
+        removal = self.target_model.removed_by.get(source_node.uid)
+        if removal is None and source_node.parent is not None:
+            removal = self.target_model.removed_by.get(
+                source_node.parent.uid)
+        first_op, first_index = removal if removal is not None else (
+            None, None)
+        location = self._path(source_node.path_parts())
+        detail = "at '{0}'".format(location)
+        if parent:
+            detail = "inside '{0}'".format(location)
+        message = (
+            "cannot rebase operation {0} ({1} '{2}'): the source item {3} "
+            "is not present after the first patch".format(
+                op_index, operation.operation['op'], path, detail))
+        if first_op is not None:
+            first_location = getattr(first_op, 'location', None)
+            message += " (removed by operation {0} at '{1}')".format(
+                first_index, first_location)
+        raise JsonPatchRebaseConflict(
+            message, first_op=first_op, second_op=operation,
+            first_index=first_index, second_index=op_index,
+            path=path, from_path=from_path)
+
+    def _map_existing(self, parts, path, from_path, op_index, operation):
+        try:
+            source = self.second_model.resolve(parts)
+        except JsonPatchConflict as ex:
+            raise JsonPatchRebaseConflict(
+                "cannot rebase operation {0} ({1} '{2}'): {3}".format(
+                    op_index, operation.operation['op'], path, ex),
+                second_op=operation, second_index=op_index, path=path,
+                from_path=from_path)
+        target = self.target_model.by_uid.get(source.uid)
+        if target is None:
+            self._missing_conflict(
+                source, path, from_path, op_index, operation)
+        return target.path_parts()
+
+    def _map_insert_path(self, parts, path, from_path, op_index, operation):
+        if not parts:
+            return ()
+        try:
+            source_parent = self.second_model.resolve(parts[:-1])
+        except JsonPatchConflict as ex:
+            raise JsonPatchRebaseConflict(
+                "cannot rebase operation {0} ({1} '{2}'): {3}".format(
+                    op_index, operation.operation['op'], path, ex),
+                second_op=operation, second_index=op_index, path=path,
+                from_path=from_path)
+        target_parent = self.target_model.by_uid.get(source_parent.uid)
+        if target_parent is None:
+            self._missing_conflict(
+                source_parent, path, from_path, op_index, operation,
+                parent=True)
+        if source_parent.kind != target_parent.kind:
+            raise JsonPatchRebaseConflict(
+                "cannot rebase operation {0} ({1} '{2}'): container at "
+                "'{3}' changed type".format(
+                    op_index, operation.operation['op'], path,
+                    self._path(source_parent.path_parts())),
+                first_op=None, second_op=operation, second_index=op_index,
+                path=path, from_path=from_path)
+
+        target_prefix = target_parent.path_parts()
+        key = parts[-1]
+        if source_parent.kind == 'map':
+            return target_prefix + (key,)
+
+        index = _sequence_index(
+            key, len(source_parent.children), allow_end=True)
+        if key == '-':
+            return target_prefix + ('-',)
+        if index < len(source_parent.children):
+            anchor = source_parent.children[index]
+            target_anchor = self.target_model.by_uid.get(anchor.uid)
+            if target_anchor is not None:
+                return target_prefix + (
+                    target_parent.children.index(target_anchor),)
+            for later in source_parent.children[index + 1:]:
+                target_later = self.target_model.by_uid.get(later.uid)
+                if target_later is not None:
+                    return target_prefix + (
+                        target_parent.children.index(target_later),)
+        return target_prefix + (len(target_parent.children),)
+
+    def _new_operation(self, operation, path=None, from_path=None):
+        op = copy.deepcopy(operation.operation)
+        if path is not None:
+            op['path'] = self._path(path)
+        if from_path is not None:
+            op['from'] = self._path(from_path)
+        return op
+
+    def _record_preview(self, index, operation, rebased):
+        original_path = operation.operation.get('path')
+        original_from = operation.operation.get('from')
+        rebased_path = rebased.get('path')
+        rebased_from = rebased.get('from')
+        entry = {
+            'index': index,
+            'operation': copy.deepcopy(operation.operation),
+            'rebased': copy.deepcopy(rebased),
+            'path': original_path,
+            'from': original_from,
+            'original_path': original_path,
+            'original_from': original_from,
+            'new_path': rebased_path,
+            'new_from': rebased_from,
+            'actual_path': rebased_path,
+            'actual_from': rebased_from,
+            'realigned_path': rebased_path,
+            'realigned_from': rebased_from,
+            'rebased_path': rebased_path,
+            'rebased_from': rebased_from,
+            'original_destination': original_path,
+            'actual_destination': rebased_path,
+            'realigned_destination': rebased_path,
+            'original_source': original_from,
+            'actual_source': rebased_from,
+            'realigned_source': rebased_from,
+            'destination_path': original_path,
+            'source_path': original_from,
+            'original': {
+                'path': original_path,
+                'from': original_from,
+            },
+            'actual': {
+                'path': rebased_path,
+                'from': rebased_from,
+            },
+            'realigned': {
+                'path': rebased_path,
+                'from': rebased_from,
+            },
+        }
+        self.preview.append(entry)
+
+    def _run_add(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        parts = self._second_parts(path)
+        mapped_path = self._map_insert_path(
+            parts, path, None, index, operation)
+        rebased = self._new_operation(operation, path=mapped_path)
+        node = self.second_model.add_value(
+            parts, op['value'], operation, index)
+        target_node = _clone_tracked_tree(node, self.uids, True)
+        self.target_model.add_node(
+            mapped_path, target_node, operation, index)
+        return rebased
+
+    def _run_remove(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        parts = self._second_parts(path)
+        mapped_path = self._map_existing(
+            parts, path, None, index, operation)
+        rebased = self._new_operation(operation, path=mapped_path)
+        self.second_model.remove(parts, operation, index)
+        self.target_model.remove(mapped_path, operation, index)
+        return rebased
+
+    def _run_replace(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        parts = self._second_parts(path)
+        mapped_path = self._map_existing(
+            parts, path, None, index, operation)
+        rebased = self._new_operation(operation, path=mapped_path)
+        node = self.second_model.replace_value(
+            parts, op['value'], operation, index)
+        target_node = _clone_tracked_tree(node, self.uids, True)
+        self.target_model.replace_node(
+            mapped_path, target_node, operation, index)
+        return rebased
+
+    def _run_test(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        parts = self._second_parts(path)
+        mapped_path = self._map_existing(
+            parts, path, None, index, operation)
+        return self._new_operation(operation, path=mapped_path)
+
+    def _run_copy(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        from_path = op['from']
+        parts = self._second_parts(path)
+        from_parts = self._second_parts(from_path)
+        mapped_path = self._map_insert_path(
+            parts, path, from_path, index, operation)
+        mapped_from = self._map_existing(
+            from_parts, from_path, from_path, index, operation)
+        rebased = self._new_operation(
+            operation, path=mapped_path, from_path=mapped_from)
+        node = self.second_model.copy(
+            from_parts, parts, operation, index)
+        target_node = _clone_tracked_tree(node, self.uids, True)
+        self.target_model.add_node(
+            mapped_path, target_node, operation, index)
+        return rebased
+
+    def _run_move(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        from_path = op['from']
+        parts = self._second_parts(path)
+        from_parts = self._second_parts(from_path)
+
+        if parts != from_parts and \
+                parts[:len(from_parts)] == from_parts and \
+                len(parts) > len(from_parts):
+            raise JsonPatchRebaseConflict(
+                "cannot rebase move into its own children",
+                second_op=operation, second_index=index, path=path,
+                from_path=from_path)
+
+        mapped_from = self._map_existing(
+            from_parts, from_path, from_path, index, operation)
+        if parts == from_parts:
+            rebased = self._new_operation(
+                operation, path=mapped_from, from_path=mapped_from)
+            return rebased
+
+        source_node = self.second_model.resolve(from_parts)
+        target_node = self.target_model.by_uid.get(source_node.uid)
+        if target_node is None:
+            self._missing_conflict(
+                source_node, from_path, from_path, index, operation)
+
+        self.second_model._detach(source_node, operation, index, False)
+        self.target_model._detach(target_node, operation, index, False)
+
+        mapped_path = self._map_insert_path(
+            parts, path, from_path, index, operation)
+        self.second_model.resolve_parent(parts, allow_end=True)
+        self.second_model.add_node(
+            parts, source_node, operation, index,
+            overwrite_identity='new')
+        self.target_model.add_node(
+            mapped_path, target_node, operation, index,
+            overwrite_identity='new')
+        return self._new_operation(
+            operation, path=mapped_path, from_path=mapped_from)
+
+    def _run_append(self, index, operation):
+        op = operation.operation
+        path = op['path']
+        parts = self._second_parts(path)
+        mapped_path = self._map_existing(
+            parts, path, None, index, operation)
+        return self._new_operation(operation, path=mapped_path)
+
+    def run(self):
+        self._first_pass()
+        for index, operation in enumerate(self.second_ops):
+            name = operation.operation['op']
+            if name == 'add':
+                rebased = self._run_add(index, operation)
+            elif name == 'remove':
+                rebased = self._run_remove(index, operation)
+            elif name == 'replace':
+                rebased = self._run_replace(index, operation)
+            elif name == 'test':
+                rebased = self._run_test(index, operation)
+            elif name == 'copy':
+                rebased = self._run_copy(index, operation)
+            elif name == 'move':
+                rebased = self._run_move(index, operation)
+            elif name == 'append':
+                rebased = self._run_append(index, operation)
+            else:
+                raise InvalidJsonPatch(
+                    "Unknown operation {0!r}".format(name), op=operation)
+            self._record_preview(index, operation, rebased)
+            self.rebased_ops.append(rebased)
+        return _jsonpatch_rebase_result(
+            self.rebased_ops, self.preview, self.first_patch,
+            self.second_patch, self.first_base, self.second_base,
+            self.second_pointer_cls)
+
+
+RebaseResult = RebasedPatch
+PatchRebaseResult = RebasedPatch
+
+
+def _jsonpatch_rebase_result(operations, preview, first_patch, second_patch,
+                             first_base, second_base, pointer_cls):
+    return RebasedPatch(
+        operations, preview, first_patch, second_patch,
+        first_base, second_base, pointer_cls=pointer_cls)
+
+
+def _patches_equal(first, second):
+    return _json_equal(_json_copy(first), _json_copy(second))
+
+
+def _looks_like_patch(value):
+    if isinstance(value, JsonPatch):
+        return True
+    if isinstance(value, (str, bytes, Mapping)) or \
+            not isinstance(value, Sequence):
+        return False
+    if not value:
+        return False
+    operation_names = {
+        'add', 'remove', 'replace', 'move', 'copy', 'test', 'append',
+    }
+    return all(isinstance(operation, Mapping) and
+               operation.get('op') in operation_names and
+               'path' in operation
+               for operation in value)
+
+
+def _could_be_patch(value):
+    if isinstance(value, JsonPatch):
+        return True
+    if isinstance(value, Sequence) and not isinstance(
+            value, (str, bytes, Mapping)) and not value:
+        return True
+    return _looks_like_patch(value)
+
+
+def rebase(first_patch=_UNSET, second_patch=_UNSET, base=_UNSET, *,
+           first_base=_UNSET, second_base=_UNSET, preview=True,
+           return_preview=False, first=None, second=None, patch=None,
+           onto=None):
+    """Rebases ``second_patch`` from a shared base onto ``first_patch``.
+
+    Both patches are declared against the same original document, either
+    through ``base`` or through equal ``first_base`` and ``second_base``
+    values. The returned :class:`RebasedPatch` is an ordinary ``JsonPatch``
+    that can be applied to the result of ``first_patch``.
+
+    Array items are followed by identity, not by their value or their old
+    index. Consequently, equal values inserted by the first patch are never
+    selected as a replacement source for a ``copy`` or ``move``. If the item
+    a second-patch operation refers to was removed by the first patch, a
+    :class:`JsonPatchRebaseConflict` identifies both operations.
+
+    >>> base = ['A', 'B']
+    >>> first = JsonPatch([{'op': 'add', 'path': '/0', 'value': 'X'}])
+    >>> second = JsonPatch([
+    ...     {'op': 'test', 'path': '/1', 'value': 'B'},
+    ...     {'op': 'copy', 'from': '/0', 'path': '/-'},
+    ... ])
+    >>> rebased = rebase(first, second, base=base)
+    >>> rebased.apply(first.apply(base))
+    ['X', 'A', 'B', 'A']
+
+    With ``preview=True`` (the default), ``rebased.preview`` records the
+    original and realigned ``path``/``from`` members of every operation.
+    With ``return_preview=True``, a ``(patch, preview)`` pair is returned.
+    """
+    if first is not None and base is _UNSET and first_patch is not _UNSET \
+            and not isinstance(first_patch, JsonPatch):
+        # Also accept rebase(base, first=first_patch, second=second_patch).
+        base = first_patch
+        first_patch = first
+    elif first_patch is _UNSET and first is not None:
+        first_patch = first
+    if first_patch is _UNSET and second_patch is _UNSET and patch is not None:
+        first_patch, second_patch = onto, patch
+    elif second_patch is _UNSET and onto is not None and \
+            first_patch is not _UNSET:
+        first_patch, second_patch = onto, first_patch
+    elif second_patch is _UNSET:
+        second_patch = second if second is not None else patch
+    if onto is not None and first_patch is _UNSET:
+        first_patch = onto
+
+    if first_patch is not _UNSET and not isinstance(first_patch, JsonPatch):
+        # Also accept rebase(base, first_patch, second_patch).
+        if isinstance(second_patch, JsonPatch) and \
+                isinstance(base, JsonPatch):
+            first_patch, second_patch, base = (
+                second_patch, base, first_patch)
+        elif _could_be_patch(second_patch) and \
+                _could_be_patch(base) and \
+                not _could_be_patch(first_patch):
+            first_patch, second_patch, base = (
+                second_patch, base, first_patch)
+    if first_patch is _UNSET or second_patch is _UNSET:
+        raise TypeError("rebase() requires first_patch and second_patch")
+    if isinstance(first_patch, (str, bytes, bytearray)):
+        first_patch = JsonPatch.from_string(first_patch)
+    if isinstance(second_patch, (str, bytes, bytearray)):
+        second_patch = JsonPatch.from_string(second_patch)
+    if not isinstance(first_patch, JsonPatch) or \
+            not isinstance(second_patch, JsonPatch):
+        first_patch = JsonPatch(first_patch)
+        second_patch = JsonPatch(second_patch)
+
+    if first_base is not _UNSET and second_base is not _UNSET:
+        if not _patches_equal(first_base, second_base):
+            raise JsonPatchRebaseConflict(
+                "first_base and second_base are not the same document")
+        declared_base = first_base
+    elif first_base is not _UNSET:
+        declared_base = first_base
+    elif second_base is not _UNSET:
+        declared_base = second_base
+    else:
+        declared_base = base
+    if declared_base is _UNSET:
+        raise TypeError(
+            "rebase() requires base, first_base, or second_base")
+    if base is not _UNSET and not _patches_equal(declared_base, base):
+        raise JsonPatchRebaseConflict(
+            "the declared patch base does not match base")
+
+    result = _Rebaser(
+        first_patch, second_patch, declared_base, declared_base).run()
+    if not preview:
+        result.preview = []
+        result.previews = result.preview
+        result.changes = result.preview
+    if return_preview:
+        return result, result.preview
+    return result
+
+
+rebase_patch = rebase
+
+
+def rebase_patches(base=_UNSET, first_patch=_UNSET, second_patch=_UNSET,
+                   **kwargs):
+    """Rebases ``second_patch`` onto ``first_patch`` with a declared base."""
+    if first_patch is _UNSET and 'first' in kwargs:
+        first_patch = kwargs.pop('first')
+    if second_patch is _UNSET and 'second' in kwargs:
+        second_patch = kwargs.pop('second')
+    return rebase(first_patch, second_patch, base=base, **kwargs)
+
+
+realign = rebase
+realign_patch = rebase
+
+
+def realign_patches(base=_UNSET, first_patch=_UNSET, second_patch=_UNSET,
+                    **kwargs):
+    """Alias of :func:`rebase_patches`."""
+    return rebase_patches(base, first_patch, second_patch, **kwargs)
+
+
+def preview_rebase(first_patch=_UNSET, second_patch=_UNSET, base=_UNSET,
+                   **kwargs):
+    """Returns only the realignment preview produced by :func:`rebase`."""
+    return rebase(first_patch, second_patch, base=base,
+                  return_preview=True, **kwargs)[1]
+
+
+rebase_preview = preview_rebase
+realign_preview = preview_rebase
 
 
 class DiffBuilder:

@@ -38,6 +38,36 @@ class InvalidJsonPatch(JsonPatchException): ...
 class JsonPatchConflict(JsonPatchException): ...
 class JsonPatchPathNotFound(JsonPatchConflict): ...
 class JsonPatchTestFailed(JsonPatchException, AssertionError): ...
+class JsonPatchRebaseConflict(JsonPatchConflict):
+    first_op: PatchOperation | None
+    second_op: PatchOperation | None
+    left_op: PatchOperation | None
+    right_op: PatchOperation | None
+    first_operation: dict[str, Any] | None
+    second_operation: dict[str, Any] | None
+    left_operation: dict[str, Any] | None
+    right_operation: dict[str, Any] | None
+    first_index: int | None
+    second_index: int | None
+    left_index: int | None
+    right_index: int | None
+    path: str | None
+    from_path: str | None
+    first_path: str | None
+    second_path: str | None
+    def __init__(
+        self,
+        *args: object,
+        first_op: PatchOperation | None = ...,
+        second_op: PatchOperation | None = ...,
+        first_index: int | None = ...,
+        second_index: int | None = ...,
+        path: str | None = ...,
+        from_path: str | None = ...,
+        **kwargs: Any,
+    ) -> None: ...
+JsonPatchRealignConflict = JsonPatchRebaseConflict
+RebaseConflict = JsonPatchRebaseConflict
 
 def multidict(ordered_pairs: Iterable[tuple[str, Any]]) -> dict[str, Any]: ...
 def apply_patch(
@@ -121,9 +151,147 @@ class JsonPatch:
         generate_test_ops: bool = False,
     ) -> Self: ...
     def to_string(self, dumps: Callable[[Any], str] | None = None) -> str: ...
+    def rebase(
+        self,
+        other: JsonPatch,
+        base: Any = ...,
+        **kwargs: Any,
+    ) -> Any: ...
+    def rebase_onto(
+        self,
+        onto: JsonPatch,
+        base: Any = ...,
+        **kwargs: Any,
+    ) -> Any: ...
+    def realign(
+        self,
+        other: JsonPatch,
+        base: Any = ...,
+        **kwargs: Any,
+    ) -> Any: ...
+    def realign_onto(
+        self,
+        onto: JsonPatch,
+        base: Any = ...,
+        **kwargs: Any,
+    ) -> Any: ...
     def apply(self, obj: Any, in_place: bool = False, atomic: bool = False) -> Any: ...
 
 class JsonPatchWithAppend(JsonPatch): ...
+
+class RebasedPatch(JsonPatch):
+    preview: list[dict[str, Any]]
+    first_patch: JsonPatch
+    second_patch: JsonPatch
+    first_base: Any
+    second_base: Any
+    rebased_operations: list[dict[str, Any]]
+    realigned_operations: list[dict[str, Any]]
+    actual_operations: list[dict[str, Any]]
+    preview_operations: list[dict[str, Any]]
+    original_operations: list[dict[str, Any]]
+    previews: list[dict[str, Any]]
+    changes: list[dict[str, Any]]
+    def __init__(
+        self,
+        patch: Iterable[_Operation],
+        preview: list[dict[str, Any]],
+        first_patch: JsonPatch,
+        second_patch: JsonPatch,
+        first_base: Any,
+        second_base: Any,
+        pointer_cls: type[JsonPointer] = ...,
+    ) -> None: ...
+    def as_patch(self) -> JsonPatch: ...
+RebaseResult = RebasedPatch
+PatchRebaseResult = RebasedPatch
+
+def rebase(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    *,
+    first_base: Any = ...,
+    second_base: Any = ...,
+    preview: bool = ...,
+    return_preview: bool = ...,
+    first: Any = ...,
+    second: Any = ...,
+    patch: Any = ...,
+    onto: Any = ...,
+) -> Any: ...
+def rebase_patch(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    *,
+    first_base: Any = ...,
+    second_base: Any = ...,
+    preview: bool = ...,
+    return_preview: bool = ...,
+    first: Any = ...,
+    second: Any = ...,
+    patch: Any = ...,
+    onto: Any = ...,
+) -> Any: ...
+def rebase_patches(
+    base: Any = ...,
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    **kwargs: Any,
+) -> Any: ...
+def preview_rebase(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    **kwargs: Any,
+) -> list[dict[str, Any]]: ...
+def rebase_preview(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    **kwargs: Any,
+) -> list[dict[str, Any]]: ...
+def realign(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    *,
+    first_base: Any = ...,
+    second_base: Any = ...,
+    preview: bool = ...,
+    return_preview: bool = ...,
+    first: Any = ...,
+    second: Any = ...,
+    patch: Any = ...,
+    onto: Any = ...,
+) -> Any: ...
+def realign_patch(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    *,
+    first_base: Any = ...,
+    second_base: Any = ...,
+    preview: bool = ...,
+    return_preview: bool = ...,
+    first: Any = ...,
+    second: Any = ...,
+    patch: Any = ...,
+    onto: Any = ...,
+) -> Any: ...
+def realign_patches(
+    base: Any = ...,
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    **kwargs: Any,
+) -> Any: ...
+def realign_preview(
+    first_patch: Any = ...,
+    second_patch: Any = ...,
+    base: Any = ...,
+    **kwargs: Any,
+) -> list[dict[str, Any]]: ...
 
 # Computes the operations for JsonPatch.from_diff; mostly an implementation
 # detail, so its internal methods are typed loosely.
