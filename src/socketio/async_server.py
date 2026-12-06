@@ -6,6 +6,7 @@ import engineio
 from . import async_manager
 from . import base_server
 from . import exceptions
+from . import _session
 from . import packet
 
 # this set is used to keep references to background tasks to prevent them from
@@ -365,10 +366,21 @@ class AsyncServer(base_server.BaseServer):
         eio_session = await self.eio.get_session(eio_sid)
         eio_session[namespace] = session
 
-    def session(self, sid, namespace=None):
+    def session(self, sid, namespace=None, isolated=False, strict=False,
+                **options):
         """Return the user session for a client with context manager syntax.
 
         :param sid: The session id of the client.
+        :param namespace: The Socket.IO namespace. If this argument is omitted
+                          the default namespace is used.
+        :param isolated: If set to ``True``, work on a private copy of the
+                         session and merge only the changes made inside the
+                         context when it exits normally. A failing context
+                         leaves the stored session untouched.
+        :param strict: If set to ``True``, exiting an isolated context whose
+                       session was replaced or whose connection generation
+                       changed raises a ``StaleSessionError`` instead of
+                       silently discarding the changes.
 
         This is a context manager that returns the user session dictionary for
         the client. Any changes that are made to this dictionary inside the
@@ -386,6 +398,12 @@ class AsyncServer(base_server.BaseServer):
             async def on_message(sid, msg):
                 async with eio.session(sid) as session:
                     print('received message from ', session['username'])
+
+        With ``isolated=True``, nested changes are made on a snapshot. Only
+        changed paths are written back when the block exits normally. If two
+        isolated writers modify the same path, the one that exits last wins;
+        writers that modify different paths are merged. Untouched paths are
+        never overwritten with stale values.
         """
         class _session_context_manager:
             def __init__(self, server, sid, namespace):
@@ -403,7 +421,121 @@ class AsyncServer(base_server.BaseServer):
                 await self.server.save_session(sid, self.session,
                                                namespace=self.namespace)
 
+        class _isolated_session_context_manager:
+            conflict_policy = 'last-writer-wins'
+
+            def __init__(self, server, sid, namespace, strict):
+                self.server = server
+                self.sid = sid
+                self.namespace = namespace
+                self.strict = strict
+                self.session = None
+                self.base_session = None
+                self.initial_session = None
+                self._stored_session = None
+                self._eio_sid = None
+                self._version_key = None
+                self.version = None
+                self.base_version = None
+                self.current_version = None
+                self.version_token = None
+                self.stale_version = None
+                self.generation = None
+                self.status = 'draft'
+                self.committed = False
+                self.rolled_back = False
+                self.stale = False
+                self.changes = []
+                self.conflicts = []
+                self.error = None
+                self.reason = None
+
+            @property
+            def state(self):
+                return self.status
+
+            async def __aenter__(self):
+                self._eio_sid = self.server.manager.eio_sid_from_sid(
+                    self.sid, self.namespace)
+                self.generation = self._eio_sid
+                self._stored_session = await self.server.get_session(
+                    self.sid, namespace=self.namespace)
+                self.base_session = _session.copy_session(
+                    self._stored_session)
+                self.initial_session = self.base_session
+                self.session = _session.copy_session(self.base_session)
+                self.version, self._version_key = _session.session_version(
+                    self.server, self._eio_sid, self.namespace,
+                    self._stored_session)
+                self.base_version = self.version
+                self.version_token = (self._eio_sid, self.version)
+                self.status = 'draft'
+                return self.session
+
+            def _stale_reason(self, current_eio_sid, current_session):
+                if current_eio_sid != self._eio_sid:
+                    return 'session generation changed'
+                if id(current_session) != id(self._stored_session):
+                    return 'session was replaced'
+                return None
+
+            async def __aexit__(self, exc_type, exc_value, traceback):
+                if exc_type is not None:
+                    self.error = exc_value
+                    self.status = 'rolled-back'
+                    self.rolled_back = True
+                    return False
+                try:
+                    current_eio_sid = self.server.manager.eio_sid_from_sid(
+                        self.sid, self.namespace)
+                    current_session = await self.server.get_session(
+                        self.sid, namespace=self.namespace)
+                    reason = self._stale_reason(current_eio_sid,
+                                               current_session)
+                    if reason is None:
+                        self.changes, self.conflicts = _session.merge_session(
+                            current_session, self.base_session, self.session)
+                        self.current_version = \
+                            _session.advance_session_version(
+                                self.server, self._version_key,
+                                current_session, self.version)
+                        self.version_token = (self._eio_sid,
+                                              self.current_version)
+                        self.status = 'committed'
+                        self.committed = True
+                        return False
+                    self.stale = True
+                    self.stale_version = self.version
+                    self.status = 'stale'
+                    self.reason = reason
+                    try:
+                        version, _ = _session.session_version(
+                            self.server, current_eio_sid, self.namespace,
+                            current_session)
+                        self.current_version = version
+                    except Exception:
+                        self.current_version = None
+                    if self.strict:
+                        raise exceptions.StaleSessionError(reason)
+                    return False
+                except exceptions.StaleSessionError:
+                    raise
+                except Exception as exc:
+                    self.error = exc
+                    self.status = 'failed'
+                    self.reason = str(exc)
+                    if self.strict:
+                        raise
+                    return False
+
+        if _session.is_isolated(isolated, options):
+            return _isolated_session_context_manager(
+                self, sid, namespace or '/', strict)
         return _session_context_manager(self, sid, namespace)
+
+    def isolated_session(self, sid, namespace=None, **options):
+        """Return an isolated session context for a client."""
+        return self.session(sid, namespace=namespace, isolated=True, **options)
 
     async def disconnect(self, sid, namespace=None, ignore_queue=False):
         """Disconnect a client.

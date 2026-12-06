@@ -893,6 +893,156 @@ class TestAsyncServer:
 
         await _test()
 
+    async def test_isolated_session(self, eio):
+        state = {}
+
+        async def fake_get_session(eio_sid):
+            assert eio_sid == '123'
+            return state.setdefault('session', {})
+
+        async def fake_save_session(eio_sid, session):
+            assert eio_sid == '123'
+            state['session'] = session
+
+        eio.return_value.send = mock.AsyncMock()
+        s = async_server.AsyncServer()
+        s.handlers['/'] = {}
+        s.eio.get_session = fake_get_session
+        s.eio.save_session = fake_save_session
+
+        async def _test():
+            await s._handle_eio_connect('123', 'environ')
+            await s._handle_eio_message('123', '0')
+            sid = s.manager.sid_from_eio_sid('123', '/')
+            await s.save_session(
+                sid, {'proxy': {'timeout': 1}, 'labels': 'draft'})
+
+            failed_session = None
+            failed_context = s.session(sid, isolated=True)
+            try:
+                async with failed_context as session:
+                    failed_session = session
+                    session['proxy']['timeout'] = 99
+                    raise RuntimeError('failed handler')
+            except RuntimeError:
+                pass
+
+            accepted_context = s.session(sid, isolated=True)
+            async with accepted_context as session:
+                session['labels'] = 'accepted'
+
+            assert await s.get_session(sid) == {
+                'proxy': {'timeout': 1},
+                'labels': 'accepted',
+            }
+            assert failed_session == {
+                'proxy': {'timeout': 99},
+                'labels': 'draft',
+            }
+            assert failed_context.status == 'rolled-back'
+            assert accepted_context.status == 'committed'
+
+        await _test()
+
+    async def test_isolated_session_merges_concurrent_changes(self, eio):
+        state = {}
+
+        async def fake_get_session(eio_sid):
+            return state.setdefault('session', {})
+
+        async def fake_save_session(eio_sid, session):
+            state['session'] = session
+
+        eio.return_value.send = mock.AsyncMock()
+        s = async_server.AsyncServer()
+        s.handlers['/'] = {}
+        s.eio.get_session = fake_get_session
+        s.eio.save_session = fake_save_session
+
+        async def _test():
+            await s._handle_eio_connect('123', 'environ')
+            await s._handle_eio_message('123', '0')
+            sid = s.manager.sid_from_eio_sid('123', '/')
+            initial = {
+                'proxy': {'timeout': 5},
+                'labels': 'old',
+                'untouched': {'x': 1},
+            }
+            await s.save_session(sid, initial)
+
+            timeout_context = s.session(sid, isolated=True)
+            labels_context = s.session(sid, isolated=True)
+            async with timeout_context as timeout_session:
+                async with labels_context as labels_session:
+                    timeout_session['proxy']['timeout'] = 7
+                    labels_session['labels'] = 'new'
+
+            assert await s.get_session(sid) == {
+                'proxy': {'timeout': 7},
+                'labels': 'new',
+                'untouched': {'x': 1},
+            }
+            assert timeout_context.changes == ['proxy.timeout']
+            assert labels_context.changes == ['labels']
+            assert timeout_context.conflicts == []
+            assert labels_context.conflicts == []
+
+            await s.save_session(sid, initial)
+            timeout_context = s.session(sid, isolated=True)
+            labels_context = s.session(sid, isolated=True)
+            async with timeout_context as timeout_session:
+                async with labels_context as labels_session:
+                    timeout_session['proxy']['timeout'] = 10
+                    labels_session['proxy']['timeout'] = 20
+
+            assert (await s.get_session(sid))['proxy']['timeout'] == 10
+            assert timeout_context.conflicts == ['proxy.timeout']
+            assert labels_context.conflicts == []
+
+        await _test()
+
+    async def test_isolated_session_stale_generation(self, eio):
+        state = {}
+
+        async def fake_get_session(eio_sid):
+            return state.setdefault('session', {})
+
+        async def fake_save_session(eio_sid, session):
+            state['session'] = session
+
+        eio.return_value.send = mock.AsyncMock()
+        s = async_server.AsyncServer()
+        s.handlers['/'] = {}
+        s.eio.get_session = fake_get_session
+        s.eio.save_session = fake_save_session
+
+        async def _test():
+            await s._handle_eio_connect('123', 'environ')
+            await s._handle_eio_message('123', '0')
+            sid = s.manager.sid_from_eio_sid('123', '/')
+            await s.save_session(
+                sid, {'proxy': {'timeout': 1}, 'labels': 'old'})
+
+            context = s.session(sid, isolated=True)
+            async with context as session:
+                session['proxy']['timeout'] = 99
+                state['session'] = {
+                    '/': {
+                        'proxy': {'timeout': 8},
+                        'labels': 'reconnected',
+                    },
+                }
+
+            assert context.status == 'stale'
+            assert context.stale is True
+            assert context.reason == 'session was replaced'
+            assert await s.get_session(sid) == {
+                'proxy': {'timeout': 8},
+                'labels': 'reconnected',
+            }
+
+        await _test()
+
     async def test_disconnect(self, eio):
         eio.return_value.send = mock.AsyncMock()
         eio.return_value.disconnect = mock.AsyncMock()

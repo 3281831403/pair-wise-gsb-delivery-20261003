@@ -119,14 +119,21 @@ class Namespace(base_namespace.BaseServerNamespace):
         return self.server.save_session(
             sid, session, namespace=namespace or self.namespace)
 
-    def session(self, sid, namespace=None):
+    def session(self, sid, namespace=None, **kwargs):
         """Return the user session for a client with context manager syntax.
 
         The only difference with the :func:`socketio.Server.session` method is
         that when the ``namespace`` argument is not given the namespace
         associated with the class is used.
         """
-        return self.server.session(sid, namespace=namespace or self.namespace)
+        return self.server.session(
+            sid, namespace=namespace or self.namespace, **kwargs)
+
+    def isolated_session(self, sid, namespace=None, **kwargs):
+        """Return an isolated session context for a client."""
+        return self.server.session(
+            sid, namespace=namespace or self.namespace,
+            isolated=True, **kwargs)
 
     def disconnect(self, sid, namespace=None):
         """Disconnect a client.

@@ -36,3 +36,22 @@ class BadNamespaceError(SocketIOError):
 
 class DisconnectedError(SocketIOError):
     pass
+
+
+class SessionError(SocketIOError):
+    """Base class for user session errors."""
+    pass
+
+
+class SessionConflictError(SessionError):
+    """The session changed after the isolated context was opened."""
+    pass
+
+
+class StaleSessionError(SessionConflictError):
+    """The session belonged to an earlier connection generation."""
+    pass
+
+
+SessionConflict = SessionConflictError
+StaleSession = StaleSessionError

@@ -582,6 +582,31 @@ The ``get_session()``, ``save_session()`` and ``session()`` methods take an
 optional ``namespace`` argument. If this argument isn't provided, the session
 is attached to the default namespace.
 
+For handlers that should not leave partially applied changes behind, the
+``session()`` context manager accepts an optional ``isolated`` argument::
+
+    @sio.event
+    def message(sid, data):
+        with sio.session(sid, isolated=True) as session:
+            session['proxy']['timeout'] = 10
+            update_labels(session['labels'])
+
+An isolated context works on a deep copy of the session as it was read when
+the block started. Changes are merged back only when the block exits normally,
+and only for the paths that were actually modified. If the block raises an
+exception the stored session is not changed, and the private copy remains
+available on the context manager for inspection. ``get_session()`` and
+``save_session()`` keep their existing direct read/write behavior.
+
+Two isolated writers can run concurrently. Changes to different paths are
+merged. When both writers change the same path, the writer that exits last
+wins; this keeps unrelated values from being overwritten by stale copies. The
+context manager reports the committed path list in ``changes`` and any
+overlapping paths in ``conflicts``. If the client reconnects and the stored
+session is replaced before the block exits, the changes are discarded and the
+context manager reports ``status == 'stale'``. Pass ``strict=True`` to raise
+``socketio.exceptions.StaleSessionError`` instead.
+
 Note: the contents of the user session are destroyed when the client
 disconnects. In particular, user session contents are not preserved when a
 client reconnects after an unexpected disconnection from the server.
