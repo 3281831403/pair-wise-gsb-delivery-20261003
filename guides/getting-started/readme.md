@@ -53,6 +53,38 @@ resources.each do |resource|
 end
 ~~~
 
+## Capability-Based Acquisition
+
+A single pool can hold connections with different capabilities. Some connections can carry multiple parallel streams (multiplex, e.g. `HTTP/2`), while others only support ordinary one-at-a-time read/write work (singleplex, e.g. `HTTP/1.1`). Declare the capability you need when acquiring and the pool will only hand you a matching connection:
+
+~~~ ruby
+pool = Async::Pool::Controller.new do |requirement|
+	if requirement.multiplex?
+		# A connection capable of parallel streams:
+		Async::Pool::Resource.new(2)
+	else
+		# An ordinary read/write connection:
+		Async::Pool::Resource.new(1)
+	end
+end
+
+# Waits until a multiplex connection is available:
+pool.acquire(multiplex: true) do |connection|
+	# ...
+end
+
+# Accepts any connection for ordinary read/write work:
+pool.acquire(multiplex: false) do |connection|
+	# ...
+end
+~~~
+
+The two capability classes do not block each other: a request that can be served by an idle connection is granted immediately even while another request is still waiting for a capability it cannot use. The requirement is captured once when you call {ruby Async::Pool::Controller#acquire} and stays fixed for the whole lease, so a connection's labels changing while it is in use never changes what the holder is entitled to.
+
+A resource advertises its capability with {ruby Async::Pool::Resource#multiplex?} (derived from its concurrency by default) and matches a request through {ruby Async::Pool::Resource#supports?}. The constructor may ignore the requirement argument; the legacy `pool.acquire` call without a keyword continues to accept any resource.
+
+An invalid `multiplex:` value raises an `ArgumentError` from the caller's configuration without ever invoking the constructor, whereas a constructor that raises still propagates as the underlying connection failure.
+
 ## Limit and Concurrency
 
 There are two key parameters to consider when using a pool:

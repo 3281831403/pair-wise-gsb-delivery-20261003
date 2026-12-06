@@ -28,6 +28,37 @@ module Async
 			
 			# @attr [Integer] The concurrency of this resource, 1 (singleplex) or more (multiplex).
 			attr :concurrency
+
+			# Whether this resource supports multiple concurrent streams.
+			#
+			# A multiplex resource can be acquired by more than one task at a time
+			# (up to its {#concurrency} limit), while a singleplex resource can only
+			# serve one task at a time. Override this if the ability to multiplex is
+			# not simply derived from {#concurrency}.
+			#
+			# @return [Boolean] whether the resource can handle parallel streams.
+			def multiplex?
+				@concurrency > 1
+			end
+
+			# Whether this resource satisfies the given capability requirement.
+			#
+			# A request without a requirement (the legacy entry point) can use any
+			# resource. A multiplex request only matches a multiplex resource, while
+			# a singleplex request matches every resource because a multiplex
+			# resource is also capable of ordinary, one-at-a-time read/write use.
+			#
+			# @parameter requirement [Controller::Requirement | Nil] the capability requested at acquisition time.
+			# @return [Boolean] whether the resource is suitable for the requirement.
+			def supports?(requirement)
+				return true if requirement.nil?
+
+				if requirement.multiplex?
+					self.multiplex?
+				else
+					true
+				end
+			end
 			
 			# @attr [Integer] The number of times this resource has been used.
 			attr :count

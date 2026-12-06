@@ -15,6 +15,8 @@ require "async/semaphore"
 require "set"
 require "thread"
 
+require_relative "requirement"
+
 module Async
 	module Pool
 		# A resource pool controller.
@@ -153,8 +155,13 @@ module Async
 			end
 			
 			# Acquire a resource from the pool. If a block is provided, the resource will be released after the block has been executed.
-			def acquire
-				resource = wait_for_resource
+			#
+			# @parameter multiplex [Boolean | Nil] The capability required by the caller. `true` waits for a resource capable of parallel streams, `false` accepts any resource for ordinary read/write use, and `nil` (the default) preserves the legacy behaviour of accepting any resource.
+			# @raises [ArgumentError] if `multiplex` is not a boolean or `nil`; this is a caller configuration error and never touches the constructor.
+			def acquire(multiplex: nil)
+				requirement = Requirement.build(multiplex: multiplex)
+
+				resource = wait_for_resource(requirement)
 				
 				return resource unless block_given?
 				
@@ -298,9 +305,9 @@ module Async
 			# 	@resources.count{|resource, usage| usage == 0}
 			# end
 			
-			def wait_for_resource
-				# If we fail to create a resource (below), we will end up waiting for one to become resources.
-				until resource = available_resource
+			def wait_for_resource(requirement = nil)
+				# If we fail to create a resource (below), we will end up waiting for one to become available.
+				until (resource = available_resource(requirement))
 					@mutex.synchronize{@condition.wait(@mutex)}
 				end
 				# Be careful not to context switch or fail here.
@@ -308,16 +315,20 @@ module Async
 			end
 			
 			# @returns [Object] A new resource in a "used" state.
-			def create_resource
+			def create_resource(requirement = nil)
 				self.start_gardener
 				
 				# This might return nil, which means creating the resource failed.
-				if resource = @constructor.call
-					@resources[resource] = 1
-					
-					# Make the resource available if it can be used multiple times:
-					if resource.concurrency > 1
-						@available.add(resource)
+				resource = construct_resource(requirement)
+
+				if resource
+					@mutex.synchronize do
+						@resources[resource] = 1
+
+						# Make the resource available if it can be used multiple times:
+						if resource.concurrency > 1
+							@available.add(resource)
+						end
 					end
 				end
 				
@@ -326,12 +337,40 @@ module Async
 				return resource
 			end
 			
-			# @returns [Object] An existing resource in a "used" state.
-			def available_resource
+			# @returns [Object] An existing resource in a "used" state, or a newly created one, or `nil` when the caller must wait.
+			def available_resource(requirement = nil)
+				# First, try to claim an existing resource that already satisfies the requirement.
+				# This never blocks on the construction guard, so a caller that can be served
+				# immediately is not held up behind another caller waiting on construction.
+				if resource = claim_available_resource(requirement)
+					return resource
+				end
+				
+				# Nothing reusable matched. Decide under the pool lock whether we may build a
+				# new physical resource, so that a missing capability translates into a clean
+				# wait instead of repeatedly taking and returning the same connection.
+				should_create = @mutex.synchronize do
+					@limit.nil? || @resources.size < @limit
+				end
+				
+				return nil unless should_create
+				
 				resource = nil
 				
+				# The guard only serializes construction; it is never held while waiting on the
+				# pool condition, so it cannot cause one capability class to block another.
 				@guard.acquire do
-					resource = acquire_or_create_resource
+					# Re-check after taking the guard: another task may have created or released
+					# a suitable resource in the meantime.
+					resource = claim_available_resource(requirement)
+
+					if resource.nil?
+						within_limit = @mutex.synchronize do
+							@limit.nil? || @resources.size < @limit
+						end
+
+						resource = create_resource(requirement) if within_limit
+					end
 				end
 				
 				return resource
@@ -341,6 +380,67 @@ module Async
 			end
 			
 			private
+			
+			# Invoke the user supplied constructor, tolerating constructors that do not accept
+			# the requirement argument.
+			def construct_resource(requirement)
+				return @constructor.call if requirement.nil?
+
+				# A zero-arity proc/lambda cannot receive the requirement argument:
+				if @constructor.arity.zero?
+					@constructor.call
+				else
+					@constructor.call(requirement)
+				end
+			end
+			
+			# Atomically find and claim an existing resource that matches the requirement.
+			# Returns `nil` when no matching resource currently has spare capacity.
+			def claim_available_resource(requirement)
+				retire_after_unlock = nil
+
+				@mutex.synchronize do
+					@available.each do |resource|
+						usage = @resources[resource]
+
+						if usage.nil?
+							# The resource has been removed already, so drop the stale entry.
+							@available.delete(resource)
+							next
+						end
+
+						next unless usage < resource.concurrency
+						next unless resource.supports?(requirement)
+
+						if resource.viable?
+							usage = (@resources[resource] += 1)
+
+							if usage == resource.concurrency
+								# The resource is used up to its limit:
+								@available.delete(resource)
+							end
+
+							return resource
+						else
+							@available.delete(resource)
+
+							# Retiring re-enters this lock and may block on IO, so defer it until
+							# after the critical section. Only an unused resource is safe to retire.
+							if usage.zero?
+								if retire_after_unlock
+									retire_after_unlock << resource
+								else
+									retire_after_unlock = [resource]
+								end
+							end
+						end
+					end
+
+					return nil
+				end
+			ensure
+				retire_after_unlock&.each { |resource| retire(resource) }
+			end
 			
 			def decrement_usage(resource)
 				usage = @resources[resource]
@@ -368,34 +468,6 @@ module Async
 				return nil
 			end
 			
-			def acquire_or_create_resource
-				while resource = @available.first
-					if usage = @resources[resource] and usage < resource.concurrency
-						if resource.viable?
-							usage = (@resources[resource] += 1)
-							
-							if usage == resource.concurrency
-								# The resource is used up to it's limit:
-								@available.delete(resource)
-							end
-							
-							return resource
-						else
-							@available.delete(resource)
-							retire(resource) if usage.zero?
-						end
-					else
-						# The resource has been removed already, so skip it and remove it from the availability list.
-						@available.delete(resource)
-					end
-				end
-				
-				if @limit.nil? or @resources.size < @limit
-					Console.debug(self){"No available resources, allocating new one..."}
-					
-					return create_resource
-				end
-			end
 		end
 	end
 end
