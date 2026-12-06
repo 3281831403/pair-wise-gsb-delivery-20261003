@@ -184,6 +184,13 @@ class TestAsyncManager:
         assert (sid2, '456') in participants
         assert (sid3, '789') not in participants
 
+    async def test_get_participants_excludes_pre_connected(self):
+        sid1 = await self.bm.connect('123', '/')
+        sid2 = await self.bm.pre_connect('456', '/')
+        assert list(self.bm.get_participants('/', None)) == [(sid1, '123')]
+        assert list(self.bm._get_participants('/', None)) == [
+            (sid1, '123'), (sid2, '456')]
+
     async def test_leave_invalid_room(self):
         sid = await self.bm.connect('123', '/foo')
         await self.bm.leave_room(sid, '/foo', 'baz')
@@ -251,6 +258,84 @@ class TestAsyncManager:
         assert self.bm.server._send_eio_packet.await_args_list[1][0][1] \
             == pkt
         assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+
+    async def test_emit_to_room_queues_pre_connected(self):
+        sid1 = await self.bm.connect('123', '/foo')
+        sid2 = await self.bm.connect('456', '/foo')
+        sid3 = await self.bm.pre_connect('789', '/foo')
+        for sid in [sid1, sid2, sid3]:
+            await self.bm.enter_room(sid, '/foo', 'bar')
+        await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
+                           room='bar')
+        assert self.bm.server._send_eio_packet.await_count == 2
+        assert [call[0][0] for call in
+                self.bm.server._send_eio_packet.await_args_list] == [
+                    '123', '456']
+        assert sid3 in self.bm.pending_emit['/foo']
+        assert len(self.bm.pending_emit['/foo'][sid3]) == 1
+
+        await self.bm.connect(sid3, '/foo')
+        assert self.bm.server._send_eio_packet.await_count == 3
+        assert self.bm.server._send_eio_packet.await_args_list[2][0][0] == \
+            '789'
+        pkt = self.bm.server._send_eio_packet.await_args_list[2][0][1]
+        assert pkt.encode() == '42/foo,["my event",{"foo":"bar"}]'
+        assert self.bm.pending_emit == {}
+        assert self.bm.is_connected(sid3, '/foo')
+
+    async def test_emit_to_room_discards_pending_on_failure(self):
+        sid1 = await self.bm.connect('123', '/foo')
+        sid2 = await self.bm.pre_connect('456', '/foo')
+        await self.bm.enter_room(sid1, '/foo', 'bar')
+        await self.bm.enter_room(sid2, '/foo', 'bar')
+        await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
+                           room='bar')
+        assert self.bm.server._send_eio_packet.await_count == 1
+        assert sid2 in self.bm.pending_emit['/foo']
+
+        await self.bm.disconnect(sid2, '/foo')
+        assert self.bm.pending_emit == {}
+
+        sid3 = await self.bm.connect('456', '/foo')
+        assert sid3 != sid2
+        assert self.bm.server._send_eio_packet.await_count == 1
+        assert not self.bm.is_connected(sid2, '/foo')
+        assert self.bm.is_connected(sid3, '/foo')
+
+    async def test_emit_to_multiple_rooms_queues_pending_once(self):
+        sid1 = await self.bm.connect('123', '/foo')
+        sid2 = await self.bm.pre_connect('456', '/foo')
+        await self.bm.enter_room(sid1, '/foo', 'room1')
+        await self.bm.enter_room(sid1, '/foo', 'room2')
+        await self.bm.enter_room(sid2, '/foo', 'room1')
+        await self.bm.enter_room(sid2, '/foo', 'room2')
+        await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
+                           room=['room1', 'room2'])
+        assert self.bm.server._send_eio_packet.await_count == 1
+        assert len(self.bm.pending_emit['/foo'][sid2]) == 1
+
+        await self.bm.connect(sid2, '/foo')
+        assert self.bm.server._send_eio_packet.await_count == 2
+        assert self.bm.server._send_eio_packet.await_args_list[1][0][0] == \
+            '456'
+        assert self.bm.pending_emit == {}
+
+    async def test_connect_uses_started_pre_connection(self):
+        sid = await self.bm.pre_connect('123', '/foo')
+        await self.bm.enter_room(sid, '/foo', 'bar')
+        await self.bm.emit('my event', {'foo': 'bar'}, namespace='/foo',
+                           room='bar')
+        assert self.bm.server._send_eio_packet.await_count == 0
+        assert self.bm.pending_connect == {'/foo': [sid]}
+
+        connected_sid = await self.bm.connect('123', '/foo')
+        assert connected_sid == sid
+        assert self.bm.pending_connect == {}
+        assert self.bm.is_connected(sid, '/foo')
+        assert self.bm.pending_emit == {}
+        assert self.bm.server._send_eio_packet.await_count == 1
+        assert self.bm.server._send_eio_packet.await_args_list[0][0][0] == \
+            '123'
 
     async def test_emit_to_rooms(self):
         sid1 = await self.bm.connect('123', '/foo')

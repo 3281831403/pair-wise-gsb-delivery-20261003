@@ -8,7 +8,7 @@ default_logger = logging.getLogger('socketio')
 
 
 class BaseManager:
-    def __init__(self):
+    def __init__(self, pending_emit_limit=10):
         self.logger = None
         self.server = None
         self.rooms = {}  # self.rooms[namespace][room][sio_sid] = eio_sid
@@ -16,6 +16,9 @@ class BaseManager:
         self.callbacks = {}
         self.pending_connect = {}
         self.pending_disconnect = {}
+        # self.pending_emit[namespace][sio_sid] = [(kind, packets), ...]
+        self.pending_emit = {}
+        self.pending_emit_limit = pending_emit_limit
         self.json = json
 
     def set_server(self, server):
@@ -32,14 +35,8 @@ class BaseManager:
         """Return an iterable with the active namespace names."""
         return self.rooms.keys()
 
-    def get_participants(self, namespace, room):
-        """Return an iterable with the active participants in a room.
-
-        Note that in a multi-server scenario this method only returns the
-        participants connect to the server in which the method is called. There
-        is currently no functionality to assemble a complete list of users
-        across multiple servers.
-        """
+    def _get_participants(self, namespace, room):
+        """Return all room members, including clients that are connecting."""
         ns = self.rooms.get(namespace, {})
         if hasattr(room, '__len__') and not isinstance(room, str):
             participants = ns[room[0]]._fwdm.copy() if room[0] in ns else {}
@@ -48,6 +45,48 @@ class BaseManager:
         else:
             participants = ns[room]._fwdm.copy() if room in ns else {}
         yield from participants.items()
+
+    def get_participants(self, namespace, room):
+        """Return an iterable with the active participants in a room.
+
+        Note that in a multi-server scenario this method only returns the
+        participants connect to the server in which the method is called. There
+        is currently no functionality to assemble a complete list of users
+        across multiple servers.
+        """
+        for sid, eio_sid in self._get_participants(namespace, room):
+            if self.is_connected(sid, namespace):
+                yield sid, eio_sid
+
+    def _queue_pending_emit(self, sid, namespace, kind, packets):
+        """Retain a packet group for a client that is still connecting."""
+        limit = self.pending_emit_limit
+        if limit is not None and limit <= 0:
+            return
+        queue = self.pending_emit.setdefault(namespace, {}).setdefault(sid, [])
+        queue.append((kind, packets))
+        if limit is not None and len(queue) > limit:
+            for old_kind, old_packets in queue[:-limit]:
+                self._discard_pending_packets(sid, old_packets,
+                                              kind=old_kind)
+            del queue[:-limit]
+
+    def _discard_pending_packets(self, sid, packets, kind='packet'):
+        if kind != 'packet':
+            return
+        callbacks = self.callbacks.get(sid, {})
+        for pkt in packets:
+            callbacks.pop(pkt.id, None)
+
+    def _pop_pending_emit(self, sid, namespace):
+        """Remove and return the retained packet groups for a client."""
+        namespace_queues = self.pending_emit.get(namespace)
+        if not namespace_queues:
+            return []
+        queue = namespace_queues.pop(sid, [])
+        if not namespace_queues:
+            del self.pending_emit[namespace]
+        return queue
 
     def pre_connect(self, eio_sid, namespace):
         """Register a client connection to a namespace.
@@ -73,9 +112,15 @@ class BaseManager:
         This marks the client as having passed authentication.
         """
         if not self.is_pre_connected(sid, namespace):
-            # the client has not been pre-connected, this is a complete
-            # connection attempt, and sid is actually eio_sid
-            sid = self.pre_connect(sid, namespace)
+            # The client has not been pre-connected, so sid is actually the
+            # Engine.IO sid. If this Engine.IO connection already started a
+            # pre-connection, keep using the sid that was assigned then.
+            started_sid = self.sid_from_eio_sid(sid, namespace)
+            if started_sid is not None and \
+                    self.is_pre_connected(started_sid, namespace):
+                sid = started_sid
+            else:
+                sid = self.pre_connect(sid, namespace)
         if namespace in self.pending_connect and \
                 sid in self.pending_connect[namespace]:  # pragma: no branch
             self.pending_connect[namespace].remove(sid)
@@ -132,6 +177,11 @@ class BaseManager:
         return self.rooms[namespace][None].get(sid)
 
     def basic_disconnect(self, sid, namespace, **kwargs):
+        namespace_queues = self.pending_emit.get(namespace)
+        if namespace_queues and sid in namespace_queues:
+            del namespace_queues[sid]
+            if not namespace_queues:
+                del self.pending_emit[namespace]
         if namespace not in self.rooms:
             return
         rooms = []
@@ -183,7 +233,7 @@ class BaseManager:
         if self.is_sid_room(namespace, room):
             raise ValueError('cannot close a sid room')
         try:
-            for sid, _ in self.get_participants(namespace, room):
+            for sid, _ in self._get_participants(namespace, room):
                 self.basic_leave_room(sid, namespace, room)
         except KeyError:  # pragma: no cover
             pass
