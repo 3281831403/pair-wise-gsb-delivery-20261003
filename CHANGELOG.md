@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* Added `MaxMind::DB#networks_within`, which iterates over the networks in
+  the database that overlap a requested IP range. The iterator walks the
+  search tree by network boundaries instead of enumerating individual
+  addresses, clips results to the requested range, and can optionally
+  include networks that have no record (`include_empty: true`). An
+  iteration can be paused and resumed from the same data version with
+  `MaxMind::DB::Networks#bookmark` and the `resume:` option.
+
 ## 1.5.0 (2026-09-10)
 
 * Fixed two denial-of-service issues in the decoder. A crafted database could

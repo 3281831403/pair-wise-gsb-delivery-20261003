@@ -6,6 +6,7 @@ require 'maxmind/db/errors'
 require 'maxmind/db/file_reader'
 require 'maxmind/db/memory_reader'
 require 'maxmind/db/metadata'
+require 'maxmind/db/networks'
 
 module MaxMind
   # DB provides a way to read {MaxMind DB
@@ -192,6 +193,47 @@ module MaxMind
       return nil, depth if pointer == 0
 
       [resolve_data_pointer(pointer), depth]
+    end
+
+    # Return an iterator over the networks in the database that overlap the
+    # given IP range. The iterator walks the search tree by network
+    # boundaries, so it does not enumerate individual addresses: a range
+    # covered by one database network produces one result no matter how many
+    # addresses it holds.
+    #
+    # Each result is clipped to the requested range and exposes its network,
+    # first and last addresses, prefix length, and record. Results are
+    # produced in ascending address order and never overlap.
+    #
+    # == Example
+    #
+    #   reader.networks_within('1.0.0.0/8', include_empty: true).each do |result|
+    #     puts "#{result.network}: #{result.record.inspect}"
+    #   end
+    #
+    # @param network [String, IPAddr, nil] the range to iterate, as a string
+    #   ("1.0.0.0/8" or "1.0.0.1"), an IPAddr, or nil to iterate the whole
+    #   database.
+    #
+    # @param include_empty [Boolean] when true, networks that have no record
+    #   in the database are produced too, with a nil record. When false (the
+    #   default) they are skipped. Either way, an empty result set means the
+    #   range was checked and held no records; a range the database cannot
+    #   cover at all (an IPv6 range in an IPv4-only database) raises
+    #   ArgumentError instead.
+    #
+    # @param resume [MaxMind::DB::Networks::Bookmark, nil] a bookmark saved
+    #   from Networks#bookmark to continue a previous iteration after its
+    #   last confirmed network. The bookmark is only valid for the same
+    #   range and the same data version (build_epoch); resuming from a
+    #   different version or range raises ArgumentError.
+    #
+    # @raise [ArgumentError] if the network is invalid, is an IPv6 range in
+    #   an IPv4-only database, or the bookmark cannot be used.
+    #
+    # @return [MaxMind::DB::Networks]
+    def networks_within(network = nil, include_empty: false, resume: nil)
+      Networks.new(self, network, include_empty, resume)
     end
 
     private

@@ -30,6 +30,25 @@ end
 reader.close
 ```
 
+You can also iterate over the networks in the database that overlap a
+range. The iterator walks network boundaries rather than individual
+addresses, and each result is clipped to the requested range:
+
+```ruby
+reader.networks_within('1.0.0.0/8', include_empty: true).each do |result|
+  if result.empty?
+    puts "#{result.network} has no record"
+  else
+    puts "#{result.network}: #{result.record.inspect}"
+  end
+end
+```
+
+Pass no range to iterate the whole database. A long-running export can save
+`iterator.bookmark` after each result and continue later with
+`reader.networks_within(range, resume: bookmark)` as long as the database's
+data version (build epoch) has not changed.
+
 For more information see the
 [documentation](https://www.rubydoc.info/gems/maxmind-db).
 
