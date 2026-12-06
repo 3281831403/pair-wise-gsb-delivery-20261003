@@ -182,7 +182,8 @@ def apply_patch(doc, patch, in_place=False, pointer_cls=JsonPointer,
     return patch.apply(doc, in_place, atomic=atomic)
 
 
-def make_patch(src, dst, pointer_cls=JsonPointer, generate_test_ops=False):
+def make_patch(src, dst, pointer_cls=JsonPointer, generate_test_ops=False,
+               stable_key=None, key=None):
     """Generates patch by comparing two document objects. Actually is
     a proxy to :meth:`JsonPatch.from_diff` method. The resulting patch
     transforms `src` into `dst`, so it has to be applied to `src` (or to a
@@ -205,6 +206,21 @@ def make_patch(src, dst, pointer_cls=JsonPointer, generate_test_ops=False):
                               fails on documents that differ from `src` there.
     :type generate_test_ops: bool
 
+    :param stable_key: If given, arrays whose items all have distinct values
+                       under this key are reordered with standard ``move``
+                       operations. The key is either the name of an object
+                       member or a callable that returns the key for an item.
+                       Matched items are compared after they are moved, so a
+                       move and a change of the same item remain a move and a
+                       change rather than a remove and an add. Arrays with
+                       duplicate keys, or items that can't provide a key, keep
+                       the normal value-based diff behavior. Like other move
+                       detection, this requires ``optimization=True``.
+    :type stable_key: str or callable or None
+
+    :param key: Alias for `stable_key`.
+    :type key: str or callable or None
+
     :raises TypeError: if the documents differ in an object member whose
                        name is not a string, see :meth:`JsonPatch.from_diff`.
 
@@ -217,7 +233,8 @@ def make_patch(src, dst, pointer_cls=JsonPointer, generate_test_ops=False):
     """
 
     return JsonPatch.from_diff(src, dst, pointer_cls=pointer_cls,
-                               generate_test_ops=generate_test_ops)
+                               generate_test_ops=generate_test_ops,
+                               stable_key=stable_key, key=key)
 
 
 def path_split(path, pointer_cls=JsonPointer):
@@ -1030,6 +1047,7 @@ class JsonPatch:
     def from_diff(
             cls, src, dst, optimization=True, dumps=None,
             pointer_cls=JsonPointer, generate_test_ops=False,
+            stable_key=None, key=None,
     ):
         """Creates JsonPatch instance based on comparison of two document
         objects. Json patch would be created for `src` argument against `dst`
@@ -1064,6 +1082,22 @@ class JsonPatch:
                                   fails on documents that differ from `src` there.
         :type generate_test_ops: bool
 
+        :param stable_key: If given, arrays whose items all have distinct values
+                           under this key are reordered with standard ``move``
+                           operations. The key is either the name of an object
+                           member or a callable that returns the key for an
+                           item. Matched items are compared after they are
+                           moved, so a move and a change of the same item remain
+                           a move and a change rather than a remove and an add.
+                           Arrays with duplicate keys, or items that can't
+                           provide a key, keep the normal value-based diff
+                           behavior. Like other move detection, this requires
+                           ``optimization=True``.
+        :type stable_key: str or callable or None
+
+        :param key: Alias for `stable_key`.
+        :type key: str or callable or None
+
         :return: :class:`JsonPatch` instance.
 
         :raises TypeError: if the documents differ in, or inside of, an
@@ -1081,9 +1115,14 @@ class JsonPatch:
         True
         """
         json_dumper = dumps or cls.json_dumper
+        if key is not None:
+            if stable_key is not None:
+                raise TypeError("give either stable_key or key, not both")
+            stable_key = key
         builder = DiffBuilder(src, dst, json_dumper, pointer_cls=pointer_cls,
                               optimization=optimization,
-                              generate_test_ops=generate_test_ops)
+                              generate_test_ops=generate_test_ops,
+                              stable_key=stable_key)
         builder._compare_values((), None, src, dst)
         ops = _json_copy(list(builder.execute()))
         return cls(ops, pointer_cls=pointer_cls)
@@ -1192,7 +1231,8 @@ class JsonPatchWithAppend(JsonPatch):
 
     @classmethod
     def from_diff(cls, src, dst, optimization=True, dumps=None,
-                  pointer_cls=JsonPointer, generate_test_ops=False):
+                  pointer_cls=JsonPointer, generate_test_ops=False,
+                  stable_key=None, key=None):
         """Creates a patch, using append for string growth in object members.
 
         Root strings and scalar array elements retain standard diff behavior.
@@ -1201,9 +1241,14 @@ class JsonPatchWithAppend(JsonPatch):
         is preceded by a test of the original string.
         """
         json_dumper = dumps or cls.json_dumper
+        if key is not None:
+            if stable_key is not None:
+                raise TypeError("give either stable_key or key, not both")
+            stable_key = key
         builder = _AppendDiffBuilder(src, dst, json_dumper, pointer_cls=pointer_cls,
                                      optimization=optimization,
-                                     generate_test_ops=generate_test_ops)
+                                     generate_test_ops=generate_test_ops,
+                                     stable_key=stable_key)
         builder._compare_values((), None, src, dst)
         ops = _json_copy(list(builder.execute()))
         return cls(ops, pointer_cls=pointer_cls)
@@ -1212,7 +1257,16 @@ class JsonPatchWithAppend(JsonPatch):
 class DiffBuilder:
 
     def __init__(self, src_doc, dst_doc, dumps=json.dumps, pointer_cls=JsonPointer,
-                 optimization=True, generate_test_ops=False):
+                 optimization=True, generate_test_ops=False, stable_key=None,
+                 key=None):
+        if key is not None:
+            if stable_key is not None:
+                raise TypeError("give either stable_key or key, not both")
+            stable_key = key
+        if stable_key is not None and not isinstance(stable_key, (bool, str)) \
+                and not callable(stable_key):
+            raise TypeError(
+                "stable_key must be a member name, a callable, or None")
         self.dumps = dumps
         # json.dumps builds a JSONEncoder for every call; the default dumps
         # is called once per added and removed value, so cache its encoder
@@ -1221,6 +1275,7 @@ class DiffBuilder:
         self.pointer_cls = pointer_cls
         self.optimization = optimization
         self.generate_test_ops = generate_test_ops
+        self.stable_key = stable_key
         # the index of the test operation preceding a remove operation, by
         # the id of the remove operation
         self.remove_tests = {}
@@ -1467,6 +1522,129 @@ class DiffBuilder:
         for key in intersection:
             self._compare_values(path, _member_name(key), src[key], dst[key])
 
+    def _stable_key_values(self, src, dst):
+        """ Returns the stable keys of two arrays, or None if they can't be
+        paired unambiguously by key """
+        if self.stable_key is True:
+            selector = 'key'
+        elif self.stable_key is False:
+            return None
+        else:
+            selector = self.stable_key
+
+        key_lists = []
+        for items in (src, dst):
+            keys = []
+            for item in items:
+                if isinstance(selector, str):
+                    if not isinstance(item, Mapping):
+                        return None
+                    try:
+                        key = item[selector]
+                    except (KeyError, TypeError):
+                        return None
+                else:
+                    try:
+                        key = selector(item)
+                    except Exception:
+                        return None
+                keys.append(key)
+
+            # Equal keys leave it open which source item is which target item.
+            key_ids = self._stable_key_ids(keys)
+            if key_ids is not None:
+                if len(set(key_ids)) != len(key_ids):
+                    return None
+            else:
+                for index, key in enumerate(keys):
+                    if any(_json_equal(key, other)
+                           for other in keys[:index]):
+                        return None
+            key_lists.append(keys)
+
+        return key_lists
+
+    def _stable_key_ids(self, keys):
+        """ Hashable ids for matching keys, or None if they are containers
+        whose equality has to be checked element by element """
+        ids = []
+        for key in keys:
+            if key is None:
+                ids.append(('none',))
+            elif isinstance(key, bool):
+                ids.append(('bool', key))
+            elif isinstance(key, (str, int, float)):
+                ids.append(('scalar', key))
+            elif isinstance(key, Mapping) or \
+                    isinstance(key, Sequence) and \
+                    not isinstance(key, (str, bytes)):
+                return None
+            else:
+                try:
+                    hash(key)
+                except TypeError:
+                    return None
+                ids.append(('value', type(key), key))
+        return ids
+
+    def _stable_matches(self, src_keys, dst_keys):
+        """ Returns the index in src_keys for each destination key, or None
+        where the destination item has no source item """
+        src_ids = self._stable_key_ids(src_keys)
+        dst_ids = self._stable_key_ids(dst_keys)
+        if src_ids is not None and dst_ids is not None:
+            by_id = {key_id: index
+                     for index, key_id in enumerate(src_ids)}
+            return [by_id.get(key_id) for key_id in dst_ids]
+
+        matches = []
+        for dst_key in dst_keys:
+            for src_index, src_key in enumerate(src_keys):
+                if _json_equal(src_key, dst_key):
+                    matches.append(src_index)
+                    break
+            else:
+                matches.append(None)
+        return matches
+
+    def _compare_stable_lists(self, path, src, dst, src_keys, dst_keys):
+        """ Reorders items by stable key, then compares matched items at their
+        destination positions """
+        location = self._location(path)
+        items = self._array_items(location)
+        # Keep the source item objects, as their positions change while the
+        # operations are generated.
+        src_items = [items.at(index) for index in range(len(src))]
+        matches = self._stable_matches(src_keys, dst_keys)
+
+        matched_src = {index for index in matches if index is not None}
+        for src_index, item in enumerate(src_items):
+            if src_index in matched_src:
+                continue
+            source = _path_join(location, item)
+            self._insert_test(source, src[src_index])
+            self._set_present(source, False)
+            self.insert({'op': 'remove', 'path': source})
+
+        for dst_index, src_index in enumerate(matches):
+            if src_index is None:
+                target = self._new_location(path, dst_index)
+                self.insert({'op': 'add', 'path': target,
+                             'value': dst[dst_index]})
+                continue
+
+            item = src_items[src_index]
+            if item.index() != dst_index:
+                source = _path_join(location, item)
+                # The target index is where the item goes after removing it,
+                # like the remove and add that RFC 6902 defines a move as.
+                self._set_present(source, False)
+                target = self._new_location(path, dst_index)
+                self.insert({'op': 'move', 'from': source, 'path': target})
+
+            self._compare_values(path, dst_index, src[src_index],
+                                 dst[dst_index])
+
     def _differing_runs(self, src, dst):
         """ Returns (i1, i2, j1, j2) for each run of items src[i1:i2] that is
         replaced by dst[j1:j2], between runs of items that both lists have.
@@ -1534,6 +1712,14 @@ class DiffBuilder:
         return runs
 
     def _compare_lists(self, path, src, dst):
+        if self.stable_key is not None and self.optimization:
+            key_lists = self._stable_key_values(src, dst)
+            if key_lists is not None:
+                self._compare_stable_lists(path, src, dst, *key_lists)
+                return
+        self._compare_lists_by_value(path, src, dst)
+
+    def _compare_lists_by_value(self, path, src, dst):
         # The list has become dst[:j1] + src[i1:] when a run is compared, so
         # src[i1] is at index j1
         for i1, i2, j1, j2 in self._differing_runs(src, dst):

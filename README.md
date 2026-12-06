@@ -22,6 +22,20 @@ for examples.
 * CI: https://github.com/stefankoegl/python-json-patch/actions
 * Coveralls: https://coveralls.io/github/stefankoegl/python-json-patch
 
+Stable array keys
+-----------------
+`make_patch()` and `JsonPatch.from_diff()` accept an optional `stable_key`
+(also available as `key`) to pair array items by an object member or a
+callable. This keeps a reordered item and its changed settings together as a
+standard `move` followed by the value changes, rather than an unrelated
+remove and add. The generated patch applies to the original source order.
+Arrays with missing or duplicate keys fall back to the normal value-based
+diff.
+
+See the [tutorial](https://python-json-patch.readthedocs.io/en/latest/tutorial.html#stable-keys-for-reordered-arrays)
+for an example.
+
+
 String append extension
 -----------------------
 `JsonPatchWithAppend` is a drop-in replacement for `JsonPatch` with a

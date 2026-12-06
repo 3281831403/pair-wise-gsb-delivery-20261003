@@ -51,6 +51,51 @@ Another way is to *diff* two objects.
     >>> patch = jsonpatch.make_patch(src, dst)
 
 
+Stable Keys for Reordered Arrays
+--------------------------------
+
+An array may contain objects that are the same entity in different places,
+such as rules identified by a stable key. By default, the diff matches equal
+array items by value. If an item moves and changes, that can look like one
+item being removed and a different item being added. Pass ``stable_key`` to
+pair array items by a key instead:
+
+.. code-block:: python
+
+    >>> src = [
+    ...     {'key': 'A', 'value': 0},
+    ...     {'key': 'B', 'value': 1},
+    ... ]
+    >>> dst = [
+    ...     {'key': 'B', 'value': 4},
+    ...     {'key': 'A', 'value': 0},
+    ... ]
+    >>> patch = jsonpatch.make_patch(src, dst, stable_key='key')
+    >>> patch.patch  # doctest: +NORMALIZE_WHITESPACE
+    [{'op': 'move', 'from': '/1', 'path': '/0'},
+     {'op': 'replace', 'path': '/0/value', 'value': 4}]
+
+The move is an ordinary RFC 6902 ``move`` with JSON Pointer locations. It
+applies to the original source order, so the source array does not have to be
+reordered between creating and applying the patch. Applying the patch in
+place keeps the original object for the moved item:
+
+.. code-block:: python
+
+    >>> moved = src[1]
+    >>> result = patch.apply(src, in_place=True)
+    >>> result == dst
+    True
+    >>> result[0] is moved
+    True
+
+``stable_key`` can be an object member name or a callable that returns the
+key for an array item. ``key`` is an alias. Keys must be unique in each array;
+if a key is missing, an item is not an object, or keys are duplicated, the
+array falls back to the normal value-based diff, which does not make the
+move-and-change guarantee.
+
+
 Applying a Patch
 ----------------
 

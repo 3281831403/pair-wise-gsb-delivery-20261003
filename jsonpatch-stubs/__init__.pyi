@@ -52,6 +52,8 @@ def make_patch(
     dst: Any,
     pointer_cls: type[JsonPointer] = ...,
     generate_test_ops: bool = False,
+    stable_key: str | Callable[[Any], Any] | bool | None = ...,
+    key: str | Callable[[Any], Any] | bool | None = ...,
 ) -> JsonPatch: ...
 def path_split(path: str, pointer_cls: type[JsonPointer] = ...) -> tuple[str, ...]: ...
 def path_join(parts: Iterable[str | int], pointer_cls: type[JsonPointer] = ...) -> str: ...
@@ -119,6 +121,8 @@ class JsonPatch:
         dumps: Callable[[Any], str] | None = None,
         pointer_cls: type[JsonPointer] = ...,
         generate_test_ops: bool = False,
+        stable_key: str | Callable[[Any], Any] | bool | None = ...,
+        key: str | Callable[[Any], Any] | bool | None = ...,
     ) -> Self: ...
     def to_string(self, dumps: Callable[[Any], str] | None = None) -> str: ...
     def apply(self, obj: Any, in_place: bool = False, atomic: bool = False) -> Any: ...
@@ -132,6 +136,7 @@ class DiffBuilder:
     pointer_cls: type[JsonPointer]
     optimization: bool
     generate_test_ops: bool
+    stable_key: str | Callable[[Any], Any] | bool | None
     src_doc: Any
     dst_doc: Any
     def __init__(
@@ -142,6 +147,8 @@ class DiffBuilder:
         pointer_cls: type[JsonPointer] = ...,
         optimization: bool = True,
         generate_test_ops: bool = False,
+        stable_key: str | Callable[[Any], Any] | bool | None = ...,
+        key: str | Callable[[Any], Any] | bool | None = ...,
     ) -> None: ...
     def store_index(self, value: Any, index: Any, st: int) -> None: ...
     def take_index(self, value: Any, st: int) -> Any: ...

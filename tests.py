@@ -1659,6 +1659,138 @@ class OptimizationTests(unittest.TestCase):
         ])
 
 
+class StableKeyArrayTests(unittest.TestCase):
+    """ Arrays can be paired by a stable item key, so a reorder and a change
+    of the same item stay a move and a change. """
+
+    def test_move_and_change_keep_the_original_dict(self):
+        src = [
+            {'key': 'A', 'value': 0},
+            {'key': 'B', 'value': 1},
+        ]
+        dst = [
+            {'key': 'B', 'value': 4},
+            {'key': 'A', 'value': 0},
+        ]
+        original = copy.deepcopy(src)
+        moved = src[1]
+
+        patch = jsonpatch.make_patch(src, dst, stable_key='key')
+        self.assertEqual(patch.patch, [
+            {'op': 'move', 'from': '/1', 'path': '/0'},
+            {'op': 'replace', 'path': '/0/value', 'value': 4},
+        ])
+
+        # The patch has to act on the original arrangement. Generating it
+        # must not make the caller reorder the source array first.
+        self.assertEqual(src, original)
+
+        result = patch.apply(src, in_place=True)
+        self.assertEqual(result, dst)
+        self.assertIs(result[0], moved)
+        self.assertEqual(moved['value'], 4)
+
+    def test_position_fields_are_updated_after_a_standard_move(self):
+        src = [
+            {'key': 'A', 'position': 0},
+            {'key': 'B', 'position': 1},
+        ]
+        dst = [
+            {'key': 'B', 'position': 0},
+            {'key': 'A', 'position': 1},
+        ]
+        moved = src[1]
+
+        patch = jsonpatch.make_patch(src, dst, stable_key='key')
+        self.assertEqual(patch.patch, [
+            {'op': 'move', 'from': '/1', 'path': '/0'},
+            {'op': 'replace', 'path': '/0/position', 'value': 0},
+            {'op': 'replace', 'path': '/1/position', 'value': 1},
+        ])
+
+        result = patch.apply(src, in_place=True)
+        self.assertEqual(result, dst)
+        self.assertIs(result[0], moved)
+
+    def test_callable_key_and_nested_array(self):
+        src = {'rules': [
+            {'meta': {'key': 'A'}, 'limit': 1},
+            {'meta': {'key': 'B'}, 'limit': 2},
+        ]}
+        dst = {'rules': [
+            {'meta': {'key': 'B'}, 'limit': 4},
+            {'meta': {'key': 'A'}, 'limit': 1},
+        ]}
+        moved = src['rules'][1]
+
+        patch = jsonpatch.make_patch(
+            src, dst, stable_key=lambda rule: rule['meta']['key'])
+        self.assertEqual(patch.patch, [
+            {'op': 'move', 'from': '/rules/1', 'path': '/rules/0'},
+            {'op': 'replace', 'path': '/rules/0/limit', 'value': 4},
+        ])
+
+        result = patch.apply(src, in_place=True)
+        self.assertEqual(result, dst)
+        self.assertIs(result['rules'][0], moved)
+
+    def test_generate_test_ops_for_the_moved_item(self):
+        src = [
+            {'key': 'A', 'value': 0},
+            {'key': 'B', 'value': 1},
+        ]
+        dst = [
+            {'key': 'B', 'value': 4},
+            {'key': 'A', 'value': 0},
+        ]
+        patch = jsonpatch.make_patch(
+            src, dst, stable_key='key', generate_test_ops=True)
+        self.assertEqual(patch.patch, [
+            {'op': 'move', 'from': '/1', 'path': '/0'},
+            {'op': 'test', 'path': '/0/value', 'value': 1},
+            {'op': 'replace', 'path': '/0/value', 'value': 4},
+        ])
+
+    def test_key_alias(self):
+        src = [{'id': 'A'}, {'id': 'B'}]
+        dst = [{'id': 'B'}, {'id': 'A'}]
+        patch = jsonpatch.JsonPatch.from_diff(src, dst, key='id')
+        self.assertEqual(patch.patch,
+                         [{'op': 'move', 'from': '/1', 'path': '/0'}])
+
+    def test_duplicate_keys_fall_back_to_the_regular_diff(self):
+        src = [
+            {'key': 'A', 'value': 0},
+            {'key': 'B', 'value': 1},
+            {'key': 'A', 'value': 2},
+        ]
+        dst = [
+            {'key': 'B', 'value': 4},
+            {'key': 'A', 'value': 0},
+            {'key': 'A', 'value': 2},
+        ]
+        regular = jsonpatch.make_patch(src, dst)
+        fallback = jsonpatch.make_patch(src, dst, stable_key='key')
+        self.assertEqual(fallback.patch, regular.patch)
+        self.assertEqual(fallback.apply(src), dst)
+
+    def test_missing_key_falls_back_to_the_regular_diff(self):
+        src = [{'key': 'A', 'value': 0}, {'value': 1}]
+        dst = [{'value': 1}, {'key': 'A', 'value': 3}]
+        regular = jsonpatch.make_patch(src, dst)
+        fallback = jsonpatch.make_patch(src, dst, stable_key='key')
+        self.assertEqual(fallback.patch, regular.patch)
+        self.assertEqual(fallback.apply(src), dst)
+
+    def test_optimization_false_keeps_the_no_move_contract(self):
+        src = [{'key': 'A'}, {'key': 'B'}]
+        dst = [{'key': 'B'}, {'key': 'A'}]
+        patch = jsonpatch.JsonPatch.from_diff(
+            src, dst, optimization=False, stable_key='key')
+        self.assertNotIn('move', [op['op'] for op in patch])
+        self.assertEqual(patch.apply(src), dst)
+
+
 class GenerateTestOpsTests(unittest.TestCase):
     """ make_patch(..., generate_test_ops=True) tests the values it removes
     or replaces """
