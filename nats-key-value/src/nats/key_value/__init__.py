@@ -16,6 +16,17 @@ from nats.jetstream import JetStream, Stream, StreamConfig, StreamInfo
 from nats.jetstream.consumer import Consumer, OrderedConsumerConfig
 from nats.jetstream.errors import JetStreamError, MessageNotFoundError, StreamNotFoundError
 from nats.jetstream.stream import Placement, Republish, StreamSource
+from nats.key_value.as_of import (
+    AsOfBatchResult,
+    AsOfMessageSource,
+    AsOfQuery,
+    AsOfStatus,
+    HistoryRange,
+    KeyValueAsOfResult,
+    StreamSnapshot,
+    _OrderedConsumerSource,
+    run_as_of,
+)
 from nats.key_value.errors import (
     BadBucketError,
     BucketExistsError,
@@ -846,6 +857,59 @@ class KeyValue:
         messages = await consumer.messages()
         return KeyHistory(consumer, messages.__aiter__(), self._pre, self._name)
 
+    async def get_as_of(
+        self,
+        queries: str | AsOfQuery | list[str | AsOfQuery],
+        *,
+        revision: int | None = None,
+        source: AsOfMessageSource | None = None,
+    ) -> AsOfBatchResult:
+        """Read keys as they stood at a fixed stream revision (inclusive upper bound).
+
+        All queries share one read-only, revision-bounded scan, so every answer
+        reflects the same point in history. Records stored after the bound are
+        never consulted and cannot fill a missing key. Tombstones, never-seen
+        keys, and unprovable absence due to cleaned history are reported as
+        distinct statuses; see :class:`AsOfStatus`.
+
+        Args:
+            queries: A key, an :class:`AsOfQuery`, or a list of them. Repeating
+                a key produces a separate result entry for each occurrence.
+            revision: Shared inclusive upper bound when individual queries do not
+                carry their own. Defaults to the latest retained revision.
+            source: Optional message source; defaults to a JetStream ordered
+                consumer. Mainly a seam for deterministic local test doubles.
+
+        Returns:
+            One :class:`KeyValueAsOfResult` per query plus the visible range.
+
+        Raises:
+            InvalidKeyError: If any key is invalid.
+            ValueError: If a revision bound is not positive or no key is given.
+        """
+        if isinstance(queries, str):
+            raw: list[str | AsOfQuery] = [queries]
+        elif isinstance(queries, AsOfQuery):
+            raw = [queries]
+        else:
+            raw = list(queries)
+
+        normalized: list[AsOfQuery] = []
+        for item in raw:
+            if isinstance(item, AsOfQuery):
+                normalized.append(item)
+            else:
+                if revision is not None and revision < 1:
+                    raise ValueError("revision bound must be a positive stream sequence")
+                normalized.append(AsOfQuery(key=item, revision=revision))
+
+        message_source = source or _OrderedConsumerSource(self._js, self._stream_name)
+        return await run_as_of(
+            message_source,
+            prefix=self._pre,
+            bucket=self._name,
+            queries=normalized,
+        )
 
 async def create_key_value(js: JetStream, config: KeyValueConfig) -> KeyValue:
     """Create a new Key-Value bucket.
@@ -1077,6 +1141,15 @@ __all__ = [
     "KeyWatcher",
     "KeyHistory",
     "KeyLister",
+    # As-of (point-in-time) reads
+    "AsOfBatchResult",
+    "AsOfMessageSource",
+    "AsOfQuery",
+    "AsOfStatus",
+    "HistoryRange",
+    "KeyValueAsOfResult",
+    "StreamSnapshot",
+    "run_as_of",
     # Factory functions
     "create_key_value",
     "update_key_value",
