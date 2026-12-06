@@ -24,6 +24,10 @@ from pathspec.backend import (
 	_TestBackendFactoryHint)
 from pathspec._backends.agg import (
 	make_gitignore_backend)
+from pathspec.explain import (
+	SourceLike,
+	coerce_sources,
+	compile_sources)
 from pathspec.pathspec import (
 	PathSpec)
 from pathspec.pattern import (
@@ -148,6 +152,54 @@ class GitIgnoreSpec(PathSpec[GitIgnoreSpecPattern]):
 			))  # TypeError
 
 		self = super().from_lines(use_factory, lines, backend=backend, _test_backend_factory=_test_backend_factory)  # type: ignore[arg-type,type-var]
+		return self  # type: ignore[return-value]
+
+	@classmethod
+	def from_sources(
+		cls: type[Self],
+		sources: SourceLike,
+		pattern_factory: Union[str, type[Pattern], Callable[[AnyStr], Pattern], None] = None,
+		*,
+		backend: Union[BackendNamesHint, str, None] = None,
+		_test_backend_factory: _TestBackendFactoryHint = None,
+	) -> Self:
+		"""
+		Compile one or more sourced gitignore manifests.
+
+		Sources are compiled in order. The first source is normally the
+		root/outer manifest; later sources are child/inner manifests whose
+		rules take precedence in the merged order. The default factory is
+		:class:`GitIgnoreSpecPattern`, which retains Git's ancestor
+		adjudication.
+		"""
+		use_factory: Callable[[AnyStr], GitIgnoreSpecPattern]
+		if pattern_factory is None or pattern_factory == 'gitignore':
+			use_factory = GitIgnoreSpecPattern  # type: ignore[assignment]
+		elif isinstance(pattern_factory, str):
+			use_factory = lookup_pattern(pattern_factory)  # type: ignore[assignment]
+		else:
+			use_factory = pattern_factory  # type: ignore[assignment]
+
+		if (
+			isinstance(use_factory, type)
+			and issubclass(use_factory, GitIgnoreBasicPattern)
+		):
+			raise TypeError((
+				f"pattern_factory={pattern_factory!r} (resolved to {use_factory}) "
+				f"cannot be {GitIgnoreBasicPattern} because it will give unexpected "
+				f"results."
+			))  # TypeError
+
+		source_objects = coerce_sources(sources)
+		patterns, origins = compile_sources(use_factory, source_objects)
+		self = cls(
+			patterns,
+			backend=backend,
+			_test_backend_factory=_test_backend_factory,
+			origins=origins,
+		)
+		self._line_factory = use_factory
+		self._sources = source_objects
 		return self  # type: ignore[return-value]
 
 	@override

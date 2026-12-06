@@ -93,6 +93,25 @@ handles these cases to more closely replicate Git's behavior::
 You do not specify the style of pattern for ``GitIgnoreSpec`` because it should
 always use ``GitIgnoreSpecPattern`` internally.
 
+When rules are merged from several manifests, the normal check result keeps
+only the merged pattern index. To retain the source manifest and physical line,
+compile the sources directly::
+
+	>>> from pathspec import GitIgnoreSpec, RuleSource
+	>>> root = RuleSource(["# root", "x"], name="root")
+	>>> child = RuleSource(["# child", "", "!x"], name="child")
+	>>> spec = GitIgnoreSpec.from_sources([root, child])
+	>>> result = spec.check_file("sub/x/f.txt")
+	>>> (result.include, result.index)
+	(False, 3)
+	>>> (result.source_name, result.line, result.text)
+	('child', 3, '!x')
+
+``spec.explain_file(path)`` returns the full explanation, including every
+matched rule, its scope, the override order, and any rule which matched but
+was not adopted because an ancestor directory was excluded. Existing
+``include`` and ``index`` values are unchanged.
+
 
 Performance
 -----------

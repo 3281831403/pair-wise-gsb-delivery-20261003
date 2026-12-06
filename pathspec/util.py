@@ -3,6 +3,7 @@ This module provides utility methods for dealing with path-specs.
 """
 from __future__ import annotations
 
+import json
 import os
 import os.path
 import pathlib
@@ -836,7 +837,7 @@ class RecursivePathError(Exception):
 		return self.args[2]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False, eq=False, repr=False)
 class CheckResult(Generic[TStrPath]):
 	"""
 	The :class:`CheckResult` class contains information about the file and which
@@ -848,6 +849,11 @@ class CheckResult(Generic[TStrPath]):
 		'file',
 		'include',
 		'index',
+		'origin',
+		'scope',
+		'_spec',
+		'_separators',
+		'_explanation',
 	)
 
 	file: TStrPath
@@ -866,6 +872,201 @@ class CheckResult(Generic[TStrPath]):
 	*index* (:class:`int` or :data:`None`) is the index of the last pattern that
 	matched. If :data:`None`, no pattern matched.
 	"""
+
+	origin: Any
+	"""
+	*origin* (:class:`pathspec.explain.LineOrigin` or :data:`None`) is the
+	optional source and physical-line provenance for *index*.
+	"""
+
+	scope: Any
+	"""
+	*scope* (:class:`pathspec.explain.RuleScope` or :data:`None`) is the optional
+	path scope of the matched rule.
+	"""
+
+	_spec: Any
+	"""The path-spec which produced this result, when available."""
+
+	_separators: Any
+	"""The separators used by the originating check."""
+
+	_explanation: Any
+	"""A lazily-created full explanation."""
+
+	def __init__(
+		self,
+		file: TStrPath,
+		include: Optional[bool],
+		index: Optional[int],
+		origin: Any = None,
+		scope: Any = None,
+		*,
+		_spec: Any = None,
+		_separators: Any = None,
+		_explanation: Any = None,
+	) -> None:
+		object.__setattr__(self, 'file', file)
+		object.__setattr__(self, 'include', include)
+		object.__setattr__(self, 'index', index)
+		object.__setattr__(self, 'origin', origin)
+		object.__setattr__(self, 'scope', scope)
+		object.__setattr__(self, '_spec', _spec)
+		object.__setattr__(self, '_separators', _separators)
+		object.__setattr__(self, '_explanation', _explanation)
+
+	def __eq__(self, other: object) -> bool:
+		if isinstance(other, CheckResult):
+			return (
+				self.file == other.file
+				and self.include == other.include
+				and self.index == other.index
+			)
+		return NotImplemented
+
+	def __hash__(self) -> int:
+		return hash((self.file, self.include, self.index))
+
+	def __repr__(self) -> str:
+		return (
+			f"{self.__class__.__name__}(file={self.file!r}, "
+			f"include={self.include!r}, index={self.index!r})"
+		)
+
+	def __copy__(self) -> CheckResult[TStrPath]:
+		"""Return this result because it is immutable."""
+		return self
+
+	def __deepcopy__(self, memo: dict[int, Any]) -> CheckResult[TStrPath]:
+		"""Return this result because it is immutable."""
+		return self
+
+	@property
+	def source(self) -> Any:
+		"""The source manifest of the matched rule, when available."""
+		return self.origin.source if self.origin is not None else None
+
+	@property
+	def source_name(self) -> Optional[str]:
+		"""The label of the source manifest, when available."""
+		return self.origin.source_name if self.origin is not None else None
+
+	@property
+	def source_label(self) -> Optional[str]:
+		"""Alias for :attr:`source_name`."""
+		return self.source_name
+
+	@property
+	def line(self) -> Optional[int]:
+		"""The 1-based physical line of the matched rule."""
+		return self.origin.line if self.origin is not None else None
+
+	@property
+	def line_number(self) -> Optional[int]:
+		"""Alias for :attr:`line`."""
+		return self.line
+
+	@property
+	def lineno(self) -> Optional[int]:
+		"""Alias for :attr:`line`."""
+		return self.line
+
+	@property
+	def text(self) -> Optional[str]:
+		"""The raw physical line of the matched rule."""
+		return self.origin.text if self.origin is not None else None
+
+	@property
+	def raw_line(self) -> Optional[str]:
+		"""Alias for :attr:`text`."""
+		return self.text
+
+	@property
+	def physical_line(self) -> Optional[int]:
+		"""Alias for :attr:`line`."""
+		return self.line
+
+	@property
+	def decision_source(self) -> Optional[str]:
+		"""The source label of the matched rule."""
+		return self.source_name
+
+	@property
+	def decision_line(self) -> Optional[int]:
+		"""The physical line of the matched rule."""
+		return self.line
+
+	@property
+	def explanation(self) -> Any:
+		"""The full source-aware explanation, when the producing spec is known."""
+		if self._spec is None:
+			return None
+		explanation = self._explanation
+		if explanation is None:
+			explanation = self._spec.explain_file(
+				self.file,
+				self._separators,
+			)
+			object.__setattr__(self, '_explanation', explanation)
+		return explanation
+
+	@property
+	def decision(self) -> Any:
+		"""The final rule trace, when available."""
+		explanation = self.explanation
+		return explanation.decision if explanation is not None else None
+
+	@property
+	def traces(self) -> tuple[Any, ...]:
+		"""All evaluated rule traces, when available."""
+		explanation = self.explanation
+		return explanation.traces if explanation is not None else ()
+
+	@property
+	def ancestors(self) -> tuple[Any, ...]:
+		"""The ancestor adjudication chain, when available."""
+		explanation = self.explanation
+		return explanation.ancestors if explanation is not None else ()
+
+	@property
+	def blocked(self) -> tuple[Any, ...]:
+		"""Rules blocked by ancestor adjudication, when available."""
+		explanation = self.explanation
+		return explanation.blocked if explanation is not None else ()
+
+	@property
+	def sources(self) -> tuple[Any, ...]:
+		"""The source manifests for this explanation, when available."""
+		explanation = self.explanation
+		return explanation.sources if explanation is not None else ()
+
+	@property
+	def consistent(self) -> Optional[bool]:
+		"""Whether the traced decision equals the original result."""
+		explanation = self.explanation
+		return explanation.consistent if explanation is not None else None
+
+	def to_dict(self) -> dict[str, Any]:
+		"""Return a JSON-safe representation of this result."""
+		return {
+			'file': os.fspath(self.file),
+			'include': self.include,
+			'index': self.index,
+			'origin': self.origin.to_dict() if self.origin is not None else None,
+			'source': self.source_name,
+			'line': self.line,
+			'text': self.text,
+			'scope': self.scope.to_dict() if self.scope is not None else None,
+		}
+
+	def to_json(self, indent: Optional[int] = None) -> str:
+		"""Return a JSON representation of this result."""
+		return json.dumps(
+			self.to_dict(),
+			ensure_ascii=False,
+			indent=indent,
+			sort_keys=True,
+		)
 
 
 class MatchDetail(object):

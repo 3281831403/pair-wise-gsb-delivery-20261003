@@ -114,3 +114,11 @@ pathspec.util
 .. automodule:: pathspec.util
 	:members:
 	:show-inheritance:
+
+
+pathspec.explain
+----------------
+
+.. automodule:: pathspec.explain
+	:members:
+	:show-inheritance:

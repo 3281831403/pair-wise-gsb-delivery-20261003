@@ -19,6 +19,7 @@ API changes:
 
 New features:
 
+- Added `RuleSource`, `PathSpec.from_sources()`, and `PathSpec.explain_file()` to retain each compiled rule's source manifest, 1-based physical line, path scope, merged precedence order, and ancestor-blocked matches. Existing `CheckResult.include` and `CheckResult.index` values are unchanged.
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
 

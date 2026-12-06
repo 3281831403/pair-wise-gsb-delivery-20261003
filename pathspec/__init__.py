@@ -12,6 +12,14 @@ The following classes are exposed from the root of the `pathspec` package:
 
 -	:class:`pathspec.pattern.RegexPattern`
 
+-	:class:`pathspec.explain.RuleSource`
+
+-	:class:`pathspec.explain.ExplainResult`
+
+-	:class:`pathspec.explain.RuleTrace`
+
+-	:class:`pathspec.util.CheckResult`
+
 -	:class:`pathspec.util.RecursivePathError`
 
 The following functions are also exposed:
@@ -41,6 +49,7 @@ from .pattern import (
 	Pattern,
 	RegexPattern)
 from .util import (
+	CheckResult,
 	RecursivePathError,
 	iter_tree,  # Deprecated since 0.10.0.
 	lookup_pattern,
@@ -53,6 +62,18 @@ from ._meta import (
 	__license__)
 from ._version import (
 	__version__)
+from .explain import (
+	AncestorTrace,
+	Explanation,
+	ExplanationResult,
+	ExplainResult,
+	LineOrigin,
+	RuleDecision,
+	RuleScope,
+	RuleSource,
+	RuleTrace,
+	Source,
+	SourceLine)
 
 # Load pattern implementations.
 from . import patterns
@@ -60,11 +81,23 @@ from . import patterns
 # Declare private imports as part of the public interface. Deprecated imports
 # are deliberately excluded.
 __all__ = [
+	'AncestorTrace',
+	'CheckResult',
+	'Explanation',
+	'ExplanationResult',
+	'ExplainResult',
 	'GitIgnoreSpec',
+	'LineOrigin',
 	'PathSpec',
 	'Pattern',
 	'RecursivePathError',
 	'RegexPattern',
+	'RuleDecision',
+	'RuleScope',
+	'RuleSource',
+	'RuleTrace',
+	'Source',
+	'SourceLine',
 	'__author__',
 	'__copyright__',
 	'__credits__',

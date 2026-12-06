@@ -8,10 +8,12 @@ from collections.abc import (
 	Collection,
 	Iterable,
 	Iterator,
+	Mapping,
 	Sequence)
 from itertools import (
 	zip_longest)
 from typing import (
+	Any,
 	Callable,  # Replaced by `collections.abc.Callable` in 3.9.2.
 	Generic,
 	Literal,
@@ -34,6 +36,18 @@ from pathspec.backend import (
 	_TestBackendFactoryHint)
 from pathspec._backends.agg import (
 	make_pathspec_backend)
+from pathspec.explain import (
+	ExplainResult,
+	LineOrigin,
+	RuleSource,
+	RuleScope,
+	SourceLike,
+	_build_scope,
+	coerce_sources,
+	compile_sources,
+	explain_pathspec,
+	merge_origins,
+	sources_from_origins)
 from pathspec.pattern import (
 	Pattern)
 from pathspec.patterns.gitignore.basic import (
@@ -64,6 +78,7 @@ class PathSpec(Generic[TPattern_co]):
 		*,
 		backend: Union[BackendNamesHint, str, None] = None,
 		_test_backend_factory: _TestBackendFactoryHint = None,
+		origins: Optional[Sequence[Optional[LineOrigin]]] = None,
 	) -> None:
 		"""
 		Initializes the :class:`.PathSpec` instance.
@@ -78,6 +93,9 @@ class PathSpec(Generic[TPattern_co]):
 		The "simple" backend is always available. Automatic selection uses "simple"
 		when any pattern is not a :class:`.RegexPattern`. Native backends only
 		support regular expressions.
+
+		*origins* optionally aligns one :class:`pathspec.explain.LineOrigin` with
+		each compiled pattern.
 		"""
 		if isinstance(patterns, Sequence):
 			use_patterns = patterns
@@ -110,6 +128,17 @@ class PathSpec(Generic[TPattern_co]):
 		contains the compiled patterns.
 		"""
 
+		self._origins: Optional[tuple[Optional[LineOrigin], ...]] = (
+			tuple(origins) if origins is not None else None
+		)
+		"""Source provenance aligned with :attr:`patterns`."""
+
+		self._sources: tuple[RuleSource, ...] = sources_from_origins(self._origins)
+		"""Distinct source manifests referenced by :attr:`_origins`."""
+
+		self._line_factory: Optional[Callable[[AnyStr], Pattern]] = None
+		"""The factory used to compile lines."""
+
 	def __repr__(self) -> str:
 		"""
 		Returns a debug representation of this path-spec.
@@ -122,7 +151,11 @@ class PathSpec(Generic[TPattern_co]):
 		:class:`PathSpec` instances.
 		"""
 		if isinstance(other, PathSpec):
-			return self.__class__([*self.patterns, *other.patterns], backend=self._backend_name)
+			return self.__class__(
+				[*self.patterns, *other.patterns],
+				backend=self._backend_name,
+				origins=merge_origins(self, other),
+			)
 		else:
 			return NotImplemented
 
@@ -145,8 +178,11 @@ class PathSpec(Generic[TPattern_co]):
 		if isinstance(other, PathSpec):
 			patterns = [*self.patterns, *other.patterns]
 			backend = self._make_backend(self._backend_name, patterns)
+			origins = merge_origins(self, other)
 			self.patterns = patterns
 			self._backend = backend
+			self._origins = origins
+			self._sources = sources_from_origins(origins)
 			return self
 		else:
 			return NotImplemented
@@ -157,6 +193,40 @@ class PathSpec(Generic[TPattern_co]):
 		path-spec contains (:class:`int`).
 		"""
 		return len(self.patterns)
+
+	@property
+	def origins(self) -> Optional[tuple[Optional[LineOrigin], ...]]:
+		"""The source provenance aligned with :attr:`patterns`."""
+		return self._origins
+
+	@property
+	def sources(self) -> tuple[RuleSource, ...]:
+		"""The source manifests referenced by this path-spec."""
+		return self._sources
+
+	def subset(self: Self, key: Union[int, slice]) -> Self:
+		"""Return a new path-spec containing the selected compiled rules."""
+		if isinstance(key, slice):
+			patterns = list(self.patterns[key])
+			origins = (
+				self._origins[key]
+				if self._origins is not None else None
+			)
+		else:
+			patterns = [self.patterns[key]]
+			origins = (
+				(self._origins[key],)
+				if self._origins is not None else None
+			)
+		selected = self.__class__(
+			patterns,
+			backend=self._backend_name,
+			origins=origins,
+		)
+		if origins is not None:
+			selected._sources = sources_from_origins(origins)
+		selected._line_factory = self._line_factory
+		return selected
 
 	def check_file(
 		self,
@@ -177,7 +247,95 @@ class PathSpec(Generic[TPattern_co]):
 		"""
 		norm_file = normalize_file(file, separators)
 		include, index = self._backend.match_file(norm_file)
-		return CheckResult(file, include, index)
+		return self._make_check_result(
+			file, include, index, separators,
+		)
+
+	def _make_check_result(
+		self,
+		file: TStrPath,
+		include: Optional[bool],
+		index: Optional[int],
+		separators: Optional[Collection[str]] = None,
+	) -> CheckResult[TStrPath]:
+		"""Create a check result with optional source provenance."""
+		origin: Optional[LineOrigin] = None
+		scope: Optional[RuleScope] = None
+		if (
+			index is not None
+			and self._origins is not None
+			and index < len(self._origins)
+		):
+			origin = self._origins[index]
+			if origin is not None and index < len(self.patterns):
+				scope = _build_scope(
+					self.patterns[index],
+					origin.text,
+					origin.source.prefix,
+				)
+		return CheckResult(
+			file,
+			include,
+			index,
+			origin=origin,
+			scope=scope,
+			_spec=self,
+			_separators=separators,
+		)
+
+	def explain_file(
+		self,
+		file: TStrPath,
+		separators: Optional[Collection[str]] = None,
+		*,
+		sources: Optional[SourceLike] = None,
+	) -> ExplainResult:
+		"""
+		Explain why *file* receives its check decision.
+
+		The returned :class:`~pathspec.explain.ExplainResult` carries the same
+		``include`` and ``index`` values as :meth:`check_file`, plus the winning
+		rule's source manifest and physical line, the scope of every matched
+		rule, the merged precedence order, and rules which matched but were not
+		adopted because of ancestor-directory adjudication.
+
+		*sources* optionally supplies the original manifests for a spec compiled
+		from one concatenated line list.
+		"""
+		return explain_pathspec(self, file, separators, sources=sources)
+
+	def explain(
+		self,
+		file: TStrPath,
+		separators: Optional[Collection[str]] = None,
+		*,
+		sources: Optional[SourceLike] = None,
+	) -> ExplainResult:
+		"""Alias for :meth:`explain_file`."""
+		return self.explain_file(file, separators, sources=sources)
+
+	def explain_check(
+		self,
+		file: TStrPath,
+		separators: Optional[Collection[str]] = None,
+		*,
+		sources: Optional[SourceLike] = None,
+	) -> ExplainResult:
+		"""Alias for :meth:`explain_file`."""
+		return self.explain_file(file, separators, sources=sources)
+
+	def check_file_explained(
+		self,
+		file: TStrPath,
+		separators: Optional[Collection[str]] = None,
+		*,
+		sources: Optional[SourceLike] = None,
+	) -> ExplainResult:
+		"""Alias for :meth:`explain_file`."""
+		return self.explain_file(file, separators, sources=sources)
+
+	explain_path = explain_file
+	check_file_with_explanation = explain_file
 
 	def check_files(
 		self,
@@ -204,7 +362,9 @@ class PathSpec(Generic[TPattern_co]):
 		for orig_file in files:
 			norm_file = normalize_file(orig_file, separators)
 			include, index = self._backend.match_file(norm_file)
-			yield CheckResult(orig_file, include, index)
+			yield self._make_check_result(
+				orig_file, include, index, separators,
+			)
 
 	def check_tree_files(
 		self,
@@ -327,8 +487,71 @@ class PathSpec(Generic[TPattern_co]):
 		if not _is_iterable(lines):
 			raise TypeError(f"lines:{lines!r} is not an iterable.")
 
-		patterns = [use_factory(__line) for __line in lines if __line]  # type: ignore[arg-type]
-		self = cls(patterns, backend=backend, _test_backend_factory=_test_backend_factory)
+		raw_lines = list(lines)
+		source = lines if isinstance(lines, RuleSource) else None
+		if source is None:
+			source = RuleSource(raw_lines)
+
+		patterns: list[Pattern] = []
+		origins: list[Optional[LineOrigin]] = []
+		for line_number, raw_line in enumerate(raw_lines, 1):
+			display_line = source.lines[line_number - 1]
+			if not raw_line or display_line == '':
+				continue
+			pattern = use_factory(raw_line)  # type: ignore[arg-type]
+			index = len(patterns)
+			patterns.append(pattern)
+			origins.append(LineOrigin(
+				source,
+				line_number,
+				display_line,
+				index,
+			))
+
+		self = cls(
+			patterns,
+			backend=backend,
+			_test_backend_factory=_test_backend_factory,
+			origins=tuple(origins),
+		)
+		self._line_factory = use_factory
+		self._sources = (source,)
+		return self
+
+	@classmethod
+	def from_sources(
+		cls: type[Self],
+		sources: SourceLike,
+		pattern_factory: Union[str, type[Pattern], Callable[[AnyStr], Pattern]] = 'gitignore',
+		*,
+		backend: Union[BackendNamesHint, str, None] = None,
+		_test_backend_factory: _TestBackendFactoryHint = None,
+	) -> Self:
+		"""
+		Compile one or more sourced rule manifests.
+
+		Sources are compiled in order, so later sources have precedence in the
+		merged compilation. Every compiled pattern keeps an origin pointing to
+		its source manifest, physical line and exact raw text.
+		"""
+		use_factory: Callable[[AnyStr], Pattern]
+		if isinstance(pattern_factory, str):
+			use_factory = util.lookup_pattern(pattern_factory)  # type: ignore[assignment]
+		elif callable(pattern_factory):
+			use_factory = pattern_factory  # type: ignore[assignment]
+		else:
+			raise TypeError(f"pattern_factory:{pattern_factory!r} is not callable.")
+
+		source_objects = coerce_sources(sources)
+		patterns, origins = compile_sources(use_factory, source_objects)
+		self = cls(
+			patterns,
+			backend=backend,
+			_test_backend_factory=_test_backend_factory,
+			origins=origins,
+		)
+		self._line_factory = use_factory
+		self._sources = source_objects
 		return self
 
 	@staticmethod
