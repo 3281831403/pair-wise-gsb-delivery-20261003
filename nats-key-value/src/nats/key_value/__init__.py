@@ -16,6 +16,16 @@ from nats.jetstream import JetStream, Stream, StreamConfig, StreamInfo
 from nats.jetstream.consumer import Consumer, OrderedConsumerConfig
 from nats.jetstream.errors import JetStreamError, MessageNotFoundError, StreamNotFoundError
 from nats.jetstream.stream import Placement, Republish, StreamSource
+from nats.key_value.cleaner import (
+    BoundaryRecord,
+    CleanupItem,
+    CleanupOutcome,
+    CleanupReport,
+    Resurrection,
+    TombstoneCleaner,
+    TombstoneMarker,
+    TombstoneStore,
+)
 from nats.key_value.errors import (
     BadBucketError,
     BucketExistsError,
@@ -587,39 +597,32 @@ class KeyValue:
                 raise KeyExistsError(key) from e
             raise
 
-    async def purge_deletes(self, *, older_than: timedelta = timedelta(minutes=30)) -> None:
-        """Remove old delete and purge markers.
+    async def purge_deletes(
+        self,
+        *,
+        older_than: timedelta = timedelta(minutes=30),
+        now: datetime | None = None,
+    ) -> CleanupReport:
+        """Remove expired delete/purge markers within a bounded revision range.
+
+        The stream head is snapshotted before any cleanup. Each expired key is
+        then purged with an *exclusive* sequence bound against that snapshot,
+        so values written by other clients after the scan (resurrected keys)
+        are never removed. Markers younger than ``older_than`` are retained,
+        and keys whose boundary cannot be proven are deferred for a later run
+        without affecting unrelated keys.
 
         Args:
-            older_than: Only remove markers older than this duration.
-                       Use a negative value to remove all markers regardless of age.
+            older_than: Only remove markers at least this old. A non-positive
+                duration removes every marker regardless of age.
+            now: Override the current time (mainly for deterministic tests).
+
+        Returns:
+            A CleanupReport describing purged, retained, resurrected and
+            deferred keys, including the snapshot boundary and purge counts.
         """
-        subject = f"{self._pre}>"
-        config = OrderedConsumerConfig(
-            filter_subjects=[subject],
-            deliver_policy="all",
-        )
-        consumer = await self._js.ordered_consumer(self._stream_name, config)
-        info = await consumer.get_info()
-
-        delete_markers: list[KeyValueEntry] = []
-        if info.num_pending > 0:
-            hist = KeyHistory(consumer, (await consumer.messages()).__aiter__(), self._pre, self._name)
-            async for entry in hist:
-                if entry.operation in (KeyValueOp.DELETE, KeyValueOp.PURGE):
-                    delete_markers.append(entry)
-        else:
-            await consumer.close()
-
-        now = datetime.now(timezone.utc)
-        for entry in delete_markers:
-            subject = f"{self._pre}{entry.key}"
-            keep = 0
-            if older_than.total_seconds() > 0:
-                age = now - entry.created
-                if age.total_seconds() < older_than.total_seconds():
-                    keep = 1
-            await self._stream.purge(filter=subject, keep=keep)
+        cleaner = TombstoneCleaner(_KVTombstoneStore(self), older_than=older_than, now=now)
+        return await cleaner.run()
 
     async def status(self) -> KeyValueStatus:
         """Get the status of this bucket.
@@ -845,6 +848,70 @@ class KeyValue:
 
         messages = await consumer.messages()
         return KeyHistory(consumer, messages.__aiter__(), self._pre, self._name)
+
+
+class _KVTombstoneStore:
+    """Adapts a JetStream-backed KeyValue bucket to the TombstoneStore protocol."""
+
+    def __init__(self, kv: KeyValue) -> None:
+        self._kv = kv
+        self._stream = kv._stream
+        self._pre = kv._pre
+        self._stream_name = kv._stream_name
+        self._js = kv._js
+
+    async def head_revision(self) -> int:
+        """Snapshot the current head sequence of the backing stream."""
+        info = await self._stream.get_info()
+        return info.state.last_sequence
+
+    async def scan_tombstones(self) -> list[TombstoneMarker]:
+        """Read the full history once and collect delete/purge markers."""
+        config = OrderedConsumerConfig(
+            filter_subjects=[f"{self._pre}>"],
+            deliver_policy="all",
+        )
+        consumer = await self._js.ordered_consumer(self._stream_name, config)
+        try:
+            info = await consumer.get_info()
+            if info.num_pending == 0:
+                return []
+
+            markers: list[TombstoneMarker] = []
+            history = KeyHistory(consumer, (await consumer.messages()).__aiter__(), self._pre, self._kv.bucket)
+            async for entry in history:
+                if entry.operation in (KeyValueOp.DELETE, KeyValueOp.PURGE):
+                    markers.append(
+                        TombstoneMarker(
+                            key=entry.key,
+                            subject=f"{self._pre}{entry.key}",
+                            revision=entry.revision,
+                            created=entry.created,
+                        )
+                    )
+            return markers
+        finally:
+            await consumer.close()
+
+    async def current_last(self, key: str) -> BoundaryRecord | None:
+        """Prove the current boundary record for a key."""
+        subject = f"{self._pre}{key}"
+        try:
+            msg = await self._stream.get_last_message_for_subject(subject)
+        except MessageNotFoundError:
+            return None
+
+        op = _op_from_headers(msg.headers)
+        return BoundaryRecord(
+            key=key,
+            revision=msg.sequence,
+            created=msg.time,
+            is_tombstone=op in (KeyValueOp.DELETE, KeyValueOp.PURGE),
+        )
+
+    async def purge_up_to(self, subject: str, sequence: int) -> int:
+        """Purge a subject up to (exclusive of) the given sequence."""
+        return await self._stream.purge(filter=subject, sequence=sequence)
 
 
 async def create_key_value(js: JetStream, config: KeyValueConfig) -> KeyValue:
@@ -1077,6 +1144,15 @@ __all__ = [
     "KeyWatcher",
     "KeyHistory",
     "KeyLister",
+    # Tombstone cleanup
+    "TombstoneCleaner",
+    "TombstoneStore",
+    "TombstoneMarker",
+    "BoundaryRecord",
+    "CleanupReport",
+    "CleanupItem",
+    "CleanupOutcome",
+    "Resurrection",
     # Factory functions
     "create_key_value",
     "update_key_value",

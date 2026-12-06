@@ -1166,13 +1166,16 @@ class Stream:
         filter: str | None = None,
         keep: int | None = None,
         sequence: int | None = None,
-    ) -> None:
+    ) -> int:
         """Purge messages from the stream.
 
         Args:
             filter: Optional subject filter to purge messages for
             keep: Optional number of messages to keep
             sequence: Optional sequence number to purge up to
+
+        Returns:
+            The number of messages the server confirmed as purged.
         """
         # Get the API client from the manager
         api = getattr(self._jetstream, "_api", None)
@@ -1189,7 +1192,8 @@ class Stream:
             request["seq"] = sequence
 
         # Send purge request
-        await api.stream_purge(self._name, **request)
+        response = await api.stream_purge(self._name, **request)
+        return response["purged"]
 
     async def _get_message(self, *, sequence: int | None = None, last_by_subject: str | None = None) -> StreamMessage:
         """Internal helper to get a message either by sequence or last by subject.

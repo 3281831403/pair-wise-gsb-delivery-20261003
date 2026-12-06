@@ -11,6 +11,7 @@ from nats.key_value import (
     BadBucketError,
     BucketExistsError,
     BucketNotFoundError,
+    CleanupOutcome,
     HistoryTooLargeError,
     InvalidBucketNameError,
     InvalidKeyError,
@@ -932,7 +933,7 @@ async def test_delete_nonexistent(jetstream: JetStream):
 
 
 async def test_purge_deletes(jetstream: JetStream):
-    """PurgeDeletes removes old delete markers."""
+    """PurgeDeletes removes old delete markers and reports the cleanup."""
     kv = await create_key_value(jetstream, KeyValueConfig(bucket="KVS", history=10))
 
     # Create and delete many keys
@@ -942,9 +943,78 @@ async def test_purge_deletes(jetstream: JetStream):
         await kv.delete(f"key-{i}")
 
     # Purge all markers regardless of age (negative value)
-    await kv.purge_deletes(older_than=timedelta(seconds=-1))
+    report = await kv.purge_deletes(older_than=timedelta(seconds=-1))
 
     # Verify stream is empty
+    info = await jetstream.get_stream_info("KV_KVS")
+    assert info.state.messages == 0
+
+    # Every distinct marker produced exactly one bounded confirmation.
+    assert len(report.purged) == 100
+    assert report.retained == []
+    assert report.deferred == []
+    assert all(item.purge_up_to is not None for item in report.purged)
+    assert sum(item.purged_count for item in report.purged) == 200
+
+
+async def test_purge_deletes_preserves_resurrected_key(jetstream: JetStream):
+    """A resurrected key keeps its new value while the other tombstone is cleaned."""
+    kv = await create_key_value(jetstream, KeyValueConfig(bucket="KVS", history=10))
+
+    await kv.put("A", b"old-a")
+    await kv.delete("A")
+    await kv.put("B", b"old-b")
+    await kv.delete("B")
+
+    # Another client writes a new value for A after the tombstones were observed.
+    revived_revision = await kv.put("A", b"new-a")
+
+    report = await kv.purge_deletes(older_than=timedelta(seconds=-1))
+    outcomes = {item.key: item for item in report.items}
+
+    # A's resurrected value is retained and the request was bounded below it.
+    assert outcomes["A"].outcome == CleanupOutcome.RESURRECTED
+    assert outcomes["A"].retained_revision == revived_revision
+    assert outcomes["A"].purge_up_to == revived_revision
+    entry = await kv.get("A")
+    assert entry.value == b"new-a"
+    assert entry.revision == revived_revision
+
+    # B's still-dead tombstone is cleaned using the same snapshot boundary.
+    assert outcomes["B"].outcome == CleanupOutcome.PURGED
+    with pytest.raises(KeyNotFoundError):
+        await kv.get("B")
+
+    # The report pinpoints that A was rewritten after its original marker.
+    assert len(report.resurrections) == 1
+    resurrection = report.resurrections[0]
+    assert resurrection.key == "A"
+    assert resurrection.new_revision == revived_revision
+    assert resurrection.new_created > resurrection.tombstone_created
+
+
+async def test_purge_deletes_retains_fresh_markers(jetstream: JetStream):
+    """Markers below the age threshold stay until a later, older cleanup."""
+    kv = await create_key_value(jetstream, KeyValueConfig(bucket="KVS", history=10))
+    await kv.put("fresh", b"value")
+    marker_revision = await kv.delete("fresh")
+
+    report = await kv.purge_deletes(older_than=timedelta(minutes=30))
+
+    assert len(report.retained) == 1
+    assert report.retained[0].key == "fresh"
+    assert report.purged == []
+
+    info = await jetstream.get_stream_info("KV_KVS")
+    assert info.state.messages == 1
+
+    history = await kv.history("fresh")
+    entries = [entry async for entry in history]
+    assert entries[-1].revision == marker_revision
+
+    # A later run with no age threshold reclaims the now-eligible marker.
+    later = await kv.purge_deletes(older_than=timedelta(seconds=-1))
+    assert [item.key for item in later.purged] == ["fresh"]
     info = await jetstream.get_stream_info("KV_KVS")
     assert info.state.messages == 0
 

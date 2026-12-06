@@ -11,6 +11,7 @@ A Python client for the NATS Key-Value store, built on JetStream.
 - Per-key TTL
 - Watch for changes with key pattern filters
 - List keys and bucket statuses
+- Bounded tombstone cleanup that protects keys resurrected after their delete marker
 
 ## Installation
 
