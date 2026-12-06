@@ -218,6 +218,150 @@ class IPAddr
   end
   alias === include?
 
+  # Explicitly compares the address range of this ipaddr with another
+  # one in the IPv4-mapped IPv6 space, and returns an
+  # IPAddr::MappedComparison describing how the two ranges relate.
+  #
+  # Unlike #include?, which keeps its historical behavior of only
+  # matching within a single address family, this method projects both
+  # ranges into the IPv4-mapped IPv6 space (::ffff:0.0.0.0/96) so that
+  # a native IPv4 range and its IPv4-mapped IPv6 notation can be
+  # checked for equivalence or partial overlap.  The comparison is
+  # computed purely from the in-memory bit patterns; neither the
+  # receiver nor the argument is modified, and the result keeps
+  # references to the original objects for further use.
+  #
+  # e.g.:
+  #   require 'ipaddr'
+  #   v4 = IPAddr.new("192.0.2.0/24")
+  #   v6 = IPAddr.new("::ffff:192.0.2.0/120")
+  #   cmp = v4.mapped_compare(v6)
+  #   cmp.exact?        #=> true
+  #   cmp.overlap_ipv4  #=> #<IPAddr: IPv4:192.0.2.0/255.255.255.0>
+  def mapped_compare(other)
+    MappedComparison.new(self, coerce_other(other))
+  end
+
+  # The result of an explicit cross-family range comparison in the
+  # IPv4-mapped IPv6 space, created by IPAddr#mapped_compare.
+  #
+  # All ranges are derived from the in-memory bit patterns of the two
+  # compared IPAddr objects; no name resolution is involved.  The
+  # original objects are left untouched and exposed via #left and
+  # #right so they can be reused for subsequent operations.
+  class MappedComparison
+    # The first 128-bit integer of the IPv4-mapped IPv6 space.
+    MAPPED_BEGIN = 0xffff00000000
+    # The last 128-bit integer of the IPv4-mapped IPv6 space.
+    MAPPED_END = MAPPED_BEGIN + IN4MASK
+
+    # The original IPAddr objects given to IPAddr#mapped_compare.
+    attr_reader :left, :right
+
+    # The common part of both ranges as an IPv4-mapped IPv6 network,
+    # or nil when the ranges do not meet in the mapped space.
+    attr_reader :overlap_ipv6
+
+    # The common part of both ranges converted back to a native IPv4
+    # network, or nil when the ranges do not meet in the mapped space.
+    attr_reader :overlap_ipv4
+
+    # The parts of #left not covered by the overlap, as an array of
+    # begin..end Ranges of IPAddr in the left address family.  Ranges
+    # outside the IPv4-mapped IPv6 space have no IPv4 counterpart.
+    attr_reader :left_remainder
+
+    # The parts of #right not covered by the overlap, as an array of
+    # begin..end Ranges of IPAddr in the right address family.
+    attr_reader :right_remainder
+
+    def initialize(left, right) # :nodoc:
+      @left = left
+      @right = right
+
+      lspan = mapped_span(left)
+      rspan = mapped_span(right)
+      overlap = intersect_spans(lspan, rspan)
+
+      if overlap
+        @overlap_ipv6 = span_to_network(overlap)
+        @overlap_ipv4 = @overlap_ipv6.native
+        @exact = (lspan == overlap && rspan == overlap)
+      else
+        @exact = false
+      end
+
+      @left_remainder = remainders(left, overlap)
+      @right_remainder = remainders(right, overlap)
+    end
+
+    # Returns true if both compared ranges cover exactly the same
+    # addresses in the IPv4-mapped IPv6 space, e.g. 192.0.2.0/24 and
+    # ::ffff:192.0.2.0/120.
+    def exact?
+      @exact
+    end
+
+    # Returns true if the two ranges share no address in the
+    # IPv4-mapped IPv6 space.
+    def disjoint?
+      @overlap_ipv6.nil?
+    end
+
+    private
+
+    # Projects the range of +ipaddr+ into the IPv4-mapped IPv6 space
+    # and returns it as a pair of 128-bit integers, or nil when the
+    # range does not intersect the mapped space.
+    def mapped_span(ipaddr)
+      range = ipaddr.to_range
+      if ipaddr.ipv4?
+        [range.first.to_i | MAPPED_BEGIN, range.last.to_i | MAPPED_BEGIN]
+      else
+        first = [range.first.to_i, MAPPED_BEGIN].max
+        last = [range.last.to_i, MAPPED_END].min
+        first <= last ? [first, last] : nil
+      end
+    end
+
+    def intersect_spans(lspan, rspan)
+      return nil unless lspan && rspan
+      first = [lspan[0], rspan[0]].max
+      last = [lspan[1], rspan[1]].min
+      first <= last ? [first, last] : nil
+    end
+
+    # Builds the IPv6 network covering the given span of 128-bit
+    # integers.  A span built by intersecting prefixes is always a
+    # single prefix.
+    def span_to_network(span)
+      first, last = span
+      prefix = 129 - (last - first + 1).bit_length
+      IPAddr.new(first, Socket::AF_INET6).mask(prefix)
+    end
+
+    # Returns the parts of +ipaddr+'s range outside +overlap+ as an
+    # array of begin..end Ranges of IPAddr in its own address family.
+    def remainders(ipaddr, overlap)
+      range = ipaddr.to_range
+      first = range.first.to_i
+      last = range.last.to_i
+      spans = [[first, last]]
+      if overlap
+        obegin = overlap[0]
+        oend = overlap[1]
+        if ipaddr.ipv4?
+          obegin &= IN4MASK
+          oend &= IN4MASK
+        end
+        spans = []
+        spans << [first, obegin - 1] if first < obegin
+        spans << [oend + 1, last] if oend < last
+      end
+      spans.map { |b, e| IPAddr.new(b, ipaddr.family)..IPAddr.new(e, ipaddr.family) }
+    end
+  end
+
   # Returns the integer representation of the ipaddr.
   def to_i
     return @addr

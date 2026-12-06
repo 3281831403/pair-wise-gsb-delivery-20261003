@@ -1,3 +1,8 @@
+Unreleased
+----------
+
+- Add IPAddr#mapped_compare for explicit cross-family range comparison in the IPv4-mapped IPv6 space
+
 1.3.1
 -----
 

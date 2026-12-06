@@ -885,3 +885,101 @@ class TC_Operator < Test::Unit::TestCase
     assert_warning("") { assert_equal("2001:db8::", IPAddr.new("2001:db8::/32").to_s) }
   end
 end
+
+class TC_MappedComparison < Test::Unit::TestCase
+  def test_exact_mapped_match
+    v4 = IPAddr.new("192.0.2.0/24")
+    v6 = IPAddr.new("::ffff:192.0.2.0/120")
+
+    cmp = v4.mapped_compare(v6)
+    assert_equal(true, cmp.exact?)
+    assert_equal(false, cmp.disjoint?)
+    assert_equal(IPAddr.new("192.0.2.0/24"), cmp.overlap_ipv4)
+    assert_equal(IPAddr.new("::ffff:192.0.2.0/120"), cmp.overlap_ipv6)
+    assert_equal([], cmp.left_remainder)
+    assert_equal([], cmp.right_remainder)
+
+    assert_equal(true, v6.mapped_compare(v4).exact?)
+  end
+
+  def test_include_behavior_across_families_is_unchanged
+    v4 = IPAddr.new("192.0.2.0/24")
+    v6 = IPAddr.new("::ffff:192.0.2.0/120")
+    assert_equal(false, v4.include?(v6))
+    assert_equal(false, v6.include?(v4))
+  end
+
+  def test_wider_ipv6_prefix_partial_overlap
+    v4 = IPAddr.new("192.0.2.0/24")
+    wide = IPAddr.new("::/80")
+
+    cmp = v4.mapped_compare(wide)
+    assert_equal(false, cmp.exact?)
+    assert_equal(false, cmp.disjoint?)
+    assert_equal(IPAddr.new("192.0.2.0/24"), cmp.overlap_ipv4)
+    assert_equal(IPAddr.new("::ffff:192.0.2.0/120"), cmp.overlap_ipv6)
+
+    assert_equal([], cmp.left_remainder)
+    assert_equal(2, cmp.right_remainder.size)
+    assert_equal(IPAddr.new("::")..IPAddr.new("::ffff:192.0.1.255"),
+                 cmp.right_remainder[0])
+    assert_equal(IPAddr.new("::ffff:192.0.3.0")..IPAddr.new("::ffff:255.255.255.255"),
+                 cmp.right_remainder[1])
+  end
+
+  def test_disjoint_ranges
+    cmp = IPAddr.new("192.0.2.0/24").mapped_compare("2001:db8::/32")
+    assert_equal(false, cmp.exact?)
+    assert_equal(true, cmp.disjoint?)
+    assert_nil(cmp.overlap_ipv4)
+    assert_nil(cmp.overlap_ipv6)
+    assert_equal([IPAddr.new("192.0.2.0")..IPAddr.new("192.0.2.255")],
+                 cmp.left_remainder)
+    assert_equal([IPAddr.new("2001:db8::")..IPAddr.new("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")],
+                 cmp.right_remainder)
+  end
+
+  def test_mapped_space_boundaries_and_bit_widths
+    low = IPAddr.new("0.0.0.0/0").mapped_compare("::ffff:0.0.0.0/96")
+    assert_equal(true, low.exact?)
+    assert_equal(IPAddr.new("0.0.0.0/0"), low.overlap_ipv4)
+    assert_equal(IPAddr.new("::ffff:0.0.0.0/96"), low.overlap_ipv6)
+    assert_equal(0, low.overlap_ipv4.prefix)
+    assert_equal(96, low.overlap_ipv6.prefix)
+
+    high = IPAddr.new("255.255.255.255").mapped_compare("::ffff:255.255.255.255")
+    assert_equal(true, high.exact?)
+
+    cmp = IPAddr.new("192.0.2.0/24").mapped_compare("::ffff:192.0.2.0/120")
+    assert_equal(32, cmp.overlap_ipv4.to_bits.length)
+    assert_equal(128, cmp.overlap_ipv6.to_bits.length)
+    assert_equal(24, cmp.overlap_ipv4.prefix)
+    assert_equal(120, cmp.overlap_ipv6.prefix)
+  end
+
+  def test_inputs_keep_identity_and_stay_unmodified
+    v4 = IPAddr.new("192.0.2.0/24")
+    v6 = IPAddr.new("::ffff:192.0.0.0%eth0/104")
+
+    cmp = v4.mapped_compare(v6)
+    assert_same(v4, cmp.left)
+    assert_same(v6, cmp.right)
+
+    assert_equal(false, cmp.exact?)
+    assert_equal(IPAddr.new("192.0.2.0/24"), cmp.overlap_ipv4)
+
+    assert_equal(24, v4.prefix)
+    assert_equal("192.0.2.0/24", v4.cidr)
+    assert_equal(104, v6.prefix)
+    assert_equal("%eth0", v6.zone_id)
+  end
+
+  def test_distinct_inputs_with_equal_values_keep_identity
+    a = IPAddr.new("192.0.2.0/24")
+    b = IPAddr.new("192.0.2.0/255.255.255.0")
+    cmp = a.mapped_compare(b)
+    assert_equal(true, cmp.exact?)
+    assert_same(a, cmp.left)
+    assert_same(b, cmp.right)
+  end
+end

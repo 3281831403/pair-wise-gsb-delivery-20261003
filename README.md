@@ -46,6 +46,30 @@ ipaddr3 = IPAddr.new "192.168.2.0/24"
 p ipaddr3                   #=> #<IPAddr: IPv4:192.168.2.0/255.255.255.0>
 ```
 
+### Comparing ranges across address families
+
+`#include?` keeps its historical behavior of only matching within a
+single address family.  When a configuration mixes native IPv4 ranges
+with their IPv4-mapped IPv6 notation, `#mapped_compare` explicitly
+projects both ranges into the IPv4-mapped IPv6 space and reports how
+they relate, without modifying either input:
+
+```ruby
+v4 = IPAddr.new("192.0.2.0/24")
+v6 = IPAddr.new("::ffff:192.0.2.0/120")
+
+cmp = v4.mapped_compare(v6)
+cmp.exact?        #=> true
+cmp.overlap_ipv4  #=> #<IPAddr: IPv4:192.0.2.0/255.255.255.0>
+cmp.overlap_ipv6  #=> #<IPAddr: IPv6:0000:0000:0000:0000:0000:ffff:c000:0200/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00>
+
+wide = IPAddr.new("::/80")
+cmp = v4.mapped_compare(wide)
+cmp.exact?          #=> false
+cmp.overlap_ipv4    #=> #<IPAddr: IPv4:192.0.2.0/255.255.255.0>
+cmp.right_remainder #=> [#<IPAddr: IPv6:...>::..#<IPAddr: IPv6:...>, ...]
+```
+
 ## Alternative
 
 The [ipaddress](https://rubygems.org/gems/ipaddress) gem is a popular,
