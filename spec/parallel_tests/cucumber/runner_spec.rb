@@ -6,6 +6,32 @@ require "parallel_tests/cucumber/runner"
 describe ParallelTests::Cucumber::Runner do
   test_tests_in_groups(ParallelTests::Cucumber::Runner, ".feature")
 
+  describe ".find_group_result" do
+    it "keeps the failing-scenario block together with the last settlement" do
+      output = <<~OUT
+        1 scenario (1 passed)
+        1 step (1 passed)
+        Failing Scenarios:
+        cucumber features/x.feature:2
+        2 scenarios (1 failed, 1 passed)
+        4 steps (1 failed, 3 passed)
+      OUT
+
+      expect(ParallelTests::Cucumber::Runner.find_group_result(output)).to eq(
+        [
+          "Failing Scenarios:",
+          "cucumber features/x.feature:2",
+          "2 scenarios (1 failed, 1 passed)",
+          "4 steps (1 failed, 3 passed)"
+        ]
+      )
+    end
+
+    it "returns nothing when the process only logged framework output" do
+      expect(ParallelTests::Cucumber::Runner.find_group_result("retrying...")).to eq([])
+    end
+  end
+
   it_should_behave_like 'gherkin runners' do
     let(:runner_name) { 'cucumber' }
     let(:runner_class) { ParallelTests::Cucumber::Runner }

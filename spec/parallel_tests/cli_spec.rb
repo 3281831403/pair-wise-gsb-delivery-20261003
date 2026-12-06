@@ -354,6 +354,62 @@ describe ParallelTests::CLI do
     end
   end
 
+  describe "#report_results" do
+    before do
+      subject.instance_variable_set(:@runner, ParallelTests::RSpec::Runner)
+      allow(subject).to receive(:puts)
+      allow(subject).to receive(:warn)
+    end
+
+    let(:group) do
+      lambda do |number, stdout, exit_status|
+        { env: { "TEST_ENV_NUMBER" => number }, stdout: stdout, exit_status: exit_status, command: ["rspec"], seed: nil }
+      end
+    end
+
+    it "counts only the final line of each group and keeps per-group output readable" do
+      test_results = [
+        group.("", "preview\n3 examples, 0 failures, 0 pending\n5 examples, 2 failures, 1 pending", 0),
+        group.("2", "7 examples, 1 failure, 0 pending\n", 1)
+      ]
+
+      expect(subject).to receive(:puts).with("12 examples, 3 failures, 1 pending")
+      expect(subject).not_to receive(:warn)
+
+      subject.send(:report_results, test_results, {})
+    end
+
+    it "marks a group without a summary as unconfirmed and excludes it from totals" do
+      test_results = [
+        group.("", "5 examples, 2 failures, 1 pending", 0),
+        group.("2", "running...\n[framework] heartbeat\n", 1)
+      ]
+
+      expect(subject).to receive(:puts).with("5 examples, 2 failures, 1 pending")
+      expect(subject).to receive(:warn).with(/Group 2 did not report a confirmed result/)
+      expect(subject).to receive(:warn).with(/heartbeat/)
+
+      subject.send(:report_results, test_results, {})
+    end
+
+    it "does not print a plausible total when no group confirmed a result" do
+      test_results = [group.("", "[framework] retry\n", 2)]
+
+      expect(subject).not_to receive(:puts).with(/examples|tests|scenarios/)
+      expect(subject).to receive(:warn).with(/Group 1 did not report a confirmed result/)
+
+      subject.send(:report_results, test_results, {})
+    end
+
+    it "still reports rerun commands for failed groups after the summary" do
+      test_results = [group.("", "1 example, 1 failure, 0 pending\n", 1)]
+
+      expect(subject).to receive(:report_failure_rerun_commmand).with(test_results, verbose_rerun_command: true)
+
+      subject.send(:report_results, test_results, verbose_rerun_command: true)
+    end
+  end
+
   describe "#run_tests_in_parallel" do
     context "specific groups to run" do
       let(:results) { { stdout: "", exit_status: 0 } }

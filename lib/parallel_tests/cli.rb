@@ -121,11 +121,14 @@ module ParallelTests
         end
         result = results[0]
         results[1..].each do |res|
-          result[:stdout] = result[:stdout].to_s + res[:stdout].to_s
+          result[:stdout] = [result[:stdout].to_s, res[:stdout].to_s].join("\n")
           result[:exit_status] = [res[:exit_status], result[:exit_status]].max
           # adding all files back in, not using original cmd to show what was actually run
           result[:command] |= res[:command]
         end
+        # keep the per-process boundaries so each settled slice is counted once,
+        # while retry/warm-up lines inside a single slice are still ignored
+        result[:slice_results] = results
         result
       else
         @runner.run_tests(group, process_number, num_processes, options)
@@ -151,11 +154,26 @@ module ParallelTests
     end
 
     def report_results(test_results, options)
-      results = @runner.find_results(test_results.map { |result| result[:stdout] } * "")
       puts ""
-      puts @runner.summarize_results(results)
+      group_report = @runner.summarize_group_results(test_results)
+
+      puts group_report[:summary] if group_report[:summary]
+      report_unconfirmed_groups(group_report[:unconfirmed])
 
       report_failure_rerun_commmand(test_results, options)
+    end
+
+    def report_unconfirmed_groups(groups)
+      groups.each do |group|
+        warn "Group #{group[:group]} did not report a confirmed result" \
+          " (exit status: #{group[:exit_status].inspect})"
+
+        observed = group[:output].lines.map(&:chomp).reject(&:empty?)
+        next if observed.empty?
+
+        warn "Observed output:"
+        warn(observed.map { |line| "  #{line}" }.join("\n"))
+      end
     end
 
     def report_failure_rerun_commmand(test_results, options)

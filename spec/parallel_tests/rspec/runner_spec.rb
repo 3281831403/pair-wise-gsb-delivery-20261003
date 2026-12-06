@@ -112,6 +112,29 @@ describe ParallelTests::RSpec::Runner do
 
       expect(call(output)).to eq(['1 examples, 0 failures, 1 pending'])
     end
+
+    it "ignores preview/retried lines and only keeps the final settlement" do
+      output = <<-OUT.gsub(/^        /, '')
+        warming up
+        3 examples, 0 failures, 0 pending
+        Finished in 0.1 seconds
+        5 examples, 2 failures, 1 pending
+      OUT
+
+      expect(ParallelTests::RSpec::Runner.find_group_result(output))
+        .to eq(['5 examples, 2 failures, 1 pending'])
+    end
+
+    it "keeps the final settlement when the output does not end with a newline" do
+      output = "3 examples, 0 failures, 0 pending\n5 examples, 2 failures, 1 pending"
+
+      expect(ParallelTests::RSpec::Runner.find_group_result(output))
+        .to eq(['5 examples, 2 failures, 1 pending'])
+    end
+
+    it "returns nothing for a group that crashed before printing a summary" do
+      expect(ParallelTests::RSpec::Runner.find_group_result("running...\nheartbeat")).to eq([])
+    end
   end
 
   describe ".find_tests" do

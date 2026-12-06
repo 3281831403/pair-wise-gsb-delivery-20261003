@@ -10,6 +10,8 @@ only add here if you are working on a PR
 
 ### Fixed
 
+- Summarize each test group from its own output and only count the framework's final settlement line, so missing trailing newlines no longer merge groups and retry/warm-up output is no longer counted; groups that never reported a result are listed as unconfirmed instead of being silently treated as passing
+
 ## 5.9.0 - 2026-10-31
 
 ### Fixed

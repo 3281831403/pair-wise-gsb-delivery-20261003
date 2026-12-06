@@ -256,6 +256,110 @@ describe ParallelTests::Test::Runner do
     end
   end
 
+  describe ".find_group_result" do
+    def call(*args)
+      ParallelTests::Test::Runner.find_group_result(*args)
+    end
+
+    it "returns the last result line as the settled result" do
+      output = "warming up\n3 tests, 0 failures, 0 errors\n5 tests, 2 failures, 0 errors"
+      expect(call(output)).to eq(["5 tests, 2 failures, 0 errors"])
+    end
+
+    it "does not glue onto the next group when the last line has no newline" do
+      output = "5 tests, 2 failures, 0 errors"
+      expect(call(output)).to eq(["5 tests, 2 failures, 0 errors"])
+    end
+
+    it "returns an empty array when the process never reported a result" do
+      expect(call("framework log noise\nstill running")).to eq([])
+      expect(call("")).to eq([])
+      expect(call(nil)).to eq([])
+    end
+  end
+
+  describe ".summarize_group_results" do
+    def call(*args)
+      ParallelTests::Test::Runner.summarize_group_results(*args)
+    end
+
+    let(:group) do
+      lambda do |number, stdout, exit_status|
+        { env: { "TEST_ENV_NUMBER" => number }, stdout: stdout, exit_status: exit_status }
+      end
+    end
+
+    it "sums only the settled result line of each confirmed group" do
+      report = call([
+        group.("", "preview\n3 tests, 0 failures, 0 errors\n5 tests, 2 failures, 0 errors", 0),
+        group.("2", "7 tests, 1 failure, 0 errors\n", 1),
+        group.("3", "framework log only\n", 1)
+      ])
+
+      expect(report[:summary]).to eq("0 errors, 3 failures, 12 tests")
+      expect(report[:confirmed]).to eq(["5 tests, 2 failures, 0 errors", "7 tests, 1 failure, 0 errors"])
+      expect(report[:unconfirmed].map { |g| g[:group] }).to eq(["3"])
+    end
+
+    it "keeps a failed-but-settled group in the confirmed totals" do
+      report = call([group.("", "2 tests, 1 failure, 0 errors", 1)])
+
+      expect(report[:summary]).to eq("0 errors, 1 failure, 2 tests")
+      expect(report[:unconfirmed]).to eq([])
+    end
+
+    it "reports groups without a settled result as unconfirmed instead of passing them" do
+      report = call([
+        group.("", "all good\n10 tests, 0 failures, 0 errors", 0),
+        group.("2", "[framework] retry 1\n[framework] retry 2\n", 2)
+      ])
+
+      expect(report[:summary]).to eq("0 errors, 0 failures, 10 tests")
+      expect(report[:unconfirmed]).to eq([
+        { group: "2", exit_status: 2, output: "[framework] retry 1\n[framework] retry 2\n" }
+      ])
+    end
+
+    it "does not produce a summary when no group settled" do
+      report = call([group.("", "crashed\n", 1)])
+
+      expect(report[:summary]).to be_nil
+      expect(report[:confirmed]).to eq([])
+      expect(report[:unconfirmed].size).to eq(1)
+    end
+
+    it "does not turn an empty run into a passing summary" do
+      report = call([])
+
+      expect(report[:summary]).to be_nil
+      expect(report[:confirmed]).to eq([])
+      expect(report[:unconfirmed]).to eq([])
+    end
+
+    it "uses the group index when TEST_ENV_NUMBER is blank" do
+      report = call([{ stdout: "noise", exit_status: 1 }])
+
+      expect(report[:unconfirmed].first[:group]).to eq(1)
+    end
+
+    it "counts each settled slice when a group was split by test-file-limit" do
+      batched = {
+        env: { "TEST_ENV_NUMBER" => "" },
+        stdout: "3 tests, 0 failures, 0 errors\n2 tests, 1 failure, 0 errors\nnoise",
+        exit_status: 1,
+        slice_results: [
+          { stdout: "3 tests, 0 failures, 0 errors", exit_status: 0 },
+          { stdout: "2 tests, 1 failure, 0 errors", exit_status: 1 },
+          { stdout: "noise", exit_status: 1 }
+        ]
+      }
+      report = call([batched])
+
+      expect(report[:summary]).to eq("0 errors, 1 failure, 5 tests")
+      expect(report[:unconfirmed]).to eq([{ group: 1, exit_status: 1, output: "noise" }])
+    end
+  end
+
   describe ".find_tests" do
     def call(*args)
       ParallelTests::Test::Runner.send(:find_tests, *args)

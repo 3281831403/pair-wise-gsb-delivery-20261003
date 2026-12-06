@@ -136,6 +136,56 @@ module ParallelTests
           end.compact
         end
 
+        # Finds the result line that a test process emitted when it settled.
+        # Retry/warm-up runs can print additional result-looking lines, so only
+        # the last settlement counts. Returns an empty array when the process
+        # never produced a trustworthy result, e.g. it crashed mid-run.
+        #
+        # Lines are parsed from the group's own output instead of concatenating
+        # outputs of different groups, so a missing trailing newline can never
+        # glue one group's summary onto the next group's output.
+        def find_group_result(stdout)
+          Array(find_results(stdout.to_s).last)
+        end
+
+        # Builds a trustworthy, per-group summary of all groups. A group only
+        # contributes its numbers when the framework reported a settled result
+        # line; a group that crashed before settling (or whose output contains
+        # only framework log noise) stays unconfirmed and never enters the
+        # aggregated totals, so an empty result can never read as "all passed".
+        def summarize_group_results(test_results)
+          confirmed = []
+          unconfirmed = []
+
+          test_results.each_with_index do |result, index|
+            group_entries = result[:slice_results] || [result]
+            group_entries.each do |entry|
+              group_result = find_group_result(entry[:stdout])
+
+              if group_result.any?
+                confirmed.concat(group_result)
+              else
+                unconfirmed << {
+                  group: group_number(result, index),
+                  exit_status: entry[:exit_status],
+                  output: entry[:stdout].to_s
+                }
+              end
+            end
+          end
+
+          {
+            summary: confirmed.empty? ? nil : summarize_results(confirmed),
+            confirmed: confirmed,
+            unconfirmed: unconfirmed
+          }
+        end
+
+        def group_number(result, index)
+          number = result[:env] && result[:env]['TEST_ENV_NUMBER']
+          number.to_s.empty? ? index + 1 : number
+        end
+
         def test_env_number(process_number, options = {})
           if process_number == 0 && !options[:first_is_1]
             ''

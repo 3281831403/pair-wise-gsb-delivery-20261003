@@ -37,6 +37,14 @@ module ParallelTests
           line =~ /^\d+ (steps?|scenarios?)/
         end
 
+        # Each settlement prints complementary scenario and step lines;
+        # keep the lines from the last settlement so retry/warm-up output
+        # is never counted.
+        def find_group_result(stdout)
+          settlements = find_results(stdout.to_s).slice_before(/^\d+ scenarios?/).to_a
+          settlements.last || []
+        end
+
         def build_test_command(file_list, options)
           [
             *executable,

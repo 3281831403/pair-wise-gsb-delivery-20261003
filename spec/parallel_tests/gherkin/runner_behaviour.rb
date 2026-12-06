@@ -157,6 +157,28 @@ shared_examples_for 'gherkin runners' do
     end
   end
 
+  describe :find_group_result do
+    it "keeps only the scenario and step lines from the last settlement" do
+      output = <<~EOF
+        1 scenario (1 passed)
+        1 step (1 passed)
+        2 scenarios (1 failed, 1 passed)
+        4 steps (1 failed, 3 passed)
+      EOF
+
+      expect(runner_class.find_group_result(output)).to eq(
+        [
+          "2 scenarios (1 failed, 1 passed)",
+          "4 steps (1 failed, 3 passed)"
+        ]
+      )
+    end
+
+    it "returns nothing when no settlement was reported" do
+      expect(runner_class.find_group_result("framework log only")).to eq([])
+    end
+  end
+
   describe :summarize_results do
     def call(*args)
       runner_class.summarize_results(*args)

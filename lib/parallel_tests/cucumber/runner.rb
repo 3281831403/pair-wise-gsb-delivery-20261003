@@ -20,6 +20,16 @@ module ParallelTests
           super || line =~ SCENARIO_REGEX || line =~ SCENARIOS_RESULTS_BOUNDARY_REGEX
         end
 
+        # A settlement is a block of failure/flaky scenario details followed by
+        # its scenario and step summary lines; only the last settlement counts.
+        def find_group_result(stdout)
+          lines = find_results(stdout.to_s)
+          boundary = lines.rindex { |line| line =~ SCENARIOS_RESULTS_BOUNDARY_REGEX }
+          summary = lines.rindex { |line| line =~ /^\d+ scenarios?/ }
+          start = [boundary, summary].compact.min
+          start ? lines[start..] : []
+        end
+
         def summarize_results(results)
           output = []
 
