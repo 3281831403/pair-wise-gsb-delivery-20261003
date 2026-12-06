@@ -51,8 +51,11 @@ module ParallelTests
         # --order rand:1234
         # --order random:1234
         def command_with_seed(cmd, seed)
-          clean = remove_command_arguments(cmd, '--seed', '--order')
-          [*clean, '--seed', seed]
+          replace_seed_arguments(
+            cmd,
+            ['--seed', '--order'],
+            ['--seed', seed.to_s]
+          )
         end
 
         # Summarize results from threads and colorize results based on failure and pending counts.

@@ -35,8 +35,11 @@ module ParallelTests
         end
 
         def command_with_seed(cmd, seed)
-          clean = remove_command_arguments(cmd, '--order')
-          [*clean, '--order', "random:#{seed}"]
+          replace_seed_arguments(
+            cmd,
+            ['--order'],
+            ['--order', "random:#{seed}"]
+          )
         end
       end
     end

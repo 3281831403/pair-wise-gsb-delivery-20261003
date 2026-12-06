@@ -220,5 +220,36 @@ describe ParallelTests::RSpec::Runner do
     it "does not duplicate random with seed" do
       expect(call("--order", "random:123")).to eq(["--seed", "555"])
     end
+
+    it "replaces equals-form seed and order options" do
+      expect(call("--seed=123", "--order=random:456")).to eq(["--seed", "555"])
+    end
+
+    it "replaces duplicate old seed and order configurations" do
+      expect(call("--seed", "1", "--seed=2", "--order", "rand:3")).to eq(["--seed", "555"])
+    end
+
+    it "keeps same-named arguments after the second separator in the data layer" do
+      command = [
+        RbConfig.ruby, "--", "bin/rspec",
+        "--seed", "7",
+        "--order", "random:7",
+        "--",
+        "spec/foo_spec.rb",
+        "--seed", "payload",
+        "--order=random:99"
+      ]
+
+      expect(ParallelTests::RSpec::Runner.command_with_seed(command, "555")).to eq(
+        [
+          RbConfig.ruby, "--", "bin/rspec",
+          "--seed", "555",
+          "--",
+          "spec/foo_spec.rb",
+          "--seed", "payload",
+          "--order=random:99"
+        ]
+      )
+    end
   end
 end

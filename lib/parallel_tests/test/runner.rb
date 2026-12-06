@@ -120,7 +120,7 @@ module ParallelTests
             1
           end
 
-          seed = output[/seed (\d+)/, 1]
+          seed = output[/--seed[= ](\d+)/, 1] || output[/seed (\d+)/, 1]
 
           output = "#{Shellwords.shelljoin(cmd)}\n#{output}" if report_process_command?(options) && options[:serialize_stdout]
 
@@ -149,13 +149,43 @@ module ParallelTests
           sums.sort.map { |word, number| "#{number} #{word}#{'s' if number != 1}" }.join(', ')
         end
 
-        # remove old seed and add new seed
+        # Replace the seed in the framework option layer and append the
+        # current run's seed for the next command.
         def command_with_seed(cmd, seed)
-          clean = remove_command_arguments(cmd, '--seed')
-          [*clean, '--seed', seed]
+          replace_seed_arguments(cmd, ['--seed'], ['--seed', seed.to_s])
         end
 
         protected
+
+        # Rewrite only the option layer between the first two `--`
+        # separators when a nested launcher preserves that argv shape:
+        #
+        #   ruby -e runner -- --seed 1 -- case-data --seed payload
+        #
+        # The segment after the second separator is case/data arguments and
+        # must stay verbatim in its original order. Flat commands use the
+        # historical remove-old-options-and-append behavior.
+        def replace_seed_arguments(command, option_names, replacement)
+          separator_indexes = command.each_index.select { |index| command[index] == '--' }
+
+          if separator_indexes.size >= 2
+            first_separator = separator_indexes[0]
+            second_separator = separator_indexes[1]
+            option_layer = command[(first_separator + 1)...second_separator]
+            rewritten_option_layer = [
+              *remove_command_arguments(option_layer, *option_names),
+              *replacement
+            ]
+
+            [
+              *command[0..first_separator],
+              *rewritten_option_layer,
+              *command[second_separator..]
+            ]
+          else
+            [*remove_command_arguments(command, *option_names), *replacement]
+          end
+        end
 
         def executable
           if (executable = ENV['PARALLEL_TESTS_EXECUTABLE'])
@@ -292,12 +322,18 @@ module ParallelTests
             if remove_next
               remove_next = false
               false
-            elsif args.include?(arg)
-              remove_next = true
+            elsif command_option_argument?(arg, args)
+              remove_next = args.include?(arg)
               false
             else
               true
             end
+          end
+        end
+
+        def command_option_argument?(arg, option_names)
+          option_names.any? do |option_name|
+            arg == option_name || arg.start_with?("#{option_name}=")
           end
         end
 

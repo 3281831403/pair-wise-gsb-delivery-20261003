@@ -613,6 +613,13 @@ describe ParallelTests::Test::Runner do
         end
       end
 
+      it "includes equals-form seed when provided" do
+        run_with_file("puts 'Run options: --seed=555'") do |path|
+          result = call(["ruby", path], 1, 4, {})
+          expect(result).to include(seed: "555")
+        end
+      end
+
       it "seed is nil when not provided" do
         run_with_file("puts 555") do |path|
           result = call(["ruby", path], 1, 4, {})
@@ -643,6 +650,58 @@ describe ParallelTests::Test::Runner do
 
     it "does not match non seeds" do
       expect(call("--seedling", "123")).to eq(["--seedling", "123", "--seed", "555"])
+    end
+
+    it "replaces an equals-form seed" do
+      expect(call("--seed=123")).to eq(["--seed", "555"])
+    end
+
+    it "replaces duplicate old seed configurations" do
+      expect(call("--seed", "123", "--seed=456")).to eq(["--seed", "555"])
+    end
+
+    it "replaces only the option layer between two separators" do
+      command = [
+        "ruby", "-e", "check", "--",
+        "--seed", "7",
+        "--",
+        "--seed", "payload"
+      ]
+
+      expect(ParallelTests::Test::Runner.command_with_seed(command, "12")).to eq(
+        [
+          "ruby", "-e", "check", "--",
+          "--seed", "12",
+          "--",
+          "--seed", "payload"
+        ]
+      )
+      expect(command).to eq(
+        [
+          "ruby", "-e", "check", "--",
+          "--seed", "7",
+          "--",
+          "--seed", "payload"
+        ]
+      )
+    end
+
+    it "keeps equals-form data after the second separator unchanged" do
+      command = [
+        "ruby", "-e", "check", "--",
+        "--seed=7",
+        "--",
+        "--seed=payload"
+      ]
+
+      expect(ParallelTests::Test::Runner.command_with_seed(command, "12")).to eq(
+        [
+          "ruby", "-e", "check", "--",
+          "--seed", "12",
+          "--",
+          "--seed=payload"
+        ]
+      )
     end
   end
 end

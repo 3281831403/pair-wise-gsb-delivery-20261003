@@ -63,5 +63,35 @@ describe ParallelTests::Cucumber::Runner do
     it "does not duplicate existing random command with seed" do
       expect(call("--order", "random:123", "good1.feature")).to eq(["cucumber", "good1.feature", "--order", "random:555"])
     end
+
+    it "replaces an equals-form order seed" do
+      expect(call("--order=random:123")).to eq(["cucumber", "--order", "random:555"])
+    end
+
+    it "replaces duplicate old order configurations" do
+      expect(call("--order", "random:1", "--order=random:2", "good1.feature")).to eq(
+        ["cucumber", "good1.feature", "--order", "random:555"]
+      )
+    end
+
+    it "keeps order-like data after the second separator unchanged" do
+      command = [
+        RbConfig.ruby, "--", "bin/cucumber",
+        "--order=random:7",
+        "--",
+        "features/good1.feature",
+        "--order", "random:99"
+      ]
+
+      expect(ParallelTests::Cucumber::Runner.command_with_seed(command, 555)).to eq(
+        [
+          RbConfig.ruby, "--", "bin/cucumber",
+          "--order", "random:555",
+          "--",
+          "features/good1.feature",
+          "--order", "random:99"
+        ]
+      )
+    end
   end
 end
