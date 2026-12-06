@@ -12,6 +12,8 @@ module ParallelTests
   autoload :VERSION, "parallel_tests/version"
   autoload :Grouper, "parallel_tests/grouper"
   autoload :Pids, "parallel_tests/pids"
+  autoload :RunCoordinator, "parallel_tests/run_coordinator"
+  autoload :RunRegistry, "parallel_tests/run_coordinator"
 
   class << self
     # used by external libraries, do not rename or change api

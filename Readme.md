@@ -115,6 +115,81 @@ at_exit do
 end
 ```
 
+Coordinate setup/teardown from the runs that actually started
+=============================================================
+
+The `first_process?` / `last_process?` checks above decide roles from the
+static `TEST_ENV_NUMBER`. That is perfect when every planned group starts, but
+on CI a run may only execute a subset of the planned groups: group `5` can stop
+before it ever launches, the number `1` workstation can be the one that fails,
+and a retry can reuse the same `TEST_ENV_NUMBER`. In those cases a role chosen
+by environment number alone can skip the one-time preparation or never trigger
+teardown.
+
+`ParallelTests::RunCoordinator` keeps a local, file-backed record of the runs
+that actually participated. Every process registers with its own `run_id`
+(UUID + pid), so equal `TEST_ENV_NUMBER` values never collide. Point all group
+processes at the same registry directory (a shared CI filesystem path) with
+`dir:` or `PARALLEL_COORDINATOR_DIR`, and pass the planned group numbers with
+`planned_groups:` or `PARALLEL_PLANNED_GROUPS` (for example `"1,3,5"`):
+
+```Ruby
+require "parallel_tests"
+
+coordinator = ParallelTests::RunCoordinator.new
+coordinator.register!
+
+# Runs the one-time preparation exactly once, elected among the live
+# participants. Other groups wait at the preparation barrier.
+coordinator.prepare(timeout: 300) do
+  prepare_shared_resource!
+end
+
+# ... run the group's tests ...
+
+# Marks this run finished. The barrier elects the actually-last finishing
+# participating run, which then runs the one-time teardown.
+outcome = coordinator.complete!
+if outcome.elected?
+  coordinator.teardown(timeout: 300) do
+    teardown_shared_resource!
+  end
+end
+
+# The participation record stays queryable after the wave:
+coordinator.snapshot["planned_groups"]       # => ["1", "3", "5"]
+coordinator.snapshot["participating_groups"] # => ["1", "3"]
+coordinator.snapshot["absent_groups"]        # => ["5"] (planned, never registered)
+coordinator.preparer                         # run record of the real preparation owner
+```
+
+If the run that owns preparation dies after claiming it (process exit or stale
+heartbeat), `prepare(on_owner_dead: :takeover)` (the default) lets a surviving
+run claim the lease with a new fencing token and finish preparation;
+`prepare(on_owner_dead: :abort)` raises
+`ParallelTests::RunCoordinator::PreparationOwnerFailed` with the dead owner's
+group/run id so the remaining groups can stop waiting explicitly. A group that
+joins later as a new execution (for example the highest group retried after the
+first wave closed) gets a fresh epoch, so the completed barrier and the old
+absent-group record are never reused or overwritten. The original
+`ParallelTests.first_process?` / `last_process?` helpers are unchanged and
+remain the simplest option for full, predictable group sets.
+
+The end-to-end behaviour is exercised without launching any test suite by the
+standalone scenario driver, which spawns real Ruby processes driven only by the
+local registry and process exit events:
+
+```sh
+ruby spec/parallel_tests/coordinator_scenario.rb
+ruby spec/parallel_tests/coordinator_scenario.rb --only prep_takeover --report tmp/report.json
+```
+
+It covers the planned `1, 3, 5` wave (group `5` stops before entering, groups
+`1`/`3` run in parallel, preparation once, last finisher triggers teardown,
+absent `5` remains recorded), the late join of group `5` in a fresh epoch,
+duplicate `TEST_ENV_NUMBER=2` identities, and preparation-owner failure with
+takeover or explicit stop-waiting.
+
 Even test group runtimes
 ========================
 

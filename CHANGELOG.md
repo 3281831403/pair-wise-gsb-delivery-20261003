@@ -7,6 +7,7 @@ only add here if you are working on a PR
 ### Breaking Changes
 
 ### Added
+- Add `ParallelTests::RunCoordinator`, a file-backed participation registry for CI runs where only a subset of planned groups start. It tracks each run by its own `run_id` (so duplicate `TEST_ENV_NUMBER` values are distinguishable), elects one-time preparation among the runs that actually registered (with takeover/abort when the owner dies), and uses a completion barrier to let only the actually-last finishing group run teardown. Planned-but-absent groups (e.g. planned `1, 3, 5` with `5` never starting) remain queryable, and later waves get isolated epochs so a late join is not counted into the closed run. The existing `ParallelTests.first_process?` / `last_process?` env-number helpers are unchanged. See `spec/parallel_tests/coordinator_scenario.rb` for the subprocess-driven scenario.
 
 ### Fixed
 
