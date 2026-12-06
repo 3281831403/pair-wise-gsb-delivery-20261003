@@ -60,6 +60,8 @@ from mongomock import ObjectId
 from mongomock import OperationFailure
 from mongomock import WriteError
 from mongomock.filtering import filter_applies
+from mongomock.group_commit import DEFAULT_JOURNAL_COLLECTION
+from mongomock.group_commit import get_group_commit_manager
 from mongomock.not_implemented import raise_for_feature as raise_not_implemented
 from mongomock.results import BulkWriteResult
 from mongomock.results import DeleteResult
@@ -2147,6 +2149,29 @@ class Collection:
         for operation in requests:
             operation._add_to_bulk(bulk)
         return BulkWriteResult(bulk.execute(), True)
+
+    def commit_groups(self, groups, ordered=False, journal_collection=DEFAULT_JOURNAL_COLLECTION):
+        """Apply several independent groups of write requests with per-group atomicity.
+
+        ``groups`` is either a mapping of ``group_id -> list of write requests`` (the same
+        :mod:`pymongo.operations` objects accepted by :meth:`bulk_write`) or an iterable of
+        ``(group_id, requests)`` pairs.
+
+        Writes inside a group are applied in order; if any of them fails the whole group is
+        rolled back, leaving its documents in their original state, while the other groups in
+        the same call are still committed (unless ``ordered`` is ``True``). The outcome of
+        every group is persisted in an independent journal collection so that retrying the
+        same call never re-applies a group that already succeeded.
+
+        This is an extra mongomock entry point: :meth:`bulk_write` keeps its standard
+        ordered/unordered behavior untouched.
+        """
+        if not isinstance(journal_collection, str) or not journal_collection:
+            raise TypeError('journal_collection must be a non-empty string')
+        if journal_collection == self.name:
+            raise ValueError('journal_collection must differ from the target collection')
+        manager = get_group_commit_manager(self, journal_collection)
+        return manager.commit(groups, ordered=ordered)
 
     def find_raw_batches(
         self,

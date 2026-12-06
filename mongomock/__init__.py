@@ -102,6 +102,8 @@ __all__ = [
     'DuplicateKeyError',
     'Collection',
     'CollectionInvalid',
+    'GroupCommitError',
+    'GroupCommitResult',
     'InvalidName',
     'MongoClient',
     'ObjectId',
@@ -115,6 +117,8 @@ __all__ = [
 
 from mongomock.collection import Collection
 from mongomock.database import Database
+from mongomock.group_commit import GroupCommitError
+from mongomock.group_commit import GroupCommitResult
 from mongomock.mongo_client import MongoClient
 from mongomock.not_implemented import ignore_feature
 from mongomock.not_implemented import warn_on_feature

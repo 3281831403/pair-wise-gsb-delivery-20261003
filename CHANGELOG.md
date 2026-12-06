@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [4.4.0] - tbd
 ### Added
 - Add support for Python 3.13
+- Add `Collection.commit_groups`, an optional group-commit entry point that applies
+  independent groups of write requests with per-group atomicity and a durable commit
+  journal, so retries never re-apply a group that already succeeded.
 
 ### Changed
 - Remove legacy syntax constructs using `pyupgrade --py39-plus`

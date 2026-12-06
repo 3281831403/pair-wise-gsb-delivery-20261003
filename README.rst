@@ -128,6 +128,31 @@ help you ease the migration:
 2. Upgrade to Pymongo v4 or above: your tests using Mongomock will fail exactly where your code
    would fail in production, so that you can fix it before releasing.
 
+Group commits
+-------------
+
+Mongomock adds an optional, non-standard entry point for batches whose write requests can be
+associated into independent groups. Each group is applied atomically: if any request of a group
+fails (for example a unique-index conflict), the whole group is rolled back to its original state,
+while the other groups in the same call still commit. The outcome of every group is persisted in an
+independent journal collection, so that retrying the same call skips groups that already succeeded
+and never applies their writes twice.
+
+.. code-block:: python
+
+    from pymongo.operations import InsertOne, UpdateOne
+
+    result = collection.commit_groups([
+        ('R', [InsertOne({'code': 1}), InsertOne({'code': 2})]),
+        ('S', [UpdateOne({'_id': 'seed'}, {'$inc': {'n': 5}})]),
+    ])
+    result.group_results  # status, generation, credential and reason of every group
+
+A failed group raises ``mongomock.GroupCommitError`` whose ``details`` point at the offending
+request (both its index inside the group and its index in the full payload). Fix the group and call
+``commit_groups`` again with the same group ids: already committed groups are reported as
+``skipped``. The standard ``bulk_write`` ordered/unordered behavior is left untouched.
+
 Contributing
 ------------
 
