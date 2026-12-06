@@ -201,6 +201,51 @@ helper method in the following way:
 This provides users a consistent way to mock the notion of "now" in mongomock if they so choose.
 Please see `utcnow docstring for more details <mongomock/helpers.py#L52>`_.
 
+Consistent snapshot reads
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Migration and reconciliation code sometimes reads one page from a query and then derives another
+branch from a cursor clone with a different sort. A write between those reads can make the two
+reports observe different collection generations. Create an explicit snapshot to pin one point-in-
+time view: the source collection keeps accepting writes, while every cursor derived from the
+snapshot -- including clones with independent sort, projection, skip, limit and iteration position
+-- reads the same locked data.
+
+.. code-block:: python
+
+   import mongomock
+
+   records = mongomock.MongoClient()['migrator']['records']
+   records.insert_many([
+       {'_id': 0, 'seq': 2},
+       {'_id': 1, 'seq': 0},
+   ])
+
+   snapshot = records.snapshot(name='migration-reconcile')
+   snapshot.report()  # Contains snapshot_id, version, collection and locked_at.
+
+   old_cursor = snapshot.find({}, sort=[('seq', 1)])
+   first_id = next(old_cursor)['_id']  # 1
+
+   records.insert_one({'_id': 2, 'seq': 1})
+   old_cursor.rewind()
+   old_branch = [doc['_id'] for doc in old_cursor]            # [1, 0]
+   reverse_branch = [
+       doc['_id']
+       for doc in old_cursor.clone().sort([('seq', -1)]).limit(2)
+   ]                                                          # [0, 1]
+   live_branch = [doc['_id'] for doc in records.find({}, sort=[('seq', 1)])]
+                                                              # [1, 2, 0]
+
+   old_cursor.provenance()['mode']       # 'snapshot'
+   records.find().provenance()['mode']  # 'live'
+
+   snapshot.close(reason='reconciliation done')
+
+Ordinary ``find`` calls keep their original live behavior; creating a snapshot does not change
+them. A snapshot also supports ``find_one``, context-manager closing, ``report``/``info``/
+``metadata`` and the ``SnapshotClosed`` error with the recorded close reason.
+
 Branching model
 ~~~~~~~~~~~~~~~
 

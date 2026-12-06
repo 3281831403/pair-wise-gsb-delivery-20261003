@@ -66,6 +66,10 @@ from mongomock.results import DeleteResult
 from mongomock.results import InsertManyResult
 from mongomock.results import InsertOneResult
 from mongomock.results import UpdateResult
+from mongomock.snapshot import Snapshot
+from mongomock.snapshot import SnapshotClosed as SnapshotClosed
+from mongomock.snapshot import SnapshotClosedError as SnapshotClosedError
+from mongomock.snapshot import SnapshotError as SnapshotError
 from mongomock.write_concern import WriteConcern
 
 
@@ -1281,6 +1285,7 @@ class Collection:
         session=None,
         max_time_ms=None,
         allow_disk_use=False,
+        snapshot=None,
         **kwargs,
     ):
         spec = filter
@@ -1290,11 +1295,46 @@ class Collection:
         for kwarg, value in kwargs.items():
             if value:
                 raise OperationFailure(f"Unrecognized field '{kwarg}'")
+        if isinstance(snapshot, Snapshot):
+            if snapshot.collection is not self:
+                raise ValueError('snapshot was created from a different collection')
+        elif snapshot is None or snapshot is False:
+            snapshot = None
+        else:
+            # The historical boolean snapshot find option is a removed option.
+            # Only an explicit Snapshot instance selects locked read behavior.
+            raise OperationFailure("Unrecognized field 'snapshot'")
         return (
-            Cursor(self, spec, sort, projection, skip, limit, collation=collation)
+            Cursor(
+                self,
+                spec,
+                sort,
+                projection,
+                skip,
+                limit,
+                collation=collation,
+                snapshot=snapshot,
+            )
             .max_time_ms(max_time_ms)
             .allow_disk_use(allow_disk_use)
         )
+
+    def snapshot(self, name=None, locked_at=None, **_options):
+        """Lock an explicit point-in-time view of this collection.
+
+        The source collection remains writable. Every cursor created from the
+        returned snapshot and every cloned branch reads the same locked
+        generation, while keeping its own filter, sort, projection, pagination
+        and iteration position. Ordinary :meth:`find` calls remain live.
+        """
+        return Snapshot(self, name=name, locked_at=locked_at)
+
+    create_snapshot = snapshot
+    start_snapshot = snapshot
+    begin_snapshot = snapshot
+    take_snapshot = snapshot
+    new_snapshot = snapshot
+    read_snapshot = snapshot
 
     def _get_dataset(self, spec, sort, fields, as_class):
         dataset = self._iter_documents(spec)
@@ -2195,6 +2235,7 @@ class Cursor:
         no_cursor_timeout=False,
         batch_size=0,
         session=None,
+        snapshot=None,
     ):
         super().__init__()
         self.collection = collection
@@ -2205,15 +2246,83 @@ class Cursor:
         self._skip = skip
         self._factory_last_generated_results = None
         self._results = None
-        self._factory = functools.partial(collection._get_dataset, spec, sort, projection, dict)
+        self._snapshot = snapshot
+        self._factory = self._make_factory()
+        if snapshot is not None:
+            snapshot._register_cursor(self)
         # pymongo limit defaults to 0, returning everything
         self._limit = limit if limit != 0 else None
         self._collation = collation
         self.session = session
         self.rewind()
 
+    def _make_factory(self):
+        if self._snapshot is not None:
+            return functools.partial(
+                self._snapshot._get_dataset,
+                self._spec,
+                self._sort,
+                self._projection,
+                dict,
+            )
+        return functools.partial(
+            self.collection._get_dataset,
+            self._spec,
+            self._sort,
+            self._projection,
+            dict,
+        )
+
+    @property
+    def snapshot(self):
+        """The locked snapshot backing this cursor, or ``None`` for live reads."""
+        return self._snapshot
+
+    def provenance(self):
+        """Return the collection generation and query shape for this cursor."""
+        provenance = {
+            'collection': self.collection.full_name,
+            'filter': self._spec,
+            'sort': self._sort,
+            'projection': self._projection,
+            'skip': self._skip,
+            'limit': self._limit,
+            'position': self._emitted,
+        }
+        if self._snapshot is None:
+            provenance.update({
+                'mode': 'live',
+                'snapshot_id': None,
+                'version': None,
+                'generation': None,
+                'locked_at': None,
+                'locked_at_isoformat': None,
+                'status': 'live',
+            })
+            return provenance
+
+        snapshot = self._snapshot
+        provenance.update({
+            'mode': 'snapshot',
+            'snapshot_id': snapshot.snapshot_id,
+            'version': snapshot.version,
+            'generation': snapshot.generation,
+            'name': snapshot.name,
+            'locked_at': snapshot.locked_at,
+            'locked_at_isoformat': snapshot.locked_at_isoformat,
+            'status': snapshot.status,
+            'closed': snapshot.closed,
+            'close_reason': snapshot.close_reason,
+        })
+        return provenance
+
+    def snapshot_info(self):
+        return self.provenance()
+
     def _compute_results(self, with_limit_and_skip=False):
         # Recompute the result only if the query has changed
+        if self._snapshot is not None:
+            self._snapshot._ensure_active()
         if not self._results or self._factory_last_generated_results != self._factory:
             if self.collection.codec_options.tz_aware:
                 results = [
@@ -2236,9 +2345,19 @@ class Cursor:
 
     def clone(self):
         cursor = Cursor(
-            self.collection, self._spec, self._sort, self._projection, self._skip, self._limit
+            self.collection,
+            self._spec,
+            self._sort,
+            self._projection,
+            self._skip,
+            self._limit,
+            collation=self._collation,
+            session=self.session,
+            snapshot=self._snapshot,
         )
-        cursor._factory = self._factory
+        if self._snapshot is None:
+            # Preserve the historical shared-pipeline behavior for live cursors.
+            cursor._factory = self._factory
         return cursor
 
     def __next__(self):
@@ -2259,9 +2378,15 @@ class Cursor:
         if not sort:
             raise ValueError('key_or_list must not be the empty list')
         self._sort = sort
-        self._factory = functools.partial(
-            self.collection._get_dataset, self._spec, self._sort, self._projection, dict
-        )
+        self._factory = self._make_factory()
+        return self
+
+    def projection(self, projection):
+        """Set the projection for this independent cursor branch."""
+        if self._emitted:
+            raise InvalidOperation('cannot set options after executing query')
+        self._projection = projection
+        self._factory = self._make_factory()
         return self
 
     if version.parse('4.0') > helpers.PYMONGO_VERSION:

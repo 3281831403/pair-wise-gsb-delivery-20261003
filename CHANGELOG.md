@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [4.4.0] - tbd
 ### Added
 - Add support for Python 3.13
+- Add explicit collection snapshots with independent, provenance-tracked cursor branches
 
 ### Changed
 - Remove legacy syntax constructs using `pyupgrade --py39-plus`
