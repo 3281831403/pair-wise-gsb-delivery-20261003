@@ -50,6 +50,7 @@ from sentinels import NOTHING
 import mongomock  # Used for utcnow - please see https://github.com/mongomock/mongomock#utcnow
 from mongomock import aggregate
 from mongomock import BulkWriteError
+from mongomock import collation as mongomock_collation
 from mongomock import codec_options as mongomock_codec_options
 from mongomock import ConfigurationError
 from mongomock import DuplicateKeyError
@@ -95,6 +96,60 @@ VALID_UPDATE_PIPELINE_STAGES = (
     '$replaceRoot',
     '$replaceWith',
 )
+
+_MISSING_INDEX_VALUE = object()
+
+
+def _index_values_for_document(document, keys):
+    values = []
+    for key, _direction in keys:
+        try:
+            values.append(helpers.get_value_by_dot(document, key))
+        except KeyError:
+            values.append(_MISSING_INDEX_VALUE)
+    return values
+
+
+def _sparse_entry_is_ignored(values, keys):
+    if len(keys) == 1:
+        # Keep the historical single-field sparse behavior: null and missing
+        # values do not participate in the unique constraint.
+        value = values[0]
+        return value is _MISSING_INDEX_VALUE or value is None
+    # For compound sparse indexes, a missing field is distinct from an
+    # explicit null.  Only documents missing every indexed field are skipped.
+    return all(value is _MISSING_INDEX_VALUE for value in values)
+
+
+def _normalized_index_values(values, is_sparse):
+    if is_sparse:
+        return tuple(values)
+    return tuple(None if value is _MISSING_INDEX_VALUE else value for value in values)
+
+
+def _duplicate_key_error(index_name, keys, values):
+    key_pattern = {key: direction for key, direction in keys}
+    key_value = {
+        key: (None if value is _MISSING_INDEX_VALUE else value)
+        for (key, _direction), value in zip(keys, values)
+    }
+    message = f'E11000 duplicate key error index: {index_name} dup key: {key_value}'
+    return DuplicateKeyError(
+        message,
+        11000,
+        {'keyPattern': key_pattern, 'keyValue': key_value},
+    )
+
+
+def _partial_filter_allows(index, document):
+    partial_filter_expression = index.get('partialFilterExpression')
+    if partial_filter_expression is None:
+        return True
+    return filter_applies(
+        partial_filter_expression,
+        document,
+        collation=index.get('collation'),
+    )
 
 
 def validate_list_or_mapping(option, value):
@@ -167,15 +222,19 @@ class BulkWriteOperation:
         assert not self.is_upsert
         return BulkWriteOperation(self.builder, self.selector, is_upsert=True)
 
-    def register_remove_op(self, multi, hint=None):
+    def register_remove_op(self, multi, hint=None, collation=None):
         collection = self.builder.collection
         selector = self.selector
 
         def exec_remove():
             if multi:
-                op_result = collection.delete_many(selector, hint=hint).raw_result
+                op_result = collection.delete_many(
+                    selector, hint=hint, collation=collation
+                ).raw_result
             else:
-                op_result = collection.delete_one(selector, hint=hint).raw_result
+                op_result = collection.delete_one(
+                    selector, hint=hint, collation=collation
+                ).raw_result
             if op_result.get('ok'):
                 return {'nRemoved': op_result.get('n')}
             err = op_result.get('err')
@@ -223,14 +282,25 @@ class BulkWriteOperation:
 
         self.builder.executors.append(exec_update)
 
-    def update(self, document, hint=None, sort=None):
-        self.register_update_op(document, multi=True, hint=hint, sort=sort)
+    def update(self, document, hint=None, sort=None, collation=None):
+        self.register_update_op(
+            document, multi=True, hint=hint, sort=sort, collation=collation
+        )
 
-    def update_one(self, document, hint=None, sort=None):
-        self.register_update_op(document, multi=False, hint=hint, sort=sort)
+    def update_one(self, document, hint=None, sort=None, collation=None):
+        self.register_update_op(
+            document, multi=False, hint=hint, sort=sort, collation=collation
+        )
 
-    def replace_one(self, document, hint=None, sort=None):
-        self.register_update_op(document, multi=False, remove=True, hint=hint, sort=sort)
+    def replace_one(self, document, hint=None, sort=None, collation=None):
+        self.register_update_op(
+            document,
+            multi=False,
+            remove=True,
+            hint=hint,
+            sort=sort,
+            collation=collation,
+        )
 
 
 def _combine_projection_spec(projection_fields_spec):
@@ -456,15 +526,19 @@ class BulkOperationBuilder:
                 'array_filters', 'Array filters are not implemented in mongomock yet.'
             )
         write_operation = BulkWriteOperation(self, selector, is_upsert=upsert)
-        write_operation.register_update_op(doc, multi, hint=hint, sort=sort)
+        write_operation.register_update_op(
+            doc, multi, hint=hint, sort=sort, collation=collation
+        )
 
     def add_replace(self, selector, doc, upsert, collation=None, hint=None, sort=None):
         write_operation = BulkWriteOperation(self, selector, is_upsert=upsert)
-        write_operation.replace_one(doc, hint=hint, sort=sort)
+        write_operation.replace_one(doc, hint=hint, sort=sort, collation=collation)
 
     def add_delete(self, selector, just_one, collation=None, hint=None):
         write_operation = BulkWriteOperation(self, selector, is_upsert=False)
-        write_operation.register_remove_op(not just_one, hint=hint)
+        write_operation.register_remove_op(
+            not just_one, hint=hint, collation=collation
+        )
 
 
 class Collection:
@@ -637,7 +711,11 @@ class Collection:
         if isinstance(object_id, dict):
             object_id = helpers.hashdict(object_id)
         if object_id in self._store:
-            raise DuplicateKeyError('E11000 Duplicate Key Error', 11000)
+            raise DuplicateKeyError(
+                f'E11000 duplicate key error index: _id_ dup key: {{_id: {object_id!r}}}',
+                11000,
+                {'keyPattern': {'_id': 1}, 'keyValue': {'_id': object_id}},
+            )
 
         data = helpers.patch_datetime_awareness_in_document(data)
 
@@ -652,25 +730,29 @@ class Collection:
 
     def _ensure_uniques(self, new_data):
         # Note we consider new_data is already inserted in db
-        for index in self._store.indexes.values():
+        for index_name, index in self._store.indexes.items():
             if not index.get('unique'):
                 continue
-            unique = index.get('key')
+            keys = index.get('key')
             is_sparse = index.get('sparse')
-            partial_filter_expression = index.get('partialFilterExpression')
-            find_kwargs = {}
-            for key, _ in unique:
-                try:
-                    find_kwargs[key] = helpers.get_value_by_dot(new_data, key)
-                except KeyError:
-                    find_kwargs[key] = None
-            if is_sparse and set(find_kwargs.values()) == {None}:
+            if not _partial_filter_allows(index, new_data):
                 continue
-            if partial_filter_expression is not None:
-                find_kwargs = {'$and': [partial_filter_expression, find_kwargs]}
-            answer_count = len(list(self._iter_documents(find_kwargs)))
-            if answer_count > 1:
-                raise DuplicateKeyError('E11000 Duplicate Key Error', 11000)
+            values = _index_values_for_document(new_data, keys)
+            if is_sparse and _sparse_entry_is_ignored(values, keys):
+                continue
+            values = _normalized_index_values(values, is_sparse)
+            comparator = mongomock_collation.get_comparator(index.get('collation'))
+            for document in self._store.documents:
+                if document is new_data or document.get('_id') == new_data.get('_id'):
+                    continue
+                if not _partial_filter_allows(index, document):
+                    continue
+                other_values = _index_values_for_document(document, keys)
+                if is_sparse and _sparse_entry_is_ignored(other_values, keys):
+                    continue
+                other_values = _normalized_index_values(other_values, is_sparse)
+                if mongomock_collation.values_equal(comparator, values, other_values):
+                    raise _duplicate_key_error(index_name, keys, values)
 
     def _internalize_dict(self, d):
         return {k: copy.deepcopy(v) for k, v in d.items()}
@@ -752,11 +834,20 @@ class Collection:
         session=None,
         hint=None,
         sort=None,
+        collation=None,
     ):
         if not bypass_document_validation:
             validate_ok_for_replace(replacement)
         return UpdateResult(
-            self._update(filter, replacement, upsert=upsert, hint=hint, session=session, sort=sort),
+            self._update(
+                filter,
+                replacement,
+                upsert=upsert,
+                hint=hint,
+                session=session,
+                collation=collation,
+                sort=sort,
+            ),
             acknowledged=True,
         )
 
@@ -801,12 +892,6 @@ class Collection:
                 'The hint argument of update is valid but has not been implemented in '
                 'mongomock yet'
             )
-        if collation:
-            raise_not_implemented(
-                'collation',
-                'The collation argument of update is valid but has not been implemented in '
-                'mongomock yet',
-            )
         if array_filters:
             raise_not_implemented(
                 'array_filters', 'Array filters are not implemented in mongomock yet.'
@@ -837,7 +922,9 @@ class Collection:
         upserted_id = None
         num_updated = 0
         num_matched = 0
-        for existing_document in itertools.chain(self._iter_documents(spec), [None]):
+        for existing_document in itertools.chain(
+            self._iter_documents(spec, collation=collation), [None]
+        ):
             # we need was_insert for the setOnInsert update operation
             was_insert = False
             # the sentinel document means we should do an upsert
@@ -1296,8 +1383,9 @@ class Collection:
             .allow_disk_use(allow_disk_use)
         )
 
-    def _get_dataset(self, spec, sort, fields, as_class):
-        dataset = self._iter_documents(spec)
+    def _get_dataset(self, spec, sort, fields, as_class, collation=None):
+        comparator = mongomock_collation.get_comparator(collation)
+        dataset = self._iter_documents(spec, collation=collation)
         if sort:
             if isinstance(sort, dict):
                 sort = sort.items()
@@ -1313,7 +1401,9 @@ class Collection:
                 dataset = iter(
                     sorted(
                         dataset,
-                        key=lambda x: filtering.resolve_sort_key(sort_key, x),
+                        key=lambda x: filtering.resolve_sort_key(
+                            sort_key, x, comparator=comparator
+                        ),
                         reverse=sort_direction < 0,
                     )
                 )
@@ -1528,13 +1618,15 @@ class Collection:
         field_name = field_name_parts[-1]
         updater(doc, field_name, field_value, codec_options=self.codec_options)
 
-    def _iter_documents(self, filter):
+    def _iter_documents(self, filter, collation=None):
         # Validate the filter even if no documents can be returned.
         if self._store.is_empty:
-            filter_applies(filter, {})
+            filter_applies(filter, {}, collation=collation)
 
         return (
-            document for document in list(self._store.documents) if filter_applies(filter, document)
+            document
+            for document in list(self._store.documents)
+            if filter_applies(filter, document, collation=collation)
         )
 
     def find_one(self, filter=None, *args, **kwargs):  # pylint: disable=keyword-arg-before-vararg
@@ -1626,6 +1718,7 @@ class Collection:
         if session:
             raise_not_implemented('session', 'Mongomock does not handle sessions yet')
         remove = kwargs.get('remove', False)
+        collation = kwargs.get('collation')
         if kwargs.get('new', False) and remove:
             # message from mongodb
             raise OperationFailure("remove and returnNew can't co-exist")
@@ -1636,7 +1729,9 @@ class Collection:
         if remove and update:
             raise ValueError("Can't do both update and remove")
 
-        old = self.find_one(query, projection=projection, sort=sort)
+        old = self.find_one(
+            query, projection=projection, sort=sort, collation=collation
+        )
         if not old and not upsert:
             return
 
@@ -1644,14 +1739,14 @@ class Collection:
             query = {'_id': old['_id']}
 
         if remove:
-            self.delete_one(query)
+            self.delete_one(query, collation=collation)
         else:
-            updated = self._update(query, update, upsert)
+            updated = self._update(query, update, upsert, collation=collation)
             if updated['upserted']:
                 query = {'_id': updated['upserted']}
 
         if return_document is ReturnDocument.AFTER or kwargs.get('new'):
-            return self.find_one(query, projection)
+            return self.find_one(query, projection, collation=collation)
         return old
 
     if version.parse('4.0') > helpers.PYMONGO_VERSION:
@@ -1690,12 +1785,6 @@ class Collection:
                 'The hint argument of delete is valid but has not been implemented in '
                 'mongomock yet'
             )
-        if collation:
-            raise_not_implemented(
-                'collation',
-                'The collation argument of delete is valid but has not been '
-                'implemented in mongomock yet',
-            )
         if session:
             raise_not_implemented('session', 'Mongomock does not handle sessions yet')
         filter = helpers.patch_datetime_awareness_in_document(filter)
@@ -1703,7 +1792,7 @@ class Collection:
             filter = {}
         if not isinstance(filter, Mapping):
             filter = {'_id': filter}
-        to_delete = list(self.find(filter))
+        to_delete = list(self.find(filter, collation=collation))
         deleted_count = 0
         for doc in to_delete:
             doc_id = doc['_id']
@@ -1749,12 +1838,7 @@ class Collection:
             return len(list(self._iter_documents(spec)))
 
     def count_documents(self, filter, **kwargs):
-        if kwargs.pop('collation', None):
-            raise_not_implemented(
-                'collation',
-                'The collation argument of count_documents is valid but has not been '
-                'implemented in mongomock yet',
-            )
+        collation = kwargs.pop('collation', None)
         if kwargs.pop('session', None):
             raise_not_implemented('session', 'Mongomock does not handle sessions yet')
         skip = kwargs.pop('skip', 0)
@@ -1772,7 +1856,7 @@ class Collection:
             raise OperationFailure(f"unrecognized field '{next(iter(unknown_kwargs))}'")
 
         spec = helpers.patch_datetime_awareness_in_document(filter)
-        doc_num = len(list(self._iter_documents(spec)))
+        doc_num = len(list(self._iter_documents(spec, collation=collation)))
         count = max(doc_num - skip, 0)
         return count if limit is None else min(count, limit)
 
@@ -1809,6 +1893,7 @@ class Collection:
         index_list = helpers.create_index_list(keys)
         is_unique = kwargs.pop('unique', False)
         is_sparse = kwargs.pop('sparse', False)
+        collation = kwargs.pop('collation', None)
 
         index_name = kwargs.pop('name', helpers.gen_index_name(index_list))
         config = {'key': index_list}
@@ -1820,6 +1905,8 @@ class Collection:
             config['expireAfterSeconds'] = kwargs.pop('expireAfterSeconds')
         if 'partialFilterExpression' in kwargs and kwargs['partialFilterExpression'] is not None:
             config['partialFilterExpression'] = kwargs.pop('partialFilterExpression')
+        if collation is not None:
+            config['collation'] = mongomock_collation.normalize_collation(collation)
 
         existing_index = self._store.indexes.get(index_name)
         if existing_index and config != existing_index:
@@ -1829,33 +1916,35 @@ class Collection:
 
         # Check that documents already verify the uniquess of this new index.
         if is_unique:
+            comparator = mongomock_collation.get_comparator(config.get('collation'))
             indexed = set()
             indexed_list = []
             documents_gen = self._store.documents
             for doc in documents_gen:
-                index = []
-                for key, _order in index_list:
-                    try:
-                        index.append(helpers.get_value_by_dot(doc, key))
-                    except KeyError:
-                        if is_sparse:
-                            continue
-                        index.append(None)
-                if is_sparse and not index:
+                if not _partial_filter_allows(config, doc):
                     continue
-                index = tuple(index)
+                values = _index_values_for_document(doc, index_list)
+                if is_sparse and _sparse_entry_is_ignored(values, index_list):
+                    continue
+                index = _normalized_index_values(values, is_sparse)
+                if comparator is not None:
+                    index = comparator.key(index)
                 try:
+                    index = mongomock_collation.freeze(index)
                     if index in indexed:
                         # Need to throw this inside the generator so it can clean the locks
                         documents_gen.throw(
-                            DuplicateKeyError('E11000 Duplicate Key Error', 11000), None, None
+                            _duplicate_key_error(index_name, index_list, values), None, None
                         )
                     indexed.add(index)
                 except TypeError as err:
                     # index is not hashable.
-                    if index in indexed_list:
+                    if any(
+                        mongomock_collation.values_equal(comparator, index, other)
+                        for other in indexed_list
+                    ):
                         documents_gen.throw(
-                            DuplicateKeyError('E11000 Duplicate Key Error', 11000), None, err
+                            _duplicate_key_error(index_name, index_list, values), None, err
                         )
                     indexed_list.append(index)
 
@@ -1875,6 +1964,7 @@ class Collection:
                 expireAfterSeconds=index.document.get('expireAfterSeconds'),
                 unique=index.document.get('unique', False),
                 sparse=index.document.get('sparse', False),
+                collation=index.document.get('collation'),
                 name=index.document.get('name'),
             )
             for index in indexes
@@ -2205,7 +2295,9 @@ class Cursor:
         self._skip = skip
         self._factory_last_generated_results = None
         self._results = None
-        self._factory = functools.partial(collection._get_dataset, spec, sort, projection, dict)
+        self._factory = functools.partial(
+            collection._get_dataset, spec, sort, projection, dict, collation
+        )
         # pymongo limit defaults to 0, returning everything
         self._limit = limit if limit != 0 else None
         self._collation = collation
@@ -2236,7 +2328,13 @@ class Cursor:
 
     def clone(self):
         cursor = Cursor(
-            self.collection, self._spec, self._sort, self._projection, self._skip, self._limit
+            self.collection,
+            self._spec,
+            self._sort,
+            self._projection,
+            self._skip,
+            self._limit,
+            collation=self._collation,
         )
         cursor._factory = self._factory
         return cursor
@@ -2260,7 +2358,12 @@ class Cursor:
             raise ValueError('key_or_list must not be the empty list')
         self._sort = sort
         self._factory = functools.partial(
-            self.collection._get_dataset, self._spec, self._sort, self._projection, dict
+            self.collection._get_dataset,
+            self._spec,
+            self._sort,
+            self._projection,
+            dict,
+            self._collation,
         )
         return self
 

@@ -98,6 +98,8 @@ from mongomock.__version__ import __version__
 
 __all__ = [
     '__version__',
+    'Collation',
+    'CollationComparator',
     'Database',
     'DuplicateKeyError',
     'Collection',
@@ -113,6 +115,8 @@ __all__ = [
     'SERVER_VERSION',
 ]
 
+from mongomock.collation import Collation
+from mongomock.collation import CollationComparator
 from mongomock.collection import Collection
 from mongomock.database import Database
 from mongomock.mongo_client import MongoClient

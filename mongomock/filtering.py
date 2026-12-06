@@ -9,6 +9,8 @@ from typing import ClassVar
 from sentinels import NOTHING
 
 from . import OperationFailure
+from .collation import get_comparator
+from .collation import values_equal
 from .helpers import ObjectId
 from .helpers import RE_TYPE
 
@@ -49,13 +51,18 @@ _NOT_IMPLEMENTED_OPERATORS = {
 }
 
 
-def filter_applies(search_filter, document, user_vars=None):
+def filter_applies(search_filter, document, user_vars=None, collation=None):
     """Applies given filter
 
     This function implements MongoDB's matching strategy over documents in the find() method
     and other related scenarios (like $elemMatch)
     """
-    return _filterer_inst.apply(search_filter, document, user_vars=user_vars)
+    return _filterer_inst.apply(
+        search_filter,
+        document,
+        user_vars=user_vars,
+        comparator=get_comparator(collation),
+    )
 
 
 class _Filterer:
@@ -65,28 +72,46 @@ class _Filterer:
     parse_expression: ClassVar[list] = []
 
     def __init__(self):
-        self._operator_map = dict(
+        self._operator_map = self._build_operator_map(None)
+
+    def _build_operator_map(self, comparator):
+        def equals(left, right):
+            if left is NOTHING and right is None:
+                return True
+            return values_equal(comparator, left, right)
+
+        def is_in(doc_val, search_val):
+            return _in_op(doc_val, search_val, comparator)
+
+        operator_map = dict(
             {
-                '$eq': _list_expand(operator_eq),
-                '$ne': _list_expand(lambda dv, sv: not operator_eq(dv, sv), negative=True),
-                '$all': self._all_op,
-                '$in': _in_op,
-                '$nin': lambda dv, sv: not _in_op(dv, sv),
+                '$eq': _list_expand(equals),
+                '$ne': _list_expand(lambda dv, sv: not equals(dv, sv), negative=True),
+                '$all': lambda dv, sv: self._all_op(dv, sv, comparator),
+                '$in': is_in,
+                '$nin': lambda dv, sv: not is_in(dv, sv),
                 '$exists': lambda dv, sv: bool(sv) == (dv is not NOTHING),
                 '$regex': _not_nothing_and(_regex),
-                '$elemMatch': self._elem_match_op,
+                '$elemMatch': lambda dv, sv: self._elem_match_op(dv, sv, comparator),
                 '$size': _size_op,
                 '$type': _type_op,
             },
             **{
-                key: _not_nothing_and(_list_expand(_compare_objects(op)))
+                key: _not_nothing_and(
+                    _list_expand(_compare_objects(op, comparator))
+                )
                 for key, op in SORTING_OPERATOR_MAP.items()
             },
         )
+        return operator_map
 
-    def apply(self, search_filter, document, user_vars=None):
+    def apply(self, search_filter, document, user_vars=None, comparator=None):
         if not isinstance(search_filter, dict):
             raise OperationFailure('the match filter must be an expression in an object')
+
+        operator_map = (
+            self._operator_map if comparator is None else self._build_operator_map(comparator)
+        )
 
         for key, search in search_filter.items():
             # Top level operators.
@@ -95,7 +120,7 @@ class _Filterer:
             if key in LOGICAL_OPERATOR_MAP:
                 if not search:
                     raise OperationFailure('BadValue $and/$or/$nor must be a nonempty array')
-                if not LOGICAL_OPERATOR_MAP[key](document, search, self.apply):
+                if not self._apply_logical(key, document, search, user_vars, comparator):
                     return False
                 continue
             if key == '$expr':
@@ -124,7 +149,9 @@ class _Filterer:
                 continue
 
             if isinstance(search, dict) and '$all' in search:
-                if not self._all_op(iter_key_candidates(key, document), search['$all']):
+                if not self._all_op(
+                    iter_key_candidates(key, document), search['$all'], comparator
+                ):
                     return False
                 # if there are no query operators then continue
                 if len(search) == 1:
@@ -140,7 +167,7 @@ class _Filterer:
                 if is_ops_filter:
                     if '$options' in search and '$regex' in search:
                         search = _combine_regex_options(search)
-                    unknown_operators = set(search) - set(self._operator_map) - {'$not'}
+                    unknown_operators = set(search) - set(operator_map) - {'$not'}
                     if unknown_operators:
                         not_implemented_operators = unknown_operators & _NOT_IMPLEMENTED_OPERATORS
                         if not_implemented_operators:
@@ -151,10 +178,10 @@ class _Filterer:
                         raise OperationFailure(f'unknown operator: {next(iter(unknown_operators))}')
                     is_match = (
                         all(
-                            operator_string in self._operator_map
-                            and self._operator_map[operator_string](doc_val, search_val)
+                            operator_string in operator_map
+                            and operator_map[operator_string](doc_val, search_val)
                             or operator_string == '$not'
-                            and self._not_op(document, key, search_val)
+                            and self._not_op(document, key, search_val, user_vars, comparator)
                             for operator_string, search_val in search.items()
                         )
                         and search
@@ -164,13 +191,19 @@ class _Filterer:
                 elif key in LOGICAL_OPERATOR_MAP:
                     if not search:
                         raise OperationFailure('BadValue $and/$or/$nor must be a nonempty array')
-                    is_match = LOGICAL_OPERATOR_MAP[key](document, search, self.apply)
+                    is_match = self._apply_logical(
+                        key, document, search, user_vars, comparator
+                    )
                 elif isinstance(doc_val, (list, tuple)):
-                    is_match = search in doc_val or search == doc_val
+                    is_match = values_equal(comparator, search, doc_val) or any(
+                        values_equal(comparator, search, item) for item in doc_val
+                    )
                     if isinstance(search, ObjectId):
                         is_match |= str(search) in doc_val
                 else:
-                    is_match = (doc_val == search) or (search is None and doc_val is NOTHING)
+                    is_match = values_equal(comparator, doc_val, search) or (
+                        search is None and doc_val is NOTHING
+                    )
 
                 # When checking negative match, all the elements should match.
                 if is_checking_negative_match and not is_match:
@@ -185,41 +218,66 @@ class _Filterer:
 
         return True
 
-    def _not_op(self, d, k, s):
+    def _apply_logical(self, logical_operator, document, search, user_vars, comparator):
+        if logical_operator == '$or':
+            return any(
+                self.apply(query, document, user_vars=user_vars, comparator=comparator)
+                for query in search
+            )
+        if logical_operator == '$and':
+            return all(
+                self.apply(query, document, user_vars=user_vars, comparator=comparator)
+                for query in search
+            )
+        if logical_operator == '$nor':
+            return all(
+                not self.apply(query, document, user_vars=user_vars, comparator=comparator)
+                for query in search
+            )
+        if logical_operator == '$not':
+            return (not self.apply(query, document, comparator=comparator) for query in search)
+        raise OperationFailure(f'unknown logical operator: {logical_operator}')
+
+    def _not_op(self, d, k, s, user_vars=None, comparator=None):
+        operator_map = self._build_operator_map(comparator)
         if isinstance(s, dict):
             for key in s:
-                if key not in self._operator_map and key not in LOGICAL_OPERATOR_MAP:
+                if key not in operator_map and key not in LOGICAL_OPERATOR_MAP:
                     raise OperationFailure(f'Unknown operator: {key}')
         elif isinstance(s, _RE_TYPES):
             pass
         else:
             raise OperationFailure('$not needs a regex or a document')
-        return not self.apply({k: s}, d)
+        return not self.apply({k: s}, d, user_vars=user_vars, comparator=comparator)
 
-    def _elem_match_op(self, doc_val, query):
+    def _elem_match_op(self, doc_val, query, comparator=None):
         if not isinstance(doc_val, list):
             return False
         if not isinstance(query, dict):
             raise OperationFailure('$elemMatch needs an Object')
         for item in doc_val:
             try:
-                if self.apply(query, item):
+                if self.apply(query, item, comparator=comparator):
                     return True
             except OperationFailure:
-                if self.apply({'field': query}, {'field': item}):
+                if self.apply({'field': query}, {'field': item}, comparator=comparator):
                     return True
         return False
 
-    def _all_op(self, doc_val, search_val):
+    def _all_op(self, doc_val, search_val, comparator=None):
         if isinstance(doc_val, list) and doc_val and isinstance(doc_val[0], list):
             doc_val = list(itertools.chain.from_iterable(doc_val))
         dv = _force_list(doc_val)
         matches = []
         for x in search_val:
             if isinstance(x, dict) and '$elemMatch' in x:
-                matches.append(self._elem_match_op(doc_val, x['$elemMatch']))
+                matches.append(
+                    self._elem_match_op(doc_val, x['$elemMatch'], comparator)
+                )
             else:
-                matches.append(x in dv)
+                matches.append(
+                    any(values_equal(comparator, x, item) for item in dv)
+                )
         return all(matches)
 
 
@@ -287,7 +345,7 @@ def _force_list(v):
     return v if isinstance(v, (list, tuple)) else [v]
 
 
-def _in_op(doc_val, search_val):
+def _in_op(doc_val, search_val, comparator=None):
     if not isinstance(search_val, (list, tuple)):
         raise OperationFailure('$in needs an array')
     if doc_val is NOTHING and None in search_val:
@@ -295,9 +353,15 @@ def _in_op(doc_val, search_val):
     doc_val = _force_list(doc_val)
     is_regex_list = [isinstance(x, _RE_TYPES) for x in search_val]
     if not any(is_regex_list):
-        return any(x in search_val for x in doc_val)
+        return any(
+            values_equal(comparator, value, candidate)
+            for value in doc_val
+            for candidate in search_val
+        )
     for x, is_regex in zip(search_val, is_regex_list):
-        if (is_regex and _regex(doc_val, x)) or (x in doc_val):
+        if (is_regex and _regex(doc_val, x)) or any(
+            values_equal(comparator, value, x) for value in doc_val
+        ):
             return True
     return False
 
@@ -307,13 +371,16 @@ def _not_nothing_and(f):
     return lambda a, b: a is not NOTHING and f(a, b)
 
 
-def _compare_objects(op):
+def _compare_objects(op, comparator=None):
     """Wrap an operator to also compare objects following BSON comparison.
 
     See https://docs.mongodb.com/manual/reference/bson-type-comparison-order/#objects
     """
 
     def _wrapped(a, b):
+        if comparator is not None:
+            a = comparator.key(a)
+            b = comparator.key(b)
         # Do not compare uncomparable types, see Type Bracketing:
         # https://docs.mongodb.com/manual/reference/method/db.collection.find/#type-bracketing
         return bson_compare(op, a, b, can_compare_types=False)
@@ -535,29 +602,36 @@ def resolve_key(key, doc):
     return next(iter(iter_key_candidates(key, doc)), NOTHING)
 
 
-def resolve_sort_key(key, doc):
+def resolve_sort_key(key, doc, comparator=None):
     value = resolve_key(key, doc)
     # see http://docs.mongodb.org/manual/reference/method/cursor.sort/#ascending-descending-sort
     if value is NOTHING:
-        return 1, BsonComparable(None)
+        return 1, BsonComparable(None, comparator)
 
     # List or tuples are sorted solely by their first value.
     if isinstance(value, (tuple, list)):
         if not value:
-            return 0, BsonComparable(None)
-        return 1, BsonComparable(value[0])
+            return 0, BsonComparable(None, comparator)
+        return 1, BsonComparable(value[0], comparator)
 
-    return 1, BsonComparable(value)
+    return 1, BsonComparable(value, comparator)
 
 
 class BsonComparable:
     """Wraps a value in an BSON like object that can be compared one to another."""
 
-    def __init__(self, obj):
+    def __init__(self, obj, comparator=None):
         self.obj = obj
+        self.comparator = comparator
 
     def __lt__(self, other):
-        return bson_compare(operator.lt, self.obj, other.obj)
+        left = self.obj if self.comparator is None else self.comparator.key(self.obj)
+        right = (
+            other.obj
+            if self.comparator is None
+            else self.comparator.key(other.obj)
+        )
+        return bson_compare(operator.lt, left, right)
 
 
 _filterer_inst = _Filterer()
