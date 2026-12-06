@@ -337,6 +337,24 @@ class DigestMismatchError(Error):
     pass
 
 
+class ObjectLinkCycleError(Error):
+    """
+    Raised when object alias links form a cycle while resolving a read.
+
+    :attr:`path` is the ordered list of ``bucket/name`` references visited up
+    to and including the repeated alias that closes the loop, so the chain can
+    be diagnosed from the error message and programmatically.
+    """
+
+    def __init__(self, path):
+        self.path = list(path)
+        chain = " -> ".join(self.path)
+        super().__init__(f"object link cycle detected: {chain}")
+
+    def __str__(self) -> str:
+        return f"nats: object link cycle detected: {' -> '.join(self.path)}"
+
+
 class ObjectNotFoundError(NotFoundError):
     """
     When attempted to lookup an Object that does not exist.
