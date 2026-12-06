@@ -117,15 +117,20 @@ class AsyncSocket(base_socket.BaseSocket):
         """Close the socket connection."""
         if not self.closed and not self.closing:
             self.closing = True
-            await self.server._trigger_event(
-                'disconnect', self.sid,
-                reason or self.server.reason.SERVER_DISCONNECT,
-                run_async=False)
-            if not abort:
-                await self.send(packet.Packet(packet.CLOSE))
-            self.closed = True
-            if wait:
-                await self.queue.join()
+            try:
+                await self.server._trigger_event(
+                    'disconnect', self.sid,
+                    reason or self.server.reason.SERVER_DISCONNECT,
+                    run_async=False)
+            finally:
+                try:
+                    if not abort:
+                        await self.send(packet.Packet(packet.CLOSE))
+                finally:
+                    self.closed = True
+                    await self.queue.put(None)
+                    if wait:
+                        await self.queue.join()
 
     def schedule_ping(self):
         # only schedule a new ping if the previous ping wait cycle completed

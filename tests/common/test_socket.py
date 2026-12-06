@@ -550,3 +550,58 @@ class TestSocket:
         s.queue = mock.MagicMock()
         s.close(wait=False)
         assert s.queue.join.call_count == 0
+
+    def test_close_disconnect_handler_error(self):
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        s.send = mock.MagicMock()
+        error = ValueError('disconnect handler error')
+        mock_server._trigger_event.side_effect = error
+
+        with pytest.raises(ValueError) as exc_info:
+            s.close(wait=False)
+
+        assert exc_info.value is error
+        assert s.closed
+        assert s.queue.get_nowait() is None
+        mock_server._trigger_event.assert_called_once_with(
+            'disconnect', 'sid', mock_server.reason.SERVER_DISCONNECT,
+            run_async=False)
+        s.send.assert_called_once()
+        assert s.send.call_args.args[0].packet_type == packet.CLOSE
+
+        s.close(wait=False)
+        assert s.send.call_count == 1
+        assert mock_server._trigger_event.call_count == 1
+
+    def test_close_disconnect_handler_error_and_send_error(self):
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        disconnect_error = ValueError('disconnect handler error')
+        send_error = OSError('send error')
+        mock_server._trigger_event.side_effect = disconnect_error
+        s.send = mock.MagicMock(side_effect=send_error)
+
+        with pytest.raises(OSError) as exc_info:
+            s.close(wait=False)
+
+        assert exc_info.value is send_error
+        assert exc_info.value.__context__ is disconnect_error
+        assert s.closed
+        assert s.queue.get_nowait() is None
+
+    def test_close_with_abort(self):
+        mock_server = self._get_mock_server()
+        s = socket.Socket(mock_server, 'sid')
+        s.send = mock.MagicMock()
+        s.close(wait=False, abort=True)
+
+        assert s.closed
+        assert s.queue.get_nowait() is None
+        mock_server._trigger_event.assert_called_once_with(
+            'disconnect', 'sid', mock_server.reason.SERVER_DISCONNECT,
+            run_async=False)
+        s.send.assert_not_called()
+
+        s.close(wait=False)
+        s.send.assert_not_called()
