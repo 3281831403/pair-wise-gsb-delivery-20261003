@@ -348,10 +348,10 @@ class AsyncServer(base_server.BaseServer):
                     try:
                         await socket.handle_post_request(environ)
                         r = self._ok(jsonp_index=jsonp_index)
-                    except exceptions.EngineIOError:
+                    except exceptions.EngineIOError as exc:
                         if sid in self.sockets:  # pragma: no cover
                             await self.disconnect(sid)
-                            r = self._bad_request()
+                            r = self._bad_request(str(exc) or None)
                     except:  # pragma: no cover
                         # for any other unexpected errors, we log the error
                         # and keep going

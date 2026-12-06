@@ -10,6 +10,28 @@ from engineio import packet
 from engineio import payload
 
 
+class _ChunkedInput:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.requests = []
+
+    async def read(self, size):
+        self.requests.append(size)
+        if not self.chunks:
+            return b''
+        chunk = self.chunks[0]
+        if isinstance(chunk, Exception):
+            self.chunks.pop(0)
+            raise chunk
+        if size == 0:
+            return b''
+        if len(chunk) > size:
+            self.chunks[0] = chunk[size:]
+            return chunk[:size]
+        self.chunks.pop(0)
+        return chunk
+
+
 class TestSocket:
     def _get_read_mock_coro(self, payload):
         mock_input = mock.MagicMock()
@@ -245,6 +267,136 @@ class TestSocket:
         assert s.receive.await_count == 2
         assert environ['wsgi.input'].read.call_count == 1
         assert environ['wsgi.input'].read.call_args[0] == (0,)
+
+    async def test_polling_write_short_reads(self):
+        mock_server = self._get_mock_server()
+        mock_server.max_http_buffer_size = 1000
+        pkt1 = packet.Packet(packet.MESSAGE, data='hello')
+        pkt2 = packet.Packet(packet.MESSAGE, data='雪')
+        p = payload.Payload(packets=[pkt1, pkt2]).encode().encode('utf-8')
+        first = p[:len(pkt1.encode())]
+        rest = p[len(first):]
+        reader = _ChunkedInput(
+            [first, rest[:3], rest[3:], b'extra'])
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        events = []
+
+        async def receive(pkt):
+            events.append(pkt.data)
+
+        s.receive = receive
+        await s.handle_post_request({
+            'REQUEST_METHOD': 'POST',
+            'QUERY_STRING': 'sid=foo',
+            'CONTENT_LENGTH': len(p),
+            'wsgi.input': reader,
+        })
+        assert events == ['hello', '雪']
+        assert reader.requests == [len(p), len(rest), len(rest) - 3]
+        assert reader.chunks == [b'extra']
+
+    async def test_polling_write_early_eof(self):
+        mock_server = self._get_mock_server()
+        mock_server.max_http_buffer_size = 1000
+        pkt1 = packet.Packet(packet.MESSAGE, data='hello')
+        pkt2 = packet.Packet(packet.MESSAGE, data='雪')
+        p = payload.Payload(packets=[pkt1, pkt2]).encode().encode('utf-8')
+        first = p[:len(pkt1.encode())]
+        reader = _ChunkedInput([first])
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        s.receive = mock.AsyncMock()
+        with pytest.raises(exceptions.InvalidRequestBodyError,
+                           match='Incomplete request body'):
+            await s.handle_post_request({
+                'REQUEST_METHOD': 'POST',
+                'QUERY_STRING': 'sid=foo',
+                'CONTENT_LENGTH': len(p),
+                'wsgi.input': reader,
+            })
+        assert s.receive.await_count == 0
+        assert reader.requests == [len(p), len(p) - len(first)]
+
+    async def test_polling_write_read_error(self):
+        mock_server = self._get_mock_server()
+        mock_server.max_http_buffer_size = 1000
+        pkt1 = packet.Packet(packet.MESSAGE, data='hello')
+        pkt2 = packet.Packet(packet.MESSAGE, data='bye')
+        p = payload.Payload(packets=[pkt1, pkt2]).encode().encode('utf-8')
+        first = p[:len(pkt1.encode())]
+        reader = _ChunkedInput([first, OSError('read failure')])
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        s.receive = mock.AsyncMock()
+        with pytest.raises(OSError, match='read failure'):
+            await s.handle_post_request({
+                'REQUEST_METHOD': 'POST',
+                'QUERY_STRING': 'sid=foo',
+                'CONTENT_LENGTH': len(p),
+                'wsgi.input': reader,
+            })
+        assert s.receive.await_count == 0
+        assert reader.requests == [len(p), len(p) - len(first)]
+
+    async def test_polling_write_without_content_length_chunked(self):
+        mock_server = self._get_mock_server()
+        pkt1 = packet.Packet(packet.MESSAGE, data='hello')
+        pkt2 = packet.Packet(packet.MESSAGE, data='bye')
+        p = payload.Payload(packets=[pkt1, pkt2]).encode().encode('utf-8')
+        reader = _ChunkedInput([p])
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        s.receive = mock.AsyncMock()
+        await s.handle_post_request({
+            'REQUEST_METHOD': 'POST',
+            'QUERY_STRING': 'sid=foo',
+            'wsgi.input': reader,
+        })
+        assert s.receive.await_count == 0
+        assert reader.requests == [0]
+
+    async def test_polling_write_too_large_does_not_read(self):
+        mock_server = self._get_mock_server()
+        pkt = packet.Packet(packet.MESSAGE, data='hello')
+        p = payload.Payload(packets=[pkt]).encode().encode('utf-8')
+        mock_server.max_http_buffer_size = len(p) - 1
+        reader = _ChunkedInput([p])
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        s.receive = mock.AsyncMock()
+        with pytest.raises(exceptions.ContentTooLongError):
+            await s.handle_post_request({
+                'REQUEST_METHOD': 'POST',
+                'QUERY_STRING': 'sid=foo',
+                'CONTENT_LENGTH': len(p),
+                'wsgi.input': reader,
+            })
+        assert s.receive.await_count == 0
+        assert reader.requests == []
+
+    async def test_polling_write_recovers_after_failed_request(self):
+        mock_server = self._get_mock_server()
+        mock_server.max_http_buffer_size = 1000
+        pkt1 = packet.Packet(packet.MESSAGE, data='hello')
+        pkt2 = packet.Packet(packet.MESSAGE, data='bye')
+        p = payload.Payload(packets=[pkt1, pkt2]).encode().encode('utf-8')
+        first = p[:len(pkt1.encode())]
+        s = async_socket.AsyncSocket(mock_server, 'foo')
+        s.receive = mock.AsyncMock()
+        with pytest.raises(OSError, match='read failure'):
+            await s.handle_post_request({
+                'REQUEST_METHOD': 'POST',
+                'QUERY_STRING': 'sid=foo',
+                'CONTENT_LENGTH': len(p),
+                'wsgi.input': _ChunkedInput(
+                    [first, OSError('read failure')]),
+            })
+        assert s.receive.await_count == 0
+        await s.handle_post_request({
+            'REQUEST_METHOD': 'POST',
+            'QUERY_STRING': 'sid=foo',
+            'CONTENT_LENGTH': len(p),
+            'wsgi.input': _ChunkedInput([p]),
+        })
+        assert s.receive.await_count == 2
+        assert s.receive.call_args_list[0][0][0].data == 'hello'
+        assert s.receive.call_args_list[1][0][0].data == 'bye'
 
     async def test_upgrade_handshake(self):
         mock_server = self._get_mock_server()

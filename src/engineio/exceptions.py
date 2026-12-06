@@ -2,6 +2,10 @@ class EngineIOError(Exception):
     pass
 
 
+class InvalidRequestBodyError(EngineIOError, ValueError):
+    pass
+
+
 class ContentTooLongError(EngineIOError):
     pass
 

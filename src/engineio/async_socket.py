@@ -5,7 +5,6 @@ import time
 from . import base_socket
 from . import exceptions
 from . import packet
-from . import payload
 
 
 class AsyncSocket(base_socket.BaseSocket):
@@ -104,14 +103,27 @@ class AsyncSocket(base_socket.BaseSocket):
 
     async def handle_post_request(self, environ):
         """Handle a long-polling POST request from the client."""
-        length = int(environ.get('CONTENT_LENGTH', '0'))
-        if length > self.server.max_http_buffer_size:
-            raise exceptions.ContentTooLongError()
+        length = self._get_post_body_length(environ)
+        body = b''
+        if length == 0:
+            body = await environ['wsgi.input'].read(0)
+            if body:
+                length = self._check_post_body_length(len(body))
         else:
-            body = (await environ['wsgi.input'].read(length)).decode('utf-8')
-            p = payload.Payload(encoded_payload=body)
-            for pkt in p.packets:
-                await self.receive(pkt)
+            chunks = []
+            remaining = length
+            while remaining > 0:
+                chunk = await environ['wsgi.input'].read(remaining)
+                if not chunk:
+                    raise exceptions.InvalidRequestBodyError(
+                        'Incomplete request body: expected {} bytes, '
+                        'received {}'.format(length, length - remaining))
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            body = b''.join(chunks)
+        p = self._decode_post_body(body, length)
+        for pkt in p.packets:
+            await self.receive(pkt)
 
     async def close(self, wait=True, abort=False, reason=None):
         """Close the socket connection."""
