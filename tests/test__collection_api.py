@@ -3177,20 +3177,152 @@ class CollectionAPITest(TestCase):
         )
 
     def test__aggregate_lookup_dot_in_as(self):
-        with self.assertRaises(NotImplementedError) as err:
+        self.db.a.insert_one({'_id': 1, 'details': {'matches': 'old', 'note': 'keep'}})
+        self.db.b.insert_many(
+            [
+                {'_id': 2, 'seed': 'old', 'position': 0},
+                {'_id': 3, 'seed': 'new', 'position': 1},
+                {'_id': 4, 'seed': 'old', 'position': 2},
+            ]
+        )
+        actual = self.db.a.aggregate(
+            [
+                {
+                    '$lookup': {
+                        'from': 'b',
+                        'let': {'seed': '$details.matches'},
+                        'pipeline': [{'$match': {'$expr': {'$eq': ['$seed', '$$seed']}}}],
+                        'as': 'details.matches',
+                    }
+                },
+                {'$project': {'details': 1}},
+            ]
+        )
+        self.assertEqual(
+            [
+                {
+                    '_id': 1,
+                    'details': {
+                        'matches': [
+                            {'_id': 2, 'seed': 'old', 'position': 0},
+                            {'_id': 4, 'seed': 'old', 'position': 2},
+                        ],
+                        'note': 'keep',
+                    },
+                }
+            ],
+            list(actual),
+        )
+        self.assertEqual(
+            {'_id': 1, 'details': {'matches': 'old', 'note': 'keep'}},
+            self.db.a.find_one({'_id': 1}),
+        )
+
+    def test__aggregate_lookup_dot_in_as_creates_objects(self):
+        self.db.a.insert_one({'_id': 1, 'seed': 'old'})
+        self.db.b.insert_one({'_id': 2, 'seed': 'old'})
+        actual = self.db.a.aggregate(
+            [
+                {
+                    '$lookup': {
+                        'from': 'b',
+                        'let': {'seed': '$seed'},
+                        'pipeline': [{'$match': {'$expr': {'$eq': ['$seed', '$$seed']}}}],
+                        'as': 'details.matches',
+                    }
+                }
+            ]
+        )
+        self.assertEqual(
+            [
+                {
+                    '_id': 1,
+                    'seed': 'old',
+                    'details': {'matches': [{'_id': 2, 'seed': 'old'}]},
+                }
+            ],
+            list(actual),
+        )
+
+    def test__aggregate_lookup_dot_in_as_invalid_parent(self):
+        self.db.a.insert_many(
+            [
+                {'_id': 1, 'seed': 'old', 'details': {'matches': 'old'}},
+                {'_id': 2, 'seed': 'old', 'details': []},
+            ]
+        )
+        self.db.b.insert_one({'_id': 3, 'seed': 'old'})
+        original_documents = list(self.db.a.find())
+        with self.assertRaises(mongomock.OperationFailure) as err:
             self.db.a.aggregate(
                 [
                     {
                         '$lookup': {
                             'from': 'b',
-                            'localField': '_id',
-                            'foreignField': 'arr',
-                            'as': 'should.fail',
+                            'let': {'seed': '$seed'},
+                            'pipeline': [{'$match': {'$expr': {'$eq': ['$seed', '$$seed']}}}],
+                            'as': 'details.matches',
                         }
                     }
                 ]
             )
-        self.assertIn("Although '.' is valid in the 'as' parameters ", str(err.exception))
+        message = str(err.exception)
+        self.assertIn("'details.matches'", message)
+        self.assertIn('index 1', message)
+        self.assertIn('_id=2', message)
+        self.assertIn("'details' is an array", message)
+        self.assertEqual(original_documents, list(self.db.a.find()))
+
+    def test__aggregate_lookup_dot_in_as_after_top_level_lookup(self):
+        self.db.a.insert_many(
+            [
+                {'_id': 1, 'kind': 'input', 'seed': 'old', 'note': 'keep'},
+                {'_id': 2, 'kind': 'lookup', 'key': 'old', 'label': 'first'},
+                {'_id': 3, 'kind': 'lookup', 'key': 'new', 'label': 'second'},
+            ]
+        )
+        actual = self.db.a.aggregate(
+            [
+                {'$match': {'kind': 'input'}},
+                {
+                    '$lookup': {
+                        'from': 'a',
+                        'localField': 'seed',
+                        'foreignField': 'key',
+                        'as': 'seed_records',
+                    }
+                },
+                {
+                    '$lookup': {
+                        'from': 'a',
+                        'let': {'seeds': '$seed_records.key'},
+                        'pipeline': [
+                            {'$match': {'kind': 'lookup'}},
+                            {'$match': {'$expr': {'$in': ['$key', '$$seeds']}}},
+                        ],
+                        'as': 'details.matches',
+                    }
+                },
+                {'$project': {'_id': 1, 'note': 1, 'seed_records': 1, 'details': 1}},
+            ]
+        )
+        self.assertEqual(
+            [
+                {
+                    '_id': 1,
+                    'note': 'keep',
+                    'seed_records': [{'_id': 2, 'kind': 'lookup', 'key': 'old', 'label': 'first'}],
+                    'details': {
+                        'matches': [{'_id': 2, 'kind': 'lookup', 'key': 'old', 'label': 'first'}]
+                    },
+                }
+            ],
+            list(actual),
+        )
+        self.assertEqual(
+            {'_id': 1, 'kind': 'input', 'seed': 'old', 'note': 'keep'},
+            self.db.a.find_one({'_id': 1}),
+        )
 
     def test__aggregate_lookup_pipeline(self):
         self.db.orders.insert_many(

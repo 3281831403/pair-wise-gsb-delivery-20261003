@@ -1163,6 +1163,35 @@ def _fix_sort_key(key_getter):
     return fixed_getter
 
 
+def _set_lookup_result(doc, field_name, value, input_index):
+    path_parts = field_name.split('.')
+    target = doc
+    for path_index, path_part in enumerate(path_parts[:-1]):
+        traversed_path = '.'.join(path_parts[: path_index + 1])
+        if path_part not in target:
+            target[path_part] = {}
+        target = target[path_part]
+        if isinstance(target, (list, tuple)):
+            raise OperationFailure(
+                f"Cannot write $lookup result to '{field_name}' for input document at "
+                f"index {input_index} ({_lookup_input_identifier(doc)}): path "
+                f"'{traversed_path}' is an array"
+            )
+        if not isinstance(target, dict):
+            raise OperationFailure(
+                f"Cannot write $lookup result to '{field_name}' for input document at "
+                f"index {input_index} ({_lookup_input_identifier(doc)}): path "
+                f"'{traversed_path}' is a scalar of type {type(target).__name__}"
+            )
+    target[path_parts[-1]] = value
+
+
+def _lookup_input_identifier(doc):
+    if isinstance(doc, dict) and '_id' in doc:
+        return f'_id={doc["_id"]!r}'
+    return 'no _id'
+
+
 def _handle_lookup_stage(in_collection, database, options, user_vars):
     required_fields = ['as', 'from']
     if 'pipeline' not in options:
@@ -1175,12 +1204,6 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
             raise OperationFailure('Arguments to $lookup must be strings')
         if operator in ('as', 'localField', 'foreignField') and options[operator].startswith('$'):
             raise OperationFailure("FieldPath field names may not start with '$'")
-        if operator == 'as' and '.' in options[operator]:
-            raise NotImplementedError(
-                "Although '.' is valid in the 'as' "
-                'parameters for the lookup stage of the aggregation '
-                'pipeline, it is currently not implemented in Mongomock.'
-            )
 
     foreign_name = options['from']
     local_name = options['as']
@@ -1190,7 +1213,7 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
     let = options.get('let')
     foreign_collection = database.get_collection(foreign_name)
 
-    for doc in in_collection:
+    for input_index, doc in enumerate(in_collection):
         if local_field and foreign_field:
             try:
                 query = helpers.get_value_by_dot(doc, local_field)
@@ -1221,7 +1244,7 @@ def _handle_lookup_stage(in_collection, database, options, user_vars):
                 user_vars=doc_user_vars,
             )
 
-        doc[local_name] = list(matches)
+        _set_lookup_result(doc, local_name, list(matches), input_index)
 
     return in_collection
 
