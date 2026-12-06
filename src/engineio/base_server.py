@@ -38,6 +38,7 @@ class BaseServer:
                  cookie=None, cors_allowed_origins=None,
                  cors_credentials=True, logger=False, json=None,
                  async_handlers=True, monitor_clients=None, transports=None,
+                 max_payload=None, max_poll_payload=None,
                  **kwargs):
         self.ping_timeout = ping_timeout
         if isinstance(ping_interval, tuple):
@@ -47,6 +48,9 @@ class BaseServer:
             self.ping_interval = ping_interval
             self.ping_interval_grace_period = 0
         self.max_http_buffer_size = max_http_buffer_size
+        self.max_payload = max_payload if max_payload is not None \
+            else max_poll_payload
+        self.max_poll_payload = self.max_payload
         self.allow_upgrades = allow_upgrades
         self.http_compression = http_compression
         self.compression_threshold = compression_threshold

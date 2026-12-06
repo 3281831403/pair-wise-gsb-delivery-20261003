@@ -9,28 +9,195 @@ from . import payload
 
 
 class AsyncSocket(base_socket.BaseSocket):
-    async def poll(self):
+    async def poll(self, max_payload=None):
         """Wait for packets to send to the client."""
-        try:
-            packets = [await asyncio.wait_for(
-                self.queue.get(),
-                self.server.ping_interval + self.server.ping_timeout)]
-            self.queue.task_done()
-        except (asyncio.TimeoutError, asyncio.CancelledError):
-            raise exceptions.QueueEmpty()
+        max_payload = self._effective_max_payload(max_payload)
+        if max_payload is None:
+            if self._pending:
+                return await self._poll_unlimited_with_pending()
+            return await self._poll_unlimited()
+        return await self._poll_limited(max_payload)
+
+    async def _poll_unlimited(self):
+        """Wait for packets to send to the client, without a size limit."""
+        packets = [await self._get_first_packet()]
         if packets == [None]:
+            self.queue.task_done()
             return []
         while True:
             try:
                 pkt = self.queue.get_nowait()
-                self.queue.task_done()
                 if pkt is None:
                     self.queue.put_nowait(None)
                     break
                 packets.append(pkt)
             except asyncio.QueueEmpty:
                 break
+        for _ in packets:
+            self.queue.task_done()
         return packets
+
+    async def _poll_unlimited_with_pending(self):
+        """Drain the queue, including items recovered from a cancelled poll."""
+        packets = []
+        while self._pending:
+            pkt = self._pending.popleft()
+            if pkt is None:
+                self.queue.task_done()
+                if packets:
+                    self.queue.put_nowait(None)
+                return packets
+            packets.append(pkt)
+        while True:
+            try:
+                pkt = self.queue.get_nowait()
+                if pkt is None:
+                    self.queue.task_done()
+                    self.queue.put_nowait(None)
+                    break
+                packets.append(pkt)
+            except asyncio.QueueEmpty:
+                break
+        for _ in packets:
+            self.queue.task_done()
+        return packets
+
+    def _recover_get_task(self, task):
+        if self._inflight_get is task:
+            self._inflight_get = None
+        if task.cancelled():
+            return
+        try:
+            item = task.result()
+        except BaseException:
+            return
+        self._pending.appendleft(item)
+
+    async def _discard_get_task(self, task):
+        if task.done():
+            self._recover_get_task(task)
+            return
+        task.cancel()
+        try:
+            item = await task
+        except (asyncio.CancelledError, asyncio.QueueEmpty):
+            return
+        except BaseException:
+            return
+        self._pending.appendleft(item)
+
+    async def _get_first_packet(self):
+        queue_empty = self.server.get_queue_empty_exception()
+        task = self._inflight_get
+        if task is not None and task.done():
+            self._inflight_get = None
+            if task.cancelled():
+                task = None
+            else:
+                try:
+                    return task.result()
+                except queue_empty:
+                    task = None
+                except BaseException:
+                    task = None
+        if task is None:
+            task = asyncio.ensure_future(self.queue.get())
+            self._inflight_get = task
+        try:
+            done, _ = await asyncio.wait(
+                {task},
+                timeout=self.server.ping_interval +
+                self.server.ping_timeout)
+        except asyncio.CancelledError:
+            if task.done():
+                self._recover_get_task(task)
+            raise exceptions.QueueEmpty()
+        if task in done:
+            if self._inflight_get is task:
+                self._inflight_get = None
+            if task.cancelled():
+                raise exceptions.QueueEmpty()
+            try:
+                return task.result()
+            except queue_empty:
+                raise exceptions.QueueEmpty()
+        await self._discard_get_task(task)
+        if self._inflight_get is task:
+            self._inflight_get = None
+        raise exceptions.QueueEmpty()
+
+    async def _poll_limited(self, max_payload):
+        """Wait for packets, returning only those that fit a byte budget."""
+        try:
+            max_payload = int(max_payload)
+        except (TypeError, ValueError):
+            raise ValueError('max_payload must be an integer')
+
+        queue_empty = self.server.get_queue_empty_exception()
+        removed = []
+        try:
+            if self._pending:
+                first = self._pending.popleft()
+            else:
+                first = await self._get_first_packet()
+            if first is None:
+                self.queue.task_done()
+                return self._poll_result([])
+
+            removed.append(first)
+            packets = [first]
+            payload_size = first.encoded_size(b64=True)
+            oversized = payload_size > max_payload
+
+            while not oversized:
+                if self._pending:
+                    nxt = self._pending[0]
+                    source = 'pending'
+                else:
+                    nxt = self._peek_queue()
+                    source = 'queue'
+                if nxt is self._queue_empty_marker:
+                    break
+                if nxt is self._queue_peek_unsupported:
+                    break
+                if nxt is None:
+                    break
+                nxt_size = nxt.encoded_size(b64=True)
+                if payload_size + 1 + nxt_size > max_payload:
+                    break
+                if source == 'pending':
+                    nxt = self._pending.popleft()
+                else:
+                    try:
+                        nxt = self.queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                removed.append(nxt)
+                packets.append(nxt)
+                payload_size += 1 + nxt_size
+
+            if self._pending:
+                has_more = True
+            else:
+                nxt = self._peek_queue()
+                if nxt is self._queue_peek_unsupported:
+                    try:
+                        has_more = self.queue.qsize() > 0
+                    except AttributeError:
+                        has_more = True
+                else:
+                    has_more = nxt is not self._queue_empty_marker
+
+            result = self._poll_result(
+                packets, payload_size=payload_size, oversized=oversized,
+                has_more=has_more)
+            for _ in removed:
+                self.queue.task_done()
+            return result
+        except BaseException:
+            for pkt in reversed(removed):
+                self._pending.appendleft(pkt)
+            raise
 
     async def receive(self, pkt):
         """Receive packet from the client."""

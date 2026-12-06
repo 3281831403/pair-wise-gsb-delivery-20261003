@@ -41,6 +41,12 @@ class AsyncServer(base_server.BaseServer):
                                  spite of its name, the value set in this
                                  argument is enforced for HTTP long-polling and
                                  WebSocket connections.
+    :param max_payload: An optional byte limit for polling responses. When
+                        set, the server returns as many queued packets as
+                        fit in the encoded payload and keeps the rest queued
+                        for the next poll. The default is ``None``, which
+                        preserves the unlimited behavior.
+    :param max_poll_payload: Alias for ``max_payload``.
     :param allow_upgrades: Whether to allow transport upgrades or not.
     :param http_compression: Whether to compress packages when using the
                              polling transport.

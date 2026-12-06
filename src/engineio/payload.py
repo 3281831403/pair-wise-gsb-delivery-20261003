@@ -27,6 +27,13 @@ class Payload:
                               '");'
         return encoded_payload
 
+    def encoded_size(self, jsonp_index=None):
+        """Return the number of bytes needed to encode the payload."""
+        encoded_payload = self.encode(jsonp_index=jsonp_index)
+        if isinstance(encoded_payload, str):
+            return len(encoded_payload.encode('utf-8'))
+        return len(encoded_payload)
+
     def decode(self, encoded_payload):
         """Decode a transmitted payload."""
         self.packets = []

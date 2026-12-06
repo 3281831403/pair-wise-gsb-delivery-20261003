@@ -53,6 +53,13 @@ class Packet:
         self.encode_cache = encoded_packet
         return encoded_packet
 
+    def encoded_size(self, b64=False):
+        """Return the number of bytes needed to encode the packet."""
+        encoded_packet = self.encode(b64=b64)
+        if isinstance(encoded_packet, str):
+            return len(encoded_packet.encode('utf-8'))
+        return len(encoded_packet)
+
     def decode(self, encoded_packet):
         """Decode a transmitted package."""
         self.binary = isinstance(encoded_packet, binary_types)

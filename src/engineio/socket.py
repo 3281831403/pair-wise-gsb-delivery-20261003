@@ -9,8 +9,17 @@ from . import payload
 
 class Socket(base_socket.BaseSocket):
     """An Engine.IO socket."""
-    def poll(self):
+    def poll(self, max_payload=None):
         """Wait for packets to send to the client."""
+        max_payload = self._effective_max_payload(max_payload)
+        if max_payload is None:
+            if self._pending:
+                return self._poll_unlimited_with_pending()
+            return self._poll_unlimited()
+        return self._poll_limited(max_payload)
+
+    def _poll_unlimited(self):
+        """Wait for packets to send to the client, without a size limit."""
         queue_empty = self.server.get_queue_empty_exception()
         try:
             packets = [self.queue.get(
@@ -31,6 +40,110 @@ class Socket(base_socket.BaseSocket):
             except queue_empty:
                 break
         return packets
+
+    def _poll_unlimited_with_pending(self):
+        """Drain the queue, including items recovered from a cancelled poll."""
+        queue_empty = self.server.get_queue_empty_exception()
+        packets = []
+        while self._pending:
+            pkt = self._pending.popleft()
+            if pkt is None:
+                self.queue.task_done()
+                if packets:
+                    self.queue.put(None)
+                return packets
+            packets.append(pkt)
+        while True:
+            try:
+                pkt = self.queue.get(block=False)
+                if pkt is None:
+                    self.queue.task_done()
+                    self.queue.put(None)
+                    break
+                packets.append(pkt)
+            except queue_empty:
+                break
+        for _ in packets:
+            self.queue.task_done()
+        return packets
+
+    def _poll_limited(self, max_payload):
+        """Wait for packets, returning only those that fit a byte budget."""
+        try:
+            max_payload = int(max_payload)
+        except (TypeError, ValueError):
+            raise ValueError('max_payload must be an integer')
+
+        queue_empty = self.server.get_queue_empty_exception()
+        removed = []
+        try:
+            if self._pending:
+                first = self._pending.popleft()
+            else:
+                try:
+                    first = self.queue.get(
+                        timeout=(self.server.ping_interval +
+                                 self.server.ping_timeout))
+                except queue_empty:
+                    raise exceptions.QueueEmpty()
+            if first is None:
+                self.queue.task_done()
+                return self._poll_result([])
+
+            removed.append(first)
+            packets = [first]
+            payload_size = first.encoded_size(b64=True)
+            oversized = payload_size > max_payload
+
+            while not oversized:
+                if self._pending:
+                    nxt = self._pending[0]
+                    source = 'pending'
+                else:
+                    nxt = self._peek_queue()
+                    source = 'queue'
+                if nxt is self._queue_empty_marker:
+                    break
+                if nxt is self._queue_peek_unsupported:
+                    break
+                if nxt is None:
+                    break
+                nxt_size = nxt.encoded_size(b64=True)
+                if payload_size + 1 + nxt_size > max_payload:
+                    break
+                if source == 'pending':
+                    nxt = self._pending.popleft()
+                else:
+                    try:
+                        nxt = self.queue.get(block=False)
+                    except queue_empty:
+                        break
+                removed.append(nxt)
+                packets.append(nxt)
+                payload_size += 1 + nxt_size
+
+            if self._pending:
+                has_more = True
+            else:
+                nxt = self._peek_queue()
+                if nxt is self._queue_peek_unsupported:
+                    try:
+                        has_more = self.queue.qsize() > 0
+                    except AttributeError:
+                        has_more = True
+                else:
+                    has_more = nxt is not self._queue_empty_marker
+
+            result = self._poll_result(
+                packets, payload_size=payload_size, oversized=oversized,
+                has_more=has_more)
+            for _ in removed:
+                self.queue.task_done()
+            return result
+        except BaseException:
+            for pkt in reversed(removed):
+                self._pending.appendleft(pkt)
+            raise
 
     def receive(self, pkt):
         """Receive packet from the client."""
