@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Added `MaxMind::DB#diff` to compare two databases by their real prefix
+  boundaries. Results keep both records and their origin networks, separate
+  data changes from structure-only repartitioning, distinguish unassigned
+  networks, and can be resumed with a cursor bound to both versions.
+
 ## 1.5.0 (2026-09-10)
 
 * Fixed two denial-of-service issues in the decoder. A crafted database could

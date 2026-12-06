@@ -30,6 +30,30 @@ end
 reader.close
 ```
 
+## Comparing two databases
+
+`MaxMind::DB#diff` walks the two search trees on their real prefix
+boundaries. Each result keeps the record and network that were actually in
+effect in both databases, so a data change is distinguishable from a
+repartitioning that only changed the tree structure.
+
+```ruby
+old_reader.diff(new_reader).each do |change|
+  puts "#{change.start} #{change.status}"
+  puts "  old: #{change.old_record.inspect} from #{change.old_network}"
+  puts "  new: #{change.new_record.inspect} from #{change.new_network}"
+end
+```
+
+`change.status` is `:data` when the visible record changed, `:structure` when
+only the stored network boundary changed, and `:same` when unchanged segments
+are explicitly requested. `change.old_record` and `change.new_record` are
+`nil` for unassigned networks.
+
+Use `change.next_start` with `old_reader.diff(new_reader, cursor: value)` to
+continue after a stopped comparison. The cursor is bound to the two database
+versions that produced it.
+
 For more information see the
 [documentation](https://www.rubydoc.info/gems/maxmind-db).
 

@@ -334,3 +334,5 @@ module MaxMind
     end
   end
 end
+
+require 'maxmind/db/network_diff'
