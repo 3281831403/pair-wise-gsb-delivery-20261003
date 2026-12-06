@@ -1007,4 +1007,20 @@ def __getattr__(name: str):
 		), DeprecationWarning, stacklevel=2)
 		return RecursivePathError
 
+	if name in {
+		'Checkpoint',
+		'CheckpointError',
+		'PathSpecCheckpoint',
+		'PathSpecRevision',
+		'PathSpecVersion',
+		'PathSpecVersionError',
+		'SourceReplacedError',
+		'VersionReclaimedError',
+		'VersionedCheckIterator',
+		'VersionedCheckResult',
+		'VersionedCheckpoint',
+	}:
+		from . import versioned
+		return getattr(versioned, name)
+
 	raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

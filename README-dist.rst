@@ -94,6 +94,30 @@ You do not specify the style of pattern for ``GitIgnoreSpec`` because it should
 always use ``GitIgnoreSpecPattern`` internally.
 
 
+Versioned checks
+----------------
+
+Versioned checks are selected explicitly with ``check_files_versioned`` (or the
+``VersionedPathSpec`` subclass). They can be resumed with the pattern version
+and input position they started with. Publishing a new version only affects
+new checks::
+
+	>>> spec = PathSpec.from_lines('gitignore', ['*.txt'])
+	>>> files = ['first.txt', 'second.txt']
+	>>> checks = spec.check_files_versioned(files)
+	>>> first = next(checks)
+	>>> checkpoint = checks.checkpoint
+	>>> spec += PathSpec.from_lines('gitignore', ['!*.txt'])
+	>>> second = next(checks)  # Still uses the original version.
+	>>> spec.check_file_versioned('third.txt').include  # Uses the new version.
+	False
+	>>> resumed = spec.resume(checkpoint, files)
+
+The checkpoint records the original position, original path, and the exact
+pattern version used. Releasing a cursor or checkpoint only drops that user's
+reference; a version still used by another cursor remains available.
+
+
 Performance
 -----------
 

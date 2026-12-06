@@ -36,7 +36,9 @@ import warnings
 from .gitignore import (
 	GitIgnoreSpec)
 from .pathspec import (
-	PathSpec)
+	FixedVersionPathSpec,
+	PathSpec,
+	VersionedPathSpec)
 from .pattern import (
 	Pattern,
 	RegexPattern)
@@ -45,6 +47,30 @@ from .util import (
 	iter_tree,  # Deprecated since 0.10.0.
 	lookup_pattern,
 	match_files)  # Deprecated since 0.10.0.
+from .versioned import (
+	CheckIterator,
+	Checkpoint,
+	CheckpointError,
+	CheckpointReleasedError,
+	CheckpointToken,
+	CursorReleasedError,
+	PathSpecCheckIterator,
+	PathSpecCheckpoint,
+	PathSpecRevision,
+	PathSpecVersion,
+	PathSpecVersionError,
+	Revision,
+	SourceAdvancedError,
+	SourceChangedError,
+	SourceReplacedError,
+	StaleCheckpointError,
+	VersionInUseError,
+	VersionNotFoundError,
+	VersionReclaimedError,
+	VersionUnavailableError,
+	VersionedCheckIterator,
+	VersionedCheckResult,
+	VersionedCheckpoint)
 
 from ._meta import (
 	__author__,
@@ -60,11 +86,36 @@ from . import patterns
 # Declare private imports as part of the public interface. Deprecated imports
 # are deliberately excluded.
 __all__ = [
+	'CheckIterator',
+	'Checkpoint',
+	'CheckpointError',
+	'CheckpointReleasedError',
+	'CheckpointToken',
+	'CursorReleasedError',
+	'FixedVersionPathSpec',
 	'GitIgnoreSpec',
 	'PathSpec',
+	'PathSpecCheckIterator',
+	'PathSpecCheckpoint',
+	'PathSpecRevision',
+	'PathSpecVersion',
+	'PathSpecVersionError',
 	'Pattern',
 	'RecursivePathError',
 	'RegexPattern',
+	'Revision',
+	'SourceAdvancedError',
+	'SourceChangedError',
+	'SourceReplacedError',
+	'StaleCheckpointError',
+	'VersionInUseError',
+	'VersionNotFoundError',
+	'VersionReclaimedError',
+	'VersionUnavailableError',
+	'VersionedCheckIterator',
+	'VersionedCheckResult',
+	'VersionedCheckpoint',
+	'VersionedPathSpec',
 	'__author__',
 	'__copyright__',
 	'__credits__',

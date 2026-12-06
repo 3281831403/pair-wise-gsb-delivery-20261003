@@ -22,6 +22,37 @@ pathspec.pathspec
 	.. autoclass:: Self
 
 
+pathspec.versioned
+------------------
+
+.. automodule:: pathspec.versioned
+
+	.. autoclass:: PathSpecVersion
+		:members:
+		:show-inheritance:
+
+	.. autoclass:: Checkpoint
+		:members:
+		:show-inheritance:
+		:special-members: __call__
+
+	.. autoclass:: VersionedCheckResult
+		:members:
+		:show-inheritance:
+
+	.. autoclass:: VersionedCheckIterator
+		:members:
+		:show-inheritance:
+
+	.. autoclass:: PathSpecVersionError
+		:members:
+		:show-inheritance:
+
+	.. autoclass:: CheckpointError
+		:members:
+		:show-inheritance:
+
+
 pathspec.gitignore
 ------------------
 

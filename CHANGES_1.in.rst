@@ -18,6 +18,7 @@ New features:
 
 - `Issue #126`_: `.iter_tree_files()` / `.iter_tree_entries()` methods now have a *subdir* parameter to allow traversing only part of the tree.
 - `GitIgnoreBasicPattern` and `GitIgnoreSpecPattern` now accept an `errors` argument to `__init__()` and `pattern_to_regex()` to control how invalid patterns are handled.
+- Added explicitly selected versioned and resumable checks via `PathSpec.check_files_versioned()`, `PathSpec.check_file_versioned()`, and `PathSpec.resume()` with immutable rule versions and checkpoints recording source position, original path, and path normalization options. Plain `PathSpec.check_files()` and `PathSpec.check_file()` retain their existing live behavior.
 
 Bug fixes:
 

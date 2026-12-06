@@ -170,3 +170,10 @@ class GitIgnoreSpec(PathSpec[GitIgnoreSpecPattern]):
 		Returns the backend (:class:`._Backend`).
 		"""
 		return make_gitignore_backend(name, patterns)
+
+	@override
+	def _default_pattern_factory(self) -> Callable[[AnyStr], Pattern]:
+		"""
+		Return the default line-to-pattern factory for Git ignore patterns.
+		"""
+		return GitIgnoreSpecPattern  # type: ignore[return-value]
