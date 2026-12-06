@@ -11,13 +11,23 @@ import pytest
 
 from watchdog.events import (
     DirModifiedEvent,
+    FileCreatedEvent,
     FileModifiedEvent,
     FileMovedEvent,
     FileOpenedEvent,
     FileSystemEventHandler,
     LoggingEventHandler,
 )
-from watchdog.observers.api import BaseObserver, EventDispatcher, EventEmitter, EventQueue, ObservedWatch
+from watchdog.observers.api import (
+    BaseObserver,
+    DispatchStatus,
+    EventDispatcher,
+    EventEmitter,
+    EventQueue,
+    ObservedWatch,
+    SubscriptionStatus,
+)
+from watchdog.utils import WatchdogShutdownError
 
 if TYPE_CHECKING:
     from watchdog.utils import Seconds
@@ -660,3 +670,233 @@ def test_emitter_exception_and_exit_hook(monkeypatch: pytest.MonkeyPatch) -> Non
     finally:
         observer.stop()
         observer.join(timeout=2.0)
+
+
+def test_failure_isolation_retries_only_failed_subscription() -> None:
+    class FailOnceHandler(FileSystemEventHandler):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def on_created(self, event) -> None:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("first attempt failed")
+
+    class SuccessfulHandler(FileSystemEventHandler):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def on_created(self, event) -> None:
+            self.calls += 1
+
+    observer = BaseObserver(EventEmitter, failure_isolation=True, max_attempts=3, retry_delay=0.0)
+    failed = FailOnceHandler()
+    successful = SuccessfulHandler()
+    watch = observer.schedule(failed, "/path")
+    observer.schedule(successful, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+
+    observer.dispatch_events(observer.event_queue)
+
+    failed_record = observer.get_dispatch_status(failed, watch)
+    successful_record = observer.get_dispatch_status(successful, watch)
+    assert failed_record is not None
+    assert successful_record is not None
+    assert [attempt.succeeded for attempt in failed_record.attempts] == [False, True]
+    assert failed_record.status is DispatchStatus.SUCCEEDED
+    assert failed.calls == 2
+    assert successful_record.attempt_count == 1
+    assert successful.calls == 1
+    assert not observer.pending_dispatches()
+
+
+def test_failure_isolation_pending_and_quarantined_dispositions() -> None:
+    class FailingHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            raise RuntimeError("still failing")
+
+    class SuccessfulHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            pass
+
+    current_time = [100.0]
+    observer = BaseObserver(
+        EventEmitter,
+        failure_isolation=True,
+        max_attempts=2,
+        retry_delay=5.0,
+        clock=lambda: current_time[0],
+    )
+    failing = FailingHandler()
+    successful = SuccessfulHandler()
+    watch = observer.schedule(failing, "/path")
+    observer.schedule(successful, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+    observer.dispatch_events(observer.event_queue)
+
+    record = observer.get_dispatch_status(failing, watch)
+    assert record is not None
+    assert record.status is DispatchStatus.PENDING
+    assert record.attempt_count == 1
+    assert record.retry_at == 105.0
+    assert observer.pending_dispatches() == (record,)
+    assert observer.pending_dispatches(include_quarantined=False) == (record,)
+
+    current_time[0] = 105.0
+    observer.process_due_retries()
+
+    assert record.status is DispatchStatus.QUARANTINED
+    assert record.attempt_count == 2
+    assert record.manual_review_required is True
+    assert observer.pending_dispatches() == (record,)
+    assert not observer.pending_dispatches(include_quarantined=False)
+    assert observer.quarantined_dispatches() == (record,)
+    assert observer.get_dispatch_status(successful, watch).attempt_count == 1
+
+
+def test_failure_isolation_unsubscribed_retry_is_cancelled() -> None:
+    current_time = [1.0]
+    observer = BaseObserver(
+        EventEmitter,
+        failure_isolation=True,
+        max_attempts=3,
+        retry_delay=10.0,
+        clock=lambda: current_time[0],
+    )
+
+    class UnsubscribingHandler(FileSystemEventHandler):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def on_created(self, event) -> None:
+            self.calls += 1
+            observer.remove_handler_for_watch(self, watch)
+            raise RuntimeError("failed before unsubscribing")
+
+    handler = UnsubscribingHandler()
+    watch = observer.schedule(handler, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+    observer.dispatch_events(observer.event_queue)
+
+    record = observer.get_dispatch_status(handler, watch)
+    assert record is not None
+    assert record.status is DispatchStatus.CANCELLED
+    assert record.cancellation_reason == "unsubscribed"
+    assert record.waiting is False
+    assert record.subscription.status is SubscriptionStatus.UNSUBSCRIBED
+
+    current_time[0] = 20.0
+    assert observer.process_due_retries() == ()
+    assert handler.calls == 1
+
+
+def test_failure_isolation_stop_while_handler_raises_is_cancelled() -> None:
+    observer = BaseObserver(EventEmitter, failure_isolation=True, max_attempts=3)
+
+    class StoppingHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            observer.stop()
+            raise RuntimeError("failed after stop")
+
+    class LaterHandler(FileSystemEventHandler):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def on_created(self, event) -> None:
+            self.calls += 1
+
+    handler = StoppingHandler()
+    later = LaterHandler()
+    watch = observer.schedule(handler, "/path")
+    observer.schedule(later, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+    observer.dispatch_events(observer.event_queue)
+
+    record = observer.get_dispatch_status(handler, watch)
+    assert record is not None
+    assert record.attempt_count == 1
+    assert record.status is DispatchStatus.CANCELLED
+    assert record.cancellation_reason == "observer_stopped"
+    assert record.waiting is False
+    later_record = observer.get_dispatch_status(later, watch)
+    assert later_record is not None
+    assert later_record.status is DispatchStatus.CANCELLED
+    assert later_record.cancellation_reason == "observer_stopped"
+    assert later.calls == 0
+
+
+def test_default_dispatch_still_propagates_handler_exception() -> None:
+    class FailingHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            raise RuntimeError("strict contract")
+
+    observer = BaseObserver(EventEmitter)
+    handler = FailingHandler()
+    watch = observer.schedule(handler, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+
+    with pytest.raises(RuntimeError, match="strict contract"):
+        observer.dispatch_events(observer.event_queue)
+
+    assert observer.get_dispatch_status(handler, watch) is None
+
+
+def test_failure_isolation_drain_report_keeps_deferred_delivery_visible() -> None:
+    class IdleEmitter(EventEmitter):
+        def queue_events(self, timeout: Seconds) -> None:
+            self.stopped_event.wait(timeout)
+
+    entered = threading.Event()
+    current_time = [1.0]
+
+    class FailingHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            entered.set()
+            raise RuntimeError("retry later")
+
+    observer = BaseObserver(
+        IdleEmitter,
+        failure_isolation=True,
+        max_attempts=3,
+        retry_delay=10.0,
+        clock=lambda: current_time[0],
+    )
+    failing = FailingHandler()
+    watch = observer.schedule(failing, "/path")
+    observer.start()
+    try:
+        observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+        assert entered.wait(timeout=2.0)
+    finally:
+        observer.stop(drain=True, drain_timeout=2.0)
+        observer.join(timeout=2.0)
+
+    record = observer.get_dispatch_status(failing, watch)
+    assert record is not None
+    assert observer.drain_completed is False
+    assert observer.drain_report is not None
+    assert observer.drain_report.pending == (record,)
+    assert record.status is DispatchStatus.CANCELLED
+    assert record.cancellation_reason == "observer_stopped"
+    assert not record.waiting
+
+
+def test_failure_isolation_global_shutdown_is_not_retried() -> None:
+    observer = BaseObserver(EventEmitter, failure_isolation=True, max_attempts=3)
+
+    class ShutdownHandler(FileSystemEventHandler):
+        def on_created(self, event) -> None:
+            raise WatchdogShutdownError
+
+    handler = ShutdownHandler()
+    watch = observer.schedule(handler, "/path")
+    observer.event_queue.put((FileCreatedEvent("/path/file.txt"), watch))
+
+    with pytest.raises(WatchdogShutdownError):
+        observer.dispatch_events(observer.event_queue)
+
+    record = observer.get_dispatch_status(handler, watch)
+    assert record is not None
+    assert record.status is DispatchStatus.CANCELLED
+    assert record.cancellation_reason == "observer_stopped"
+    assert record.retry_at is None

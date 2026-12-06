@@ -25,7 +25,7 @@ import logging
 import os
 import threading
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from watchdog.events import (
     DirAttribEvent,
@@ -176,8 +176,8 @@ class PollingObserver(BaseObserver):
     outage that the OS reports as ``ENOENT`` still looks like a deletion.
     """
 
-    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT) -> None:
-        super().__init__(PollingEmitter, timeout=timeout)
+    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT, **observer_options: Any) -> None:
+        super().__init__(PollingEmitter, timeout=timeout, **observer_options)
 
 
 class PollingObserverVFS(BaseObserver):
@@ -189,6 +189,7 @@ class PollingObserverVFS(BaseObserver):
         listdir: Callable[[str | None], Iterator[os.DirEntry]],
         *,
         polling_interval: Seconds = 1,
+        **observer_options: Any,
     ) -> None:
         """:param stat: stat function. See ``os.stat`` for details.
         :param listdir: listdir function. See ``os.scandir`` for details.
@@ -196,4 +197,4 @@ class PollingObserverVFS(BaseObserver):
         :param polling_interval: interval between polling the file system.
         """
         emitter_cls = partial(PollingEmitter, stat=stat, listdir=listdir)
-        super().__init__(emitter_cls, timeout=polling_interval)  # type: ignore[arg-type]
+        super().__init__(emitter_cls, timeout=polling_interval, **observer_options)  # type: ignore[arg-type]

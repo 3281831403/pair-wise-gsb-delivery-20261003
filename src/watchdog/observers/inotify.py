@@ -74,7 +74,7 @@ import logging
 import os
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from watchdog.events import (
     DirAttribEvent,
@@ -742,10 +742,16 @@ class InotifyObserver(BaseObserver):
     resource-limit errors are therefore raised by :meth:`schedule`.
     """
 
-    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT, generate_full_events: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT,
+        generate_full_events: bool = False,
+        **observer_options: Any,
+    ) -> None:
         self._inotify_fd: InotifyFD | None = None
         cls = InotifyFullEmitter if generate_full_events else InotifyEmitter
-        super().__init__(cls, timeout=timeout)
+        super().__init__(cls, timeout=timeout, **observer_options)
 
     def schedule(
         self,
@@ -755,6 +761,7 @@ class InotifyObserver(BaseObserver):
         recursive: bool = False,
         event_filter: list[type[FileSystemEvent]] | None = None,
         follow_symlink: bool = False,
+        **subscription_options: Any,
     ) -> ObservedWatch:
         # Empty observers need neither a kernel instance nor a reader thread.
         # Allocate under the same lock as schedule/start so every emitter uses
@@ -771,6 +778,7 @@ class InotifyObserver(BaseObserver):
                 recursive=recursive,
                 event_filter=event_filter,
                 follow_symlink=follow_symlink,
+                **subscription_options,
             )
 
     def on_thread_stop(self) -> None:

@@ -64,7 +64,7 @@ import os.path
 import select
 import threading
 from stat import S_ISDIR
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from watchdog.events import (
     EVENT_TYPE_CREATED,
@@ -713,5 +713,5 @@ class KqueueObserver(BaseObserver):
     calls to event handlers.
     """
 
-    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT) -> None:
-        super().__init__(KqueueEmitter, timeout=timeout)
+    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT, **observer_options: Any) -> None:
+        super().__init__(KqueueEmitter, timeout=timeout, **observer_options)

@@ -12,7 +12,7 @@ import os
 import threading
 import time
 import unicodedata
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import _watchdog_fsevents as _fsevents
 
@@ -430,8 +430,9 @@ class FSEventsObserver(BaseObserver):
         *,
         timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT,
         latency: Seconds = DEFAULT_FSEVENTS_LATENCY,
+        **observer_options: Any,
     ) -> None:
-        super().__init__(FSEventsEmitter, timeout=timeout, latency=latency)
+        super().__init__(FSEventsEmitter, timeout=timeout, latency=latency, **observer_options)
 
     def schedule(
         self,
@@ -441,6 +442,7 @@ class FSEventsObserver(BaseObserver):
         recursive: bool = False,
         follow_symlink: bool = False,
         event_filter: list[type[FileSystemEvent]] | None = None,
+        **subscription_options: Any,
     ) -> ObservedWatch:
         # Fix for issue #26: Trace/BPT error when given a unicode path
         # string. https://github.com/gorakhargosh/watchdog/issues#issue/26
@@ -448,5 +450,10 @@ class FSEventsObserver(BaseObserver):
             path = unicodedata.normalize("NFC", path)
 
         return super().schedule(
-            event_handler, path, recursive=recursive, follow_symlink=follow_symlink, event_filter=event_filter
+            event_handler,
+            path,
+            recursive=recursive,
+            follow_symlink=follow_symlink,
+            event_filter=event_filter,
+            **subscription_options,
         )

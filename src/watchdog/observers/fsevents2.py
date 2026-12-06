@@ -13,7 +13,7 @@ import queue
 import unicodedata
 import warnings
 from threading import Thread
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 # pyobjc
 import AppKit
@@ -258,5 +258,5 @@ class FSEventsEmitter(EventEmitter):
 
 
 class FSEventsObserver2(BaseObserver):
-    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT) -> None:
-        super().__init__(FSEventsEmitter, timeout=timeout)
+    def __init__(self, *, timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT, **observer_options: Any) -> None:
+        super().__init__(FSEventsEmitter, timeout=timeout, **observer_options)

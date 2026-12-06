@@ -30,3 +30,27 @@
     .. autoclass:: BaseObserver
        :members:
        :show-inheritance:
+
+    .. autoclass:: FailureIsolatingObserver
+       :members:
+       :show-inheritance:
+
+    Failure Isolation
+    -----------------
+    .. autoclass:: FailureIsolationPolicy
+       :members:
+
+    .. autoclass:: HandlerSubscription
+       :members:
+
+    .. autoclass:: DispatchAttempt
+       :members:
+
+    .. autoclass:: DispatchRecord
+       :members:
+
+    .. autoclass:: DrainReport
+       :members:
+
+    .. autoclass:: DispatchStatus
+       :members:

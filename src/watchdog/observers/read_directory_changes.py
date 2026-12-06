@@ -4,7 +4,7 @@ import logging
 import os.path
 import platform
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from watchdog.events import (
     DirAttribEvent,
@@ -172,9 +172,11 @@ class WindowsApiObserver(BaseObserver):
         *,
         timeout: Seconds = DEFAULT_OBSERVER_TIMEOUT,
         notify_filter: int = WATCHDOG_FILE_NOTIFY_FLAGS,
+        **observer_options: Any,
     ) -> None:
         super().__init__(
             WindowsApiEmitter,
             timeout=timeout,
             notify_filter=_require_notify_filter(notify_filter),
+            **observer_options,
         )

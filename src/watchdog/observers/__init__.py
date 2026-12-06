@@ -40,6 +40,23 @@ import contextlib
 import warnings
 from typing import TYPE_CHECKING, Protocol
 
+from watchdog.observers.api import (
+    DeliveryRecord,
+    DeliveryStatus,
+    DispatchAttempt,
+    DispatchRecord,
+    DispatchState,
+    DispatchStatus,
+    DrainReport,
+    FailureIsolatedObserver,
+    FailureIsolatingObserver,
+    FailureIsolationConfig,
+    FailureIsolationObserver,
+    FailureIsolationPolicy,
+    HandlerSubscription,
+    RetryPolicy,
+    SubscriptionStatus,
+)
 from watchdog.utils import UnsupportedLibcError, platform
 
 if TYPE_CHECKING:
@@ -89,4 +106,21 @@ def _get_observer_cls() -> ObserverType:
 
 Observer = _get_observer_cls()
 
-__all__ = ["Observer"]
+__all__ = [
+    "DeliveryRecord",
+    "DeliveryStatus",
+    "DispatchAttempt",
+    "DispatchRecord",
+    "DispatchState",
+    "DispatchStatus",
+    "DrainReport",
+    "FailureIsolatedObserver",
+    "FailureIsolatingObserver",
+    "FailureIsolationConfig",
+    "FailureIsolationObserver",
+    "FailureIsolationPolicy",
+    "HandlerSubscription",
+    "Observer",
+    "RetryPolicy",
+    "SubscriptionStatus",
+]
