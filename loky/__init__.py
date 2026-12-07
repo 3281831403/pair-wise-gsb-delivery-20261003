@@ -21,6 +21,7 @@ from .backend.reduction import set_loky_pickler
 from .reusable_executor import get_reusable_executor
 from .cloudpickle_wrapper import wrap_non_picklable_objects
 from .process_executor import BrokenProcessPool, ProcessPoolExecutor
+from .prefetch import PrefetchMap, ReaderError, prefetch_map
 
 
 __all__ = [
@@ -32,6 +33,9 @@ __all__ = [
     "Executor",
     "ProcessPoolExecutor",
     "BrokenProcessPool",
+    "PrefetchMap",
+    "ReaderError",
+    "prefetch_map",
     "CancelledError",
     "TimeoutError",
     "FIRST_COMPLETED",
