@@ -6,6 +6,7 @@ import abc
 import atexit
 import base64
 import concurrent.futures
+import copy
 import json
 import logging
 import os
@@ -95,6 +96,20 @@ class BytesEncoder(json.JSONEncoder):
         if isinstance(o, bytes):
             return base64.b64encode(o).decode()
         return super().default(o)
+
+
+def _snapshot_log_record(log_record: LogRecord) -> LogRecord:
+    """Capture the mutable log data at one export boundary.
+
+    The read-write record continues to be updated by later processors. The
+    exported view must retain the body and attributes as they were when the
+    exporter received it, so copy the mutable structured values while sharing
+    immutable scalar fields and context references.
+    """
+    snapshot = copy.copy(log_record)
+    snapshot.body = copy.deepcopy(log_record.body)
+    snapshot.attributes = copy.deepcopy(log_record.attributes)
+    return snapshot
 
 
 class LogRecordDroppedAttributesWarning(UserWarning):
@@ -228,12 +243,20 @@ class LogLimits(LogRecordLimits):
 
 @dataclass(frozen=True, slots=True)
 class ReadableLogRecord:
-    """Readable LogRecord should be kept exactly in-sync with ReadWriteLogRecord, only difference is the frozen=True param."""
+    """Immutable export view captured when the record is handed to an exporter.
+
+    The nested body and attributes are copied at construction so later
+    processors can continue updating the mutable ``ReadWriteLogRecord`` without
+    changing an already captured export view.
+    """
 
     log_record: LogRecord
     resource: Resource
     instrumentation_scope: InstrumentationScope | None = None
     limits: LogRecordLimits | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "log_record", _snapshot_log_record(self.log_record))
 
     @property
     def dropped_attributes(self) -> int:
