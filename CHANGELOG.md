@@ -60,6 +60,12 @@
 
 <!-- /MarkdownTOC -->
 
+## Unreleased
+
+- **Added**:
+    + `Que::Listener#wait_for_message_batch` performs the single read for a round and returns a re-readable `Que::Listener::MessageBatch`. The batch preserves each PostgreSQL notification boundary, the global and per-notification position of every candidate item, and the format-validation conclusion (including the error) for each item. `wait_for_grouped_messages` and `wait_for_messages` now derive their output from that same confirmed dataset.
+    + A read that times out or raises after some notifications were consumed no longer discards the confirmed work: the returned batch is marked partial and exposes the read error, while the already-validated items and notifications remain independently inspectable. Errors raised from the configured error notifier are contained and can no longer interrupt a read.
+
 ## 2.4.1 (2024-10-28)
 
 - **Fixed**:
