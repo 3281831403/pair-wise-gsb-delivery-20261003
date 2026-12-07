@@ -42,7 +42,7 @@ from pynamodb.connection.table import TableConnection
 from pynamodb.expressions.condition import Condition
 from pynamodb.types import HASH, RANGE
 from pynamodb.indexes import Index
-from pynamodb.pagination import ResultIterator
+from pynamodb.pagination import RateLimit, ResultIterator
 from pynamodb.settings import get_settings_value
 from pynamodb import constants
 from pynamodb.constants import (
@@ -575,7 +575,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
         consistent_read: bool = False,
         index_name: Optional[str] = None,
         limit: Optional[int] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
     ) -> int:
         """
         Provides a filtered count
@@ -585,7 +585,9 @@ class Model(AttributeContainer, metaclass=MetaModel):
         :param filter_condition: Condition used to restrict the query results
         :param consistent_read: If True, a consistent read is performed
         :param index_name: If set, then this index is used
-        :param rate_limit: If set then consumed capacity will be limited to this amount per second
+        :param rate_limit: A numeric units-per-second cap (legacy total-based mode) or a
+            :class:`pynamodb.pagination.RateLimit` declaration that selects the budget source
+            (``'total'``, ``'table'`` or ``'index'``) and the missing-source policy.
         """
         if hash_key is None:
             if filter_condition is not None:
@@ -638,7 +640,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
         last_evaluated_key: Optional[Dict[str, Dict[str, Any]]] = None,
         attributes_to_get: Optional[Iterable[str]] = None,
         page_size: Optional[int] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
     ) -> ResultIterator[_T]:
         """
         Provides a high level query API
@@ -654,7 +656,10 @@ class Model(AttributeContainer, metaclass=MetaModel):
         :param last_evaluated_key: If set, provides the starting point for query.
         :param attributes_to_get: If set, only returns these elements
         :param page_size: Page size of the query to DynamoDB
-        :param rate_limit: If set then consumed capacity will be limited to this amount per second
+        :param rate_limit: A numeric units-per-second cap (legacy total-based mode) or a
+            :class:`pynamodb.pagination.RateLimit` declaration selecting the charged receipt
+            source (``'total'``/``'table'``/``'index'``), the index name and the
+            missing-source conclusion (``'wait'``/``'stop'``/``'total'``).
         """
         if index_name:
             hash_key = cls._indexes[index_name]._hash_key_attribute().serialize(hash_key)
@@ -701,7 +706,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
         page_size: Optional[int] = None,
         consistent_read: Optional[bool] = None,
         index_name: Optional[str] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
         attributes_to_get: Optional[Sequence[str]] = None,
     ) -> ResultIterator[_T]:
         """
@@ -715,7 +720,10 @@ class Model(AttributeContainer, metaclass=MetaModel):
         :param page_size: Page size of the scan to DynamoDB
         :param consistent_read: If True, a consistent read is performed
         :param index_name: If set, then this index is used
-        :param rate_limit: If set then consumed capacity will be limited to this amount per second
+        :param rate_limit: A numeric units-per-second cap (legacy total-based mode) or a
+            :class:`pynamodb.pagination.RateLimit` declaration selecting the charged receipt
+            source (``'total'``/``'table'``/``'index'``), the index name and the
+            missing-source conclusion (``'wait'``/``'stop'``/``'total'``).
         :param attributes_to_get: If set, specifies the properties to include in the projection expression
         """
         # If this class has a discriminator attribute, filter the scan to only return instances of this class.

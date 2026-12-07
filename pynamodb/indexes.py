@@ -2,7 +2,7 @@
 PynamoDB Indexes
 """
 from inspect import getmembers
-from typing import Any, Dict, Generic, List, Optional, Type, TypeVar
+from typing import Any, Dict, Generic, List, Optional, Type, TypeVar, Union
 from typing import TYPE_CHECKING
 
 from pynamodb._schema import IndexSchema, GlobalSecondaryIndexSchema
@@ -14,7 +14,7 @@ from pynamodb.constants import (
 )
 from pynamodb.attributes import Attribute
 from pynamodb.expressions.condition import Condition
-from pynamodb.pagination import ResultIterator
+from pynamodb.pagination import RateLimit, ResultIterator
 from pynamodb.types import HASH, RANGE
 if TYPE_CHECKING:
     from pynamodb.models import Model
@@ -55,7 +55,7 @@ class Index(Generic[_M]):
         filter_condition: Optional[Condition] = None,
         consistent_read: bool = False,
         limit: Optional[int] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
     ) -> int:
         """
         Count on an index
@@ -81,7 +81,7 @@ class Index(Generic[_M]):
         last_evaluated_key: Optional[Dict[str, Dict[str, Any]]] = None,
         attributes_to_get: Optional[List[str]] = None,
         page_size: Optional[int] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
     ) -> ResultIterator[_M]:
         """
         Queries an index
@@ -109,7 +109,7 @@ class Index(Generic[_M]):
         last_evaluated_key: Optional[Dict[str, Dict[str, Any]]] = None,
         page_size: Optional[int] = None,
         consistent_read: Optional[bool] = None,
-        rate_limit: Optional[float] = None,
+        rate_limit: Optional[Union[float, RateLimit]] = None,
         attributes_to_get: Optional[List[str]] = None,
     ) -> ResultIterator[_M]:
         """

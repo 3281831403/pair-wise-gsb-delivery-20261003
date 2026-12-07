@@ -245,3 +245,27 @@ class VerboseClientError(botocore.exceptions.ClientError):
             error_response,  # type:ignore[arg-type]  # in stubs: botocore.exceptions._ClientErrorResponseTypeDef
             operation_name,
         )
+
+
+class CapacitySourceUnavailable(PynamoDBException, RuntimeError):
+    """
+    Raised when source-aware rate limiting cannot find a comparable consumed-capacity
+    breakdown for the requested budget source.
+
+    For example, an index-scoped budget was requested but the service receipt only
+    contains the shared total (or the breakdown for a different index). Under the
+    ``stop`` missing-source policy the scan is halted instead of charging the wrong
+    component. The already-confirmed cumulative consumption remains available on the
+    rate limiter / page iterator.
+    """
+
+    msg = "Requested capacity source is not present in the consumed-capacity receipt"
+
+    def __init__(self, msg: Optional[str] = None, decision: Any = None) -> None:
+        self.decision = decision
+        super(CapacitySourceUnavailable, self).__init__(msg)
+
+
+# Backwards/aliased names for the same strict-stop condition.
+MissingCapacitySource = CapacitySourceUnavailable
+CapacitySourceMissing = CapacitySourceUnavailable
