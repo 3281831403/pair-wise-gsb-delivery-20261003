@@ -1,3 +1,11 @@
+## Next version
+
+* Add evidence-backed sequence headroom receipts to
+  `short_primary_key_type`. The `sequence_state`/`sequence_headroom` entry
+  reports direction, step, boundaries, cycle behavior, durable reservations,
+  unreserved positions, sampling sources, ownership changes, and unavailable
+  catalog evidence while preserving the original type diagnostic output.
+
 # Version 2.1.0
 
 * New detector: `unused_tables` detects tables that are not referenced by any

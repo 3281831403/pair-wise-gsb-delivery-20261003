@@ -595,6 +595,31 @@ Supported configuration options:
 - `enabled` - set to `false` to disable the detector altogether
 - `ignore_tables` - tables whose primary keys should not be checked.
 
+The ordinary detector output remains the type warning above. For maintenance
+planning, a detector instance can also return an evidence-backed sequence
+receipt via `sequence_state(table)` (or the `sequence_headroom` alias):
+
+```ruby
+detector = ActiveRecordDoctor::Detectors::ShortPrimaryKeyType.new(
+  config: config,
+  logger: ActiveRecordDoctor::Logger::Dummy.new,
+  io: StringIO.new
+)
+detector.run
+receipt = detector.sequence_state("companies")
+```
+
+The receipt preserves the current connection, the column-to-sequence ownership
+used for the lookup, catalog sampling sources, step and direction, boundaries,
+cycle behavior, the durable reservation cursor, positions still unreserved, and
+any reason the count cannot be proven. Numbers between `MAX(id)` and the durable
+reservation cursor are reported as possible connection-held or in-flight
+positions, not as confirmed table rows. A local catalog double can be injected
+with `detector.sequence_catalog = catalog`; the default adapter reads
+PostgreSQL catalogs through the current connection. If the sequence is
+unreadable or ownership changes between the column and sequence samples, the
+receipt retains that uncertainty together with the still-valid type diagnostic.
+
 ### Detecting Mismatched Foreign Key Types
 
 Foreign keys should be of the same type as the referenced primary key.
