@@ -95,3 +95,93 @@ class OverwriteNewerLocalError(CloudPathException):
 
 class InvalidGlobArgumentsError(CloudPathException):
     pass
+
+
+class CloudPathPublishError(CloudPathException):
+    """Raised when a grouped publish cannot be completed.
+
+    The exception carries the :class:`~cloudpathlib.publish.PublishResult` that describes
+    committed, pending, and rolled-back entries, plus the token needed to resume the same plan.
+    """
+
+    def __init__(self, message: str, *, result=None, plan=None) -> None:
+        super().__init__(message)
+        self.result = result
+        self.plan = plan
+
+    @property
+    def rollback(self):
+        return None if self.result is None else self.result.rollback
+
+    @property
+    def resume_token(self):
+        return None if self.result is None else self.result.resume_token
+
+    @property
+    def committed(self):
+        return () if self.result is None else self.result.committed
+
+    @property
+    def pending(self):
+        return () if self.result is None else self.result.pending
+
+    @property
+    def state(self):
+        return None if self.result is None else self.result.state
+
+    def resume(self):
+        """Resume the plan attached to this failure."""
+
+        if self.result is None:
+            raise CloudPathPublishError("This publish failure has no resumable result.")
+        return self.result.resume()
+
+
+class CloudPathPublishConflictError(CloudPathPublishError, FileExistsError):
+    """Raised when a publish plan conflicts with, or is stale relative to, its destination."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        conflicts=(),
+        changed=(),
+        changed_sources=(),
+        result=None,
+        plan=None,
+    ) -> None:
+        super().__init__(message, result=result, plan=plan)
+        self.conflicts = tuple(conflicts)
+        self.changed = tuple(changed)
+        self.changed_sources = tuple(changed_sources)
+
+    @property
+    def changed_paths(self):
+        return tuple(entry.relative for entry in self.changed)
+
+    @property
+    def conflict_paths(self):
+        return tuple(entry.relative for entry in self.conflicts)
+
+
+class CloudPathPublishGuaranteeError(CloudPathPublishError, CloudPathNotImplementedError):
+    """Raised before a publish if the backend cannot honor the requested guarantee."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        requested=None,
+        supported=(),
+        result=None,
+        plan=None,
+    ) -> None:
+        super().__init__(message, result=result, plan=plan)
+        self.requested = requested
+        self.supported = tuple(supported)
+
+
+PublishError = CloudPathPublishError
+PublishConflictError = CloudPathPublishConflictError
+PublishGuaranteeError = CloudPathPublishGuaranteeError
+PublishGuaranteeUnavailableError = CloudPathPublishGuaranteeError

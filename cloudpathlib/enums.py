@@ -45,3 +45,39 @@ class FileCacheMode(str, Enum):
             return None
         else:
             return cls(env_string)
+
+
+class PublishGuarantee(str, Enum):
+    """Level of completion guarantee requested for a grouped publish."""
+
+    per_item = "per_item"
+    batch = "batch"
+    atomic = "atomic"
+
+
+class PublishConflictPolicy(str, Enum):
+    """How a publish plan handles an existing destination entry."""
+
+    error = "error"
+    replace = "replace"
+    skip = "skip"
+
+
+class PublishAction(str, Enum):
+    """Action a publish plan will take for one source entry."""
+
+    create = "create"
+    replace = "replace"
+    skip = "skip"
+    conflict = "conflict"
+
+
+class PublishState(str, Enum):
+    """State of a publish plan or result."""
+
+    pending = "pending"
+    complete = "complete"
+    partial = "partial"
+    rolled_back = "rolled_back"
+    resume_required = "resume_required"
+    stale = "stale"

@@ -23,7 +23,7 @@ from typing import (
 from . import env
 from .cloud_io import _CloudStorageRaw
 from .cloudpath import CloudImplementation, CloudPath, implementation_registry
-from .enums import FileCacheMode
+from .enums import FileCacheMode, PublishGuarantee
 from .exceptions import (
     CloudPathFileNotFoundError,
     InvalidConfigurationException,
@@ -32,6 +32,22 @@ from .exceptions import (
 
 BoundedCloudPath = TypeVar("BoundedCloudPath", bound=CloudPath)
 _UploadPart = Dict[str, Any]
+
+
+def _publish_guarantee_value(guarantee: Union[str, PublishGuarantee]) -> str:
+    if isinstance(guarantee, PublishGuarantee):
+        return guarantee.value
+    value = str(guarantee).lower()
+    aliases = {
+        "individual": PublishGuarantee.per_item.value,
+        "none": PublishGuarantee.per_item.value,
+        "best_effort": PublishGuarantee.per_item.value,
+        "all_or_nothing": PublishGuarantee.batch.value,
+        "group": PublishGuarantee.batch.value,
+        "transactional": PublishGuarantee.batch.value,
+        "transaction": PublishGuarantee.atomic.value,
+    }
+    return aliases.get(value, value)
 
 
 def register_client_class(key: str) -> Callable:
@@ -49,6 +65,12 @@ def register_client_class(key: str) -> Callable:
 class Client(abc.ABC, Generic[BoundedCloudPath]):
     _cloud_meta: CloudImplementation
     _default_client: ClassVar[Optional["Client[BoundedCloudPath]"]] = None
+
+    # Destination-side guarantees a client can honor. Per-item publishing is always available;
+    # batch publishing uses preflight snapshots plus compensation and resumable results.
+    publish_guarantees: ClassVar[frozenset] = frozenset(
+        (PublishGuarantee.per_item.value, PublishGuarantee.batch.value)
+    )
 
     # Streaming I/O (`FileCacheMode.streaming`): the raw stream class `CloudPath.open` wraps,
     # or None when the provider has no streaming support. Multipart providers use
@@ -160,6 +182,14 @@ class Client(abc.ABC, Generic[BoundedCloudPath]):
         """Set this client instance as the default one used when instantiating cloud path
         instances for this cloud without a client specified."""
         self.__class__._default_client = self
+
+    def supports_publish_guarantee(self, guarantee: Union[str, PublishGuarantee]) -> bool:
+        """Whether this destination backend can honor the requested grouped-publish guarantee."""
+
+        requested = _publish_guarantee_value(guarantee)
+        if requested == PublishGuarantee.per_item.value:
+            return True
+        return requested in self.publish_guarantees
 
     def CloudPath(self, cloud_path: Union[str, BoundedCloudPath], *parts: str) -> BoundedCloudPath:
         return self._cloud_meta.path_class(cloud_path, *parts, client=self)  # type: ignore
