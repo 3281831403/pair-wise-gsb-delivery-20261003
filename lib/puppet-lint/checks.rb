@@ -6,11 +6,16 @@ class PuppetLint::Checks
   # Public: Get an Array of problem Hashes.
   attr_accessor :problems
 
+  # Public: Whether every attempted fix reached a definite, reliable state.
+  attr_reader :fixes_complete
+
   YAML_COMPATIBLE_CHECKS = [:legacy_facts].freeze
 
   # Public: Initialise a new PuppetLint::Checks object.
   def initialize
     @problems = []
+    @fixes_complete = true
+    @content = nil
   end
 
   # Internal: Tokenise the manifest code and prepare it for checking.
@@ -21,6 +26,7 @@ class PuppetLint::Checks
   # Returns nothing.
   def load_data(path, content)
     lexer = PuppetLint::Lexer.new
+    @content = content
     PuppetLint::Data.path = path
     PuppetLint::Data.manifest_lines = content.split("\n", -1)
     begin
@@ -56,6 +62,7 @@ class PuppetLint::Checks
   def run(fileinfo, data)
     checks_run = []
     if File.extname(fileinfo).downcase.match?(%r{\.ya?ml$})
+      @content = data
       PuppetLint::Data.path = fileinfo
       PuppetLint::Data.manifest_lines = data.split("\n", -1)
 
@@ -82,6 +89,8 @@ class PuppetLint::Checks
         @problems.concat(problems)
       end
     end
+
+    @fixes_complete = @problems.none? { |problem| problem[:fix_status] == :failed }
 
     @problems
   rescue PuppetLint::SyntaxError => e
@@ -142,6 +151,15 @@ class PuppetLint::Checks
   #
   # Returns the manifest as a String.
   def manifest
+    return @content.dup if !fixes_complete? && !@content.nil?
+
     PuppetLint::Data.tokens.map(&:to_manifest).join
+  end
+
+  # Public: Whether every attempted fix reached a definite, reliable state.
+  #
+  # Returns true when no fix failed to restore its changes, false otherwise.
+  def fixes_complete?
+    @fixes_complete
   end
 end

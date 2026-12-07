@@ -225,7 +225,9 @@ class PuppetLint
     @problems = linter.run(@path, @code)
     @problems.each { |problem| @statistics[problem[:kind]] += 1 }
 
-    @manifest = linter.manifest if PuppetLint.configuration.fix && supports_fixes?
+    if PuppetLint.configuration.fix && supports_fixes?
+      @manifest = linter.fixes_complete? ? linter.manifest : @code
+    end
   end
 
   # Public: Print any problems that were found out to stdout.

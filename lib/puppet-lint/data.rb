@@ -27,6 +27,15 @@ class PuppetLint::Data
     # @api private
     def tokens=(tokens)
       @tokens = tokens
+      reset_indexes
+    end
+
+    # Invalidate the position indexes calculated from the current tokens.
+    #
+    # @return [nil]
+    #
+    # @api private
+    def reset_indexes
       @title_tokens = nil
       @resource_indexes = nil
       @class_indexes = nil
@@ -102,6 +111,94 @@ class PuppetLint::Data
       end
 
       tokens.delete(token)
+    end
+
+    # Capture the complete state of the manifest while a fix is in progress.
+    #
+    # A fix is allowed to change token attributes, insert or remove tokens, and
+    # update the manifest lines. Capturing the token objects themselves, rather
+    # than duplicate token objects, keeps problems that were reported before the
+    # fix pointing at usable tokens if the fix is committed.
+    #
+    # @return [Hash] an opaque snapshot that can be passed to #restore.
+    #
+    # @api private
+    def snapshot
+      token_states = (tokens || []).map do |token|
+        state = token.instance_variables.each_with_object({}) do |ivar, result|
+          value = token.instance_variable_get(ivar)
+          result[ivar] = value.is_a?(String) ? value.dup : value
+        end
+
+        [token, state]
+      end
+
+      {
+        tokens: (tokens || []).dup,
+        token_states:,
+        path: @path,
+        fullpath: @fullpath,
+        filename: @filename,
+        manifest_lines: manifest_lines.nil? ? nil : manifest_lines.dup,
+        ignore_overrides: ignore_overrides.transform_values(&:dup),
+      }
+    end
+
+    # Restore the manifest to the state captured by #snapshot.
+    #
+    # Only the state in the snapshot is restored. Changes committed before the
+    # snapshot was taken remain in place.
+    #
+    # @return [nil]
+    #
+    # @api private
+    def restore(snapshot)
+      self.tokens = snapshot[:tokens].dup
+
+      snapshot[:token_states].each do |token, state|
+        state.each do |ivar, value|
+          token.instance_variable_set(ivar, value)
+        end
+      end
+
+      @path = snapshot[:path]
+      @fullpath = snapshot[:fullpath]
+      @filename = snapshot[:filename]
+      @manifest_lines = snapshot[:manifest_lines].nil? ? nil : snapshot[:manifest_lines].dup
+      @ignore_overrides = snapshot[:ignore_overrides].transform_values(&:dup)
+
+      nil
+    end
+
+    # Recalculate the line and column of every token from the manifest that
+    # would actually be written. Token objects are kept, so problems and fixes
+    # that already hold references to them keep working.
+    #
+    # @return [nil]
+    #
+    # @api private
+    def recalculate_positions!
+      line = 1
+      column = 1
+
+      (tokens || []).each do |token|
+        token.instance_variable_set(:@line, line)
+        token.instance_variable_set(:@column, column)
+
+        text = token.to_manifest
+        newlines = text.count("\n")
+
+        if newlines.zero?
+          column += text.length
+        else
+          line += newlines
+          column = text[(text.rindex("\n") + 1)..].length + 1
+        end
+      end
+
+      @manifest_lines = (tokens || []).map(&:to_manifest).join.split("\n", -1)
+      reset_indexes
+      nil
     end
 
     # Store the path to the manifest file and populate fullpath and filename.
