@@ -1,3 +1,27 @@
+# Unreleased
+
+## New features
+
+- Add a resumable, checkpointed `HSCAN` traversal for scanning large hashes in
+  incremental batches that survive process restarts. `Redis::HashScan::Checkpoint`
+  is a serializable read position (JSON/Hash/file) that records the scan options,
+  the next cursor, the fetched page and the caller-confirmed entry offset, so a
+  page whose first item was delivered still resumes at the next unconfirmed item
+  instead of advancing the cursor and skipping the page tail.
+  `Redis::HashScan::Scanner` (and the `Redis#hscan_checkpoint` /
+  `Redis#hscan_position` / `Redis#hscan_resumable` / `Redis#hscan_resume`
+  facades) skips empty pages that carry a non-zero next cursor and only finishes
+  on cursor `"0"`. With `verify: true` (or `stable_pages: true` / `strict: true`)
+  a resumed page is re-requested at its recorded cursor and fingerprint-checked;
+  when a reconnect or hash mutation means the same cursor cannot be proven to
+  address the same page, `Redis::HashScan::PageIdentityError` (or a failed
+  `Redis::HashScan::Verification` from `Scanner#verify_page`) is reported instead
+  of pretending the correct page was recovered. The default mode keeps the
+  ordinary HSCAN best-effort guarantee and explicitly acknowledges that
+  duplicates or omissions are possible against a changing hash; neither it nor
+  the unchanged `hscan_each` output claims a frozen snapshot. Each checkpoint is
+  independent, so separate batches scan their own cursor chains.
+
 # 6.1.1
 
 ## Bug fixes

@@ -351,6 +351,13 @@ class Redis
       #
       # @return [Enumerator] an enumerator for all found keys
       #
+      # This is the original one-shot, best-effort traversal: its cursor lives
+      # only in the call and HSCAN has no frozen-snapshot guarantee, so entries
+      # can repeat or be missed while the hash changes. It keeps its plain
+      # output and semantics unchanged. For incremental delivery across process
+      # restarts with a savable item-level position, use {#hscan_resumable} and
+      # {Redis::HashScan::Checkpoint}.
+      #
       # See the [Redis Server HSCAN documentation](https://redis.io/docs/latest/commands/hscan/) for further details
       def hscan_each(key, **options, &block)
         return to_enum(:hscan_each, key, **options) unless block_given?
@@ -362,6 +369,99 @@ class Redis
           break if cursor == "0"
         end
       end
+
+      # Create a savable read position for a resumable HSCAN traversal of a hash.
+      #
+      # The returned {Redis::HashScan::Checkpoint} records the scan options and
+      # the item-level confirmed position inside the current page. Serialize it
+      # with `#to_json` after each confirmed delivery and restore it in a later
+      # process with `Redis::HashScan::Checkpoint.from_json` (or
+      # `#load_file`/`#save_file`). Drive it with {#hscan_resumable} or
+      # `Redis::HashScan::Scanner`.
+      #
+      # This is the checkpointed counterpart of {#hscan_each}; `hscan_each`
+      # itself keeps its original one-shot behavior and plain output.
+      #
+      # @example Save a position after confirming the first entry of a page
+      #   checkpoint = redis.hscan_checkpoint("hash", count: 100)
+      #   scanner = redis.hscan_resumable("hash", checkpoint)
+      #   entry = scanner.next_entry          # => ["a", "1"]
+      #   deliver_to_inspection(entry)
+      #   checkpoint.confirm!                 # record that "a" was delivered
+      #   checkpoint.save_file("scan.json")
+      #
+      # @param [String] key
+      # @param [Hash] options HSCAN options (`:match`, `:count`, `:novalues`)
+      # @return [Redis::HashScan::Checkpoint]
+      def hscan_checkpoint(key, **options)
+        Redis::HashScan::Checkpoint.new(key, **options)
+      end
+
+      # Alias for {#hscan_checkpoint}.
+      def hscan_position(key, **options)
+        hscan_checkpoint(key, **options)
+      end
+
+      # Resumable, checkpointed scan of a hash.
+      #
+      # Without a block, returns a {Redis::HashScan::Scanner} bound to
+      # `checkpoint` (a {Redis::HashScan::Checkpoint}, a Hash, or a JSON
+      # String). The scanner is pull-based: call `next_entry` to read the next
+      # unconfirmed entry, deliver it, then call `checkpoint.confirm!` and
+      # persist the checkpoint. With a block, each remaining entry is yielded
+      # with the same shape as {#hscan_each} (`|field, value|` or a field
+      # string with `novalues: true`); the block may call
+      # `checkpoint.confirm!` to record durable progress.
+      #
+      # Empty pages that return no entries but a non-zero next cursor are
+      # skipped; only cursor `"0"` finishes the scan.
+      #
+      # When `verify: true` (or `stable_pages: true`), a resumed page is
+      # re-requested at its recorded cursor and fingerprint-checked. If the
+      # server cannot reproduce the page (reconnect to different data, mutation
+      # or rehash), {Redis::HashScan::PageIdentityError} is raised instead of
+      # pretending the correct page was recovered. Without verification, the
+      # already received page tail is resumed from the checkpoint; like
+      # `hscan_each`, ordinary HSCAN offers no frozen-snapshot guarantee, so
+      # duplicates or omissions are possible against a changing hash.
+      #
+      # @example Resume from a saved position and collect the rest
+      #   checkpoint = Redis::HashScan::Checkpoint.load_file("scan.json")
+      #   redis.hscan_resumable("hash", checkpoint) do |field, value|
+      #     deliver_to_inspection([field, value])
+      #     checkpoint.confirm!
+      #     checkpoint.save_file("scan.json")
+      #   end
+      #
+      # @param [String] key
+      # @param [Redis::HashScan::Checkpoint, Hash, String, nil] checkpoint
+      #   the saved read position; a fresh one is created when omitted
+      # @param [Boolean] verify whether to strict-check resumed page identity
+      # @param [Boolean, nil] stable_pages alias for `verify`
+      # @param [Boolean, nil] stable another alias for `verify`
+      # @param [Boolean, nil] strict another alias for `verify`
+      # @param [Hash] options HSCAN options used only when no checkpoint is given
+      # @yield [Array<String>, String] each remaining hash entry
+      # @return [Redis::HashScan::Scanner, Redis::HashScan::Checkpoint]
+      #   the scanner when called without a block; the checkpoint when a block
+      #   is given
+      # @raise [Redis::HashScan::PageIdentityError] when strict verification fails
+      def hscan_resumable(key, checkpoint = nil, verify: false, stable_pages: nil,
+                          stable: nil, strict: nil, **options, &block)
+        checkpoint = Redis::HashScan::Checkpoint.new(key, **options) if checkpoint.nil?
+        checkpoint = Redis::HashScan::Checkpoint.coerce(checkpoint)
+        scanner = Redis::HashScan::Scanner.new(
+          self, checkpoint, verify: verify, stable_pages: stable_pages,
+          stable: stable, strict: strict
+        )
+        return scanner unless block_given?
+
+        scanner.each(&block)
+        checkpoint
+      end
+
+      # Alias for {#hscan_resumable}.
+      alias hscan_resume hscan_resumable
 
       # Sets the time to live in seconds for one or more fields.
       #
