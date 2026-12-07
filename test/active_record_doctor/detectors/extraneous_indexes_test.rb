@@ -368,4 +368,136 @@ OUTPUT
 
     refute_problems
   end
+
+  def test_read_constraint_uses_backward_scan_for_matching_order
+    index_a = synthetic_index("index_a", ["tenant", "updated_at"])
+    index_b = synthetic_index(
+      "index_b",
+      ["tenant", "updated_at", "id"],
+      orders: {"updated_at" => "DESC NULLS FIRST"}
+    )
+    index_c = synthetic_index(
+      "index_c",
+      ["tenant", "updated_at", "id"],
+      orders: {"updated_at" => "DESC NULLS LAST"}
+    )
+
+    detector, problems = synthetic_problems(
+      [
+        {
+          table: "events",
+          equalities: ["tenant"],
+          order: "updated_at ASC NULLS LAST"
+        }
+      ],
+      [index_a, index_b, index_c]
+    )
+
+    assert_equal(1, problems.count)
+    problem = problems.find { |candidate| candidate[:extraneous_index] == "index_a" }
+    refute_nil(problem)
+    assert_equal(["index_b"], problem[:replacement_indexes])
+
+    reads = problem[:replacement_reads]["index_b"]
+    assert_equal(:backward, reads.first.last)
+    assert_equal("updated_at ASC NULLS LAST", reads.first.first.order.first.to_s)
+
+    message = detector.send(:message, **problem)
+    assert_includes(message, "index_b (backward scan preserving")
+    assert_includes(message, "updated_at ASC NULLS LAST")
+  end
+
+  def test_read_constraint_does_not_use_backward_scan_when_tenant_is_not_fixed
+    index_a = synthetic_index("index_a", ["tenant", "updated_at"])
+    index_b = synthetic_index(
+      "index_b",
+      ["tenant", "updated_at", "id"],
+      orders: {"updated_at" => "DESC NULLS FIRST"}
+    )
+    index_c = synthetic_index(
+      "index_c",
+      ["tenant", "updated_at", "id"],
+      orders: {"updated_at" => "DESC NULLS LAST"}
+    )
+
+    _detector, problems = synthetic_problems(
+      [
+        {
+          table: "events",
+          order: "updated_at ASC NULLS LAST"
+        }
+      ],
+      [index_a, index_b, index_c]
+    )
+
+    assert_empty(problems)
+  end
+
+  def test_without_read_constraints_single_column_index_is_still_covered
+    index_a = synthetic_index("index_a", ["tenant"])
+    index_b = synthetic_index("index_b", ["tenant", "updated_at"])
+
+    _detector, problems = synthetic_problems([], [index_a, index_b])
+
+    assert_equal(1, problems.count)
+    assert_equal(["index_b"], problems.first[:replacement_indexes])
+  end
+
+  def test_read_constraint_keeps_single_column_prefix_covered
+    index_a = synthetic_index("index_a", ["tenant"])
+    index_b = synthetic_index("index_b", ["tenant", "updated_at"])
+
+    _detector, problems = synthetic_problems(
+      [
+        {
+          table: "events",
+          equalities: ["tenant"],
+          order: "updated_at ASC NULLS LAST"
+        }
+      ],
+      [index_a, index_b]
+    )
+
+    problem = problems.find { |candidate| candidate[:extraneous_index] == "index_a" }
+    refute_nil(problem)
+    assert_equal(["index_b"], problem[:replacement_indexes])
+  end
+
+  private
+
+  def synthetic_index(name, columns, orders: {})
+    ActiveRecord::ConnectionAdapters::IndexDefinition.new(
+      "events",
+      name,
+      false,
+      columns,
+      orders: orders
+    )
+  end
+
+  def synthetic_problems(read_constraints, indexes)
+    settings = {
+      enabled: true,
+      ignore_tables: [],
+      ignore_indexes: [],
+      read_constraints: read_constraints
+    }
+    config = ActiveRecordDoctor::Config.new({}, {extraneous_indexes: settings})
+    detector = ActiveRecordDoctor::Detectors::ExtraneousIndexes.new(
+      config: config,
+      logger: ActiveRecordDoctor::Logger::Dummy.new,
+      io: StringIO.new
+    )
+
+    detector.define_singleton_method(:each_data_source) do |**_options, &block|
+      block.call("events")
+    end
+    detector.define_singleton_method(:each_index) do |_table, **_options, &block|
+      indexes.each { |index| block.call(index, indexes) }
+    end
+
+    detector.send(:subindexes_of_multi_column_indexes)
+
+    [detector, detector.instance_variable_get(:@problems)]
+  end
 end

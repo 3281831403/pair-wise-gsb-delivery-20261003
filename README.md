@@ -267,11 +267,46 @@ the uniqueness of the latter implies the uniqueness of the former (if a given
 `login` can appear only once then it can be present in only one `login, domain`
 pair).
 
+Column order alone isn't always enough. If an index is used to serve a query
+requiring a particular order and `NULL` placement then the replacement index
+must be able to provide the same result order, either with a forward scan or a
+backward scan. Backward scans reverse both the direction and the `NULL` position
+of every key in the index.
+
+Declare such reads via `read_constraints`:
+
+```ruby
+config.detector :extraneous_indexes,
+  read_constraints: [
+    {
+      table: "events",
+      equalities: ["tenant"],
+      order: "updated_at ASC NULLS LAST"
+    }
+  ]
+```
+
+Here the query fixes `tenant` and orders by `updated_at ASC NULLS LAST`. An
+index on `events(tenant, updated_at DESC NULLS FIRST, id)` can serve it with a
+backward scan because the scan yields `updated_at ASC NULLS LAST`. An index on
+`events(tenant, updated_at DESC NULLS LAST, id)` cannot: its backward scan yields
+`updated_at ASC NULLS FIRST`. If `tenant` is no longer fixed then neither index
+can provide ordering starting at `updated_at`, so neither is reported as a
+replacement.
+
+`order` also accepts a hash, e.g.
+`{ "updated_at" => "ASC NULLS LAST" }`, or structured terms with `column`,
+`direction` and `nulls`. When a read constraint applies to the index being
+removed, the replacement must satisfy it as well. All existing method,
+uniqueness, partial-index and `INCLUDE` comparisons remain in effect.
+
 Supported configuration options:
 
 - `enabled` - set to `false` to disable the detector altogether
 - `ignore_tables` - tables whose indexes should never be reported as extraneous.
 - `ignore_indexes` - indexes that should never be reported as extraneous.
+- `read_constraints` - declared reads (equality columns and ordering) that a
+  replacement index must be able to serve.
 
 ### Detecting Unindexed `deleted_at` Columns
 

@@ -12,7 +12,11 @@ ActiveRecordDoctor.configure do
   detector :extraneous_indexes,
     enabled: true,
     ignore_tables: [],
-    ignore_indexes: []
+    ignore_indexes: [],
+    read_constraints: [],
+    read_requirements: [],
+    query_constraints: [],
+    access_patterns: []
 
   detector :incorrect_boolean_presence_validation,
     enabled: true,

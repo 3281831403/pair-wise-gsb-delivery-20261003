@@ -1,3 +1,10 @@
+# Next version
+
+* Enhancement: `extraneous_indexes` accepts declared read constraints, including
+  equality prefixes and ordering with direction and `NULL` placement. Replacements
+  can use forward or backward scans, and the recommendation describes the scan
+  required to retain the declared read order.
+
 # Version 2.1.0
 
 * New detector: `unused_tables` detects tables that are not referenced by any
