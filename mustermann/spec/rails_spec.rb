@@ -537,6 +537,12 @@ describe Mustermann::Rails do
       expect { Mustermann::Rails.new('/:foo(/:bar)/:bar') }.
         to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/:foo(/:bar)/:bar\"")
     end
+
+    example 'same name in mutually exclusive branches is allowed' do
+      pattern = Mustermann::Rails.new('/(a/:id|b/:id)')
+      pattern.match('/a/1')[:id].should be == '1'
+      pattern.match('/b/2')[:id].should be == '2'
+    end
   end
 
   context 'Regexp compatibility' do

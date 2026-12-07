@@ -63,9 +63,16 @@ module Mustermann
 
       def compile(**options)
         return super unless simple_pattern?
-        result = fast_compile
-        @fast_match = true
-        result
+        # Simple patterns cannot contain unions or optional groups, so validation
+        # keeps the historical strict rule and rejects any repeated capture name.
+        begin
+          validate(to_ast)
+          result = fast_compile
+          @fast_match = true
+          result
+        rescue CompileError => error
+          raise error.class, "#{error.message}: #{@string.inspect}", error.backtrace
+        end
       end
 
       def fast_compile

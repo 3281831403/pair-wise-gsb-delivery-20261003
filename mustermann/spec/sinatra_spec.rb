@@ -878,6 +878,61 @@ describe Mustermann::Sinatra do
     end
   end
 
+  context 'capture names shared across mutually exclusive branches' do
+    pattern '/(a/:id|b/:id)' do
+      it { should match('/a/123').capturing id: '123' }
+      it { should match('/b/456').capturing id: '456' }
+      it { should_not match('/c/1') }
+
+      it 'exposes a single named capture regardless of the branch taken' do
+        subject.names.should be == ['id']
+      end
+
+      it 'round trips the captured value back through the recorded branch' do
+        ['/a/123', '/b/456'].each do |path|
+          id = subject.match(path)[:id]
+          expanded = subject.expand(id: id)
+          subject.match(expanded)[:id].should be == id
+        end
+      end
+
+      it { should generate_template('/a/{id}') }
+      it { should generate_template('/b/{id}') }
+    end
+
+    pattern '/(a/:id|b/:id)?' do
+      it { should match('/a/7').capturing id: '7' }
+      it { should match('/b/8').capturing id: '8' }
+      it { should match('/') }
+    end
+
+    pattern '/(a/:id|b(/:id|c))' do
+      it { should match('/a/1').capturing id: '1' }
+      it { should match('/b/2').capturing id: '2' }
+      it { should match('/bc') }
+    end
+
+    example 'a name bound outside a union still conflicts with a branch binding' do
+      expect { Mustermann::Sinatra.new('/:id/(x|:id)') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/:id/(x|:id)\"")
+    end
+
+    example 'a name bound after a union still conflicts with a branch binding' do
+      expect { Mustermann::Sinatra.new('/(a/:id|b/:id)/:id') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/(a/:id|b/:id)/:id\"")
+    end
+
+    example 'two reachable unions binding the same name are ambiguous' do
+      expect { Mustermann::Sinatra.new('/(a|:id)(b|:id)') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/(a|:id)(b|:id)\"")
+    end
+
+    example 'a repeated name in a simple pattern is still rejected' do
+      expect { Mustermann::Sinatra.new('/:id/:id') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/:id/:id\"")
+    end
+  end
+
   context 'Regexp compatibility' do
     describe :=== do
       example('non-matching') { Mustermann::Sinatra.new("/")     .should_not be === '/foo' }

@@ -138,4 +138,35 @@ describe Mustermann::Hybrid do
     it { should     match('/scope/')  }
     it { should_not match('/scope')   }
   end
+
+  context 'capture names shared between branches' do
+    pattern '/(a/:id|b/:id)' do
+      it { should match('/a/123').capturing id: '123' }
+      it { should match('/b/456').capturing id: '456' }
+      it { should_not match('/c/1') }
+
+      it 'round trips the captured id back through a legal branch' do
+        ['/a/123', '/b/456'].each do |path|
+          id = subject.match(path)[:id]
+          expanded = subject.expand(id: id)
+          subject.match(expanded)[:id].should be == id
+        end
+      end
+    end
+
+    example 'a name repeated in two reachable optional segments is rejected' do
+      expect { Mustermann::Hybrid.new('/a(/:id)/b(/:id)') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/a(/:id)/b(/:id)\"")
+    end
+
+    example 'a name repeated in two adjacent optional groups is rejected' do
+      expect { Mustermann::Hybrid.new('/a(/:id)(/:id)') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/a(/:id)(/:id)\"")
+    end
+
+    example 'a name bound before an optional branch still conflicts' do
+      expect { Mustermann::Hybrid.new('/:id/(x|:id)') }.
+        to raise_error(Mustermann::CompileError, "can't use the same capture name twice: \"/:id/(x|:id)\"")
+    end
+  end
 end
