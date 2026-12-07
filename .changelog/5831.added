@@ -1,0 +1,8 @@
+`opentelemetry-sdk`: `BatchSpanProcessor` now supports opt-in per-span delivery
+results through `SpanDeliveryResult` and `SpanItemDelivery`. Accepted spans are
+confirmed and never resent, retryable and uncertain spans retain their record
+identity on later attempts, and permanently rejected spans finish with a
+readable reason. `force_flush_report`, `delivery_snapshot`,
+`last_delivery_report`, and delivery observers expose the exact admitted scope
+and truthful delivery counts. Exporters returning only `SpanExportResult` keep
+the legacy whole-batch behavior.

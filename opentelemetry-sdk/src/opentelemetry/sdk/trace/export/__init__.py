@@ -17,9 +17,6 @@ from opentelemetry.context import (
     set_value,
 )
 from opentelemetry.metrics import MeterProvider, get_meter_provider
-from opentelemetry.sdk._shared_internal import (
-    BatchProcessor,
-)
 from opentelemetry.sdk._shared_internal._processor_metrics import (
     create_processor_metrics,
 )
@@ -34,6 +31,18 @@ from opentelemetry.sdk.environment_variables._internal import (
     parse_boolean_environment_variable,
 )
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor
+from opentelemetry.sdk.trace.export._delivery import (
+    BatchDeliveryReport,
+    DeliveryBatchProcessor,
+    DeliveryObserver,
+    DeliveryRecordView,
+    DeliveryResult,
+    DeliverySnapshot,
+    DeliveryState,
+    FlushDeliveryReport,
+    ItemDelivery,
+    ItemDeliveryStatus,
+)
 from opentelemetry.semconv._incubating.attributes.otel_attributes import (
     OtelComponentTypeValues,
 )
@@ -52,6 +61,17 @@ class SpanExportResult(Enum):
     FAILURE = 1
 
 
+SpanItemDeliveryStatus = ItemDeliveryStatus
+SpanDeliveryState = DeliveryState
+SpanItemDelivery = ItemDelivery
+SpanDeliveryResult = DeliveryResult
+SpanDeliveryRecord = DeliveryRecordView
+SpanBatchDeliveryReport = BatchDeliveryReport
+SpanFlushDeliveryReport = FlushDeliveryReport
+SpanDeliverySnapshot = DeliverySnapshot
+SpanDeliveryObserver = DeliveryObserver
+
+
 class SpanExporter:
     """Interface for exporting spans.
 
@@ -62,14 +82,19 @@ class SpanExporter:
     `SimpleSpanProcessor` or a `BatchSpanProcessor`.
     """
 
-    def export(self, spans: collections.abc.Sequence[ReadableSpan]) -> SpanExportResult:  # pyright: ignore[reportReturnType]
+    def export(
+        self,
+        spans: collections.abc.Sequence[ReadableSpan],
+    ) -> SpanExportResult | SpanDeliveryResult | None:  # pyright: ignore[reportReturnType]
         """Exports a batch of telemetry data.
 
         Args:
             spans: The list of `opentelemetry.trace.Span` objects to be exported
 
         Returns:
-            The result of the export
+            The whole-batch result, or a positional
+            :class:`SpanDeliveryResult` for exporters that report per-span
+            outcomes.
         """
 
     def shutdown(self) -> None:
@@ -187,7 +212,7 @@ class BatchSpanProcessor(SpanProcessor):
             export_timeout_millis,
         )
 
-        self._batch_processor = BatchProcessor(
+        self._batch_processor = DeliveryBatchProcessor(
             span_exporter,
             schedule_delay_millis,
             max_export_batch_size,
@@ -224,6 +249,29 @@ class BatchSpanProcessor(SpanProcessor):
 
     def force_flush(self, timeout_millis: int | None = None) -> bool:
         return self._batch_processor.force_flush(timeout_millis)
+
+    def force_flush_report(
+        self, timeout_millis: int | None = None
+    ) -> SpanFlushDeliveryReport | None:
+        """Flush and return the exact records covered by this drain."""
+        return self._batch_processor.force_flush_report(timeout_millis)
+
+    def delivery_snapshot(self) -> SpanDeliverySnapshot:
+        """Return a truthful snapshot of tracked delivery states."""
+        return self._batch_processor.delivery_snapshot()
+
+    @property
+    def last_delivery_report(self) -> SpanFlushDeliveryReport | None:
+        """The coverage report of the most recent export drain."""
+        return self._batch_processor.last_report
+
+    def add_delivery_observer(self, observer: SpanDeliveryObserver) -> None:
+        """Register a notification-only delivery observer."""
+        self._batch_processor.add_delivery_observer(observer)
+
+    def remove_delivery_observer(self, observer: SpanDeliveryObserver) -> None:
+        """Remove a delivery observer without affecting queued records."""
+        self._batch_processor.remove_delivery_observer(observer)
 
     @staticmethod
     def _default_max_queue_size():
