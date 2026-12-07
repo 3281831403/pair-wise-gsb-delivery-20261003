@@ -4,6 +4,8 @@
 # Copyright, 2019-2024, by Samuel Williams.
 
 require_relative "pool/version"
+require_relative "pool/idle_period"
+require_relative "pool/prune"
 require_relative "pool/controller"
 
 # @namespace

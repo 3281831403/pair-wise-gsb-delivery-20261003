@@ -15,6 +15,9 @@ require "async/semaphore"
 require "set"
 require "thread"
 
+require_relative "idle_period"
+require_relative "prune"
+
 module Async
 	module Pool
 		# A resource pool controller.
@@ -52,6 +55,14 @@ module Async
 				# Used to signal when a resource has been released:
 				@mutex = Thread::Mutex.new
 				@condition = Thread::ConditionVariable.new
+				
+				# The idle period a resource is currently in, keyed by identity. A
+				# resource is only present here while its usage is zero (it is parked
+				# in the pool rather than borrowed by a caller):
+				@idle_periods = {}.compare_by_identity
+				
+				# Per-resource monotonically increasing idle period sequence numbers:
+				@idle_sequences = Hash.new(0).compare_by_identity
 			end
 			
 			# @attribute [Proc] The constructor used to create new resources.
@@ -173,6 +184,10 @@ module Async
 				
 				if resource.reusable?
 					@available.add(resource)
+					
+					# The resource is parked again. Begin a fresh idle period unless
+					# it still has other users (multiplex resources):
+					mark_idle!(resource) if usage.zero?
 				else
 					# The resource must not be acquired again, but it cannot be retired until all existing users have released it:
 					@available.delete(resource)
@@ -209,6 +224,7 @@ module Async
 				self.drain
 				
 				@available.clear
+				@idle_periods.clear
 				@gardener&.stop
 			end
 			
@@ -236,20 +252,60 @@ module Async
 					break if @resources.size <= retain
 				end
 				
-				# Update availability list:
-				@available.clear
-				@resources.each do |resource, usage|
-					if usage < resource.concurrency and resource.reusable?
-						@available << resource
-					end
-				end
+				rebuild_available!
 				
 				return unused.size
+			end
+			
+			# Prune idle resources based on the actual idle period each one is in.
+			#
+			# Unlike {#prune}, which decides purely from the current resource count,
+			# this captures the idle period of every idle resource before calling the
+			# evaluator. The evaluator receives an {IdlePeriod}-backed candidate and
+			# may yield; if a resource is borrowed and returned while evaluation is in
+			# progress, a suggestion aimed at its earlier idle period is recognised
+			# as stale and does not retire the resource.
+			#
+			# Without an evaluator block every idle resource is suggested, which gives
+			# the same count-driven behaviour as {#prune} while honouring +retain+.
+			#
+			# @parameter retain [Integer] the minimum number of resources to retain.
+			# @yields {|candidate| ...} an {Async::Pool::Prune::Candidate}; a truthy result suggests retirement.
+			# @returns [Async::Pool::Prune] a report of what was considered and retired.
+			def prune_idle(retain = 0, &evaluator)
+				return Prune.run(self, retain: retain, evaluator: evaluator)
+			end
+			
+			# Whether the resource is currently idle (allocated but not borrowed).
+			#
+			# @parameter resource [Object]
+			# @returns [Boolean]
+			def idle?(resource)
+				@idle_periods.key?(resource)
+			end
+			
+			# The idle period the resource is currently in.
+			#
+			# @parameter resource [Object]
+			# @returns [IdlePeriod | Nil] the current idle period, or nil if the resource is borrowed or unknown.
+			def idle_period(resource)
+				@idle_periods[resource]
+			end
+			
+			# How long the resource has been continuously idle.
+			#
+			# @parameter resource [Object]
+			# @returns [Numeric | Nil] the elapsed idle time, or nil if the resource is not idle.
+			def idle_duration(resource)
+				idle_period = @idle_periods[resource]
+				return idle_period&.elapsed
 			end
 			
 			# Retire a specific resource.
 			def retire(resource)
 				Console.debug(self){"Retire #{resource}"}
+				
+				@idle_periods.delete(resource)
 				
 				return false unless @resources.delete(resource)
 				
@@ -261,6 +317,29 @@ module Async
 			end
 			
 			protected
+			
+			# Begin a new idle period for the resource. Each call starts a fresh,
+			# distinct idle period so that pruning decisions captured against an
+			# earlier period can be detected as stale after a borrow/return cycle.
+			def mark_idle!(resource)
+				sequence = (@idle_sequences[resource] += 1)
+				@idle_periods[resource] = IdlePeriod.new(resource, sequence)
+			end
+			
+			# End the resource's current idle period because it is being borrowed.
+			def mark_busy!(resource)
+				@idle_periods.delete(resource)
+			end
+			
+			# Rebuild the availability list from the current set of resources.
+			def rebuild_available!
+				@available.clear
+				@resources.each do |resource, usage|
+					if usage < resource.concurrency and resource.reusable?
+						@available << resource
+					end
+				end
+			end
 			
 			def start_gardener
 				return if @gardener
@@ -373,6 +452,9 @@ module Async
 					if usage = @resources[resource] and usage < resource.concurrency
 						if resource.viable?
 							usage = (@resources[resource] += 1)
+							
+							# The resource is being borrowed, so any idle period it was in has ended:
+							mark_busy!(resource)
 							
 							if usage == resource.concurrency
 								# The resource is used up to it's limit:
