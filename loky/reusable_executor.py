@@ -58,6 +58,7 @@ def get_reusable_executor(
     initializer=None,
     initargs=(),
     env=None,
+    loky_pickler=None,
 ):
     """Return the current ReusableExecutor instance for the current thread.
 
@@ -89,6 +90,10 @@ def get_reusable_executor(
     The ``job_reducers`` and ``result_reducers`` are used to customize the
     pickling of tasks and results send to the executor.
 
+    ``loky_pickler`` forces the pickler (e.g. "cloudpickle" or "pickle") used
+    to serialize the tasks of this executor. When None, the process-wide
+    default pickler is used.
+
     When provided, the ``initializer`` is run first in newly spawned
     processes with argument ``initargs``.
 
@@ -110,6 +115,7 @@ def get_reusable_executor(
         initializer=initializer,
         initargs=initargs,
         env=env,
+        loky_pickler=loky_pickler,
     )
     return _executor
 
@@ -126,6 +132,7 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
         initializer=None,
         initargs=(),
         env=None,
+        loky_pickler=None,
     ):
         super().__init__(
             max_workers=max_workers,
@@ -136,6 +143,7 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
             initializer=initializer,
             initargs=initargs,
             env=env,
+            loky_pickler=loky_pickler,
         )
         self.executor_id = executor_id
 
@@ -152,6 +160,7 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
         initializer=None,
         initargs=(),
         env=None,
+        loky_pickler=None,
     ):
         executor = _executor_storage.executor
 
@@ -180,6 +189,7 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
             initializer=initializer,
             initargs=initargs,
             env=env,
+            loky_pickler=loky_pickler,
         )
         if executor is None:
             is_reused = False

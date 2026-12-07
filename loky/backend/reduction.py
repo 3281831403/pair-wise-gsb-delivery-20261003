@@ -89,23 +89,49 @@ except ImportError:
 ENV_LOKY_PICKLER = os.environ.get("LOKY_PICKLER", DEFAULT_ENV)
 _LokyPickler = None
 _loky_pickler_name = None
+_pickler_class_cache = {}
+
+
+def resolve_loky_pickler_name(loky_pickler=None):
+    if loky_pickler is None:
+        loky_pickler = ENV_LOKY_PICKLER
+
+    # The default loky_pickler is cloudpickle
+    if loky_pickler in ["", None]:
+        loky_pickler = "cloudpickle"
+    return loky_pickler
 
 
 def set_loky_pickler(loky_pickler=None):
     global _LokyPickler, _loky_pickler_name
 
-    if loky_pickler is None:
-        loky_pickler = ENV_LOKY_PICKLER
-
-    loky_pickler_cls = None
-
-    # The default loky_pickler is cloudpickle
-    if loky_pickler in ["", None]:
-        loky_pickler = "cloudpickle"
+    loky_pickler = resolve_loky_pickler_name(loky_pickler)
 
     if loky_pickler == _loky_pickler_name:
         return
 
+    _LokyPickler = get_loky_pickler_class(loky_pickler)
+    _loky_pickler_name = loky_pickler
+
+
+def get_loky_pickler_class(loky_pickler=None):
+    """Return the CustomizablePickler class for the given pickler name.
+
+    Pickler classes are cached by name so that serializing a task with an
+    explicit pickler (as done by an executor configured with a specific
+    ``loky_pickler``) is cheap and does not depend on the process-wide global
+    pickler state.
+    """
+    loky_pickler = resolve_loky_pickler_name(loky_pickler)
+    try:
+        return _pickler_class_cache[loky_pickler]
+    except KeyError:
+        pickler_cls = _build_customizable_pickler(loky_pickler)
+        _pickler_class_cache[loky_pickler] = pickler_cls
+        return pickler_cls
+
+
+def _build_customizable_pickler(loky_pickler):
     if loky_pickler == "cloudpickle":
         from cloudpickle import CloudPickler as loky_pickler_cls
     else:
@@ -183,8 +209,7 @@ def set_loky_pickler(loky_pickler=None):
             """Attach a reducer function to a given type in the dispatch table."""
             self.dispatch_table[type] = reduce_func
 
-    _LokyPickler = CustomizablePickler
-    _loky_pickler_name = loky_pickler
+    return CustomizablePickler
 
 
 def get_loky_pickler_name():
@@ -201,21 +226,42 @@ def get_loky_pickler():
 set_loky_pickler()
 
 
-def dump(obj, file, reducers=None, protocol=None):
-    """Replacement for pickle.dump() using _LokyPickler."""
-    global _LokyPickler
-    _LokyPickler(file, reducers=reducers, protocol=protocol).dump(obj)
+def dump(obj, file, reducers=None, protocol=None, loky_pickler=None):
+    """Replacement for pickle.dump() using a customizable loky pickler.
+
+    When ``loky_pickler`` is provided, the corresponding pickler class is used
+    regardless of the process-wide global pickler selected through
+    :func:`set_loky_pickler`. Otherwise, the current global pickler is used.
+    """
+    if loky_pickler is None:
+        global _LokyPickler
+        pickler_cls = _LokyPickler
+    else:
+        pickler_cls = get_loky_pickler_class(loky_pickler)
+    pickler_cls(file, reducers=reducers, protocol=protocol).dump(obj)
 
 
-def dumps(obj, reducers=None, protocol=None):
-    global _LokyPickler
-
+def dumps(obj, reducers=None, protocol=None, loky_pickler=None):
     buf = io.BytesIO()
-    dump(obj, buf, reducers=reducers, protocol=protocol)
+    dump(
+        obj,
+        buf,
+        reducers=reducers,
+        protocol=protocol,
+        loky_pickler=loky_pickler,
+    )
     return buf.getbuffer()
 
 
-__all__ = ["dump", "dumps", "loads", "register", "set_loky_pickler"]
+__all__ = [
+    "dump",
+    "dumps",
+    "loads",
+    "register",
+    "set_loky_pickler",
+    "get_loky_pickler_class",
+    "resolve_loky_pickler_name",
+]
 
 if sys.platform == "win32":
     from multiprocessing.reduction import duplicate

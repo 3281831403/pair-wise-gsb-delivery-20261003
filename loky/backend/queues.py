@@ -28,9 +28,12 @@ __all__ = ["Queue", "SimpleQueue", "Full"]
 
 
 class Queue(mp_Queue):
-    def __init__(self, maxsize=0, reducers=None, ctx=None):
+    def __init__(
+        self, maxsize=0, reducers=None, ctx=None, loky_pickler=None
+    ):
         super().__init__(maxsize=maxsize, ctx=ctx)
         self._reducers = reducers
+        self._loky_pickler = loky_pickler
 
     # Use custom queue set/get state to be able to reduce the custom reducers
     def __getstate__(self):
@@ -41,6 +44,7 @@ class Queue(mp_Queue):
             self._reader,
             self._writer,
             self._reducers,
+            self._loky_pickler,
             self._rlock,
             self._wlock,
             self._sem,
@@ -54,6 +58,7 @@ class Queue(mp_Queue):
             self._reader,
             self._writer,
             self._reducers,
+            self._loky_pickler,
             self._rlock,
             self._wlock,
             self._sem,
@@ -79,6 +84,7 @@ class Queue(mp_Queue):
                 self._wlock,
                 self._writer.close,
                 self._reducers,
+                self._loky_pickler,
                 self._ignore_epipe,
                 self._on_queue_feeder_error,
                 self._sem,
@@ -123,6 +129,7 @@ class Queue(mp_Queue):
         writelock,
         close,
         reducers,
+        loky_pickler,
         ignore_epipe,
         onerror,
         queue_sem,
@@ -156,7 +163,11 @@ class Queue(mp_Queue):
                             return
 
                         # serialize the data before acquiring the lock
-                        obj_ = dumps(obj, reducers=reducers)
+                        obj_ = dumps(
+                            obj,
+                            reducers=reducers,
+                            loky_pickler=loky_pickler,
+                        )
                         if wacquire is None:
                             send_bytes(obj_)
                         else:
@@ -194,11 +205,12 @@ class Queue(mp_Queue):
 
 
 class SimpleQueue(mp_SimpleQueue):
-    def __init__(self, reducers=None, ctx=None):
+    def __init__(self, reducers=None, ctx=None, loky_pickler=None):
         super().__init__(ctx=ctx)
 
         # Add possiblity to use custom reducers
         self._reducers = reducers
+        self._loky_pickler = loky_pickler
 
     def close(self):
         self._reader.close()
@@ -211,6 +223,7 @@ class SimpleQueue(mp_SimpleQueue):
             self._reader,
             self._writer,
             self._reducers,
+            self._loky_pickler,
             self._rlock,
             self._wlock,
         )
@@ -220,6 +233,7 @@ class SimpleQueue(mp_SimpleQueue):
             self._reader,
             self._writer,
             self._reducers,
+            self._loky_pickler,
             self._rlock,
             self._wlock,
         ) = state
@@ -227,7 +241,11 @@ class SimpleQueue(mp_SimpleQueue):
     # Overload put to use our customizable reducer
     def put(self, obj):
         # serialize the data before acquiring the lock
-        obj = dumps(obj, reducers=self._reducers)
+        obj = dumps(
+            obj,
+            reducers=self._reducers,
+            loky_pickler=self._loky_pickler,
+        )
         if self._wlock is None:
             # writes to a message oriented win32 pipe are atomic
             self._writer.send_bytes(obj)

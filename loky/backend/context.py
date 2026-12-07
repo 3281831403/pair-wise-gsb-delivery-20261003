@@ -502,17 +502,26 @@ class LokyContext(BaseContext):
     Process = LokyProcess
     cpu_count = staticmethod(cpu_count)
 
-    def Queue(self, maxsize=0, reducers=None):
+    def Queue(self, maxsize=0, reducers=None, loky_pickler=None):
         """Returns a queue object"""
         from .queues import Queue
 
-        return Queue(maxsize, reducers=reducers, ctx=self.get_context())
+        return Queue(
+            maxsize,
+            reducers=reducers,
+            ctx=self.get_context(),
+            loky_pickler=loky_pickler,
+        )
 
-    def SimpleQueue(self, reducers=None):
+    def SimpleQueue(self, reducers=None, loky_pickler=None):
         """Returns a queue object"""
         from .queues import SimpleQueue
 
-        return SimpleQueue(reducers=reducers, ctx=self.get_context())
+        return SimpleQueue(
+            reducers=reducers,
+            ctx=self.get_context(),
+            loky_pickler=loky_pickler,
+        )
 
     if sys.platform != "win32":
         """For Unix platform, use our custom implementation of synchronize
