@@ -44,8 +44,10 @@ import abc
 import atexit
 import collections.abc
 import contextlib
+import dataclasses
 import errno
 import inspect
+import json
 import logging
 import os
 import pathlib
@@ -3047,6 +3049,143 @@ def _slot_names(cls: type) -> list[str]:
     return names
 
 
+_SEMAPHORE_STATE_SCHEMA = 1
+_SEMAPHORE_STATE_SUFFIX = '.semaphore.state.json'
+_SEMAPHORE_GUARD_SUFFIX = '.semaphore.guard'
+_SEMAPHORE_GUARD_TIMEOUT = 0.05
+
+
+class _SemaphoreStateGuard:
+    """A small cross-process mutex for semaphore state transitions.
+
+    This deliberately does not use `Lock`: semaphore tests and callers
+    instrument `Lock.acquire` / `Lock.release` to count physical slot
+    operations, and the state guard must not appear in those counts. It
+    also uses the low-level locker directly so no per-instance lock state
+    is involved.
+    """
+
+    def __init__(self, filename: pathlib.Path, timeout: float) -> None:
+        """Remember the guard file and how long to wait for it."""
+        self.filename = filename
+        self.timeout = timeout
+        self.fh: typing.IO[str] | None = None
+
+    def acquire(self) -> bool:
+        """Try to take the guard once, within `timeout` seconds."""
+        fh = open(  # noqa: SIM115 - held until release
+            self.filename,
+            'a',
+            encoding='utf-8',
+        )
+        deadline = time.monotonic() + max(0.0, self.timeout)
+        while True:
+            try:
+                portalocker.lock(fh, LOCK_METHOD)
+            except exceptions.AlreadyLocked:
+                if time.monotonic() >= deadline:
+                    fh.close()
+                    return False
+                time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+                continue
+            except BaseException:
+                fh.close()
+                raise
+            self.fh = fh
+            return True
+
+    def release(self) -> None:
+        """Release the guard if it is held."""
+        fh, self.fh = self.fh, None
+        if fh is None:
+            return
+        try:
+            portalocker.unlock(fh)
+        finally:
+            fh.close()
+
+
+@dataclasses.dataclass(frozen=True)
+class SemaphoreCapacity:
+    """A verifiable description of a bounded semaphore's capacity.
+
+    Instances of this class are returned by
+    `BoundedSemaphore.status` and by every successful
+    `BoundedSemaphore.resize` call. The `generation` field is the
+    boundary token: every applied capacity change increments it, and a
+    caller that wants its next change to be based on a specific version
+    can pass that number as ``expected_generation``.
+
+    Attributes:
+        generation: The current capacity generation. A semaphore that has
+            never been resized reports generation ``0``.
+        maximum: The effective number of active slots. This is the shared
+            value, not necessarily the ``maximum`` an old instance was
+            constructed with.
+        previous_generation: The generation the last change replaced, or
+            `None` when no change has been recorded.
+        previous_maximum: The limit the last change replaced, or `None`
+            when no change has been recorded.
+        retired_slots: Slot numbers removed from the active range and not
+            yet returned by their holders.
+        pending_slots: The subset of `retired_slots` whose lock file is
+            still held right now. This is the answer to "which old slots
+            still have to be returned?".
+        active_slots: Every currently usable slot number, in ascending
+        order.
+        changed: Whether this description differs from the previous
+            generation.
+        applied: Whether this description was written to the shared state.
+            A successful `resize` reports `True`; a dry run and a status
+            snapshot report `False`.
+        allowed: Whether the requested change was allowed.
+        reason: Why a change was refused, when ``allowed`` is `False`.
+    """
+
+    generation: int
+    maximum: int
+    previous_generation: int | None = None
+    previous_maximum: int | None = None
+    retired_slots: tuple[int, ...] = ()
+    pending_slots: tuple[int, ...] = ()
+    active_slots: tuple[int, ...] = ()
+    changed: bool = False
+    applied: bool = False
+    allowed: bool = True
+    reason: str | None = None
+
+    @property
+    def next_generation(self) -> int:
+        """Return the generation the next applied change will use."""
+        return self.generation + 1
+
+    @property
+    def generation_for_next_change(self) -> int:
+        """Alias for `SemaphoreCapacity.next_generation`."""
+        return self.next_generation
+
+    @property
+    def limit(self) -> int:
+        """Alias for `SemaphoreCapacity.maximum`."""
+        return self.maximum
+
+    @property
+    def slots_pending_release(self) -> tuple[int, ...]:
+        """Alias for `SemaphoreCapacity.pending_slots`."""
+        return self.pending_slots
+
+    @property
+    def retired(self) -> tuple[int, ...]:
+        """Alias for `SemaphoreCapacity.retired_slots`."""
+        return self.retired_slots
+
+
+#: Backwards-friendly aliases for the capacity description.
+SemaphoreStatus = SemaphoreCapacity
+SemaphoreResizeResult = SemaphoreCapacity
+CapacityChange = SemaphoreCapacity
+
+
 class BoundedSemaphore(LockBase['Lock | None']):
     """
     Bounded semaphore to prevent too many parallel processes from running.
@@ -3054,6 +3193,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
     A slot is a lock file: `maximum` of them are generated from
     `filename_pattern`, and acquiring means locking whichever one is still
     free. Releasing does not delete the files, it only unlocks them.
+
+    The fixed-capacity construction remains the default. A shared,
+    verifiable capacity change is available through
+    `BoundedSemaphore.resize`: it is recorded in a small state file next
+    to the slots, returns a new generation number, and is seen by every
+    instance using the same ``name`` and ``directory``. Existing holders
+    finish before returning their slots; a shrink retires the removed
+    slot numbers so an old configuration cannot recreate them. See
+    `BoundedSemaphore.status` for the effective limit, generation and
+    still-pending retired slots.
 
     One instance holds at most one slot, atomically: threads sharing an
     instance cannot corrupt its bookkeeping, but only one of them gets
@@ -3115,7 +3264,9 @@ class BoundedSemaphore(LockBase['Lock | None']):
 
         Args:
             maximum: Number of slots, and therefore the number of lock
-                files. That many holders may run at once.
+                files. That many holders may run at once. This is the
+                fixed-capacity default; `BoundedSemaphore.resize` can
+                replace it with a shared generation.
             name: Name shared by every process that takes part in this
                 semaphore. Leaving it at the default is deprecated, see
                 the class documentation.
@@ -3138,11 +3289,12 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 ``'bounded_semaphore'``. Use `NamedBoundedSemaphore`, or
                 pass a name of your own.
         """
-        self.maximum = maximum
+        self._configured_maximum = maximum
         self.name = name
         self.filename_pattern = filename_pattern
         self.directory = directory
         self.lock = None
+        self._slot_number: int | None = None
         super().__init__(
             timeout=timeout,
             check_interval=check_interval,
@@ -3218,11 +3370,332 @@ class BoundedSemaphore(LockBase['Lock | None']):
         self._state_lock = threading.RLock()
         _live_locks.add(self)
 
+    @property
+    def configured_maximum(self) -> int:
+        """Return the ``maximum`` this instance was constructed with."""
+        return typing.cast(
+            'int',
+            getattr(self, '_configured_maximum', 0),
+        )
+
+    @property
+    def maximum(self) -> int:
+        """Return the effective shared limit.
+
+        A capacity change is visible to every instance using the same
+        ``name`` and ``directory``, including instances started from an
+        old configuration. Reading this attribute therefore consults the
+        shared state when one exists and falls back to the constructor
+        argument for the original fixed-capacity use.
+        """
+        state = self._read_state_unlocked()
+        if state is not None:
+            return state['maximum']
+        return self.configured_maximum
+
+    @maximum.setter
+    def maximum(self, value: int) -> None:
+        """Record the constructor's fixed-capacity configuration."""
+        self._configured_maximum = value
+
+    @property
+    def effective_maximum(self) -> int:
+        """Alias for the shared, effective `BoundedSemaphore.maximum`."""
+        return self.maximum
+
+    @property
+    def capacity(self) -> int:
+        """Alias for the effective capacity."""
+        return self.maximum
+
+    @property
+    def generation(self) -> int:
+        """Return the current shared capacity generation."""
+        return self.status().generation
+
+    @property
+    def retired_slots(self) -> tuple[int, ...]:
+        """Return the slots removed from the active range."""
+        return self.status().retired_slots
+
+    @property
+    def pending_slots(self) -> tuple[int, ...]:
+        """Return the retired slots whose holders have not returned them."""
+        return self.status().pending_slots
+
+    @property
+    def active_slots(self) -> tuple[int, ...]:
+        """Return the slot numbers that may currently be acquired."""
+        return self.status().active_slots
+
+    def get_state_filename(self) -> pathlib.Path:
+        """Return the shared capacity-state file for this semaphore."""
+        return pathlib.Path(self.directory) / (
+            f'{self.name}{_SEMAPHORE_STATE_SUFFIX}'
+        )
+
+    def get_guard_filename(self) -> pathlib.Path:
+        """Return the file used to serialize capacity-state changes."""
+        return pathlib.Path(self.directory) / (
+            f'{self.name}{_SEMAPHORE_GUARD_SUFFIX}'
+        )
+
+    def _synthesized_state(self) -> dict[str, typing.Any]:
+        """Describe the fixed-capacity configuration before a first change."""
+        maximum = self.configured_maximum
+        return {
+            'schema': _SEMAPHORE_STATE_SCHEMA,
+            'generation': 0,
+            'maximum': maximum,
+            'previous_generation': None,
+            'previous_maximum': None,
+            'initial_maximum': maximum,
+            'retired_slots': [],
+        }
+
+    @staticmethod
+    def _state_int(
+        data: dict[str, typing.Any],
+        name: str,
+        *,
+        default: int | None = None,
+        minimum: int = 0,
+    ) -> int | None:
+        """Read one non-bool integer from the shared state."""
+        value = data.get(name, default)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f'{name} must be an integer')
+        if value < minimum:
+            raise ValueError(f'{name} must be >= {minimum}')
+        return value
+
+    def _read_state_unlocked(self) -> dict[str, typing.Any] | None:
+        """Read and validate the shared capacity state.
+
+        `None` means the semaphore has never recorded a capacity change,
+        so the original fixed-capacity configuration still applies. A
+        missing file is deliberately not created here: merely inspecting
+        a semaphore must not add files next to its slots.
+        """
+        filename = self.get_state_filename()
+        try:
+            text = filename.read_text(encoding='utf-8')
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise exceptions.SemaphoreStateError(
+                f'Cannot read semaphore capacity state {filename}: {error}',
+                filename=str(filename),
+            ) from error
+
+        try:
+            data: typing.Any = json.loads(text)
+        except (TypeError, ValueError) as error:
+            raise exceptions.SemaphoreStateError(
+                f'Invalid semaphore capacity state in {filename}: {error}',
+                filename=str(filename),
+            ) from error
+        if not isinstance(data, dict):
+            raise exceptions.SemaphoreStateError(
+                f'Invalid semaphore capacity state in {filename}: '
+                'expected an object',
+                filename=str(filename),
+            )
+
+        try:
+            schema = self._state_int(data, 'schema', minimum=1)
+            if schema != _SEMAPHORE_STATE_SCHEMA:
+                raise ValueError(
+                    f'unsupported schema {schema!r}; '
+                    f'expected {_SEMAPHORE_STATE_SCHEMA}',
+                )
+            generation = self._state_int(data, 'generation')
+            maximum = self._state_int(data, 'maximum')
+            previous_generation = self._state_int(
+                data,
+                'previous_generation',
+            )
+            previous_maximum = self._state_int(
+                data,
+                'previous_maximum',
+            )
+            initial_maximum = self._state_int(
+                data,
+                'initial_maximum',
+                default=maximum,
+            )
+            if generation is None or maximum is None:
+                raise ValueError('generation and maximum are required')
+            if initial_maximum is None:
+                raise ValueError('initial_maximum must be an integer')
+            retired_data = data.get('retired_slots', [])
+            if not isinstance(retired_data, list):
+                raise ValueError('retired_slots must be a list')
+            retired_slots: set[int] = set()
+            for value in retired_data:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise ValueError('retired_slots entries must be integers')
+                if value < 0:
+                    raise ValueError('retired_slots cannot be negative')
+                retired_slots.add(value)
+        except ValueError as error:
+            raise exceptions.SemaphoreStateError(
+                f'Invalid semaphore capacity state in {filename}: {error}',
+                filename=str(filename),
+            ) from error
+
+        return {
+            'schema': _SEMAPHORE_STATE_SCHEMA,
+            'generation': generation,
+            'maximum': maximum,
+            'previous_generation': previous_generation,
+            'previous_maximum': previous_maximum,
+            'initial_maximum': initial_maximum,
+            'retired_slots': sorted(retired_slots),
+        }
+
+    def _write_state_unlocked(
+        self,
+        state: dict[str, typing.Any],
+    ) -> None:
+        """Publish a complete state atomically, leaving the old one intact."""
+        filename = self.get_state_filename()
+        payload = json.dumps(
+            state,
+            sort_keys=True,
+            separators=(',', ':'),
+        )
+        temporary: str | None = None
+        try:
+            fd, temporary = tempfile.mkstemp(
+                dir=str(filename.parent),
+                prefix=f'.{filename.name}.',
+                suffix='.tmp',
+            )
+            with os.fdopen(fd, 'w', encoding='utf-8') as file_handle:
+                file_handle.write(payload)
+                file_handle.write('\n')
+                file_handle.flush()
+                os.fsync(file_handle.fileno())
+            os.replace(temporary, filename)
+        except OSError as error:
+            if temporary is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+            raise exceptions.SemaphoreCapacityError(
+                f'Cannot write semaphore capacity state {filename}: {error}',
+                reason='state_write_failed',
+            ) from error
+
+    def _acquire_state_guard(
+        self,
+        timeout: float,
+    ) -> _SemaphoreStateGuard | None:
+        """Take the state guard, returning `None` when it stays busy."""
+        guard = _SemaphoreStateGuard(self.get_guard_filename(), timeout)
+        return guard if guard.acquire() else None
+
+    def _slot_is_locked(self, number: int) -> bool:
+        """Report whether slot `number` is currently held.
+
+        Missing files count as free and are not created by this probe.
+        """
+        filename = self.get_filename(number)
+        if not filename.exists():
+            return False
+        probe = Lock(str(filename), timeout=0, fail_when_locked=True)
+        try:
+            probe.acquire()
+        except exceptions.AlreadyLocked:
+            return True
+        except FileNotFoundError:
+            return False
+        else:
+            probe.release()
+            return False
+
+    def _pending_slots(
+        self,
+        state: dict[str, typing.Any],
+    ) -> tuple[int, ...]:
+        """Return retired slots that are still physically held."""
+        return tuple(
+            number
+            for number in state['retired_slots']
+            if self._slot_is_locked(number)
+        )
+
+    def _capacity_from_state(
+        self,
+        state: dict[str, typing.Any],
+        *,
+        pending_slots: tuple[int, ...] | None = None,
+        changed: bool = False,
+        applied: bool = False,
+        allowed: bool = True,
+        reason: str | None = None,
+    ) -> SemaphoreCapacity:
+        """Build a verifiable capacity description from stored state."""
+        retired_slots = tuple(state['retired_slots'])
+        if pending_slots is None:
+            pending_slots = self._pending_slots(state)
+        maximum = state['maximum']
+        return SemaphoreCapacity(
+            generation=state['generation'],
+            maximum=maximum,
+            previous_generation=state['previous_generation'],
+            previous_maximum=state['previous_maximum'],
+            retired_slots=retired_slots,
+            pending_slots=pending_slots,
+            active_slots=tuple(range(maximum)),
+            changed=changed,
+            applied=applied,
+            allowed=allowed,
+            reason=reason,
+        )
+
+    def status(self) -> SemaphoreCapacity:
+        """Return the effective limit, generation and pending old slots.
+
+        The answer comes from the shared state file, so a newly opened
+        process sees the same generation and limit as the process that
+        made the change. `pending_slots` is checked against the actual
+        slot locks; a process that exited without calling ``release``
+        therefore no longer counts as pending even though its retired
+        slot number stays recorded in `retired_slots`.
+        """
+        guard = self._acquire_state_guard(0.0)
+        try:
+            state = self._read_state_unlocked()
+        finally:
+            if guard is not None:
+                guard.release()
+        if state is None:
+            state = self._synthesized_state()
+        return self._capacity_from_state(state)
+
+    def inspect(self) -> SemaphoreCapacity:
+        """Alias for `BoundedSemaphore.status`."""
+        return self.status()
+
+    def snapshot(self) -> SemaphoreCapacity:
+        """Alias for `BoundedSemaphore.status`."""
+        return self.status()
+
+    def capacity_state(self) -> SemaphoreCapacity:
+        """Alias for `BoundedSemaphore.status`."""
+        return self.status()
+
     def get_filenames(self) -> typing.Sequence[pathlib.Path]:
         """Return the path of every slot, in order.
 
         Returns:
-            One path per slot, from number ``0`` up to ``maximum - 1``.
+            One path per *active* slot, from number ``0`` up to the
+            effective ``maximum - 1``. When a shrink has been recorded,
+            this excludes the retired slots even for an instance that was
+            constructed with the old limit.
 
         Example:
             >>> semaphore = BoundedSemaphore(2, name='example', directory='')
@@ -3274,19 +3747,240 @@ class BoundedSemaphore(LockBase['Lock | None']):
             number=number,
         )
 
+    @staticmethod
+    def _normalized_path(filename: Filename) -> str:
+        """Return a comparison key for a slot path."""
+        return os.path.normcase(os.path.abspath(os.fspath(filename)))
+
+    def _known_slot_number(
+        self,
+        filename: Filename,
+        state: dict[str, typing.Any],
+    ) -> int | None:
+        """Return the slot number behind `filename`, when it names a slot."""
+        wanted = self._normalized_path(filename)
+        retired = state['retired_slots']
+        limit = max(
+            self.configured_maximum,
+            state['maximum'],
+            state['initial_maximum'],
+            state['previous_maximum'] or 0,
+            max(retired, default=0),
+        )
+        for number in range(limit + 1):
+            candidate = self.get_filename(number)
+            if self._normalized_path(candidate) == wanted:
+                return number
+        return None
+
+    def resize(
+        self,
+        maximum: int,
+        *,
+        expected_generation: int | None = None,
+        timeout: float | None = None,
+        dry_run: bool = False,
+    ) -> SemaphoreCapacity:
+        """Change the shared capacity at a verifiable generation boundary.
+
+        Existing holders keep their slots until they release them. A
+        shrink retires the removed slot numbers, and every later acquire
+        sweep only considers the new active range. Instances created with
+        an old ``maximum`` therefore cannot silently recreate a retired
+        slot. A grow makes those slots available again under a new
+        generation.
+
+        Args:
+            maximum: New number of active slots. Must be a non-negative
+                integer. ``0`` pauses new acquisitions without invalidating
+                existing holders.
+            expected_generation: Changes are refused when the shared
+                generation no longer equals this value. Use
+                `BoundedSemaphore.status` to read the version a planned
+                change is based on.
+            timeout: Seconds to wait for another state transition. `None`
+                uses this instance's ``timeout``.
+            dry_run: Validate and describe the change without writing it.
+
+        Returns:
+            A `SemaphoreCapacity` whose `generation` is the new boundary.
+            A dry run reports ``changed`` for a change that would apply
+            but leaves ``applied`` false. A request with the current
+            limit is a no-op and does not consume a generation.
+
+        Raises:
+            ~portalocker.exceptions.SemaphoreCapacityError: The limit is
+                invalid, the expected generation is stale, another
+                transition holds the state guard, or the new state cannot
+                be written. The previously active state is left intact.
+            ~portalocker.exceptions.SemaphoreStateError: The existing
+                state file is unreadable or invalid.
+
+        Example:
+            >>> semaphore = NamedBoundedSemaphore(
+            ...     2, name='workers', directory=''
+            ... )
+            >>> change = semaphore.resize(1)
+            >>> change.maximum, change.next_generation
+            (1, 2)
+        """
+        if isinstance(maximum, bool) or not isinstance(maximum, int):
+            raise exceptions.SemaphoreCapacityError(
+                'Semaphore maximum must be an integer',
+                reason='invalid_maximum',
+            )
+        if maximum < 0:
+            raise exceptions.SemaphoreCapacityError(
+                'Semaphore maximum cannot be negative',
+                reason='invalid_maximum',
+            )
+        if expected_generation is not None and (
+            isinstance(expected_generation, bool)
+            or not isinstance(expected_generation, int)
+            or expected_generation < 0
+        ):
+            raise exceptions.SemaphoreCapacityError(
+                'expected_generation must be a non-negative integer',
+                reason='invalid_generation',
+            )
+
+        guard_timeout = coalesce(timeout, self.timeout, DEFAULT_TIMEOUT)
+        try:
+            guard = self._acquire_state_guard(guard_timeout)
+        except OSError as error:
+            raise exceptions.SemaphoreCapacityError(
+                'Cannot open the semaphore capacity state guard: '
+                f'{error}',
+                reason='state_unavailable',
+            ) from error
+        if guard is None:
+            state = self._read_state_unlocked() or self._synthesized_state()
+            result = self._capacity_from_state(
+                state,
+                changed=False,
+                applied=False,
+                allowed=False,
+                reason='state_busy',
+            )
+            if dry_run:
+                return result
+            raise exceptions.SemaphoreCapacityError(
+                'Another semaphore capacity change is in progress',
+                result=result,
+                reason='state_busy',
+            )
+
+        try:
+            state = self._read_state_unlocked() or (
+                self._synthesized_state()
+            )
+            if (
+                expected_generation is not None
+                and expected_generation != state['generation']
+            ):
+                result = self._capacity_from_state(
+                    state,
+                    changed=False,
+                    applied=False,
+                    allowed=False,
+                    reason='generation_mismatch',
+                )
+                if dry_run:
+                    return result
+                raise exceptions.SemaphoreCapacityError(
+                    'Semaphore capacity generation is '
+                    f'{state["generation"]}, expected '
+                    f'{expected_generation}',
+                    result=result,
+                    reason='generation_mismatch',
+                )
+
+            if maximum == state['maximum']:
+                return self._capacity_from_state(state)
+
+            if maximum < state['maximum']:
+                retired = set(state['retired_slots'])
+                retired.update(range(maximum, state['maximum']))
+            else:
+                retired = {
+                    number
+                    for number in state['retired_slots']
+                    if number >= maximum
+                }
+
+            new_state = {
+                'schema': _SEMAPHORE_STATE_SCHEMA,
+                'generation': state['generation'] + 1,
+                'maximum': maximum,
+                'previous_generation': state['generation'],
+                'previous_maximum': state['maximum'],
+                'initial_maximum': state['initial_maximum'],
+                'retired_slots': sorted(retired),
+            }
+            pending = tuple(
+                number
+                for number in new_state['retired_slots']
+                if self._slot_is_locked(number)
+            )
+            result = self._capacity_from_state(
+                new_state,
+                pending_slots=pending,
+                changed=True,
+                applied=not dry_run,
+            )
+            if dry_run:
+                return result
+            self._write_state_unlocked(new_state)
+            self.maximum = maximum
+            return result
+        finally:
+            guard.release()
+
+    def plan_resize(
+        self,
+        maximum: int,
+        *,
+        expected_generation: int | None = None,
+    ) -> SemaphoreCapacity:
+        """Describe a capacity change without applying it."""
+        return self.resize(
+            maximum,
+            expected_generation=expected_generation,
+            dry_run=True,
+        )
+
+    def can_resize(
+        self,
+        maximum: int,
+        *,
+        expected_generation: int | None = None,
+    ) -> bool:
+        """Return whether `BoundedSemaphore.resize` would apply the change."""
+        return self.plan_resize(
+            maximum,
+            expected_generation=expected_generation,
+        ).allowed
+
+    set_maximum = resize
+    set_capacity = resize
+    change_capacity = resize
+    reconfigure = resize
+    resize_plan = plan_resize
+
     def acquire(
         self,
         timeout: float | None = None,
         check_interval: float | None = None,
         fail_when_locked: bool | None = None,
     ) -> Lock | None:
-        """Take one of the `maximum` slots.
+        """Take one of the effective `maximum` slots.
 
-        The slot list is built once with `get_filenames`, so every attempt
-        sweeps the slots in numerical order and keeps the first one that
-        locks. The sweep repeats until a slot is free or the timeout
-        expires. That order is fixed and identical in every process, so
-        all contenders race for slot ``0`` first.
+        Every attempt rebuilds the candidate list from the shared
+        capacity state, so a resize that happens while this call is
+        waiting is picked up at its next attempt. The candidates are
+        swept in numerical order and the first one that locks is kept.
+        The sweep repeats until a slot is free or the timeout expires.
+        All contenders still race for slot ``0`` first.
 
         Args:
             timeout: Overrides `timeout` for this call. See `LockBase`.
@@ -3328,9 +4022,8 @@ class BoundedSemaphore(LockBase['Lock | None']):
         if self.lock is not None:
             raise exceptions.LockException('Already locked')
 
-        filenames = self.get_filenames()
-
         for n in self._timeout_generator(timeout, check_interval):
+            filenames = self.get_filenames()
             logger.debug('trying lock (attempt %d) %r', n, filenames)
             if self.try_lock(filenames):
                 return self.lock
@@ -3345,8 +4038,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
 
         A single sweep with no waiting: every candidate is locked with
         ``fail_when_locked=True``, so a busy slot is skipped immediately
-        rather than waited on. The sweep itself runs *outside* the
-        instance state lock: each slot attempt opens and locks a file,
+        rather than waited on. Candidates that name a retired slot are
+        skipped before their file is opened, so an old configuration
+        cannot recreate a slot that a shrink removed.
+
+        The active range is checked before any file is opened, and the
+        winning slot is checked once more against the shared state
+        before it is published. That closes the resize boundary without
+        holding the state guard across the potentially parkable slot
+        lock. The sweep runs *outside* the instance state lock: each
+        slot attempt opens and locks a file,
         which releases the GIL, and holding the state lock across those
         OS calls left a wide window for ``os.fork`` in another thread to
         capture it locked and hang the child. Only the publication on
@@ -3385,8 +4086,30 @@ class BoundedSemaphore(LockBase['Lock | None']):
         """
         if self.lock is not None:
             raise exceptions.LockException('Already locked')
+        initial_guard = self._acquire_state_guard(_SEMAPHORE_GUARD_TIMEOUT)
+        if initial_guard is None:
+            return False
+        try:
+            state = self._read_state_unlocked() or (
+                self._synthesized_state()
+            )
+        finally:
+            initial_guard.release()
+
+        active_numbers = set(range(state['maximum']))
         filename: Filename
         for filename in filenames:
+            slot_number = self._known_slot_number(filename, state)
+            if (
+                slot_number is not None
+                and slot_number not in active_numbers
+            ):
+                logger.debug(
+                    'skipping retired slot %d for %r',
+                    slot_number,
+                    filename,
+                )
+                continue
             logger.debug('trying lock for %r', filename)
             lock = Lock(filename, fail_when_locked=True)
             # Only record the lock once it is actually held, and only
@@ -3395,15 +4118,40 @@ class BoundedSemaphore(LockBase['Lock | None']):
             # `FileNotFoundError` from the underlying `open`) propagates
             # with `lock` still unset, so the instance stays usable.
             published: bool = False
+            guard: _SemaphoreStateGuard | None = None
             try:
                 try:
                     lock.acquire()
                 except exceptions.AlreadyLocked:
                     # Taken by someone else; try the next candidate file.
                     continue
+                guard = self._acquire_state_guard(
+                    _SEMAPHORE_GUARD_TIMEOUT,
+                )
+                if guard is None:
+                    lock.release()
+                    return False
+                current = self._read_state_unlocked() or (
+                    self._synthesized_state()
+                )
+                current_number = self._known_slot_number(
+                    filename,
+                    current,
+                )
+                if (
+                    current_number is not None
+                    and current_number >= current['maximum']
+                ):
+                    # A shrink landed while this candidate was being
+                    # locked. Give it back instead of publishing a
+                    # retired slot.
+                    lock.release()
+                    continue
+                slot_number = current_number
                 with self._state_lock:
                     if self.lock is None:
                         self.lock = lock
+                        self._slot_number = slot_number
                         published = True
             except BaseException:
                 # An interrupt after the slot lock succeeded must not
@@ -3412,14 +4160,15 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 # the publication, un-publish first - guarded by
                 # identity, so a slot another thread published stays
                 # untouched - and give the slot back either way.
-                # `Lock.acquire` rolls its own failures back before
-                # raising, which makes the release below a no-op for
-                # interrupts landing inside the acquire itself.
                 with self._state_lock:
                     if self.lock is lock:
                         self.lock = None
+                        self._slot_number = None
                 lock.release()
                 raise
+            finally:
+                if guard is not None:
+                    guard.release()
             if published:
                 logger.debug('locked %r', filename)
                 return True
@@ -3436,6 +4185,8 @@ class BoundedSemaphore(LockBase['Lock | None']):
 
         The lock file itself is left on disk. Only the operating system
         lock is dropped, which is what makes the slot available again.
+        When the released slot had been retired by a shrink, its number
+        is also removed from the shared pending list.
         Doing nothing when no slot is held keeps release safe to call
         any number of times, including from finalizers. The slot is
         claimed atomically under the instance state lock, so of several
@@ -3443,10 +4194,38 @@ class BoundedSemaphore(LockBase['Lock | None']):
         rest are no-ops.
         """
         lock: Lock | None
+        slot_number: int | None
         with self._state_lock:
             lock, self.lock = self.lock, None
+            slot_number = getattr(self, '_slot_number', None)
+            self._slot_number = None
         if lock is not None:
             lock.release()
+            if slot_number is not None:
+                with contextlib.suppress(Exception):
+                    self._reconcile_released_slot(slot_number)
+
+    def _reconcile_released_slot(self, number: int) -> None:
+        """Drop a returned slot from the shared retired list."""
+        state = self._read_state_unlocked()
+        if state is None or number not in state['retired_slots']:
+            return
+        guard = self._acquire_state_guard(_SEMAPHORE_GUARD_TIMEOUT)
+        if guard is None:
+            return
+        try:
+            state = self._read_state_unlocked()
+            if state is None or number not in state['retired_slots']:
+                return
+            new_state = dict(state)
+            new_state['retired_slots'] = [
+                retired
+                for retired in state['retired_slots']
+                if retired != number
+            ]
+            self._write_state_unlocked(new_state)
+        finally:
+            guard.release()
 
 
 class NamedBoundedSemaphore(BoundedSemaphore):

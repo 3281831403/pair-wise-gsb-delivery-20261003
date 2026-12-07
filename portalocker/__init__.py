@@ -95,6 +95,10 @@ __url__ = __about__.__url__
 AlreadyLocked = exceptions.AlreadyLocked
 #: Exception thrown if an error occurred during locking
 LockException = exceptions.LockException
+#: Exception thrown when a semaphore's shared capacity state is unusable
+SemaphoreStateError = exceptions.SemaphoreStateError
+#: Exception thrown when a semaphore capacity change is refused
+SemaphoreCapacityError = exceptions.SemaphoreCapacityError
 #: Exception thrown when a held `RedisLock` was revoked from outside
 LockLostError = exceptions.LockLostError
 
@@ -142,6 +146,8 @@ __all__ = [
     'PidFileLock',
     'RLock',
     'RedisLock',
+    'SemaphoreCapacityError',
+    'SemaphoreStateError',
     'TemporaryFileLock',
     'lock',
     'open_atomic',

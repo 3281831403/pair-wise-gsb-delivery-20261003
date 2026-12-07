@@ -200,6 +200,78 @@ class LockException(BaseLockException):
     """
 
 
+class SemaphoreStateError(LockException):
+    """Raised when a bounded semaphore's shared capacity state is unusable.
+
+    A resizable `portalocker.BoundedSemaphore` keeps its generation and
+    limit in a small state file next to the slot files. The state is
+    shared by every instance using the same name and directory, including
+    instances constructed with an old ``maximum``. If that file cannot be
+    read or its contents do not follow the documented schema, the
+    semaphore cannot tell which slots are active and which were retired.
+    Guessing would silently recreate a retired slot, so the failure is
+    raised instead.
+
+    Attributes:
+        filename: The state file that could not be read, when known.
+    """
+
+    filename: str | None = None
+
+    def __init__(
+        self,
+        *args: typing.Any,
+        filename: str | None = None,
+        **kwargs: typing.Any,
+    ) -> None:
+        """Initialise the error and remember the offending state file.
+
+        Args:
+            *args: Forwarded to `LockException.__init__`.
+            filename: Path of the unreadable or invalid state file.
+            **kwargs: Forwarded to `LockException.__init__`.
+        """
+        super().__init__(*args, **kwargs)
+        self.filename = filename
+
+
+class SemaphoreCapacityError(LockException):
+    """Raised when a bounded semaphore capacity change cannot be applied.
+
+    The semaphore refuses a change rather than committing a half-understood
+    generation. Common reasons are an invalid limit, another process
+    changing the capacity at the same time, a stale
+    ``expected_generation``, or a state file that cannot be written.
+    Nothing is modified when this exception is raised.
+
+    Attributes:
+        result: The refused capacity description, when one was built.
+        reason: A short machine-readable explanation, when one was built.
+    """
+
+    result: typing.Any = None
+    reason: str | None = None
+
+    def __init__(
+        self,
+        *args: typing.Any,
+        result: typing.Any = None,
+        reason: str | None = None,
+        **kwargs: typing.Any,
+    ) -> None:
+        """Initialise the error and attach the refused capacity result.
+
+        Args:
+            *args: Forwarded to `LockException.__init__`.
+            result: Description of the refused change, if available.
+            reason: Short machine-readable reason for the refusal.
+            **kwargs: Forwarded to `LockException.__init__`.
+        """
+        super().__init__(*args, **kwargs)
+        self.result = result
+        self.reason = reason
+
+
 class AlreadyLocked(LockException):
     """Raised when a lock is held elsewhere and cannot be acquired.
 
