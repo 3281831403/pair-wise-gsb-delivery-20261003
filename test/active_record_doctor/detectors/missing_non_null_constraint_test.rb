@@ -259,6 +259,88 @@ class ActiveRecordDoctor::Detectors::MissingNonNullConstraintTest < Minitest::Te
     refute_problems
   end
 
+  def test_and_check_constraint_that_rejects_null_is_allowed
+    create_users_with_check_constraint("email IS NOT NULL AND id > 0")
+
+    refute_problems
+  end
+
+  def test_or_check_constraint_that_still_allows_null_is_disallowed
+    create_users_with_check_constraint("email IS NOT NULL OR id > 0")
+
+    assert_problems(<<~OUTPUT)
+      add `NOT NULL` to users.email - models validates its presence but no validated CHECK constraint can be proven to reject NULL (for example, an OR branch still allows it)
+    OUTPUT
+  end
+
+  def test_check_constraint_merely_mentioning_the_column_is_disallowed
+    create_users_with_check_constraint("LENGTH(email) > 0")
+
+    assert_problems(<<~OUTPUT)
+      add `NOT NULL` to users.email - models validates its presence but no validated CHECK constraint can be proven to reject NULL (for example, an OR branch still allows it)
+    OUTPUT
+  end
+
+  def test_not_is_null_check_constraint_is_allowed
+    create_users_with_check_constraint("NOT (email IS NULL)")
+
+    refute_problems
+  end
+
+  def test_unvalidated_check_constraint_is_reported_as_unconfirmed
+    Context.create_table(:users) do |t|
+      t.string :email
+    end.define_model do
+      validates :email, presence: true
+    end
+
+    definition = ActiveRecord::ConnectionAdapters::CheckConstraintDefinition
+    unvalidated = [definition.new("users", "email IS NOT NULL", validate: false)]
+
+    ActiveRecord::Base.connection.stub(:check_constraints, unvalidated) do
+      assert_problems(<<~OUTPUT)
+        add `NOT NULL` to users.email - a CHECK constraint mentions the column but isn't marked as validated in the database catalog, so there's no evidence it prevents NULL values
+      OUTPUT
+    end
+  end
+
+  def test_unrelated_check_constraint_does_not_protect_the_column
+    create_users_with_check_constraint("id > 0")
+
+    assert_problems(<<~OUTPUT)
+      add `NOT NULL` to users.email - models validates its presence but it's not non-NULL in the database
+    OUTPUT
+  end
+
+  def test_missing_check_catalog_falls_back_to_literal_reading_with_reason
+    Context.create_table(:users) do |t|
+      t.string :email
+    end.define_model do
+      validates :email, presence: true
+    end
+
+    detector = ActiveRecordDoctor::Detectors::MissingNonNullConstraint
+    instance = detector.new(
+      config: load_config,
+      logger: ActiveRecordDoctor::Logger::Dummy.new,
+      io: StringIO.new
+    )
+    column = ActiveRecord::Base.connection.columns("users").find { |entry| entry.name == "email" }
+
+    # The test adapters all expose a CHECK catalog. Simulate one that does
+    # not, exercising the documented fallback and its explanation.
+    warning = capture_stderr do
+      instance.stub(:check_constraints, nil) do
+        instance.stub(:legacy_not_null_check_constraint?, true) do
+          assert_equal(:proven, instance.send(:check_constraint_protection, "users", column))
+        end
+      end
+    end
+
+    assert_includes(warning, "cannot be inspected")
+    assert_includes(warning, "falling back to matching")
+  end
+
   def test_views_are_ignored
     Context.create_table(:old_comments, force: true) do |t|
       t.integer :user_id
@@ -348,5 +430,36 @@ class ActiveRecordDoctor::Detectors::MissingNonNullConstraintTest < Minitest::Te
       add `NOT NULL` to users.created_on - timestamp columns are set automatically by Active Record and allowing NULL may lead to inconsistencies introduced by bulk operations
       add `NOT NULL` to users.updated_on - timestamp columns are set automatically by Active Record and allowing NULL may lead to inconsistencies introduced by bulk operations
     OUTPUT
+  end
+
+  private
+
+  def capture_stderr
+    previous = $stderr
+    $stderr = StringIO.new
+    yield
+    $stderr.string
+  ensure
+    $stderr = previous
+  end
+
+  def create_users_with_check_constraint(expression)
+    Context.create_table(:users) do |t|
+      if !sqlite?
+        t.string :email
+      end
+    end.define_model do
+      validates :email, presence: true
+    end
+
+    if sqlite?
+      ActiveRecord::Base.connection.execute(<<-SQL)
+        ALTER TABLE users ADD COLUMN email VARCHAR CONSTRAINT email_check CHECK (#{expression})
+      SQL
+    else
+      ActiveRecord::Base.connection.execute(<<-SQL)
+        ALTER TABLE users ADD CONSTRAINT email_check CHECK (#{expression})
+      SQL
+    end
   end
 end

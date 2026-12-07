@@ -406,6 +406,27 @@ marked as non-`NULL`-able at the database level or should have a `IS NOT NULL`
 constraint. Timestamp columns are also expected to be made `NOT NULL` as they're
 managed automatically by Active Record.
 
+Check constraints are recognized beyond the single `column IS NOT NULL`
+expression. The expression is parsed statically - never executed - to determine
+whether it can be proven to reject `NULL`, including `AND`/`OR`/`NOT`
+combinations. For example, `name IS NOT NULL AND id > 0` protects `name`, while
+`name IS NOT NULL OR id > 0` does not because its second branch still permits
+`NULL`. Merely mentioning the column (e.g. inside `COALESCE`) is not enough.
+SQL's `UNKNOWN` is handled like the database does: a `CHECK` accepts a row only
+when the expression is `TRUE`, so an `UNKNOWN` result rejects the row.
+
+The report distinguishes three situations:
+
+- a validated constraint that can be proven to reject `NULL` (no problem);
+- a constraint mentioning the column that is not marked as validated in the
+  database catalog, i.e. there's no evidence it can be relied on yet;
+- a validated constraint that cannot be proven to reject `NULL`, or no
+  constraint at all.
+
+On Active Record/database combinations that don't expose a check-constraint
+catalog, the detector falls back to matching the exact `column IS NOT NULL`
+expression and logs the reason why richer detection is unavailable.
+
 In order to detect columns whose presence is required but that are marked
 `null: true` in the database run the following command:
 

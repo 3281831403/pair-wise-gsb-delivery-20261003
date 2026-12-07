@@ -1,3 +1,15 @@
+# Next version
+
+* Enhancement: `missing_non_null_constraint` recognizes check constraints that
+  can be statically proven to reject `NULL`, including `AND`/`OR`/`NOT`
+  combinations, instead of matching only the exact `column IS NOT NULL`
+  expression. Expressions are parsed rather than executed, merely mentioning a
+  column is not treated as protection, and SQL `UNKNOWN` results are handled
+  according to actual check semantics. The report distinguishes validated
+  protection, unvalidated constraints, and constraints that cannot be proven to
+  reject `NULL`. When no check-constraint catalog is available the detector
+  falls back to the historical single-expression reading and logs the reason.
+
 # Version 2.1.0
 
 * New detector: `unused_tables` detects tables that are not referenced by any

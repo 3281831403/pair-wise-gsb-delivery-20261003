@@ -20,12 +20,24 @@ module ActiveRecordDoctor
 
       TIMESTAMPS = ["created_at", "created_on", "updated_at", "updated_on"].freeze
 
-      def message(column:, table:)
+      def message(column:, table:, protection:)
         if TIMESTAMPS.include?(column)
           <<~WARN.squish
             add `NOT NULL` to #{table}.#{column} - timestamp columns are set
             automatically by Active Record and allowing NULL may lead to
             inconsistencies introduced by bulk operations
+          WARN
+        elsif protection == :unvalidated
+          <<~WARN.squish
+            add `NOT NULL` to #{table}.#{column} - a CHECK constraint mentions
+            the column but isn't marked as validated in the database catalog,
+            so there's no evidence it prevents NULL values
+          WARN
+        elsif protection == :unproven
+          <<~WARN.squish
+            add `NOT NULL` to #{table}.#{column} - models validates its
+            presence but no validated CHECK constraint can be proven to reject
+            NULL (for example, an OR branch still allows it)
           WARN
         else
           "add `NOT NULL` to #{table}.#{column} - models validates its presence but it's not non-NULL in the database"
@@ -49,9 +61,11 @@ module ActiveRecordDoctor
             next if !column.null
             next if !concrete_models.all? { |model| non_null_needed?(model, column) }
             next if sti_column?(models, column.name)
-            next if not_null_check_constraint_exists?(table, column)
 
-            problem!(column: column.name, table: table)
+            protection = check_constraint_protection(table, column)
+            next if protection == :proven
+
+            problem!(column: column.name, table: table, protection: protection)
           end
         end
       end

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_record_doctor/check_constraint_proof"
+
 module ActiveRecordDoctor
   module Detectors
     # Base class for all active_record_doctor detectors.
@@ -106,7 +108,7 @@ module ActiveRecordDoctor
       end
 
       def warning(message)
-        puts(message)
+        warn("active_record_doctor warning: #{message}")
       end
 
       def connection
@@ -128,16 +130,116 @@ module ActiveRecordDoctor
         connection.columns(table_name).find { |column| column.name == column_name }
       end
 
+      # Kept for backwards compatibility with detectors that only need a
+      # boolean answer. Only a validated, provably NULL-rejecting constraint
+      # counts as protection.
       def not_null_check_constraint_exists?(table, column)
-        check_constraints(table).any? do |definition|
-          definition =~ /\A#{column.name} IS NOT NULL\z/i ||
-            definition =~ /\A#{connection.quote_column_name(column.name)} IS NOT NULL\z/i
+        check_constraint_protection(table, column) == :proven
+      end
+
+      # Describes the protection a CHECK constraint offers against NULL values
+      # in a column:
+      #
+      #   :proven       - a validated constraint can be statically proven to
+      #                   reject NULL (including AND/OR/NOT combinations).
+      #   :unvalidated  - a constraint mentioning the column exists but the
+      #                   catalog has no evidence it was validated.
+      #   :unproven     - validated constraints mention the column but none
+      #                   can be proven to reject NULL (e.g. an OR branch
+      #                   still permits it).
+      #   :absent       - no CHECK constraint mentions the column, or none
+      #                   can be inspected.
+      def check_constraint_protection(table, column)
+        constraints = check_constraints(table)
+
+        if constraints.nil?
+          # The catalog cannot be inspected on this Rails/database
+          # combination. Retain the historical single-expression reading so
+          # behavior does not regress, and explain why richer detection is
+          # unavailable.
+          warning(
+            "CHECK constraints on #{table} cannot be inspected on this " \
+            "Active Record/database combination; falling back to matching " \
+            "`#{column.name} IS NOT NULL` expressions only"
+          )
+          return legacy_not_null_check_constraint?(table, column) ? :proven : :absent
+        end
+
+        matching = constraints.select do |constraint|
+          expression_mentions_column?(constraint.expression, column.name)
+        end
+        return :absent if matching.empty?
+
+        validated = matching.select(&:validated?)
+        # If any matching constraint is not validated then there is no
+        # catalog-wide evidence that NULL is rejected, even when other
+        # constraints happen to be validated.
+        return :unvalidated if validated.length != matching.length
+
+        if validated.any? { |constraint| proven_not_null?(constraint.expression, column.name) }
+          :proven
+        else
+          :unproven
         end
       end
 
+      # Returns CheckConstraint-like objects, or nil when the current
+      # Active Record/database combination exposes no usable CHECK catalog.
       def check_constraints(table_name)
         if connection.supports_check_constraints?
-          connection.check_constraints(table_name).select(&:validated?).map(&:expression)
+          connection.check_constraints(table_name).map do |constraint|
+            CheckConstraint.new(constraint.expression, constraint.validated?)
+          end
+        elsif Utils.postgresql?(connection)
+          rows =
+            connection.select_all(<<-SQL).to_a
+              SELECT pg_get_constraintdef(oid, true) AS definition, convalidated
+              FROM pg_constraint
+              WHERE contype = 'c'
+                AND conrelid = #{connection.quote(table_name)}::regclass
+            SQL
+
+          rows.map do |row|
+            expression = row["definition"][/CHECK \((.+)\)/m, 1]
+            CheckConstraint.new(expression, catalog_boolean(row["convalidated"]))
+          end
+        else
+          # We don't support this Rails/database combination yet.
+          nil
+        end
+      end
+
+      CheckConstraint = Struct.new(:expression, :validated?)
+
+      # Native catalog queries can return booleans either as real booleans or
+      # as adapter-specific strings such as "t"/"f".
+      def catalog_boolean(value)
+        value == true || value == 1 || value.to_s.casecmp?("true") || value.to_s == "t"
+      end
+
+      # Legacy reading used before catalog-backed detection existed: only the
+      # exact, single `column IS NOT NULL` expression was recognized. It stays
+      # as the fallback on platforms where no richer catalog is available.
+      def legacy_not_null_check_constraint?(table, column)
+        legacy_check_expressions(table).any? do |expression|
+          simple_not_null_expression?(expression, column.name)
+        end
+      end
+
+      def simple_not_null_expression?(expression, column_name)
+        escaped = Regexp.escape(column_name)
+        patterns = [
+          /\A#{escaped} IS NOT NULL\z/i,
+          /\A"#{escaped}" IS NOT NULL\z/i,
+          /\A`#{escaped}` IS NOT NULL\z/i,
+          /\A\[#{escaped}\] IS NOT NULL\z/i
+        ]
+        patterns.any? { |pattern| expression =~ pattern }
+      end
+
+      def legacy_check_expressions(table)
+        if connection.supports_check_constraints?
+          connection.check_constraints(table).select(&:validated?).map(&:expression)
         elsif Utils.postgresql?(connection)
           definitions =
             connection.select_values(<<-SQL)
@@ -145,14 +247,25 @@ module ActiveRecordDoctor
               FROM pg_constraint
               WHERE contype = 'c'
                 AND convalidated
-                AND conrelid = #{connection.quote(table_name)}::regclass
+                AND conrelid = #{connection.quote(table)}::regclass
             SQL
 
           definitions.map { |definition| definition[/CHECK \((.+)\)/m, 1] }
         else
-          # We don't support this Rails/database combination yet.
           []
         end
+      end
+
+      # Keep the historical single-expression fast path: the common, exact
+      # `column IS NOT NULL` form is matched cheaply first. Anything more
+      # complex goes through the static proof instead of being evaluated.
+      def proven_not_null?(expression, column_name)
+        simple_not_null_expression?(expression, column_name) ||
+          CheckConstraintProof.provably_rejects_null?(expression, column_name)
+      end
+
+      def expression_mentions_column?(expression, column_name)
+        CheckConstraintProof.mentions_column?(expression, column_name)
       end
 
       def models
