@@ -42,6 +42,16 @@ def streaming_rig(rig):
     client.file_cache_mode = original_mode
 
 
+@pytest.fixture
+def local_streaming_rig(local_rigs):
+    """A local-filesystem rig with its default client switched to streaming mode."""
+    client = local_rigs.client_class._default_client
+    original_mode = client.file_cache_mode
+    client.file_cache_mode = FileCacheMode.streaming
+    yield local_rigs
+    client.file_cache_mode = original_mode
+
+
 def _is_streaming(f) -> bool:
     """Whether an open file object is backed by a provider raw stream (vs. a cache file)."""
     if isinstance(f, io.TextIOBase):
@@ -2213,6 +2223,88 @@ def test_streaming_write_overwrite_unchanged_cloud_succeeds(streaming_rig):
             path.unlink()
         except Exception:
             pass
+
+
+def test_streaming_write_conflict_recreated_identical_object(local_streaming_rig):
+    """A delete+recreate with identical bytes keeps the size and may share a coarse
+    modification time, but the new object identity is detected: the stale stream's
+    close raises, its unconfirmed upload is aborted, and the recreated object — the
+    other writer's version — is left untouched and readable."""
+    rig = local_streaming_rig
+    path = rig.create_cloud_path("test_stream_recreate.bin")
+    path.write_bytes(b"same-bytes")
+
+    client = path.client
+    # small parts so the stale stream has unconfirmed parts on the provider when the
+    # conflict is detected at the commit boundary
+    client._multipart_part_size = 4
+    client._multipart_max_part_size = 4
+
+    try:
+        f = path.open("wb", force_overwrite_to_cloud=False)
+        f.write(b"mine-mine-mine-")
+
+        # a concurrent writer deletes and recreates the object with identical bytes
+        path.unlink()
+        path.write_bytes(b"same-bytes")
+
+        with pytest.raises(OverwriteNewerCloudError) as exc_info:
+            f.close()
+
+        # the error records the conflicting versions so a retry can inspect them
+        assert exc_info.value.expected_version is not None
+        assert exc_info.value.actual_version is not None
+        assert exc_info.value.expected_version != exc_info.value.actual_version
+        assert "expected version" in str(exc_info.value)
+
+        # the aborted upload left nothing behind, and the recreated object is intact
+        assert not client._local_upload_buffers
+        assert path.read_bytes() == b"same-bytes"
+    finally:
+        try:
+            path.unlink()
+        except Exception:
+            pass
+
+
+def test_streaming_write_no_late_writer_publishes(local_streaming_rig):
+    """Without a concurrent writer the object identity is unchanged at the commit
+    boundary, so a normal streaming write publishes."""
+    rig = local_streaming_rig
+    path = rig.create_cloud_path("test_stream_no_race.bin")
+    path.write_bytes(b"v1")
+
+    client = path.client
+    client._multipart_part_size = 4
+    client._multipart_max_part_size = 4
+
+    try:
+        with path.open("wb", force_overwrite_to_cloud=False) as f:
+            f.write(b"v2-v2-v2-v2-v2")
+        assert path.read_bytes() == b"v2-v2-v2-v2-v2"
+    finally:
+        try:
+            path.unlink()
+        except Exception:
+            pass
+
+
+def test_streaming_overwrite_check_entry_points(local_s3_rig):
+    """The declared policies keep their shapes: an explicit `force_overwrite_to_cloud=True`
+    call builds no check at all, while exclusive creation always checks — even when
+    overwriting is forced."""
+    path = local_s3_rig.create_cloud_path("test_check_entry_points.bin")
+    path.write_bytes(b"seed")
+
+    try:
+        # explicit overwrite: no check, the write always publishes
+        assert path._streaming_overwrite_check("wb", True, True) is None
+        # a plain write checks the version captured at open against the commit boundary
+        assert path._streaming_overwrite_check("wb", True, False) is not None
+        # exclusive creation never skips the check, even under forced overwrite
+        assert path._streaming_overwrite_check("xb", False, True) is not None
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def test_negative_buffering_accepted(rig):

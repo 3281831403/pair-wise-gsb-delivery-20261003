@@ -1839,16 +1839,28 @@ class CloudPath(metaclass=CloudPathMeta):
         """Build the pre-upload conflict check for a streaming write, mirroring the cached
         path's `OverwriteNewerCloudError` protection in `_upload_file_to_cloud`. Returns None
         when overwriting is forced. Exclusive creation (`x`) always checks, since a file that
-        appeared while the stream was open must raise `CloudPathFileExistsError`."""
+        appeared while the stream was open must raise `CloudPathFileExistsError`.
+
+        The check runs at the commit boundary (after the last part is uploaded, before the
+        upload is completed) and compares the object version token captured when the stream
+        was opened with the current one, so a delete+recreate with identical bytes — which
+        can keep the size and, on second-granularity backends, the modification time — is
+        still detected. When the backend provides no version token, the check falls back to
+        the modification-time comparison."""
         exclusive = "x" in mode
         if not exclusive and _force_overwrite_to_cloud(force_overwrite_to_cloud):
             return None
 
-        original_mtime = self.stat().st_mtime if exists_on_cloud else None
+        original_version: Optional[Any] = None
+        original_mtime: Optional[float] = None
+        if exists_on_cloud:
+            original_version = self.client._get_object_version(self)
+            original_mtime = self.stat().st_mtime
 
         def check() -> None:
             try:
-                stats = self.stat()
+                version = self.client._get_object_version(self)
+                mtime = self.stat().st_mtime
             except (NoStatError, CloudPathFileNotFoundError, FileNotFoundError):
                 # nothing on the cloud to conflict with
                 return
@@ -1856,12 +1868,37 @@ class CloudPath(metaclass=CloudPathMeta):
                 raise CloudPathFileExistsError(
                     f"Cannot create file ({self}): it was created while the stream was open."
                 )
-            if original_mtime is None or stats.st_mtime > original_mtime:
+            if original_mtime is None:
                 raise OverwriteNewerCloudError(
                     f"Cloud path ({self}) changed while it was open for streaming write, "
                     f"but is being requested to be overwritten on close. Either (1) pass "
                     f"`force_overwrite_to_cloud=True` to overwrite; or (2) set env var "
-                    f"CLOUDPATHLIB_FORCE_OVERWRITE_TO_CLOUD=1."
+                    f"CLOUDPATHLIB_FORCE_OVERWRITE_TO_CLOUD=1.",
+                    expected_version=original_version,
+                    actual_version=version,
+                )
+            if (
+                original_version is not None
+                and version is not None
+                and version != original_version
+            ):
+                raise OverwriteNewerCloudError(
+                    f"Cloud path ({self}) changed while it was open for streaming write "
+                    f"(expected version {original_version!r}, found version {version!r}), "
+                    f"but is being requested to be overwritten on close. Either (1) pass "
+                    f"`force_overwrite_to_cloud=True` to overwrite; or (2) set env var "
+                    f"CLOUDPATHLIB_FORCE_OVERWRITE_TO_CLOUD=1.",
+                    expected_version=original_version,
+                    actual_version=version,
+                )
+            if mtime > original_mtime:
+                raise OverwriteNewerCloudError(
+                    f"Cloud path ({self}) has a newer modification time than when it was "
+                    f"opened for streaming write, but is being requested to be overwritten "
+                    f"on close. Either (1) pass `force_overwrite_to_cloud=True` to "
+                    f"overwrite; or (2) set env var CLOUDPATHLIB_FORCE_OVERWRITE_TO_CLOUD=1.",
+                    expected_version=original_version,
+                    actual_version=version,
                 )
 
         return check

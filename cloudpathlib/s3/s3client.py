@@ -7,7 +7,7 @@ from ..client import Client, _UploadPart, register_client_class
 from ..cloud_io import _CloudMultipartStorageRaw
 from ..cloudpath import implementation_registry
 from ..enums import FileCacheMode
-from ..exceptions import CloudPathException, CloudPathFileNotFoundError
+from ..exceptions import CloudPathException, CloudPathFileNotFoundError, NoStatError
 from .s3path import S3Path
 
 try:
@@ -169,9 +169,26 @@ class S3Client(Client):
             "last_modified": data["LastModified"],
             "size": data["ContentLength"],
             "etag": data.get("ETag", None),
+            "version_id": data.get("VersionId", None),
             "content_type": data.get("ContentType", None),
             "extra": data["Metadata"],
         }
+
+    def _get_object_version(self, cloud_path: S3Path) -> Tuple[Any, Any]:
+        try:
+            meta = self._get_metadata(cloud_path)
+        except self.client.exceptions.ClientError as error:
+            # head_object returns a 404 (not NoSuchKey) for a missing key; let other errors raise
+            error_info = error.response.get("Error", {})
+            status_code = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if error_info.get("Code") in ("404", "NoSuchKey") or status_code == 404:
+                raise NoStatError(
+                    f"No stats available for {cloud_path}; it may be a directory or not exist."
+                ) from None
+            raise
+        # VersionId is only returned for versioned buckets; the etag still changes with
+        # every content change
+        return (meta.get("version_id"), meta.get("etag"))
 
     def _download_file(self, cloud_path: S3Path, local_path: Union[str, os.PathLike]) -> Path:
         local_path = Path(local_path)

@@ -71,7 +71,7 @@ def test_get_metadata_uses_head_object(s3_rig):
 
     head_object.assert_called_once()
     object_summary.assert_not_called()
-    assert set(meta) == {"last_modified", "size", "etag", "content_type", "extra"}
+    assert set(meta) == {"last_modified", "size", "etag", "version_id", "content_type", "extra"}
 
 
 def _download_with_threads(s3_rig, tmp_path, use_threads, pid_queue, start_event):

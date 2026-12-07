@@ -23,7 +23,7 @@ from ..env import MiB
 from ..cloud_io import _CloudMultipartStorageRaw
 from ..cloudpath import implementation_registry
 from ..enums import FileCacheMode
-from ..exceptions import CloudPathFileNotFoundError, MissingCredentialsError
+from ..exceptions import CloudPathFileNotFoundError, MissingCredentialsError, NoStatError
 from .azblobpath import AzureBlobPath
 
 try:
@@ -279,6 +279,16 @@ class AzureBlobClient(Client):
             properties["content_type"] = properties.content_settings.content_type
 
         return properties
+
+    def _get_object_version(self, cloud_path: AzureBlobPath) -> Any:
+        try:
+            meta = self._get_metadata(cloud_path)
+        except ResourceNotFoundError:
+            raise NoStatError(
+                f"No stats available for {cloud_path}; it may be a directory or not exist."
+            ) from None
+        # the etag changes on every write, even a recreate with identical bytes
+        return meta.get("etag")
 
     @staticmethod
     def _partial_filename(local_path) -> Path:

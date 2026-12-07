@@ -210,6 +210,16 @@ class LocalClient(Client):
             )
         )
 
+    def _get_object_version(self, cloud_path: "LocalPath") -> Tuple[int, int, int]:
+        local_path = self._cloud_path_to_local(cloud_path)
+        try:
+            stat_result = local_path.stat()
+        except FileNotFoundError:
+            raise CloudPathFileNotFoundError(f"File not found: {cloud_path}") from None
+        # a delete+recreate with identical bytes keeps the size and may share a coarse
+        # mtime, but the new file has its own identity
+        return (stat_result.st_dev, stat_result.st_ino, stat_result.st_ctime_ns)
+
     def _touch(self, cloud_path: "LocalPath", exist_ok: bool = True) -> None:
         local_storage_path = self._cloud_path_to_local(cloud_path)
         if local_storage_path.exists() and not exist_ok:

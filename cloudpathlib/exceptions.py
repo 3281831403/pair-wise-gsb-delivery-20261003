@@ -86,7 +86,25 @@ class OverwriteDirtyFileError(CloudPathException):
 
 
 class OverwriteNewerCloudError(CloudPathException):
-    pass
+    """A write was refused because the cloud object changed underneath it.
+
+    For streaming writes, ``expected_version`` and ``actual_version`` carry the object
+    version tokens read when the stream was opened and at the commit boundary, so a
+    caller can inspect the conflicting versions before retrying. They are ``None`` when
+    the backend provides no version identity or the check fell back to modification
+    times only.
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        expected_version: object = None,
+        actual_version: object = None,
+    ) -> None:
+        super().__init__(message)
+        self.expected_version = expected_version
+        self.actual_version = actual_version
 
 
 class OverwriteNewerLocalError(CloudPathException):

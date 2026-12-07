@@ -21,7 +21,7 @@ from ..client import Client, _UploadPart, register_client_class
 from ..cloud_io import _CloudMultipartStorageRaw
 from ..cloudpath import implementation_registry
 from ..enums import FileCacheMode
-from ..exceptions import CloudPathFileNotFoundError, CloudPathNotImplementedError
+from ..exceptions import CloudPathFileNotFoundError, CloudPathNotImplementedError, NoStatError
 from .gspath import GSPath
 
 try:
@@ -204,11 +204,21 @@ class GSClient(Client):
         else:
             return {
                 "etag": blob.etag,
+                "generation": blob.generation,
                 "size": blob.size,
                 "updated": blob.updated,
                 "content_type": blob.content_type,
                 "md5_hash": blob.md5_hash,
             }
+
+    def _get_object_version(self, cloud_path: GSPath) -> Tuple[Any, Any]:
+        meta = self._get_metadata(cloud_path)
+        if meta is None:
+            raise NoStatError(
+                f"No stats available for {cloud_path}; it may be a directory or not exist."
+            )
+        # the generation changes on every rewrite, even a recreate with identical bytes
+        return (meta.get("generation"), meta.get("etag"))
 
     def _download_file(self, cloud_path: GSPath, local_path: Union[str, os.PathLike]) -> Path:
         bucket = self.client.bucket(cloud_path.bucket)

@@ -857,6 +857,10 @@ def _rig_union(union_name, rig_names):
 azure_rigs = _rig_union("azure_rigs", ["azure", "azure_gen2"])
 
 
+# local-filesystem backends, which share LocalClient's file-identity object versions
+local_rigs = _rig_union("local_rigs", ["local_azure", "local_gs", "local_s3"])
+
+
 rig = _rig_union("rig", ALL_RIGS)
 
 # run some s3-specific tests on custom s3 (ceph, minio, etc.) and aws s3

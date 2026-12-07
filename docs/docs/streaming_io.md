@@ -131,6 +131,12 @@ Details of a streamed write:
   cached mode: when the object changed while the stream was open and overwriting is not
   forced, `close()` raises `OverwriteNewerCloudError`. An `x` mode stream raises
   `CloudPathFileExistsError` if the object appeared while it was open, whatever the flag.
+  The check runs at the commit boundary (after the last part is uploaded, before the
+  upload is completed) and compares the object's version token — a file identity, S3
+  version ID/etag, GCS generation, or Azure etag, depending on the backend — so even a
+  delete-and-recreate with identical bytes is detected; backends without a version token
+  fall back to the modification time. The error's `expected_version` and
+  `actual_version` attributes carry the conflicting tokens for inspection before a retry.
 - The content type is guessed from the object name with the client's
   `content_type_method`, exactly as for cached uploads.
 - HTTP servers have no multipart upload, so an HTTP write is one request on `close()`;

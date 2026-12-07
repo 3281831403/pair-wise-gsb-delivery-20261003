@@ -173,6 +173,12 @@ class MockBlob:
         return "etag"
 
     @property
+    def generation(self):
+        # real generations are microsecond timestamps that change on every rewrite
+        path = self.bucket / self.name
+        return path.stat().st_mtime_ns // 1000
+
+    @property
     def md5_hash(self):
         return os.environ.get("MOCK_EXPECTED_MD5_HASH", "md5_hash")
 

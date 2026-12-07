@@ -268,6 +268,17 @@ class Client(abc.ABC, Generic[BoundedCloudPath]):
         except NoStatError as e:
             raise CloudPathFileNotFoundError(f"Object not found: {cloud_path}") from e
 
+    def _get_object_version(self, cloud_path: BoundedCloudPath) -> Optional[Any]:
+        """Opaque token identifying the object's current version, or None when the
+        backend offers no identity beyond its (possibly second-granularity) mtime.
+
+        The streaming-write conflict check compares the token read when the stream was
+        opened with the one read at the commit boundary, so an object that was deleted
+        and recreated with identical bytes is still detected. Implementations raise the
+        same not-found errors as `CloudPath.stat` when the object does not exist.
+        """
+        return None
+
     def _initiate_multipart_upload(self, cloud_path: BoundedCloudPath) -> str:
         """Start a multipart upload."""
         raise NotImplementedError(
