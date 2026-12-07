@@ -6,6 +6,15 @@ Release Notes
 v6.1.1
 ------
 
+Features:
+
+* Add :meth:`~pynamodb.models.Model.resumable_batch_write` and the :mod:`pynamodb.batch` module. The new
+  :class:`~pynamodb.batch.ResumableBatchWrite` keeps a durable :class:`~pynamodb.batch.BatchWriteState` of every
+  operation, so confirmed items are never resent, interrupted reads leave operations ``IN_FLIGHT`` with a local
+  record of what was actually sent, and explicitly unprocessed items retain their original evidence and can be
+  resubmitted without regenerating payloads. The legacy :meth:`~pynamodb.models.Model.batch_write` behavior is
+  unchanged.
+
 Fixes:
 
 * Allow :py:class:`~enum.Enum` instances as attribute defaults (:pr:`1302`)

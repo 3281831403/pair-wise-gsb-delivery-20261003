@@ -42,6 +42,45 @@ Here is an example using a context manager for a bulk write operation:
         for item in items:
             batch.save(item)
 
+Resumable Batch Writes
+^^^^^^^^^^^^^^^^^^^^^^
+
+:meth:`~pynamodb.models.Model.batch_write` clears its pending queue before each request and only remembers the
+last set of unprocessed items. If a response cannot be read, or if the process stops mid-batch, there is no durable
+record of which operations actually succeeded.
+
+:meth:`~pynamodb.models.Model.resumable_batch_write` returns a :class:`~pynamodb.batch.ResumableBatchWrite` that
+keeps an inspectable :class:`~pynamodb.batch.BatchWriteState`. Every operation is tracked through an explicit
+:class:`~pynamodb.batch.BatchOperationStatus`:
+
+* ``PENDING`` operations have never been sent.
+* ``IN_FLIGHT`` operations were sent, but their response was never read.
+* ``CONFIRMED`` operations were processed by DynamoDB and are never sent again.
+* ``UNPROCESSED`` operations were explicitly rejected by DynamoDB, and the raw ``UnprocessedItems`` entry is kept
+  as evidence in :attr:`~pynamodb.batch.BatchWriteState.unprocessed_items`.
+
+Confirmed operations never move backwards and are never resent. When something remains unresolved, persist the
+state and continue the same logical batch later. Unprocessed items are resubmitted using the original evidence;
+the pending payloads are not regenerated when a response is read.
+
+.. code-block:: python
+
+    with Thread.resumable_batch_write() as batch:
+        batch.save(thread_a)
+        batch.save(thread_b)
+
+    state = batch.state
+    if not state.is_settled:
+        # Persist ``state`` somewhere durable, then continue the same batch.
+        Thread.resumable_batch_write(state=state).resubmit()
+
+The transport is abstracted behind an executor protocol. The default
+:class:`~pynamodb.batch.TableConnectionBatchWriteExecutor` records every request it actually sent in
+``batch.executor.sent_requests``, providing a local audit trail of the operations that were dispatched.
+
+The legacy :meth:`~pynamodb.models.Model.batch_write` behavior (automatic commits, retries, and errors) is
+unchanged; the two writers do not share state.
+
 Batch Gets
 ^^^^^^^^^^
 

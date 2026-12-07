@@ -18,6 +18,7 @@ from typing import Mapping
 from typing import Optional
 from typing import Sequence
 from typing import Text
+from typing import TYPE_CHECKING
 from typing import Tuple
 from typing import Type
 from typing import TypeVar
@@ -31,6 +32,11 @@ if sys.version_info >= (3, 8):
     from typing import Protocol
 else:
     from typing_extensions import Protocol
+
+if TYPE_CHECKING:
+    from pynamodb.batch import BatchWriteExecutorProtocol
+    from pynamodb.batch import BatchWriteState
+    from pynamodb.batch import ResumableBatchWrite
 
 from pynamodb.expressions.update import Action
 from pynamodb.exceptions import DoesNotExist, TableDoesNotExist, TableError, InvalidStateError, PutError, \
@@ -393,6 +399,38 @@ class Model(AttributeContainer, metaclass=MetaModel):
                             (whether successful or not).
         """
         return BatchWrite(cls, auto_commit=auto_commit)
+
+    @classmethod
+    def resumable_batch_write(
+        cls: Type[_T],
+        auto_commit: bool = True,
+        *,
+        state: Optional['BatchWriteState'] = None,
+        executor: Optional['BatchWriteExecutorProtocol'] = None,
+    ) -> 'ResumableBatchWrite[_T]':
+        """
+        Returns a resumable batch write context manager.
+
+        Unlike :meth:`batch_write`, the returned writer keeps a durable
+        record of every operation's real progress in a
+        :class:`~pynamodb.batch.BatchWriteState`. Confirmed operations are
+        never resent; in-flight and explicitly unprocessed operations can be
+        continued with :meth:`~pynamodb.batch.ResumableBatchWrite.resubmit`
+        without rebuilding the request payloads.
+
+        :param auto_commit: If true, pending writes are committed incrementally
+                            as the DynamoDB item count limit is reached.
+        :param state: An optional previously saved state to resume. When omitted,
+                      a fresh state is created.
+        :param executor: An optional transport, primarily useful for testing.
+        """
+        from pynamodb.batch import ResumableBatchWrite
+        return ResumableBatchWrite(
+            cls,
+            auto_commit=auto_commit,
+            state=state,
+            executor=executor,
+        )
 
     def delete(self, condition: Optional[Condition] = None, *, add_version_condition: bool = True) -> Any:
         """
