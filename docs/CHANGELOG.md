@@ -1,3 +1,14 @@
+# Next version
+
+* Enhancement: `mismatched_foreign_key_type` now checks composite foreign keys
+  by pairing columns in the order stored in the constraint. Each pair keeps its
+  constraint, connection and resolved source/target columns and is classified
+  independently using type evidence confirmed by the current adapter. Integer
+  aliases and resolvable PostgreSQL domains are handled explicitly; pairs with
+  missing catalog or domain evidence remain unverified while confirmed
+  mismatches are still reported through the existing `ignore_tables` and
+  `ignore_columns` entry points.
+
 # Version 2.1.0
 
 * New detector: `unused_tables` detects tables that are not referenced by any

@@ -614,12 +614,23 @@ The output of the command looks like this:
 companies.user_id references a column of a different type - foreign keys should be of the same type as the referenced column
 ```
 
+Composite (multi-column) foreign keys are also checked. Their source and target
+columns are paired in the order stored in the constraint, never by sorting
+column names, and every pair is evaluated independently. A mismatch in one
+position is reported with that pair's own source and target columns and types.
+Integer aliases that represent the same adapter storage type are considered
+equivalent. PostgreSQL domains are resolved through the connection that owns
+the column when the catalog exposes enough base-type and constraint evidence;
+if a pair's type evidence is incomplete, it is retained as unverified rather
+than guessed, while other pairs with confirmed types are still checked.
+
 Supported configuration options:
 
 - `enabled` - set to `false` to disable the detector altogether
 - `ignore_tables` - tables whose foreign keys should not be checked.
 - `ignore_columns` - foreign keys, written as table.column, that should not be
-  checked.
+  checked. For a composite foreign key, each source column is matched as
+  `table.column`, so ignoring one column skips only its position-aligned pair.
 
 ### Detecting Tables Without Primary Keys
 

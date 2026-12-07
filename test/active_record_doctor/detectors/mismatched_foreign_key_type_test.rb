@@ -120,4 +120,106 @@ class ActiveRecordDoctor::Detectors::MismatchedForeignKeyTypeTest < Minitest::Te
 
     refute_problems
   end
+
+  def test_composite_foreign_key_pairs_follow_constraint_order
+    require_foreign_keys_of_different_type!
+
+    # The constraint order is (tenant_z, user_a) -> (tenant_id, id).
+    # Alphabetical ordering would cross the pairs because "id" sorts before
+    # "tenant_id" while "tenant_z" sorts before "user_a", pairing the narrow
+    # source column with the integer target and vice versa. Only the pair in
+    # the actual constraint order (user_a smallint -> id bigint) is incompatible.
+    Context.create_table(:users, id: false) do |t|
+      t.bigint :id
+      t.integer :tenant_id
+      t.index [:tenant_id, :id], unique: true, name: "index_users_on_tenant_id_and_id"
+    end
+    Context.create_table(:members) do |t|
+      t.integer :tenant_z
+      t.column :user_a, :smallint
+      t.foreign_key :users,
+        column: [:tenant_z, :user_a],
+        primary_key: [:tenant_id, :id],
+        name: "members_tenant_composite_fk"
+    end
+
+    assert_problems(<<~OUTPUT)
+      members.user_a is a foreign key of type smallint and references users.id of type bigint - foreign keys should be of the same type as the referenced column
+    OUTPUT
+  end
+
+  def test_matched_composite_foreign_key_is_not_reported
+    Context.create_table(:users, id: false) do |t|
+      t.bigint :id
+      t.integer :tenant_id
+      t.index [:tenant_id, :id], unique: true, name: "index_users_on_tenant_id_and_id"
+    end
+    Context.create_table(:members) do |t|
+      t.integer :tenant_z
+      t.bigint :user_id
+      t.foreign_key :users,
+        column: [:tenant_z, :user_id],
+        primary_key: [:tenant_id, :id],
+        name: "members_tenant_composite_fk"
+    end
+
+    refute_problems
+  end
+
+  def test_composite_foreign_key_reports_each_mismatched_pair
+    require_foreign_keys_of_different_type!
+
+    Context.create_table(:users, id: false) do |t|
+      t.bigint :id
+      t.integer :tenant_id
+      t.index [:tenant_id, :id], unique: true, name: "index_users_on_tenant_id_and_id"
+    end
+    Context.create_table(:members) do |t|
+      t.bigint :tenant_z
+      t.column :user_a, :smallint
+      t.foreign_key :users,
+        column: [:tenant_z, :user_a],
+        primary_key: [:tenant_id, :id],
+        name: "members_tenant_composite_fk"
+    end
+
+    if sqlite?
+      assert_problems(<<~OUTPUT)
+        members.tenant_z is a foreign key of type bigint and references users.tenant_id of type INTEGER - foreign keys should be of the same type as the referenced column
+        members.user_a is a foreign key of type smallint and references users.id of type bigint - foreign keys should be of the same type as the referenced column
+      OUTPUT
+    else
+      assert_problems(<<~OUTPUT)
+        members.tenant_z is a foreign key of type bigint and references users.tenant_id of type integer - foreign keys should be of the same type as the referenced column
+        members.user_a is a foreign key of type smallint and references users.id of type bigint - foreign keys should be of the same type as the referenced column
+      OUTPUT
+    end
+  end
+
+  def test_config_ignore_columns_applies_to_each_composite_pair
+    require_foreign_keys_of_different_type!
+
+    Context.create_table(:users, id: false) do |t|
+      t.bigint :id
+      t.integer :tenant_id
+      t.index [:tenant_id, :id], unique: true, name: "index_users_on_tenant_id_and_id"
+    end
+    Context.create_table(:members) do |t|
+      t.integer :tenant_z
+      t.column :user_a, :smallint
+      t.foreign_key :users,
+        column: [:tenant_z, :user_a],
+        primary_key: [:tenant_id, :id],
+        name: "members_tenant_composite_fk"
+    end
+
+    config_file(<<-CONFIG)
+      ActiveRecordDoctor.configure do |config|
+        config.detector :mismatched_foreign_key_type,
+          ignore_columns: ["members.user_a"]
+      end
+    CONFIG
+
+    refute_problems
+  end
 end
