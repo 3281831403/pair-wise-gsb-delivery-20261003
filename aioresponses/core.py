@@ -38,9 +38,11 @@ from packaging.version import Version
 from .compat import (
     URL,
     Pattern,
+    get_ordered_query_params,
     stream_reader_factory,
     merge_params,
     normalize_url,
+    pop_ordered_query_params,
     AIOHTTP_VERSION,
 )
 
@@ -83,12 +85,18 @@ class RequestMatch(object):
                  timeout: bool = False,
                  repeat: Union[bool, int] = False,
                  reason: Optional[str] = None,
-                 callback: Optional[Callable] = None):
+                 callback: Optional[Callable] = None,
+                 ordered_query_params: Any = None):
+        self.ordered_query_params = get_ordered_query_params(
+            ordered_query_params
+        )
         if isinstance(url, Pattern):
             self.url_or_pattern = url
             self.match_func = self.match_regexp
         else:
-            self.url_or_pattern = normalize_url(url)
+            self.url_or_pattern = normalize_url(
+                url, self.ordered_query_params
+            )
             self.match_func = self.match_str
         self.method = method.lower()
         self.status = status
@@ -115,10 +123,13 @@ class RequestMatch(object):
         self.callback = callback
 
     def match_str(self, url: URL) -> bool:
-        return self.url_or_pattern == url
+        return self.url_or_pattern == normalize_url(
+            url, self.ordered_query_params
+        )
 
     def match_regexp(self, url: URL) -> bool:
         # This method is used if and only if self.url_or_pattern is a pattern.
+        url = normalize_url(url, self.ordered_query_params)
         return bool(
             self.url_or_pattern.match(str(url))  # type:ignore[union-attr]
         )
@@ -257,10 +268,14 @@ class aioresponses(object):
         self._param = kwargs.pop('param', None)
         self._passthrough = kwargs.pop('passthrough', [])
         self.passthrough_unmatched = kwargs.pop('passthrough_unmatched', False)
+        self._ordered_query_params = pop_ordered_query_params(kwargs)
         self.patcher = patch('aiohttp.client.ClientSession._request',
                              side_effect=self._request_mock,
                              autospec=True)
         self.requests = {}
+        self._request_metadata: Dict[
+            Tuple[str, URL], List[Tuple[URL, Union[bool, frozenset]]]
+        ] = {}
 
     def __enter__(self) -> 'aioresponses':
         self.start()
@@ -339,7 +354,26 @@ class aioresponses(object):
             repeat: Union[bool, int] = False,
             timeout: bool = False,
             reason: Optional[str] = None,
-            callback: Optional[Callable] = None) -> None:
+            callback: Optional[Callable] = None,
+            ordered_query_params: Any = None,
+            **kwargs: Any) -> None:
+
+        if ordered_query_params is not None:
+            pop_ordered_query_params(kwargs)
+            ordered_query_params = get_ordered_query_params(
+                ordered_query_params
+            )
+        else:
+            ordered_query_params = pop_ordered_query_params(
+                kwargs, self._ordered_query_params
+            )
+
+        if kwargs:
+            unexpected = next(iter(kwargs))
+            raise TypeError(
+                "add() got an unexpected keyword argument "
+                f"'{unexpected}'"
+            )
 
         self._matches[str(uuid4())] = (RequestMatch(
             url,
@@ -355,6 +389,7 @@ class aioresponses(object):
             timeout=timeout,
             reason=reason,
             callback=callback,
+            ordered_query_params=ordered_query_params,
         ))
 
     def _format_call_signature(self, *args, **kwargs) -> str:
@@ -372,6 +407,26 @@ class aioresponses(object):
             formatted_args += kwargs_string
 
         return message % formatted_args
+
+    def _find_request_keys(
+        self, method: str, url: URL
+    ) -> List[Tuple[str, URL]]:
+        method = method.upper()
+        found = []
+        for key in self.requests:
+            if key[0] != method:
+                continue
+            metadata = self._request_metadata.get(key)
+            if metadata:
+                for actual_url, ordered_query_params in metadata:
+                    if normalize_url(
+                        url, ordered_query_params
+                    ) == key[1]:
+                        found.append(key)
+                        break
+            elif normalize_url(url) == key[1]:
+                found.append(key)
+        return found
 
     def assert_not_called(self):
         """assert that the mock was never called.
@@ -410,13 +465,16 @@ class aioresponses(object):
                            **kwargs: Any):
         """Assert that the last call was made with the specified arguments."""
 
-        url = normalize_url(merge_params(url, kwargs.get('params')))
+        pop_ordered_query_params(kwargs)
+        merged_url = merge_params(url, kwargs.get('params'))
         method = method.upper()
-        key = (method, url)
+        keys = self._find_request_keys(method, merged_url)
 
-        if not self.requests.get(key):
+        if not keys:
+            url = normalize_url(merged_url)
             raise AssertionError(f'{self._format_call_signature(url, method=method, *args, **kwargs)} call not found')
 
+        key = keys[-1]
         actual = self.requests[key][-1]
         expected = self._build_request_call(method, *args, **kwargs)
 
@@ -437,13 +495,13 @@ class aioresponses(object):
         The assert passes if the mock has *ever* been called, unlike
         `assert_called_with` and `assert_called_once_with` that only pass if
         the call is the most recent one."""
-        url = normalize_url(merge_params(url, kwargs.get('params')))
+        pop_ordered_query_params(kwargs)
+        merged_url = merge_params(url, kwargs.get('params'))
         method = method.upper()
-        key = (method, url)
+        keys = self._find_request_keys(method, merged_url)
 
-        try:
-            self.requests[key]
-        except KeyError:
+        if not keys:
+            url = normalize_url(merged_url)
             expected_string = self._format_call_signature(
                 url, method=method, *args, **kwargs
             )
@@ -518,6 +576,22 @@ class aioresponses(object):
         response._history = tuple(history)
         return response
 
+    def _request_tracking_key(
+        self, method: str, url: URL
+    ) -> Tuple[Tuple[str, URL], Union[bool, frozenset]]:
+        for matcher in self._matches.values():
+            if matcher.match(method, url):
+                return (
+                    (method, normalize_url(
+                        url, matcher.ordered_query_params
+                    )),
+                    matcher.ordered_query_params,
+                )
+        return (
+            (method, normalize_url(url, self._ordered_query_params)),
+            self._ordered_query_params,
+        )
+
     async def _request_mock(self, orig_self: ClientSession,
                             method: str, url: 'Union[URL, str]',
                             *args: Tuple,
@@ -543,7 +617,8 @@ class aioresponses(object):
         else:
             url_origin = url
 
-        url = normalize_url(merge_params(url, kwargs.get('params')))
+        merged_url = merge_params(url, kwargs.get('params'))
+        url = normalize_url(merged_url)
         url_str = str(url)
         for prefix in self._passthrough:
             if url_str.startswith(prefix):
@@ -551,12 +626,17 @@ class aioresponses(object):
                     orig_self, method, url_origin, *args, **kwargs
                 ))
 
-        key = (method, url)
+        key, ordered_query_params = self._request_tracking_key(
+            method, merged_url
+        )
         self.requests.setdefault(key, [])
         request_call = self._build_request_call(method, *args, **kwargs)
         self.requests[key].append(request_call)
+        self._request_metadata.setdefault(key, []).append(
+            (merged_url, ordered_query_params)
+        )
 
-        response = await self.match(method, url, **kwargs)
+        response = await self.match(method, merged_url, **kwargs)
 
         if response is None:
             if self.passthrough_unmatched:

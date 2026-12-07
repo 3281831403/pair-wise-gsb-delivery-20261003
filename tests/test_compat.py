@@ -90,3 +90,50 @@ class CompatTestCase(TestCase):
         received_url = normalize_url(original_url)
         assert isinstance(received_url, URL)
         assert expected_url == str(received_url)
+
+    def test_normalize_url_preserves_ordered_query_params(self):
+        original_url = URL(
+            'http://example.com/api?part=b&tag=blue&part=a&metric=1'
+        )
+        received_url = normalize_url(
+            original_url, ordered_query_params=['part']
+        )
+        self.assertEqual(
+            str(received_url),
+            'http://example.com/api?metric=1&tag=blue&part=b&part=a',
+        )
+
+        reordered_tags_url = URL(
+            'http://example.com/api?tag=blue&part=b&metric=1&part=a'
+        )
+        self.assertEqual(
+            normalize_url(
+                reordered_tags_url, ordered_query_params=['part']
+            ),
+            received_url,
+        )
+
+    def test_normalize_url_keeps_duplicate_ordered_values(self):
+        original_url = URL(
+            'http://example.com/api?part=a&part=a&tag=blue'
+        )
+        received_url = normalize_url(
+            original_url, ordered_query_params=['part']
+        )
+        self.assertEqual(received_url.query.getall('part'), ['a', 'a'])
+        self.assertEqual(
+            str(received_url),
+            'http://example.com/api?tag=blue&part=a&part=a',
+        )
+
+    def test_normalize_url_ordered_param_representation_changes_are_equal(self):
+        encoded_url = URL(
+            'http://example.com/api?part=a%2Fb&part=a%2Fb'
+        )
+        decoded_url = URL(
+            'http://example.com/api?part=a/b&part=a/b'
+        )
+        self.assertEqual(
+            normalize_url(encoded_url, ordered_query_params=['part']),
+            normalize_url(decoded_url, ordered_query_params=['part']),
+        )

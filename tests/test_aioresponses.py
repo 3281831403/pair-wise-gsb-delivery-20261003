@@ -191,6 +191,180 @@ class AIOResponsesTestCase(AsyncTestCase):
             m.assert_called_once()
 
     @aioresponses()
+    async def test_ordered_query_params_preserve_part_order(self, m):
+        first_url = (
+            'http://example.com/ordered?part=b&tag=blue'
+            '&part=a&metric=1'
+        )
+        second_url = (
+            'http://example.com/ordered?metric=1&part=a'
+            '&tag=blue&part=b'
+        )
+        legacy_url = 'http://example.com/legacy?tag=red&tag=blue'
+
+        m.get(
+            first_url,
+            body='first',
+            status=201,
+            ordered_query_params=['part'],
+        )
+        m.get(
+            second_url,
+            body='second',
+            status=202,
+            ordered_query_params=['part'],
+        )
+        m.get(legacy_url, body='legacy', status=203)
+
+        response = await self.session.get(
+            'http://example.com/ordered?tag=blue&part=b'
+            '&metric=1&part=a'
+        )
+        self.assertEqual(response.status, 201)
+        self.assertEqual(await response.text(), 'first')
+
+        response = await self.session.get(
+            'http://example.com/ordered?part=a&tag=blue'
+            '&metric=1&part=b'
+        )
+        self.assertEqual(response.status, 202)
+        self.assertEqual(await response.text(), 'second')
+
+        response = await self.session.get(
+            'http://example.com/legacy?tag=blue&tag=red'
+        )
+        self.assertEqual(response.status, 203)
+        self.assertEqual(await response.text(), 'legacy')
+
+        first_key = (
+            'GET',
+            URL('http://example.com/ordered?metric=1&tag=blue'
+                '&part=b&part=a')
+        )
+        second_key = (
+            'GET',
+            URL('http://example.com/ordered?metric=1&tag=blue'
+                '&part=a&part=b')
+        )
+        legacy_key = (
+            'GET',
+            URL('http://example.com/legacy?tag=blue&tag=red')
+        )
+        self.assertEqual(len(m.requests[first_key]), 1)
+        self.assertEqual(len(m.requests[second_key]), 1)
+        self.assertEqual(len(m.requests[legacy_key]), 1)
+
+        m.assert_called_with(first_url)
+
+    @aioresponses()
+    async def test_ordered_query_params_use_merged_positions(self, m):
+        url = 'http://example.com/merge'
+        m.get(
+            url + '?part=b&part=a&tag=blue',
+            body='ba',
+            ordered_query_params=['part'],
+        )
+        m.get(
+            url + '?tag=blue&part=a&part=b',
+            body='ab',
+            ordered_query_params=['part'],
+        )
+
+        response = await self.session.get(
+            url + '?part=b&tag=blue',
+            params={'part': 'a'},
+        )
+        self.assertEqual(await response.text(), 'ba')
+
+        response = await self.session.get(
+            url + '?part=a&tag=blue',
+            params={'part': 'b'},
+        )
+        self.assertEqual(await response.text(), 'ab')
+
+        self.assertIn(
+            ('GET', URL('http://example.com/merge?tag=blue'
+                        '&part=b&part=a')),
+            m.requests,
+        )
+        self.assertIn(
+            ('GET', URL('http://example.com/merge?tag=blue'
+                        '&part=a&part=b')),
+            m.requests,
+        )
+
+    async def test_ordered_query_params_keep_duplicate_values(self):
+        url = 'http://example.com/duplicate?part=a&part=a&tag=blue'
+
+        with aioresponses(ordered_query_params=['part']) as m:
+            m.get(url, body='double', repeat=2)
+
+            response = await self.session.get(
+                'http://example.com/duplicate?tag=blue'
+                '&part=%61&part=a'
+            )
+            self.assertEqual(await response.text(), 'double')
+
+            response = await self.session.get(
+                'http://example.com/duplicate',
+                params=[
+                    ('part', 'a'),
+                    ('part', 'a'),
+                    ('tag', 'blue'),
+                ],
+            )
+            self.assertEqual(await response.text(), 'double')
+
+            key = (
+                'GET',
+                URL('http://example.com/duplicate?tag=blue'
+                    '&part=a&part=a'),
+            )
+            self.assertEqual(list(m.requests), [key])
+            self.assertEqual(len(m.requests[key]), 2)
+            self.assertEqual(
+                m.requests[key][0].kwargs.get('params'),
+                None,
+            )
+            self.assertEqual(
+                m.requests[key][1].kwargs['params'],
+                [('part', 'a'), ('part', 'a'), ('tag', 'blue')],
+            )
+            self.assertEqual(
+                key[1].query.getall('part'),
+                ['a', 'a'],
+            )
+
+            m.assert_called_with(
+                'http://example.com/duplicate',
+                params=[
+                    ('part', 'a'),
+                    ('part', 'a'),
+                    ('tag', 'blue'),
+                ],
+            )
+
+            m.get(
+                'http://example.com/legacy?part=a&part=b',
+                body='legacy',
+                ordered_query_params=[],
+            )
+            response = await self.session.get(
+                'http://example.com/legacy?part=b&part=a'
+            )
+            self.assertEqual(await response.text(), 'legacy')
+
+            m.get(
+                'http://example.com/single?part=a',
+                body='single',
+                ordered_query_params=['part'],
+            )
+            with self.assertRaises(ClientConnectionError):
+                await self.session.get(
+                    'http://example.com/single?part=a&part=a'
+                )
+
+    @aioresponses()
     def test_method_dont_match(self, m):
         m.get(self.url)
         with self.assertRaises(ClientConnectionError):

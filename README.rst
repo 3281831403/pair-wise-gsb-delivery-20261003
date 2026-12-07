@@ -174,6 +174,53 @@ E.g. for cases where you want to test retrying mechanisms.
 
         assert resp.status == 200
 
+**preserve the order of repeated values for selected query parameters**
+
+Query strings are normalized by sorting all parameters by default. If an
+endpoint uses the order of repeated values for particular keys, pass those
+keys through ``ordered_query_params``. Other keys keep the normal sorting
+behavior, and the URL is merged with the client's ``params`` before the
+positions are compared.
+
+.. code:: python
+
+    import asyncio
+    import aiohttp
+    from aioresponses import aioresponses
+
+    @aioresponses()
+    def test_ordered_query_example(m):
+        loop = asyncio.get_event_loop()
+        session = aiohttp.ClientSession()
+        url = 'http://example.com/api'
+
+        m.get(
+            url + '?part=b&part=a&tag=blue',
+            body='ba',
+            ordered_query_params=['part'],
+        )
+        m.get(
+            url + '?tag=blue&part=a&part=b',
+            body='ab',
+            ordered_query_params=['part'],
+        )
+
+        resp = loop.run_until_complete(
+            session.get(url + '?tag=blue&part=b&part=a')
+        )
+        assert loop.run_until_complete(resp.text()) == 'ba'
+
+        resp = loop.run_until_complete(
+            session.get(url + '?part=a&tag=blue&part=b')
+        )
+        assert loop.run_until_complete(resp.text()) == 'ab'
+
+Repeated occurrences are kept, including equal values, and minor encoding
+differences do not create separate entries in ``mocked.requests``. The
+``ordered_query_params`` option is also accepted by the ``aioresponses()``
+constructor to use the same policy as the default for every registered
+response.
+
 **allows to make redirects responses**
 
 .. code:: python
