@@ -4,6 +4,7 @@ require "redis-client"
 
 require "monitor"
 require "redis/errors"
+require "redis/watch"
 require "redis/commands"
 
 class Redis
@@ -75,6 +76,7 @@ class Redis
   # @return [Redis] a new client instance
   def initialize(options = {})
     @monitor = Monitor.new
+    @watch_registry = Watch::Registry.new(self)
     @options = options.dup
     @options[:reconnect_attempts] = 1 unless @options.key?(:reconnect_attempts)
     if ENV["REDIS_URL"] && SERVER_URL_OPTIONS.none? { |o| @options.key?(o) }
@@ -112,6 +114,7 @@ class Redis
 
   # Disconnect the client as quickly and silently as possible.
   def close
+    @watch_registry.connection_lost!("connection closed")
     @client.close
     @subscription_client&.close
   end
@@ -126,6 +129,7 @@ class Redis
   end
 
   def pipelined(exception: true)
+    @watch_registry.ensure_commit_allowed!
     synchronize do |client|
       client.pipelined(exception: exception) do |raw_pipeline|
         yield PipelinedConnection.new(raw_pipeline, client: client, exception: exception)
@@ -139,6 +143,33 @@ class Redis
   def id
     @client.id || @client.server_url
   end
+
+  # The state of the current WATCH scope (or the most recent one, if no watch is active).
+  # The returned object is read-only from the caller's point of view; use #revalidate! or
+  # pass a block to #revalidate_watch when a fresh read is required.
+  def watch_state
+    @watch_registry.state
+  end
+
+  def watch_status
+    @watch_registry.state.status
+  end
+
+  # Alias for the aggregate state. `#current` gives the innermost Scope.
+  def watch_scope
+    @watch_registry.state
+  end
+
+  alias current_watch watch_state
+
+  # Re-WATCH the keys of the current outer scope and run the block while they are watched.
+  # This is the explicit "read it again" action for a scope in needs_revalidation. If the
+  # block raises, the scope remains invalidated/needs_revalidation.
+  def revalidate_watch(&block)
+    @watch_registry.state.revalidate!(&block)
+  end
+
+  alias revalidate_watch! revalidate_watch
 
   def inspect
     "#<Redis client v#{Redis::VERSION} for #{id}>"
@@ -250,9 +281,15 @@ class Redis
   def synchronize
     @monitor.synchronize do
       with_protocol_fallback do
-        yield(@client)
+        client = @client
+        @watch_registry.check_client!(client)
+        yield(client)
       end
     end
+  end
+
+  def watch_registry
+    @watch_registry
   end
 
   def send_command(command, &block)

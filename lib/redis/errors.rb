@@ -64,4 +64,24 @@ class Redis
 
   class SubscriptionError < BaseError
   end
+
+  # Raised when a write path would use values protected by a WATCH scope whose state is no
+  # longer safe to rely on (it was invalidated by a connection change, or a nested scope
+  # had to release keys and the outer values must be read again).
+  class WatchSecurityError < BaseError
+    attr_reader :state
+
+    def initialize(message = nil, state: nil)
+      super(message)
+      @state = state
+    end
+  end
+
+  # Aliases kept for callers that describe the failure by its cause rather than by the
+  # class of the state it protects.
+  WatchScopeError = WatchSecurityError
+  WatchStateError = WatchSecurityError
+  WatchInvalidatedError = WatchSecurityError
+  WatchRevalidationError = WatchSecurityError
+  WatchAbortedError = WatchSecurityError
 end
