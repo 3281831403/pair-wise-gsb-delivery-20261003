@@ -34,6 +34,8 @@ from . import __about__, constants, exceptions, portalocker
 from .utils import (
     BoundedSemaphore,
     Lock,
+    MultiSlotAcquisition,
+    MultiSlotResult,
     NamedBoundedSemaphore,
     PidFileLock,
     RLock,
@@ -138,6 +140,8 @@ __all__ = [
     'LockException',
     'LockFlags',
     'LockLostError',
+    'MultiSlotAcquisition',
+    'MultiSlotResult',
     'NamedBoundedSemaphore',
     'PidFileLock',
     'RLock',

@@ -216,13 +216,21 @@ class AlreadyLocked(LockException):
     does not discover or fill this in by itself.
     """
 
+    request_id: str | None = None
+    """The multi-slot request this failure belongs to, when applicable."""
+
+    result: typing.Any | None = None
+    """The detailed acquisition result attached to a multi-slot failure."""
+
     def __init__(
         self,
         *args: typing.Any,
         holder_pid: int | None = None,
+        request_id: str | None = None,
+        result: typing.Any | None = None,
         **kwargs: typing.Any,
     ) -> None:
-        """Initialise like `BaseLockException`, plus record `holder_pid`.
+        """Initialise like `BaseLockException`, plus lock-owner evidence.
 
         Args:
             *args: Forwarded to `BaseLockException.__init__`.
@@ -231,10 +239,38 @@ class AlreadyLocked(LockException):
                 `strerror`, `BaseLockException` has no equivalent
                 attribute, so this is the one addition `AlreadyLocked`
                 makes over its base initialiser.
+            request_id: The caller-visible identifier of a failed
+                multi-slot acquisition, if one was made.
+            result: The detailed multi-slot result, including the slots
+                attempted, retained and already returned.
             **kwargs: Forwarded to `BaseLockException.__init__`.
         """
         super().__init__(*args, **kwargs)
         self.holder_pid = holder_pid
+        self.request_id = request_id
+        self.result = result
+        self.acquired = tuple(
+            getattr(result, 'acquired', ()) if result is not None else ()
+        )
+        self.released = tuple(
+            getattr(result, 'released', ()) if result is not None else ()
+        )
+        self.retained = self.acquired
+        self.has_evidence = bool(self.acquired)
+
+    def __reduce__(
+        self,
+    ) -> tuple[
+        type['AlreadyLocked'],
+        tuple[typing.Any, ...],
+        dict[str, typing.Any],
+    ]:
+        """Pickle owner and request evidence without live lock objects."""
+        callable, args, state = super().__reduce__()
+        for name in ('acquired', 'released', 'retained'):
+            state[name] = ()
+        state['has_evidence'] = False
+        return typing.cast('type[AlreadyLocked]', callable), args, state
 
 
 class LockLostError(LockException):

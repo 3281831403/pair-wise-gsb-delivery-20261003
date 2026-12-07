@@ -147,7 +147,11 @@ Guarantees:
   (the default) and returns ``None`` with ``fail_when_locked=False``.
   Both are divergences kept as they have behaved since 3.2.0, so check
   the return value when you pass ``fail_when_locked=False``.
-- `BoundedSemaphore.release` only unlocks the held slot. The lock files
+- `BoundedSemaphore.acquire_many` requests a complete set atomically. It
+  tries every candidate without blocking, gives back any partial set
+  before retrying or returning, and publishes the set only when all
+  requested slots are held.
+- `BoundedSemaphore.release` unlocks every slot the instance holds. The lock files
   themselves stay on disk so the same slots can be reused later.
 
 Costs:
@@ -173,6 +177,42 @@ Costs:
 >>> with semaphore as lock:
 ...     lock is not None
 True
+
+Multi-slot requests
+^^^^^^^^^^^^^^^^^^^
+
+Use ``acquire_many`` when a unit of work needs several slots at once,
+rather than taking them one call at a time::
+
+    semaphore = portalocker.NamedBoundedSemaphore(
+        2, name='maintenance', directory='private-path'
+    )
+    result = semaphore.acquire_many(2, request_id='maintenance-42')
+
+Each call is all-or-nothing. If a sweep locks one slot but cannot lock
+the next, that partial set is released before the next attempt. The
+complete set is published only when every requested slot is held, so two
+claimants can never each keep half a set while waiting forever for the
+other. ``try_lock_many`` performs exactly one such non-blocking sweep.
+
+Both methods return a `MultiSlotAcquisition`, not a bare success
+boolean. ``result.success`` is true only for a complete published set;
+``result.acquired_slots`` and ``result.released_slots`` say which physical
+slots were retained and which were actually returned again. A failed
+sweep is also queryable afterwards by the same identifier::
+
+    queried = semaphore.request_status('maintenance-42')
+    queried.released_slots
+
+``acquire_many`` and ``try_lock_many`` accept an explicit ``request_id``.
+The first submission stores its position and deadline. Repeating the
+same identifier while that request is still waiting joins the existing
+request instead of resetting either its position or its remaining
+timeout, and a completed identifier returns its recorded outcome.
+
+On timeout, ``AlreadyLocked`` carries the same ``request_id`` and
+``result``; cancellation attaches the result before re-raising. Both
+therefore report whether any slot evidence is still retained.
 
 NamedBoundedSemaphore
 ----------------------

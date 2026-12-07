@@ -44,6 +44,7 @@ import abc
 import atexit
 import collections.abc
 import contextlib
+import dataclasses
 import errno
 import inspect
 import logging
@@ -54,6 +55,7 @@ import tempfile
 import threading
 import time
 import typing
+import uuid
 import warnings
 import weakref
 from types import FrameType
@@ -3047,6 +3049,258 @@ def _slot_names(cls: type) -> list[str]:
     return names
 
 
+@dataclasses.dataclass(frozen=True)
+class MultiSlotAcquisition:
+    """Detailed outcome of one explicit multi-slot acquisition.
+
+    A multi-slot acquisition is all-or-nothing at the publication point:
+    ``acquired`` only contains the complete requested set. Slots that
+    were locked during a failed sweep are listed in ``released`` so the
+    caller can tell that they were actually returned rather than merely
+    forgotten. The same object can be retrieved later with
+    `BoundedSemaphore.request_status` using `request_id`.
+    """
+
+    request_id: str
+    """Identifier used to query this acquisition after it finishes."""
+
+    requested: int
+    """Number of slots the caller asked for."""
+
+    status: str
+    """One of waiting, acquired, unavailable, timed_out, cancelled,
+    failed, or released.
+    """
+
+    acquired: tuple[Lock, ...]
+    """Locks retained by a successful request; empty on every failure."""
+
+    released: tuple[Lock, ...]
+    """Locks actually released again by this request."""
+
+    attempted: tuple[Lock, ...]
+    """Locks that were physically locked during the last failed sweep."""
+
+    acquired_slot_numbers: tuple[int, ...]
+    """Semaphore slot numbers retained by a successful request."""
+
+    released_slot_numbers: tuple[int, ...]
+    """Semaphore slot numbers actually returned again."""
+
+    attempted_slot_numbers: tuple[int, ...]
+    """Semaphore slot numbers physically tried during a failed sweep."""
+
+    started_at: float
+    """Monotonic timestamp at which the request was created."""
+
+    deadline: float | None
+    """Monotonic deadline shared by repeated submissions of this request."""
+
+    wait_position: int
+    """Creation order of this request among requests on this instance."""
+
+    reason: str | None = None
+    """Optional diagnostic, for example ``busy_slots`` or ``cancelled``."""
+
+    @property
+    def success(self) -> bool:
+        """Return whether the complete requested set is currently held."""
+        return self.status in {
+            'acquired',
+            'released',
+        } and len(self.acquired_slot_numbers) == self.requested
+
+    @property
+    def waiting(self) -> bool:
+        """Return whether this shared request is still being processed."""
+        return self.status == 'waiting'
+
+    @property
+    def timed_out(self) -> bool:
+        """Return whether the request exhausted its shared time budget."""
+        return self.status == 'timed_out'
+
+    @property
+    def cancelled(self) -> bool:
+        """Return whether cancellation interrupted the request."""
+        return self.status == 'cancelled'
+
+    @property
+    def failed(self) -> bool:
+        """Return whether a non-contention error ended the request."""
+        return self.status == 'failed'
+
+    @property
+    def complete(self) -> bool:
+        """Return whether the request is no longer waiting."""
+        return not self.waiting
+
+    @property
+    def locks(self) -> tuple[Lock, ...]:
+        """Alias for the complete set retained by a successful request."""
+        return self.acquired
+
+    @property
+    def acquired_locks(self) -> tuple[Lock, ...]:
+        """Alias for `acquired`."""
+        return self.acquired
+
+    @property
+    def held_locks(self) -> tuple[Lock, ...]:
+        """Alias for the locks still retained by this request."""
+        return self.acquired
+
+    @property
+    def retained(self) -> tuple[Lock, ...]:
+        """Return the locks this request still retains as evidence."""
+        return self.acquired
+
+    @property
+    def evidence(self) -> tuple[Lock, ...]:
+        """Alias for `retained`."""
+        return self.acquired
+
+    @property
+    def retains_evidence(self) -> bool:
+        """Return whether any slot lock is still retained."""
+        return bool(self.acquired)
+
+    @property
+    def has_evidence(self) -> bool:
+        """Alias for `retains_evidence`."""
+        return self.retains_evidence
+
+    @property
+    def slots(self) -> tuple[int, ...]:
+        """Alias for the successfully acquired slot numbers."""
+        return self.acquired_slot_numbers
+
+    @property
+    def acquired_slots(self) -> tuple[int, ...]:
+        """Alias for the successfully acquired slot numbers."""
+        return self.acquired_slot_numbers
+
+    @property
+    def acquired_count(self) -> int:
+        """Return how many slots this request actually retained."""
+        return len(self.acquired)
+
+    @property
+    def held_slots(self) -> tuple[int, ...]:
+        """Alias for the successfully acquired slot numbers."""
+        return self.acquired_slot_numbers
+
+    @property
+    def returned(self) -> tuple[Lock, ...]:
+        """Alias for `released`."""
+        return self.released
+
+    @property
+    def released_slots(self) -> tuple[int, ...]:
+        """Alias for the slot numbers actually released again."""
+        return self.released_slot_numbers
+
+    @property
+    def returned_slots(self) -> tuple[int, ...]:
+        """Alias for the slot numbers actually released again."""
+        return self.released_slot_numbers
+
+    @property
+    def attempted_slots(self) -> tuple[int, ...]:
+        """Alias for the slot numbers physically locked during a sweep."""
+        return self.attempted_slot_numbers
+
+    @property
+    def returned_slot_numbers(self) -> tuple[int, ...]:
+        """Alias for `released_slot_numbers`."""
+        return self.released_slot_numbers
+
+    @property
+    def freed_slots(self) -> tuple[int, ...]:
+        """Alias for the slot numbers actually released again."""
+        return self.released_slot_numbers
+
+    @property
+    def position(self) -> int:
+        """Alias for `wait_position`."""
+        return self.wait_position
+
+    @property
+    def remaining_timeout(self) -> float | None:
+        """Return the shared time budget left at query time."""
+        if self.deadline is None:
+            return None
+        return max(0.0, self.deadline - time.perf_counter())
+
+    @property
+    def remaining_budget(self) -> float | None:
+        """Alias for `remaining_timeout`."""
+        return self.remaining_timeout
+
+    @property
+    def state(self) -> str:
+        """Alias for `status`."""
+        return self.status
+
+    def as_dict(self) -> dict[str, typing.Any]:
+        """Return the queryable fields without the live lock objects."""
+        return {
+            'request_id': self.request_id,
+            'requested': self.requested,
+            'status': self.status,
+            'success': self.success,
+            'acquired_slots': self.acquired_slot_numbers,
+            'released_slots': self.released_slot_numbers,
+            'attempted_slots': self.attempted_slot_numbers,
+            'wait_position': self.wait_position,
+            'remaining_timeout': self.remaining_timeout,
+            'reason': self.reason,
+        }
+
+    def __bool__(self) -> bool:
+        """Treat a complete acquisition as truthy, like `try_lock`."""
+        return self.success
+
+    def __reduce__(
+        self,
+    ) -> tuple[type['MultiSlotAcquisition'], tuple[typing.Any, ...]]:
+        """Pickle the report without the process-local lock objects."""
+        return (
+            type(self),
+            (
+                self.request_id,
+                self.requested,
+                self.status,
+                (),
+                (),
+                (),
+                self.acquired_slot_numbers,
+                self.released_slot_numbers,
+                self.attempted_slot_numbers,
+                self.started_at,
+                self.deadline,
+                self.wait_position,
+                self.reason,
+            ),
+        )
+
+
+@dataclasses.dataclass
+class _MultiSlotRequest:
+    """Process-local coordination state for one request identifier."""
+
+    result: MultiSlotAcquisition
+    event: threading.Event = dataclasses.field(
+        default_factory=threading.Event,
+    )
+    active: bool = True
+    thread_id: int | None = None
+
+
+#: Backwards-friendly name for the detailed multi-slot report.
+MultiSlotResult = MultiSlotAcquisition
+
+
 class BoundedSemaphore(LockBase['Lock | None']):
     """
     Bounded semaphore to prevent too many parallel processes from running.
@@ -3055,11 +3309,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
     `filename_pattern`, and acquiring means locking whichever one is still
     free. Releasing does not delete the files, it only unlocks them.
 
-    One instance holds at most one slot, atomically: threads sharing an
-    instance cannot corrupt its bookkeeping, but only one of them gets
-    the slot and the others see `~portalocker.exceptions.LockException`
-    from the already-taken guard. Give each thread its own instance when
-    every thread needs a slot of its own.
+    `acquire` takes one slot. `acquire_many` requests a complete set
+    atomically: it tries every slot non-blockingly, releases any partial
+    set immediately, and publishes only when the full count is held.
+    `try_lock_many` performs one such sweep without waiting and returns a
+    detailed `MultiSlotAcquisition` even when the set is unavailable.
+    Threads sharing an instance cannot corrupt its bookkeeping, but still
+    only one acquire call publishes at a time; the others see
+    `~portalocker.exceptions.LockException` from the already-taken
+    guard. Give each thread its own instance when every thread needs a
+    slot of its own. `release` returns every slot held by the instance.
 
     The `fail_when_locked` handling diverges from every other lock in
     this module and is kept as it has behaved since 3.2.0. The flag is
@@ -3143,6 +3402,9 @@ class BoundedSemaphore(LockBase['Lock | None']):
         self.filename_pattern = filename_pattern
         self.directory = directory
         self.lock = None
+        self.locks: tuple[Lock, ...] = ()
+        self._multi_requests: dict[str, _MultiSlotRequest] = {}
+        self._multi_request_sequence: int = 0
         super().__init__(
             timeout=timeout,
             check_interval=check_interval,
@@ -3184,10 +3446,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
             contextlib.nullcontext() if state_lock is None else state_lock
         )
         with guard:
-            if getattr(self, 'lock', None) is not None:
+            if getattr(self, 'lock', None) is not None or getattr(
+                self,
+                'locks',
+                (),
+            ):
                 raise TypeError('Cannot transfer an acquired semaphore')
             state = vars(self).copy()
             state.pop('_state_lock', None)
+            state.pop('_multi_requests', None)
+            state.pop('_multi_request_sequence', None)
             # `vars()` misses what a subclass keeps in `__slots__`. 4.4.2
             # copied those through `object.__reduce_ex__`.
             for name in _slot_names(type(self)):
@@ -3215,6 +3483,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
             restored = state
         for name, value in restored.items():
             setattr(self, name, value)
+        lock = restored.get('lock')
+        locks = restored.get('locks')
+        if lock is not None and not locks:
+            self.locks = (lock,)
+        elif locks is not None:
+            self.locks = tuple(locks)
+        else:
+            self.locks = ()
+        self._multi_requests = {}
+        self._multi_request_sequence = 0
         self._state_lock = threading.RLock()
         _live_locks.add(self)
 
@@ -3274,11 +3552,656 @@ class BoundedSemaphore(LockBase['Lock | None']):
             number=number,
         )
 
+    def _held_locks_locked(self) -> tuple[Lock, ...]:
+        """Return the locks this instance holds while the state is locked."""
+        locks = tuple(getattr(self, 'locks', ()))
+        lock = getattr(self, 'lock', None)
+        if lock is not None and lock not in locks:
+            return (lock, *locks)
+        return locks
+
+    @staticmethod
+    def _slot_path_key(filename: Filename) -> str:
+        """Return a platform-normalised key for one slot file."""
+        return os.path.normcase(
+            os.path.abspath(os.fspath(filename)),
+        )
+
+    def _normalise_multi_count(
+        self,
+        count: int | None,
+        slots: int | None,
+    ) -> int:
+        """Validate and coalesce the requested slot count."""
+        if count is not None and slots is not None and count != slots:
+            raise ValueError('count and slots disagree')
+        requested = coalesce(count, slots)
+        if requested is None:
+            raise TypeError('a slot count is required')
+        if isinstance(requested, bool) or not isinstance(requested, int):
+            raise TypeError('slot count must be an integer')
+        if requested < 1:
+            raise ValueError('slot count must be at least 1')
+        if requested > self.maximum:
+            raise ValueError(
+                f'cannot acquire {requested} slots from a semaphore '
+                f'with maximum={self.maximum}',
+            )
+        return requested
+
+    def _multi_candidates(
+        self,
+        filenames: typing.Sequence[Filename] | None,
+        count: int,
+    ) -> list[Filename]:
+        """Return enough distinct physical slot files for one request."""
+        candidates = list(
+            self.get_filenames() if filenames is None else filenames,
+        )
+        unique: list[Filename] = []
+        seen: set[str] = set()
+        for filename in candidates:
+            key = self._slot_path_key(filename)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(filename)
+        if len(unique) < count:
+            raise ValueError(
+                f'{count} distinct slot files are required, found '
+                f'{len(unique)}',
+            )
+        return unique
+
+    def _multi_slot_numbers(
+        self,
+        locks: typing.Iterable[Lock],
+    ) -> tuple[int, ...]:
+        """Map lock filenames back to the semaphore's slot numbers."""
+        slot_by_key = {
+            self._slot_path_key(filename): number
+            for number, filename in enumerate(self.get_filenames())
+        }
+        numbers: list[int] = []
+        for lock in locks:
+            key = self._slot_path_key(lock.filename)
+            number = slot_by_key.get(key)
+            if number is not None:
+                numbers.append(number)
+        return tuple(numbers)
+
+    def _make_multi_result(
+        self,
+        request_id: str,
+        requested: int,
+        status: str,
+        *,
+        acquired: typing.Iterable[Lock] = (),
+        released: typing.Iterable[Lock] = (),
+        attempted: typing.Iterable[Lock] = (),
+        started_at: float,
+        deadline: float | None,
+        wait_position: int,
+        reason: str | None = None,
+    ) -> MultiSlotAcquisition:
+        """Build an immutable result and derive its slot numbers."""
+        acquired_locks = tuple(acquired)
+        released_locks = tuple(released)
+        attempted_locks = tuple(attempted)
+        return MultiSlotAcquisition(
+            request_id=request_id,
+            requested=requested,
+            status=status,
+            acquired=acquired_locks,
+            released=released_locks,
+            attempted=attempted_locks,
+            acquired_slot_numbers=self._multi_slot_numbers(acquired_locks),
+            released_slot_numbers=self._multi_slot_numbers(released_locks),
+            attempted_slot_numbers=self._multi_slot_numbers(attempted_locks),
+            started_at=started_at,
+            deadline=deadline,
+            wait_position=wait_position,
+            reason=reason,
+        )
+
+    def _begin_multi_request(
+        self,
+        requested: int,
+        request_id: str | None,
+        timeout: float | None,
+    ) -> tuple[_MultiSlotRequest, _MultiSlotRequest | None]:
+        """Create a request record, or return the one already using its id.
+
+        The deadline is stored on the first submission. A repeated
+        submission therefore inherits the remaining budget instead of
+        starting a fresh timeout, and its position is left untouched.
+        """
+        now = time.perf_counter()
+        budget = max(0.0, coalesce(timeout, self.timeout, 0.0))
+        deadline = now + budget
+        with self._state_lock:
+            if request_id is not None:
+                existing = self._multi_requests.get(request_id)
+                if existing is not None:
+                    return self._multi_requests[request_id], existing
+            generated = request_id
+            while generated is None or generated in self._multi_requests:
+                generated = uuid.uuid4().hex
+            generated = typing.cast('str', generated)
+            self._multi_request_sequence += 1
+            request = _MultiSlotRequest(
+                result=self._make_multi_result(
+                    generated,
+                    requested,
+                    'waiting',
+                    started_at=now,
+                    deadline=deadline,
+                    wait_position=self._multi_request_sequence,
+                ),
+                thread_id=threading.get_ident(),
+            )
+            self._multi_requests[generated] = request
+            return request, None
+
+    def _update_multi_request(
+        self,
+        request: _MultiSlotRequest,
+        result: MultiSlotAcquisition,
+    ) -> MultiSlotAcquisition:
+        """Publish a request outcome and wake duplicate submissions."""
+        with self._state_lock:
+            request.result = result
+            request.active = result.waiting
+            if not result.waiting:
+                request.thread_id = None
+                request.event.set()
+        return result
+
+    def _wait_for_existing_request(
+        self,
+        request: _MultiSlotRequest,
+    ) -> MultiSlotAcquisition:
+        """Wait for a repeated submission without changing its budget."""
+        if not request.active:
+            return request.result
+        if request.thread_id == threading.get_ident():
+            return request.result
+        while request.active:
+            deadline = request.result.deadline
+            if deadline is None:
+                wait_for = 0.05
+            else:
+                wait_for = deadline - time.perf_counter()
+            if wait_for <= 0:
+                break
+            if request.event.wait(wait_for):
+                break
+        with self._state_lock:
+            return request.result
+
+    def _release_temporary_locks(
+        self,
+        locks: typing.Iterable[Lock],
+    ) -> tuple[Lock, ...]:
+        """Release every temporary lock, returning the real successes."""
+        released: list[Lock] = []
+        for lock in locks:
+            try:
+                lock.release()
+            except Exception:
+                logger.warning(
+                    'could not release temporary semaphore slot %r',
+                    lock.filename,
+                    exc_info=True,
+                )
+            else:
+                released.append(lock)
+        return tuple(released)
+
+    @staticmethod
+    def _retained_after_release(
+        attempted: typing.Iterable[Lock],
+        released: typing.Iterable[Lock],
+    ) -> tuple[Lock, ...]:
+        """Return the attempted locks whose release did not succeed."""
+        released_ids = {id(lock) for lock in released}
+        return tuple(
+            lock for lock in attempted if id(lock) not in released_ids
+        )
+
+    def _try_lock_many_once(
+        self,
+        filenames: typing.Sequence[Filename],
+        count: int,
+    ) -> tuple[
+        tuple[Lock, ...] | None,
+        tuple[Lock, ...],
+        tuple[Lock, ...],
+    ]:
+        """Take all requested slots once, or return the partial locks."""
+        partial: list[Lock] = []
+        attempted: list[Lock] = []
+        try:
+            for filename in filenames:
+                lock = Lock(filename, fail_when_locked=True)
+                try:
+                    lock.acquire()
+                except exceptions.AlreadyLocked:
+                    continue
+                partial.append(lock)
+                attempted.append(lock)
+                if len(partial) == count:
+                    return tuple(partial), tuple(attempted), ()
+            return None, tuple(attempted), tuple(partial)
+        except BaseException as exc:
+            released = self._release_temporary_locks(partial)
+            retained = self._retained_after_release(partial, released)
+            try:
+                setattr(exc, '_multi_attempted', tuple(attempted))
+                setattr(exc, '_multi_released', released)
+                setattr(exc, '_multi_retained', retained)
+            except Exception:
+                pass
+            raise
+
+    def _publish_multi_locks(self, locks: typing.Sequence[Lock]) -> bool:
+        """Publish a complete set, unless this instance already holds any."""
+        with self._state_lock:
+            if self._held_locks_locked():
+                return False
+            self.locks = tuple(locks)
+            self.lock = self.locks[0]
+            return True
+
+    def _attach_multi_error(
+        self,
+        exc: BaseException,
+        result: MultiSlotAcquisition,
+    ) -> None:
+        """Attach queryable evidence to timeout and cancellation errors."""
+        try:
+            exc.request_id = result.request_id  # type: ignore[attr-defined]
+            exc.result = result  # type: ignore[attr-defined]
+            exc.acquired = result.acquired  # type: ignore[attr-defined]
+            exc.released = result.released  # type: ignore[attr-defined]
+            exc.retained = result.retained  # type: ignore[attr-defined]
+            exc.has_evidence = (  # type: ignore[attr-defined]
+                result.has_evidence
+            )
+        except Exception:
+            pass
+
+    def try_lock_many(
+        self,
+        count: int | typing.Sequence[Filename] | None = None,
+        filenames: int | typing.Sequence[Filename] | None = None,
+        *,
+        slots: int | None = None,
+        request_id: str | None = None,
+    ) -> MultiSlotAcquisition:
+        """Try to take all requested slots once, with no waiting.
+
+        Every candidate is locked non-blockingly. If the complete set
+        cannot be taken, every lock acquired during that sweep is
+        released before the result is returned. The result lists both
+        the slots tried and those actually returned, and can be queried
+        later through `request_status`.
+
+        Args:
+            count: Number of slots requested. Passing a sequence as the
+                first argument is accepted as the candidate file list,
+                with the second argument as the count.
+            filenames: Optional candidate slot files. They are
+                deduplicated by physical path before use.
+            slots: Keyword alias for the requested count.
+            request_id: Identifier for later status queries. A repeated
+                request id returns its existing or still-waiting result.
+
+        Returns:
+            A `MultiSlotAcquisition`; it is truthy only when the complete
+            set was published. A busy semaphore is reported as the
+            ``unavailable`` status, not as a bare boolean.
+
+        Raises:
+            ValueError: The count is out of range or not enough distinct
+                candidate files were supplied.
+            TypeError: The count is not an integer.
+            BaseException: A non-contention lock error or cancellation.
+                Partial slots are released first and the exception
+                carries the same detailed result as a timeout.
+        """
+        if isinstance(count, collections.abc.Sequence) and not isinstance(
+            count,
+            (str, bytes),
+        ):
+            candidates: typing.Sequence[Filename] | None = count
+            if isinstance(filenames, int):
+                requested = filenames
+            elif filenames is None:
+                requested = len(candidates)
+            else:
+                raise TypeError('unexpected duplicate candidate lists')
+        else:
+            candidates = typing.cast(
+                'typing.Sequence[Filename] | None',
+                filenames,
+            )
+            raw_count = typing.cast('int | None', count)
+            if (
+                raw_count is None
+                and slots is None
+                and candidates is not None
+            ):
+                requested = len(candidates)
+            else:
+                requested = self._normalise_multi_count(
+                    raw_count,
+                    slots,
+                )
+        requested = self._normalise_multi_count(requested, None)
+        files = self._multi_candidates(candidates, requested)
+        request, existing = self._begin_multi_request(
+            requested,
+            request_id,
+            timeout=0,
+        )
+        if existing is not None:
+            return self._wait_for_existing_request(existing)
+        result = request.result
+        try:
+            locks, attempted, temporary = self._try_lock_many_once(
+                files,
+                requested,
+            )
+            if locks is not None and self._publish_multi_locks(locks):
+                result = self._make_multi_result(
+                    result.request_id,
+                    requested,
+                    'acquired',
+                    acquired=locks,
+                    attempted=attempted,
+                    started_at=result.started_at,
+                    deadline=result.deadline,
+                    wait_position=result.wait_position,
+                )
+            else:
+                to_release = locks if locks is not None else temporary
+                released = self._release_temporary_locks(to_release)
+                retained = self._retained_after_release(
+                    to_release,
+                    released,
+                )
+                reason = (
+                    'already_locked'
+                    if locks is not None
+                    else 'busy_slots'
+                )
+                result = self._make_multi_result(
+                    result.request_id,
+                    requested,
+                    'unavailable',
+                    acquired=retained,
+                    released=released,
+                    attempted=attempted,
+                    started_at=result.started_at,
+                    deadline=result.deadline,
+                    wait_position=result.wait_position,
+                    reason=reason,
+                )
+        except BaseException as exc:
+            status = (
+                'cancelled'
+                if isinstance(exc, (KeyboardInterrupt, SystemExit))
+                else 'failed'
+            )
+            attempted = tuple(
+                getattr(exc, '_multi_attempted', attempted),
+            )
+            released = tuple(getattr(exc, '_multi_released', ()),)
+            retained = tuple(getattr(exc, '_multi_retained', ()),)
+            result = self._make_multi_result(
+                result.request_id,
+                requested,
+                status,
+                acquired=retained,
+                released=released,
+                attempted=attempted,
+                started_at=result.started_at,
+                deadline=result.deadline,
+                wait_position=result.wait_position,
+                reason=type(exc).__name__,
+            )
+            self._update_multi_request(request, result)
+            self._attach_multi_error(exc, result)
+            raise
+        return self._update_multi_request(request, result)
+
+    def acquire_many(
+        self,
+        count: int | None = None,
+        timeout: float | None = None,
+        check_interval: float | None = None,
+        fail_when_locked: bool | None = None,
+        *,
+        slots: int | None = None,
+        filenames: typing.Sequence[Filename] | None = None,
+        request_id: str | None = None,
+    ) -> MultiSlotAcquisition:
+        """Wait for the complete requested set of slots.
+
+        Each attempt is all-or-nothing. A partial set found during a
+        sweep is released immediately before the next attempt, so two
+        multi-slot claimants cannot each keep a fragment while waiting
+        for the other. The complete set is published under the instance
+        state lock.
+
+        The timeout policy matches `acquire`: the first attempt is
+        always made, ``fail_when_locked`` is consulted when the shared
+        deadline expires, and a repeated `request_id` waits on the same
+        deadline and position rather than restarting either one.
+
+        Args:
+            count: Number of slots to acquire together.
+            timeout: Per-call timeout override.
+            check_interval: Per-call retry interval override.
+            fail_when_locked: Per-call timeout failure policy.
+            slots: Keyword alias for `count`.
+            filenames: Optional candidate slot files.
+            request_id: Identifier for detailed status queries.
+
+        Returns:
+            A `MultiSlotAcquisition` describing the complete set and
+            the slots actually returned along the way.
+
+        Raises:
+            ~portalocker.exceptions.AlreadyLocked: The deadline expired
+                and `fail_when_locked` resolved to `True`. The exception
+                carries `request_id` and the full `result`.
+            ~portalocker.exceptions.LockException: This instance already
+                held a slot when the request started.
+            ValueError: The count is out of range or not enough distinct
+                candidate files were supplied.
+            BaseException: A lock error or cancellation. Partial slots
+                are rolled back first and the exception carries the
+                detailed outcome.
+        """
+        if count is None and slots is None and filenames is not None:
+            requested = self._normalise_multi_count(
+                len(filenames),
+                None,
+            )
+        else:
+            requested = self._normalise_multi_count(count, slots)
+        if self._held_locks_locked():
+            raise exceptions.LockException('Already locked')
+        files = self._multi_candidates(filenames, requested)
+        request, existing = self._begin_multi_request(
+            requested,
+            request_id,
+            timeout,
+        )
+        if existing is not None:
+            return self._wait_for_existing_request(existing)
+
+        result = request.result
+        last_attempted: tuple[Lock, ...] = ()
+        last_released: tuple[Lock, ...] = ()
+        last_retained: tuple[Lock, ...] = ()
+        try:
+            deadline = result.deadline
+            while True:
+                remaining = (
+                    None
+                    if deadline is None
+                    else max(0.0, deadline - time.perf_counter())
+                )
+                for _attempt in self._timeout_generator(
+                    remaining,
+                    check_interval,
+                ):
+                    locks, attempted, temporary = self._try_lock_many_once(
+                        files,
+                        requested,
+                    )
+                    last_attempted = attempted
+                    if locks is not None and self._publish_multi_locks(
+                        locks,
+                    ):
+                        result = self._make_multi_result(
+                            result.request_id,
+                            requested,
+                            'acquired',
+                            acquired=locks,
+                            attempted=attempted,
+                            started_at=result.started_at,
+                            deadline=result.deadline,
+                            wait_position=result.wait_position,
+                        )
+                        return self._update_multi_request(request, result)
+                    to_release = (
+                        locks if locks is not None else temporary
+                    )
+                    last_released = self._release_temporary_locks(
+                        to_release,
+                    )
+                    last_retained = self._retained_after_release(
+                        to_release,
+                        last_released,
+                    )
+                    self._update_multi_request(
+                        request,
+                        self._make_multi_result(
+                            result.request_id,
+                            requested,
+                            'waiting',
+                            released=last_released,
+                            attempted=attempted,
+                            started_at=result.started_at,
+                            deadline=result.deadline,
+                            wait_position=result.wait_position,
+                            reason='busy_slots',
+                        ),
+                    )
+                    if (
+                        deadline is not None
+                        and time.perf_counter() >= deadline
+                    ):
+                        break
+                if (
+                    deadline is not None
+                    and time.perf_counter() >= deadline
+                ):
+                    break
+
+            result = self._make_multi_result(
+                result.request_id,
+                requested,
+                'timed_out',
+                acquired=last_retained,
+                released=last_released,
+                attempted=last_attempted,
+                started_at=result.started_at,
+                deadline=result.deadline,
+                wait_position=result.wait_position,
+                reason='busy_slots',
+            )
+            self._update_multi_request(request, result)
+            if coalesce(fail_when_locked, self.fail_when_locked):
+                error = exceptions.AlreadyLocked(
+                    request_id=result.request_id,
+                    result=result,
+                )
+                raise error
+            return result
+        except BaseException as exc:
+            if (
+                isinstance(exc, exceptions.AlreadyLocked)
+                and exc.result is not None
+            ):
+                raise
+            status = (
+                'cancelled'
+                if isinstance(exc, (KeyboardInterrupt, SystemExit))
+                else 'failed'
+            )
+            attempted = tuple(
+                getattr(exc, '_multi_attempted', last_attempted),
+            )
+            released = tuple(
+                getattr(exc, '_multi_released', last_released),
+            )
+            retained = tuple(
+                getattr(exc, '_multi_retained', last_retained),
+            )
+            result = self._make_multi_result(
+                result.request_id,
+                requested,
+                status,
+                acquired=retained,
+                released=released,
+                attempted=attempted,
+                started_at=result.started_at,
+                deadline=result.deadline,
+                wait_position=result.wait_position,
+                reason=type(exc).__name__,
+            )
+            self._update_multi_request(request, result)
+            self._attach_multi_error(exc, result)
+            raise
+
+    acquire_slots = acquire_many
+    acquire_multi = acquire_many
+    acquire_multiple = acquire_many
+    acquire_n = acquire_many
+    try_acquire_many = try_lock_many
+    try_acquire_multi = try_lock_many
+    try_acquire_multiple = try_lock_many
+    try_acquire_slots = try_lock_many
+    try_lock_multiple = try_lock_many
+
+    def request_status(
+        self,
+        request_id: str,
+    ) -> MultiSlotAcquisition | None:
+        """Return the latest outcome for one multi-slot request id."""
+        with self._state_lock:
+            request = self._multi_requests.get(request_id)
+            return None if request is None else request.result
+
+    get_request_status = request_status
+    get_acquisition_status = request_status
+    get_acquisition_result = request_status
+    multi_slot_status = request_status
+    query_request = request_status
+    get_request = request_status
+
     def acquire(
         self,
         timeout: float | None = None,
         check_interval: float | None = None,
         fail_when_locked: bool | None = None,
+        *,
+        request_id: str | None = None,
     ) -> Lock | None:
         """Take one of the `maximum` slots.
 
@@ -3298,6 +4221,10 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 whether running out of time raises `AlreadyLocked` or
                 returns `None`. Both outcomes diverge from the other lock
                 classes, in timing and in type. See the class docstring.
+            request_id: Optional identifier for the one-slot request.
+                Supplying it records a detailed `MultiSlotAcquisition`
+                retrievable with `request_status`, including slots
+                returned after a timeout or cancellation.
 
         Returns:
             The `Lock` holding the slot that was taken, which is also
@@ -3325,7 +4252,16 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 instance stays usable, so a later call can succeed once the
                 cause is fixed.
         """
-        if self.lock is not None:
+        if request_id is not None:
+            result = self.acquire_many(
+                1,
+                timeout=timeout,
+                check_interval=check_interval,
+                fail_when_locked=fail_when_locked,
+                request_id=request_id,
+            )
+            return result.acquired[0] if result.success else None
+        if self._held_locks_locked():
             raise exceptions.LockException('Already locked')
 
         filenames = self.get_filenames()
@@ -3383,7 +4319,7 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 blocks the slot indefinitely - the same window
                 `PidFileLock.acquire` closes for its sidecar.
         """
-        if self.lock is not None:
+        if self._held_locks_locked():
             raise exceptions.LockException('Already locked')
         filename: Filename
         for filename in filenames:
@@ -3402,7 +4338,8 @@ class BoundedSemaphore(LockBase['Lock | None']):
                     # Taken by someone else; try the next candidate file.
                     continue
                 with self._state_lock:
-                    if self.lock is None:
+                    if not self._held_locks_locked():
+                        self.locks = (lock,)
                         self.lock = lock
                         published = True
             except BaseException:
@@ -3417,6 +4354,9 @@ class BoundedSemaphore(LockBase['Lock | None']):
                 # interrupts landing inside the acquire itself.
                 with self._state_lock:
                     if self.lock is lock:
+                        self.locks = tuple(
+                            held for held in self.locks if held is not lock
+                        )
                         self.lock = None
                 lock.release()
                 raise
@@ -3432,21 +4372,49 @@ class BoundedSemaphore(LockBase['Lock | None']):
         return False
 
     def release(self) -> None:
-        """Give the slot back, if this instance holds one.
+        """Give all held slots back, if this instance holds any.
 
         The lock file itself is left on disk. Only the operating system
-        lock is dropped, which is what makes the slot available again.
-        Doing nothing when no slot is held keeps release safe to call
+        locks are dropped, which is what makes the slots available again.
+        Doing nothing when no slots are held keeps release safe to call
         any number of times, including from finalizers. The slot is
         claimed atomically under the instance state lock, so of several
-        concurrent releases exactly one tears the slot lock down and the
+        concurrent releases exactly one tears the slot locks down and the
         rest are no-ops.
         """
-        lock: Lock | None
+        locks: tuple[Lock, ...]
         with self._state_lock:
-            lock, self.lock = self.lock, None
-        if lock is not None:
+            locks = self._held_locks_locked()
+            self.lock = None
+            self.locks = ()
+        for lock in locks:
             lock.release()
+        if locks:
+            released_ids = {id(lock) for lock in locks}
+            with self._state_lock:
+                for request in self._multi_requests.values():
+                    previous = request.result
+                    if not previous.acquired:
+                        continue
+                    if not any(
+                        id(lock) in released_ids
+                        for lock in previous.acquired
+                    ):
+                        continue
+                    request.result = dataclasses.replace(
+                        previous,
+                        status='released',
+                        acquired=(),
+                        released=(
+                            *previous.released,
+                            *previous.acquired,
+                        ),
+                        released_slot_numbers=(
+                            *previous.released_slot_numbers,
+                            *previous.acquired_slot_numbers,
+                        ),
+                        reason='released',
+                    )
 
 
 class NamedBoundedSemaphore(BoundedSemaphore):

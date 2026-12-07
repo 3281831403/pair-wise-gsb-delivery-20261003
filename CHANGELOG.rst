@@ -1,5 +1,13 @@
 Unreleased:
 
+ * Added explicit all-or-nothing multi-slot acquisition to
+   ``BoundedSemaphore`` and ``NamedBoundedSemaphore`` through
+   ``acquire_many`` and ``try_lock_many``. A failed sweep releases every
+   slot it actually locked before returning, and the detailed
+   ``MultiSlotAcquisition`` can be queried by ``request_id`` for the
+   attempted, retained and returned slots. Repeating a still-waiting
+   request keeps its position and remaining timeout; timeout and
+   cancellation errors carry the same evidence report.
  * Unheld bounded semaphores can again be passed to spawned worker
    processes. Pickle and copy operations recreate the local thread lock
    while preserving the shared slot configuration. Transferring an
