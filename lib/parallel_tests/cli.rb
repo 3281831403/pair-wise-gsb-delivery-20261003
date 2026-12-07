@@ -323,6 +323,8 @@ module ParallelTests
         opts.on('--ignore-tags PATTERN', 'When counting steps ignore scenarios with tags that match this pattern') { |arg| options[:ignore_tag_pattern] = arg }
         opts.on("--nice", "execute test commands with low priority.") { options[:nice] = true }
         opts.on("--runtime-log PATH", "Location of previously recorded test runtimes") { |path| options[:runtime_log] = path }
+        opts.on("--runtime-history PATH", "Location of provenance-aware runtime history (JSON Lines with status and run spec)") { |path| options[:runtime_history] = path }
+        opts.on("--runtime-spec SPEC", "Run specification (platform/CI matrix) to match runtime samples against (default: current platform, env PARALLEL_TEST_RUNTIME_SPEC)") { |spec| options[:runtime_spec] = spec }
         opts.on("--allowed-missing COUNT", Integer, "Allowed percentage of missing runtimes (default = 50)") { |percent| options[:allowed_missing_percent] = percent }
         opts.on('--allow-duplicates', 'When detecting files to run, allow duplicates') { options[:allow_duplicates] = true }
         opts.on("--unknown-runtime SECONDS", Float, "Use given number as unknown runtime (otherwise use average time)") { |time| options[:unknown_runtime] = time }

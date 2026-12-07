@@ -149,6 +149,48 @@ end
 
 results will be logged when `RECORD_RUNTIME` is set, so it is not always required or overwritten.
 
+### Trustworthy runtime history (status and run spec)
+
+The plain `path:seconds` runtime log above stays fully supported and keeps
+working as a reference (it is treated as completed measurements with no run
+spec). For history that needs to distinguish real finished runs from cancelled
+ones and to keep platforms/CI matrices apart, use the provenance-aware JSON
+Lines history (`--runtime-history PATH`, or the default
+`tmp/parallel_runtime_history.jsonl`; a JSON Lines file passed via
+`--runtime-log` is auto-detected too). Each line is one timing observation:
+
+```json
+{"file":"spec/foo_spec.rb","duration":8,"status":"completed","spec":"linux","sample_id":"round-1","attempt":1}
+{"file":"spec/foo_spec.rb","duration":1,"status":"interrupted","spec":"linux"}
+{"file":"spec/foo_spec.rb","duration":30,"status":"completed","spec":"windows"}
+```
+
+- `status` is `completed` (the duration was really measured) or `interrupted`
+  (the run was cancelled/timed out after `duration` seconds, so the value is
+  only an observed lower bound).
+- `spec` identifies the run specification (platform/CI matrix). Select the
+  current round's spec with `--runtime-spec SPEC` or
+  `PARALLEL_TEST_RUNTIME_SPEC`; when omitted the current platform
+  (`Gem::Platform.local`) is used. Records without a spec are legacy/unspecified
+  observations and still match.
+- A round only uses records whose directory-qualified `file` path matches and
+  whose `spec` matches and whose `status` is `completed`. The per-file estimate
+  is the mean of those complete samples (for `8` and `12` seconds the Grouper
+  receives `10`). Interrupted records are kept as lower bounds and never averaged
+  as measured times; a successful `30s` record from another spec is ignored and
+  cannot override the current spec.
+- Multiple retries of one sample are stored as separate records (each with its
+  own `attempt` and `status`), and importing the same sample/history repeatedly
+  is idempotent: records are deduplicated by their stable identity, so the
+  estimate does not shift.
+- The estimate is a planning value used to balance groups. It is printed as an
+  estimate under `--verbose` and is never written back to the history as a
+  measured sample.
+- When no matching trustworthy data exists for a round, parallel_tests falls
+  back to file size and prints a readable reason (which lower bounds and
+  foreign-spec samples were ignored); with `--group-by runtime` the
+  `RuntimeLogTooSmallError` message carries the same selection detail.
+
 Loggers
 =======
 
@@ -290,6 +332,8 @@ Options are:
         --ignore-tags PATTERN        When counting steps ignore scenarios with tags that match this pattern
         --nice                       execute test commands with low priority.
         --runtime-log PATH           Location of previously recorded test runtimes
+        --runtime-history PATH       Location of provenance-aware runtime history (JSON Lines with status and run spec)
+        --runtime-spec SPEC          Run specification (platform/CI matrix) to match runtime samples against (default: current platform, env PARALLEL_TEST_RUNTIME_SPEC)
         --allowed-missing COUNT      Allowed percentage of missing runtimes (default = 50)
         --allow-duplicates           When detecting files to run, allow duplicates
         --unknown-runtime SECONDS    Use given number as unknown runtime (otherwise use average time)

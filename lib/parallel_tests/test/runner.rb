@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 require 'shellwords'
 require 'parallel_tests'
+require 'parallel_tests/runtime_history'
 
 module ParallelTests
   module Test
@@ -53,8 +54,10 @@ module ParallelTests
           when :filesize
             sort_by_filesize(tests)
           when :runtime
+            runtimes = runtimes(tests, options)
+            report_runtime_selection(options[:_runtime_plan], options)
             sort_by_runtime(
-              tests, runtimes(tests, options),
+              tests, runtimes,
               options.merge(allowed_missing: (options[:allowed_missing_percent] || 50) / 100.0)
             )
           when nil
@@ -64,10 +67,13 @@ module ParallelTests
             rescue StandardError
               []
             end
+            plan = options[:_runtime_plan]
             if runtimes.size * 1.5 > tests.size
               puts "Using recorded test runtime" unless options[:quiet]
+              report_runtime_selection(plan, options)
               sort_by_runtime(tests, runtimes)
             else
+              report_runtime_fallback(plan, options)
               sort_by_filesize(tests)
             end
           else
@@ -230,7 +236,9 @@ module ParallelTests
             allowed_missing -= 1 unless time = runtimes[test]
             if allowed_missing < 0
               log = options[:runtime_log] || runtime_log
-              raise RuntimeLogTooSmallError, "Runtime log file '#{log}' does not contain sufficient data to sort #{tests.size} test files, please update or remove it."
+              detail = options[:_runtime_plan]&.shortage_detail
+              raise RuntimeLogTooSmallError,
+                    "Runtime log file '#{log}' does not contain sufficient data to sort #{tests.size} test files, please update or remove it.#{detail}"
             end
             [test, time]
           end
@@ -241,13 +249,17 @@ module ParallelTests
         end
 
         def runtimes(tests, options)
-          log = options[:runtime_log] || runtime_log
-          lines = File.read(log).split("\n")
-          lines.each_with_object({}) do |line, times|
-            test, _, time = line.rpartition(':')
-            next unless test && time
-            times[test] = time.to_f if tests.include?(test)
+          log_path = options[:runtime_log] || runtime_log
+          plan = ParallelTests::RuntimeHistory.build_plan(tests, options.merge(runtime_log: log_path))
+          options[:_runtime_plan] = plan
+
+          # Preserve the historical ENOENT when an explicit runtime grouping
+          # asks for a log that does not exist and no richer history can help.
+          if options[:group_by] == :runtime && !File.exist?(log_path) && plan.runtimes.empty?
+            raise Errno::ENOENT, log_path
           end
+
+          plan.runtimes
         end
 
         def sort_by_filesize(tests)
@@ -315,6 +327,22 @@ module ParallelTests
 
         def report_process_command?(options)
           options[:verbose] || options[:verbose_process_command]
+        end
+
+        # Show the actual selection behind the values handed to the Grouper.
+        # Aggregate values are always labelled estimates and are never written
+        # back to the history as measured times.
+        def report_runtime_selection(plan, options)
+          return unless plan && options[:verbose]
+          plan.verbose_lines.each { |line| puts line }
+        end
+
+        # Explain why runtime-based balancing could not be used so the fallback
+        # to file size is never silent when history data was available.
+        def report_runtime_fallback(plan, options)
+          return if options[:quiet] || !plan || !plan.history_present?
+          reason = plan.fallback_reason
+          puts reason if reason
         end
       end
     end

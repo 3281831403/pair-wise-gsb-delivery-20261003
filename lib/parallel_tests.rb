@@ -11,6 +11,7 @@ module ParallelTests
   autoload :CLI, "parallel_tests/cli"
   autoload :VERSION, "parallel_tests/version"
   autoload :Grouper, "parallel_tests/grouper"
+  autoload :RuntimeHistory, "parallel_tests/runtime_history"
   autoload :Pids, "parallel_tests/pids"
 
   class << self
