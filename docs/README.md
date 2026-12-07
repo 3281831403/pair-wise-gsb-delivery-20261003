@@ -861,6 +861,57 @@ Limitations:
 
 If you still want the notify trigger to run for each job, use `Que.bulk_enqueue(notify: true) { ... }`.
 
+### Nested bulk enqueueing
+
+Higher-level helpers sometimes want to delegate a few jobs to a component that itself uses `Que.bulk_enqueue`. Nesting is allowed only when the inner scope explicitly opts in, and it must additionally say whether its jobs are allowed to participate in the outer scope's commit:
+
+```ruby
+Que.bulk_enqueue do
+  MyJob.enqueue(:a)
+
+  begin
+    Que.bulk_enqueue(nested: true, participate: true) do |scope|
+      OtherJob.enqueue(:b)
+      raise "something went wrong"
+    end
+  rescue Que::BulkEnqueue::NestedBulkEnqueueFailed => error
+    # The failed scope is available on error.bulk_enqueue_scope. Its jobs are
+    # discarded, but the outer scope is untouched and keeps running.
+  end
+
+  MyJob.enqueue(:c)
+end
+```
+
+Rules:
+
+- A plain nested `Que.bulk_enqueue { ... }` still raises; pass `nested: true` to make the nesting explicit.
+- A nested scope only contributes its jobs to the parent's write when both `nested: true` and `participate: true` are given. Without `participate: true` the scope is an isolated, inspectable plan that is never committed.
+- A failed nested scope raises `Que::BulkEnqueue::NestedBulkEnqueueFailed` (the original error is its `cause`). Rescuing it leaves the jobs already gathered by the outer scope intact, so it can continue and still commit.
+- Nothing is written until the outermost block finishes successfully. If the outer block raises, none of the prepared jobs leak into the database.
+- Each scope yields an object whose `jobs`, `children`, `job_options`, `identifier`, `succeeded?`, `failed?`, and `participating?` let you inspect that scope's own plan.
+- Each distinct combination of job class and `job_options` becomes its own write request and its own transaction round, so jobs sharing a queue but scheduled at different `run_at` times remain independently verifiable.
+
+### Recording instead of writing
+
+For tests or dry runs you can replace the database persistence entirely. Passing `persister: :recorder` (or a `Que::BulkEnqueue::Recorder` instance) captures every write request the outer scope was eligible to make, along with the transaction rounds that would have opened, without touching the database:
+
+```ruby
+recorder = Que::BulkEnqueue::Recorder.new
+
+Que.bulk_enqueue(persister: recorder) do
+  MyJob.enqueue(:immediate)
+  Que.bulk_enqueue(nested: true, participate: true, job_options: { run_at: Time.now + 60 }) do
+    MyJob.enqueue(:scheduled)
+  end
+end
+
+recorder.write_requests     # one entry per distinct job class / job_options batch
+recorder.transaction_rounds # one entry per batch that would have opened a transaction
+```
+
+Synchronous jobs are still run in memory and, as with real persistence, do not open a transaction round. You can also supply any object responding to `persist(write_request)` as a custom persister.
+
 ## Expired jobs
 
 Expired jobs hang around in the `que_jobs` table. If necessary, you can get an expired job to run again by clearing the `error_count` and `expired_at` columns, e.g.:

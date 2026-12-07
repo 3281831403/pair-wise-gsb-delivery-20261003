@@ -106,14 +106,14 @@ module Que
               raise(Error, "Can't enqueue an anonymous subclass of Que::Job"),
         }
 
-        if Thread.current[:que_jobs_to_bulk_insert]
+        if (bulk_scope = Que::BulkEnqueue::Scope.current)
           if self.name == 'ActiveJob::QueueAdapters::QueAdapter::JobWrapper'
             raise Que::Error, "Que.bulk_enqueue does not support ActiveJob."
           end
 
           raise Que::Error, "When using .bulk_enqueue, job_options must be passed to that method rather than .enqueue" unless job_options == {}
 
-          Thread.current[:que_jobs_to_bulk_insert][:jobs_attrs] << attrs
+          bulk_scope.add_entry(attrs)
           new({})
         elsif attrs[:run_at].nil? && resolve_que_setting(:run_synchronously)
           attrs.merge!(
@@ -137,19 +137,56 @@ module Que
       end
       ruby2_keywords(:enqueue) if respond_to?(:ruby2_keywords, true)
 
-      def bulk_enqueue(job_options: {}, notify: false)
-        raise Que::Error, "Can't nest .bulk_enqueue" unless Thread.current[:que_jobs_to_bulk_insert].nil?
-        Thread.current[:que_jobs_to_bulk_insert] = { jobs_attrs: [], job_options: job_options }
-        yield
-        jobs_attrs = Thread.current[:que_jobs_to_bulk_insert][:jobs_attrs]
-        job_options = Thread.current[:que_jobs_to_bulk_insert][:job_options]
-        return [] if jobs_attrs.empty?
-        raise Que::Error, "When using .bulk_enqueue, all jobs enqueued must be of the same job class" unless jobs_attrs.map { |attrs| attrs[:job_class] }.uniq.one?
-        args_and_kwargs_array = jobs_attrs.map { |attrs| attrs.slice(:args, :kwargs) }
-        klass = job_options[:job_class] ? Que::Job : Que.constantize(jobs_attrs.first[:job_class])
-        klass._bulk_enqueue_insert(args_and_kwargs_array, job_options: job_options, notify: notify)
-      ensure
-        Thread.current[:que_jobs_to_bulk_insert] = nil
+      def bulk_enqueue(job_options: {}, notify: false, nested: false, participate: false, persister: nil, &block)
+        raise Que::Error, "Que.bulk_enqueue requires a block" unless block
+
+        persister = resolve_bulk_persister(persister)
+        parent = Que::BulkEnqueue::Scope.current
+
+        if parent
+          unless nested
+            raise Que::Error, "Can't nest .bulk_enqueue without explicitly opting in: pass nested: true"
+          end
+
+          if participate && !parent.participating? && !parent.root?
+            raise Que::Error, "A nested .bulk_enqueue can only participate when every ancestor scope also participates"
+          end
+
+          scope =
+            parent.build_child(
+              job_options: job_options,
+              notify: notify,
+              participate: participate,
+              persister: persister || parent.persister,
+            )
+        else
+          if nested || participate
+            raise Que::Error, "nested: and participate: only make sense inside another .bulk_enqueue scope"
+          end
+
+          scope =
+            Que::BulkEnqueue::Scope.new(
+              job_options: job_options,
+              notify: notify,
+              participate: true,
+              persister: persister,
+            )
+        end
+
+        scope.run(&block)
+      end
+
+      def resolve_bulk_persister(persister)
+        case persister
+        when nil
+          nil
+        when :recorder
+          Que::BulkEnqueue::Recorder.new
+        when Symbol
+          raise Que::Error, "Unknown bulk enqueue persister: #{persister.inspect}"
+        else
+          persister
+        end
       end
 
       def _bulk_enqueue_insert(args_and_kwargs_array, job_options: {}, notify:)

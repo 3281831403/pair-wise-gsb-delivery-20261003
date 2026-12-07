@@ -60,6 +60,16 @@
 
 <!-- /MarkdownTOC -->
 
+## Unreleased
+
+- **Added**:
+    + `Que.bulk_enqueue` now supports explicitly nested scopes. Pass `nested: true` to nest inside another block, and `participate: true` to allow the nested scope's jobs to take part in the outer commit. Failed nested scopes raise `Que::BulkEnqueue::NestedBulkEnqueueFailed`, can be rescued without discarding the outer scope's work, and never commit their own jobs.
+    + Each bulk enqueue block now yields a scope object exposing its own `jobs`, `children`, `job_options`, `identifier`, and state predicates, so parent and child plans can be inspected independently.
+    + Added a pluggable persistence interface. `persister: :recorder` (or a `Que::BulkEnqueue::Recorder`) records the write requests and the transaction rounds eligible to open, without touching the database.
+    + Jobs sharing a queue but scheduled with different `run_at` (or any other differing `job_options`) remain separate, independently verifiable write requests.
+- **Changed**:
+    + Single-level `Que.bulk_enqueue` keeps its existing signature, default options, and flat array return value. A nested call without `nested: true` still raises an error.
+
 ## 2.4.1 (2024-10-28)
 
 - **Fixed**:

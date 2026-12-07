@@ -32,6 +32,7 @@ module Que
   require_relative 'que/utils/ruby2_keywords'
   require_relative 'que/utils/transactions'
 
+  require_relative 'que/bulk_enqueue'
   require_relative 'que/version'
 
   require_relative 'que/connection'
@@ -70,6 +71,7 @@ module Que
     # Copy some commonly-used methods here, for convenience.
     def_delegators :pool, :execute, :checkout, :in_transaction?
     def_delegators Job, :enqueue, :bulk_enqueue, :run_synchronously, :run_synchronously=
+    def_delegators BulkEnqueue, :recorder
     def_delegators Migrations, :db_version, :migrate!
 
     # Global configuration logic.
