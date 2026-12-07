@@ -861,6 +861,37 @@ Limitations:
 
 If you still want the notify trigger to run for each job, use `Que.bulk_enqueue(notify: true) { ... }`.
 
+### Scoping notifications
+
+The notify triggers honor the `que.skip_notify` setting. To mute (or force on)
+notifications for a clearly bounded section without changing what the
+surrounding code intends, use:
+
+```ruby
+Que.without_notifications do
+  # Triggers are muted here, whatever the outer setting was.
+  Que.bulk_enqueue { MyJob.enqueue(...) }
+end
+
+# The outer setting is restored when the block exits.
+```
+
+`Que.with_notifications_enabled { ... }` does the opposite, and
+`Que.with_notifications(enabled: true_or_false) { ... }` sets an explicit value.
+
+Behavior:
+
+- The previous state is read on entry and restored on exit, so these methods
+  can be nested safely. If the outer scope already muted notifications, ending
+  an inner muted scope leaves them muted.
+- Inside a transaction the section is wrapped in a savepoint: if the work
+  raises, the failure is rolled back to that savepoint and re-raised, while the
+  outer transaction and its connection stay usable for the next statement.
+- `Que.notifications_enabled?` reports the state that actually takes effect
+  (the innermost active scope, or the live session setting when no scope is
+  active). This is distinct from jobs staged by `bulk_enqueue`, which are only
+  inserted at the end of its block.
+
 ## Expired jobs
 
 Expired jobs hang around in the `que_jobs` table. If necessary, you can get an expired job to run again by clearing the `error_count` and `expired_at` columns, e.g.:

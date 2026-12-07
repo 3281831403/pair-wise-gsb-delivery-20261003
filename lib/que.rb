@@ -28,6 +28,7 @@ module Que
   require_relative 'que/utils/json_serialization'
   require_relative 'que/utils/logging'
   require_relative 'que/utils/middleware'
+  require_relative 'que/utils/notifications'
   require_relative 'que/utils/queue_management'
   require_relative 'que/utils/ruby2_keywords'
   require_relative 'que/utils/transactions'
@@ -61,6 +62,7 @@ module Que
     include Utils::JSONSerialization
     include Utils::Logging
     include Utils::Middleware
+    include Utils::Notifications
     include Utils::QueueManagement
     include Utils::Ruby2Keywords
     include Utils::Transactions
