@@ -113,6 +113,30 @@ class RequestMatch(object):
             except (IndexError, KeyError):
                 self.reason = ''
         self.callback = callback
+        self._reserved = 0
+
+    def is_available(self) -> bool:
+        """Whether a response can still be delivered by this matcher."""
+        if isinstance(self.repeat, bool):
+            return self.repeat or self._reserved < 1
+        if self.repeat <= 0:
+            return True
+        return self._reserved < self.repeat
+
+    def reserve(self) -> None:
+        """Temporarily claim one available response."""
+        self._reserved += 1
+
+    def release(self) -> None:
+        """Release a claim that did not result in a delivered response."""
+        self._reserved -= 1
+
+    def consume(self) -> bool:
+        """Record a delivered response. Return True if the matcher is used up."""
+        if isinstance(self.repeat, bool):
+            return not self.repeat
+        self.repeat -= 1
+        return self.repeat == 0
 
     def match_str(self, url: URL) -> bool:
         return self.url_or_pattern == url
@@ -478,21 +502,28 @@ class aioresponses(object):
         history = []
         while True:
             for key, matcher in self._matches.items():
-                if matcher.match(method, url):
+                if not matcher.match(method, url):
+                    continue
+                if not matcher.is_available():
+                    continue
+                matcher.reserve()
+                try:
                     response_or_exc = await matcher.build_response(
                         url, allow_redirects=allow_redirects, **kwargs
                     )
-                    break
+                except BaseException:
+                    # The callback did not produce a response (for example
+                    # because the request was cancelled), so the reserved
+                    # response is available again.
+                    matcher.release()
+                    raise
+                break
             else:
                 return None
 
-            if isinstance(matcher.repeat, bool):
-                if not matcher.repeat:
-                    del self._matches[key]
-            else:
-                if matcher.repeat == 1:
-                    del self._matches[key]
-                matcher.repeat -= 1
+            matcher.release()
+            if matcher.consume():
+                self._matches.pop(key, None)
 
             if self.is_exception(response_or_exc):
                 raise response_or_exc

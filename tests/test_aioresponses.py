@@ -752,6 +752,151 @@ class AIOResponsesTestCase(AsyncTestCase):
             ]
             await asyncio.gather(*tasks)
 
+    @aioresponses()
+    async def test_cancelled_callback_releases_reserved_response(self, m):
+        entered = [asyncio.Event(), asyncio.Event()]
+        release = [asyncio.Event(), asyncio.Event()]
+        callback_calls = []
+
+        async def callback(url, **kwargs):
+            index = len(callback_calls)
+            callback_calls.append(index)
+            entered[index].set()
+            await release[index].wait()
+            return CallbackResult(body='A{}'.format(index))
+
+        m.get(self.url, callback=callback)
+        m.get(self.url, body='B', repeat=True)
+
+        first = asyncio.create_task(self.session.get(self.url))
+        await entered[0].wait()
+
+        second = await self.session.get(self.url)
+        assert await second.read() == b'B'
+        assert callback_calls == [0]
+
+        first.cancel()
+        with self.assertRaises(CancelledError):
+            await first
+
+        third = asyncio.create_task(self.session.get(self.url))
+        await entered[1].wait()
+        assert callback_calls == [0, 1]
+        release[1].set()
+
+        third_response = await third
+        assert await third_response.read() == b'A1'
+
+        fourth = await self.session.get(self.url)
+        assert await fourth.read() == b'B'
+        assert callback_calls == [0, 1]
+
+    @aioresponses()
+    async def test_delivered_callback_consumes_reserved_response(self, m):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        callback_calls = []
+
+        async def callback(url, **kwargs):
+            callback_calls.append(url)
+            entered.set()
+            await release.wait()
+            return CallbackResult(body='A')
+
+        m.get(self.url, callback=callback)
+        m.get(self.url, body='B', repeat=True)
+
+        first = asyncio.create_task(self.session.get(self.url))
+        await entered.wait()
+
+        second = await self.session.get(self.url)
+        assert await second.read() == b'B'
+        assert len(callback_calls) == 1
+
+        release.set()
+        first_response = await first
+        assert await first_response.read() == b'A'
+
+        third = await self.session.get(self.url)
+        assert await third.read() == b'B'
+        assert len(callback_calls) == 1
+
+    @aioresponses()
+    async def test_mocked_connection_error_consumes_reserved_response(self, m):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        callback_calls = []
+
+        async def callback(url, **kwargs):
+            callback_calls.append(url)
+            entered.set()
+            await release.wait()
+            return CallbackResult(body='A')
+
+        m.get(self.url,
+              exception=ClientConnectionError('mocked connection error'),
+              callback=callback)
+        m.get(self.url, body='B', repeat=True)
+
+        first = asyncio.create_task(self.session.get(self.url))
+        await entered.wait()
+
+        second = await self.session.get(self.url)
+        assert await second.read() == b'B'
+        assert len(callback_calls) == 1
+
+        release.set()
+        with self.assertRaises(ClientConnectionError):
+            await first
+
+        third = await self.session.get(self.url)
+        assert await third.read() == b'B'
+        assert len(callback_calls) == 1
+
+    async def test_clear_does_not_reuse_in_flight_callback(self):
+        url = 'http://example.com/in-flight'
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        old_calls = []
+        new_calls = []
+
+        async def old_callback(url, **kwargs):
+            old_calls.append(url)
+            entered.set()
+            await release.wait()
+            return CallbackResult(body='old')
+
+        async def new_callback(url, **kwargs):
+            new_calls.append(url)
+            return CallbackResult(body='new')
+
+        mocked = aioresponses()
+        mocked.start()
+        try:
+            mocked.get(url, callback=old_callback)
+            mocked.get(url, body='old fallback', repeat=True)
+
+            first = asyncio.create_task(self.session.get(url))
+            await entered.wait()
+
+            mocked.clear()
+            mocked.get(url, callback=new_callback)
+            mocked.get(url, body='new fallback', repeat=True)
+
+            response = await self.session.get(url)
+            assert await response.read() == b'new'
+            assert old_calls == [URL(url)]
+            assert new_calls == [URL(url)]
+
+            first.cancel()
+            with self.assertRaises(CancelledError):
+                await first
+
+            response = await self.session.get(url)
+            assert await response.read() == b'new fallback'
+        finally:
+            mocked.stop()
+
 
 class AIOResponsesRaiseForStatusSessionTestCase(AsyncTestCase):
     """Test case for sessions with raise_for_status=True.
