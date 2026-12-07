@@ -1,3 +1,14 @@
+# Next version
+
+* Enhancement: `undefined_table_references` checks each model on the
+  connection (role and shard) it is actually bound to. Two models sharing a
+  table name across separate databases no longer influence each other, a
+  model connected to multiple shards reports every coverage point, and a
+  connection whose catalog cannot be read is reported as inconclusive
+  (`insufficient`) instead of being mistaken for a missing table. Each
+  observation records the connection role it came from, and only bindings that
+  have not been observed yet are queried on subsequent rounds.
+
 # Version 2.1.0
 
 * New detector: `unused_tables` detects tables that are not referenced by any

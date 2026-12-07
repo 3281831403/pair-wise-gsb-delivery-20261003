@@ -364,6 +364,16 @@ Contract references a non-existent table or view named contract_records
 On top of that `rake` will exit with a status code of 1. This allows you to use
 this check as part of your Continuous Integration pipeline.
 
+In applications using multiple databases or shards, each model is checked on
+the connection (the role and shard) it is actually bound to rather than on a
+single, shared connection. This means two models pointing at the same table
+name on, for example, a primary and an archive database are inspected
+independently: a table present on one side is never taken as proof that it
+exists on the other. A model connected to several shards is checked on every
+shard. If a connection's catalog cannot be queried then that binding is
+reported as inconclusive instead of being mistaken for a missing table, so a
+temporary catalog failure never produces a false "missing table" conclusion.
+
 Supported configuration options:
 
 - `enabled` - set to `false` to disable the detector altogether
