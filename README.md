@@ -288,6 +288,67 @@ Different config_contexts can have different strict modes; but they inherit the 
 
 In conclusion: _always set config_strict_mode to true_. You know you want to.
 
+## Explicit Configuration Paths
+
+A literal hash key can contain dots. If you also declare a nested context whose segments render to the same dotted string, the two locations look identical even though they are stored separately:
+
+```ruby
+  require 'mixlib/config'
+
+  class MyConfig
+    extend Mixlib::Config
+
+    default :"health.delay", 10        # one literal top-level key
+    config_context :health do
+      default :delay, 30               # health -> delay, a different location
+    end
+  end
+```
+
+Direct hash and method access keep their existing behavior, so legacy code is unchanged:
+
+```ruby
+  MyConfig[:"health.delay"]            # the literal key
+  MyConfig.health.delay                # the nested context value
+```
+
+For tooling such as an editor that only has a dotted string in hand, Mixlib::Config provides path-based entry points. A bare string is treated as nested segments, but when the same string also names a literal key it raises `Mixlib::Config::AmbiguousConfigPathError` instead of guessing; the error exposes every candidate through `path_candidates`.
+
+```ruby
+  MyConfig.read_path("health.delay")
+  # raises AmbiguousConfigPathError listing both candidates
+
+  MyConfig.path_candidates("health.delay").map(&:describe)
+  # => ['health (config context in top-level scope) -> delay (configurable in scope health)',
+  #     '"health.delay" (literal key in top-level scope)']
+```
+
+State the real location explicitly with an array of symbols, a `ConfigPath`, or a quoted segment. Quoted segments are kept literal (dots included), while unquoted segments walk into nested contexts.
+
+```ruby
+  MyConfig.read_path([:health, :delay])                       # nested value
+  MyConfig.write_path(Mixlib::Config::ConfigPath.literal("health.delay"), 99)
+  MyConfig.read_path('"health.delay"')                        # literal key
+  MyConfig.write_path("health.timeout", 5)                    # nested when unambiguous
+```
+
+The same explicit contract applies to deletion, and `save`/`restore` continue to use the nested hash shape, so the two locations round-trip independently:
+
+```ruby
+  MyConfig.delete_path(Mixlib::Config::ConfigPath.literal("health.delay"))
+  saved = MyConfig.save
+  # => { :"health.delay" => 99, :health => { :delay => 30 } }
+```
+
+Use `resolve_path` to inspect which scope each segment belongs to, including multi-level and quoted paths:
+
+```ruby
+  MyConfig.resolve_path("health.delay").scopes
+  # => ["top-level scope", "scope health"]
+```
+
+Path access never bypasses strict mode: reading or writing an option that was not declared still raises `Mixlib::Config::UnknownConfigOptionError`.
+
 ## Testing and Reset
 
 Testing your application with different sets of arguments can be simplified with `reset`. Call `MyConfig.reset` before each test and all configuration will be reset to its default value. There's no need to explicitly unset all your options between each run.

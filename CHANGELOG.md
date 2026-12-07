@@ -2,6 +2,11 @@
 # Change Log
 
 <!-- latest_release 3.1.14 -->
+## Unreleased
+
+#### New Features
+- Add explicit config path read/write/delete entry points (`read_path`, `write_path`, `delete_path`, `resolve_path`, `path_candidates`) so a literal dotted key and a nested context with the same rendered name can be addressed unambiguously, raising `AmbiguousConfigPathError` when a bare string matches both.
+
 ## [v3.1.14](https://github.com/chef/mixlib-config/tree/v3.1.14) (2026-09-27)
 
 #### Merged Pull Requests

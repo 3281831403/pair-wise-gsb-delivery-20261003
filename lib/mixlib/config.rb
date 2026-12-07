@@ -20,6 +20,8 @@
 
 require_relative "config/version"
 require_relative "config/configurable"
+require_relative "config/config_path"
+require_relative "config/ambiguous_config_path_error"
 require_relative "config/unknown_config_option_error"
 require_relative "config/reopened_config_context_with_configurable_error"
 require_relative "config/reopened_configurable_with_config_context_error"
@@ -118,7 +120,11 @@ module Mixlib
     # === Raises
     # <UnknownConfigOptionError>:: If the config option does not exist and strict mode is on.
     def [](config_option)
-      internal_get(config_option.to_sym)
+      if config_option.is_a?(ConfigPath)
+        read_path(config_option)
+      else
+        internal_get(config_option.to_sym)
+      end
     end
 
     # Set the value of a config option
@@ -133,7 +139,100 @@ module Mixlib
     # === Raises
     # <UnknownConfigOptionError>:: If the config option does not exist and strict mode is on.
     def []=(config_option, value)
-      internal_set(config_option.to_sym, value)
+      if config_option.is_a?(ConfigPath)
+        write_path(config_option, value)
+      else
+        internal_set(config_option.to_sym, value)
+      end
+    end
+
+    # Reads a value through an explicit path rather than a raw hash key.
+    #
+    # A bare dotted string is treated as nested segments, but if the same
+    # string also names a literal key an AmbiguousConfigPathError is raised
+    # listing every candidate.  Pass a ConfigPath, an Array of symbols, or a
+    # quoted string to state the real location unambiguously.
+    #
+    # === Parameters
+    # path<ConfigPath, Array, Symbol, String>:: the real path to read
+    #
+    # === Raises
+    # <AmbiguousConfigPathError>:: if a bare string matches several locations
+    # <UnknownConfigOptionError>:: in strict mode, for an unknown option
+    def read_path(path)
+      config_path = ConfigPath.coerce(path)
+      resolve_with_ambiguity_check(path, config_path).target
+    end
+
+    # Writes a value through an explicit path, honoring the writes_value
+    # contract of the configurable that actually owns the final segment.
+    #
+    # === Parameters
+    # path<ConfigPath, Array, Symbol, String>:: the real path to write
+    # value<Object>:: the value to write
+    #
+    # === Raises
+    # <AmbiguousConfigPathError>:: if a bare string matches several locations
+    # <UnknownConfigOptionError>:: in strict mode, for an unknown option
+    def write_path(path, value)
+      config_path = ConfigPath.coerce(path)
+      if path.is_a?(String) && config_path.ambiguous_form?
+        raise_if_ambiguous(path, config_path)
+      end
+
+      context = self
+      config_path.segment_objects[0...-1].each do |segment|
+        context = descend_context(context, segment)
+      end
+      leaf = config_path.segment_objects.last
+      context.send(:internal_set, leaf.name, value)
+      value
+    end
+    alias set_path write_path
+
+    # Resets the option at an explicit path to its default.
+    #
+    # === Parameters
+    # path<ConfigPath, Array, Symbol, String>:: the real path to delete
+    #
+    # === Raises
+    # <AmbiguousConfigPathError>:: if a bare string matches several locations
+    def delete_path(path)
+      config_path = ConfigPath.coerce(path)
+      if path.is_a?(String) && config_path.ambiguous_form?
+        raise_if_ambiguous(path, config_path)
+      end
+      resolved = resolve_config_path(config_path)
+      leaf = config_path.segment_objects.last
+      resolved.target_context.delete(leaf.name)
+    end
+
+    # Resolves a path against this config and returns the scopes each segment
+    # belongs to, without reading or mutating any value.
+    #
+    # === Returns
+    # <ConfigPath::ResolvedPath>
+    def resolve_path(path)
+      resolve_config_path(ConfigPath.coerce(path))
+    end
+
+    # Returns every real location a bare string could refer to.  An empty
+    # result means the name matches nothing declared or stored.
+    #
+    # === Returns
+    # Array<ConfigPath::ResolvedPath>
+    def path_candidates(string)
+      config_path = ConfigPath.coerce(string)
+      candidates = []
+
+      nested = resolve_config_path(config_path)
+      candidates << nested if nested.resolvable?
+
+      literal_path = ConfigPath.literal(string.to_s)
+      literal = resolve_config_path(literal_path)
+      candidates << literal if literal_candidate?(literal)
+
+      candidates
     end
 
     # Check if Mixlib::Config has a config option.
@@ -577,6 +676,129 @@ module Mixlib
     end
 
     private
+
+    # Runs ambiguity handling for editor-style string input before resolving.
+    def resolve_with_ambiguity_check(raw_input, config_path)
+      if raw_input.is_a?(String) && config_path.ambiguous_form?
+        raise_if_ambiguous(raw_input, config_path)
+      end
+      resolve_config_path(config_path)
+    end
+
+    # Detects the literal-key/nested-context collision without performing a
+    # read, so strict-mode write and delete flows keep their own error wording.
+    def raise_if_ambiguous(raw_input, config_path)
+      nested_exists = nested_path_declared?(config_path)
+      literal_name = raw_input.to_s.to_sym
+      literal_exists = configurables.key?(literal_name) || configuration.key?(literal_name)
+
+      return unless nested_exists && literal_exists
+
+      raise AmbiguousConfigPathError.new(raw_input, path_candidates(raw_input))
+    end
+
+    # True when every intermediate segment names a context and the leaf names
+    # something reachable inside it.
+    def nested_path_declared?(config_path)
+      context = self
+      config_path.segment_objects.each_with_index do |segment, index|
+        last = index == config_path.segment_objects.length - 1
+        if last
+          return context.configurables.key?(segment.name) ||
+                 context.configuration.key?(segment.name) ||
+                 context.config_contexts.key?(segment.name)
+        end
+
+        return false unless context.config_contexts.key?(segment.name)
+
+        context = context.config_contexts[segment.name]
+      end
+      false
+    end
+
+    # Walks a ConfigPath through contexts, classifying every segment with the
+    # scope it occupies.  Strict-mode failures surface through internal_get.
+    def resolve_config_path(config_path)
+      context = self
+      scope_chain = []
+      resolved_segments = []
+      unresolved = nil
+
+      config_path.segment_objects.each_with_index do |segment, index|
+        last = index == config_path.segment_objects.length - 1
+        scope = scope_chain.empty? ? "top-level scope" : "scope #{scope_chain.join(".")}"
+        kind = classify_segment(context, segment)
+        resolved_segments << ConfigPath::ResolvedSegment.new(segment.name, segment.literal?, kind, scope)
+
+        unless last
+          context = read_context(context, segment)
+          scope_chain << segment.name
+        end
+      end
+
+      leaf = config_path.segment_objects.last
+      target = begin
+        context.send(:internal_get, leaf.name)
+      rescue UnknownConfigOptionError
+        unresolved = leaf.name
+        nil
+      end
+
+      ConfigPath::ResolvedPath.new(config_path, resolved_segments, target, context, unresolved)
+    end
+
+    # A literal key is a real candidate only when it is declared or has a
+    # stored value; keys implicitly created while walking contexts do not count.
+    def literal_candidate?(resolved)
+      return false unless resolved.resolvable?
+
+      name = resolved.segments.first.name
+      configurables.key?(name) || configuration.key?(name)
+    end
+
+    def read_context(context, segment)
+      found = context.send(:internal_get, segment.name)
+      if found.nil? && !context.config_contexts.key?(segment.name)
+        context.config_context(segment.name)
+      else
+        found
+      end
+    end
+
+    def classify_segment(context, segment)
+      if segment.literal?
+        "literal key"
+      elsif context.config_contexts.key?(segment.name)
+        "config context"
+      elsif context.config_context_lists.key?(segment.name)
+        "config context list"
+      elsif context.config_context_hashes.key?(segment.name)
+        "config context hash"
+      elsif context.configurables.key?(segment.name)
+        "configurable"
+      else
+        "untyped key"
+      end
+    end
+
+    # Returns the nested context for an intermediate segment, creating it in
+    # non-strict mode exactly like the hash-loading path already does.
+    def descend_context(context, segment)
+      if context.config_strict_mode
+        unless context.config_contexts.key?(segment.name)
+          raise UnknownConfigOptionError, "Cannot set unsupported config value #{segment.name}."
+        end
+
+        return context.config_contexts[segment.name]
+      end
+
+      found = context.send(:internal_get, segment.name)
+      if found.nil? && !context.config_contexts.key?(segment.name)
+        context.config_context(segment.name)
+      else
+        found
+      end
+    end
 
     # Given a (nested) Hash, turn it into a single top-level hash using dots as
     # nesting notation. This allows for direction translation into method-style
