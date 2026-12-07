@@ -227,6 +227,116 @@ class TestTransactions < Minitest::Test
     end
   end
 
+  # EXEC returned every reply, but the first command's Ruby-side transformation
+  # rejects a legal value. The failure must surface as an identifiable per-item
+  # result, not as a missing server response, and later futures stay readable.
+  def test_transform_failure_inside_multi_exec_is_reported_per_item
+    transform_error = Class.new(StandardError)
+    transform_calls = 0
+    transform = lambda do |reply|
+      transform_calls += 1
+      raise transform_error, "cannot transform #{reply.inspect}"
+    end
+
+    redis_mock(
+      get: ->(*_) { "+QUEUED" },
+      incr: ->(*_) { "+QUEUED" },
+      exec: ->(*_) { "*2\r\n$3\r\nfoo\r\n:7\r\n" }
+    ) do |redis|
+      first = second = multi_future = nil
+      redis.pipelined do |pipeline|
+        multi_future = pipeline.multi do |multi|
+          first = multi.send(:send_command, [:get, "foo"], &transform)
+          second = multi.send(:send_command, [:incr, "bar"]) { |reply| reply }
+        end
+      end
+
+      results = multi_future.value
+      assert_instance_of Redis::FutureTransformError, results[0]
+      assert_equal 7, results[1]
+
+      failure = results[0]
+      assert_same failure, first.failure
+      assert_equal 0, failure.index
+      assert_equal [:get, "foo"], failure.command
+      assert_same transform, failure.transform
+      assert_equal "foo", failure.reply
+      assert_instance_of transform_error, failure.error
+      assert_includes failure.message, "item 0"
+
+      # The strict entry keeps raising the actual exception type.
+      assert_raises(transform_error) { first.value }
+      assert_equal 7, second.value
+
+      # Reviewing the same failure again must not re-run the transformation,
+      # which may carry business side effects.
+      first.failure
+      assert_raises(transform_error) { first.value }
+      assert_equal 1, transform_calls
+    end
+  end
+
+  # Same shape, but the first item is an error object returned by the server:
+  # the per-item result identifies it as server-origin (a CommandError, not a
+  # FutureTransformError) and later futures still resolve.
+  def test_server_error_inside_multi_exec_is_reported_per_item
+    redis_mock(
+      get: ->(*_) { "+QUEUED" },
+      incr: ->(*_) { "+QUEUED" },
+      exec: ->(*_) { "*2\r\n-ERR broken\r\n:7\r\n" }
+    ) do |redis|
+      first = second = multi_future = nil
+      redis.pipelined do |pipeline|
+        multi_future = pipeline.multi do |multi|
+          first = multi.send(:send_command, [:get, "foo"]) { |reply| reply }
+          second = multi.send(:send_command, [:incr, "bar"]) { |reply| reply }
+        end
+      end
+
+      results = multi_future.value
+      assert_instance_of RedisClient::CommandError, results[0]
+      assert_equal 7, results[1]
+
+      assert_nil first.failure
+      assert_raises(RedisClient::CommandError) { first.value }
+      assert_equal 7, second.value
+    end
+  end
+
+  # Top-level multi: a transformation failure must not abort the EXEC reply
+  # distribution either; the batch returns per-item results.
+  def test_transform_failure_in_top_level_multi_is_reported_per_item
+    transform_calls = 0
+    transform = lambda do |reply|
+      transform_calls += 1
+      raise ArgumentError, "cannot transform #{reply.inspect}"
+    end
+
+    redis_mock(
+      get: ->(*_) { "+QUEUED" },
+      incr: ->(*_) { "+QUEUED" },
+      exec: ->(*_) { "*2\r\n$3\r\nfoo\r\n:7\r\n" }
+    ) do |redis|
+      first = second = nil
+      results = redis.multi do |multi|
+        first = multi.send(:send_command, [:get, "foo"], &transform)
+        second = multi.send(:send_command, [:incr, "bar"]) { |reply| reply }
+      end
+
+      assert_instance_of Redis::FutureTransformError, results[0]
+      assert_equal 7, results[1]
+
+      assert_equal 0, results[0].index
+      assert_equal "foo", results[0].reply
+      assert_raises(ArgumentError) { first.value }
+      assert_equal 7, second.value
+
+      results[0].error
+      assert_raises(ArgumentError) { first.value }
+      assert_equal 1, transform_calls
+    end
+  end
+
   def test_watch
     res = r.watch "foo"
 

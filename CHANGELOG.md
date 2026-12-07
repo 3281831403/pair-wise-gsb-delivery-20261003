@@ -1,3 +1,17 @@
+# Unreleased
+
+## Bug fixes
+
+- Fix `multi`/`pipelined` reply distribution aborting when a command's Ruby-side reply
+  transformation raises on a value EXEC returned normally. The transformation now runs exactly
+  once per command, on the EXEC reply (never on the `QUEUED` placeholder), so transformations
+  with side effects are not called repeatedly. A transformation failure is reported as an
+  identifiable per-item `Redis::FutureTransformError` result — recording the command, its index
+  in the committed batch, the transformation, the raw reply and the original error — instead of
+  looking like a missing server response; later futures in the same batch still resolve, and
+  `Redis::Future#value` keeps raising the actual exception. The new `Redis::Future#failure`
+  reader returns the failure detail for review without re-running the transformation.
+
 # 6.1.1
 
 ## Bug fixes
