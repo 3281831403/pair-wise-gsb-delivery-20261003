@@ -1,10 +1,11 @@
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from pynamodb.attributes import NumberAttribute, UnicodeAttribute, VersionAttribute
 
 from pynamodb.connection import Connection
 from pynamodb.connection.base import MetaTable
-from pynamodb.constants import TABLE_KEY
-from pynamodb.transactions import Transaction, TransactGet, TransactWrite
+from pynamodb.constants import ITEM, TABLE_KEY
+from pynamodb.transactions import SettlementStatus, Transaction, TransactGet, TransactWrite
 from pynamodb.models import Model
 from tests.test_base_connection import PATCH_METHOD
 
@@ -125,3 +126,126 @@ class TestTransactWrite:
             return_consumed_capacity=None,
             return_item_collection_metrics=None
         )
+
+
+class StubConnection(Connection):
+    """
+    A Connection double that never touches the network. It simulates a service that
+    loses the response to every request in `lost_tokens`, even though the requests in
+    `accepted_tokens` were actually committed server-side.
+    """
+
+    def __init__(self, accepted_tokens=(), lost_tokens=()):
+        super().__init__()
+        self.add_meta_table(MetaTable(MOCK_TABLE_DESCRIPTOR[TABLE_KEY]))
+        self._accepted_tokens = set(accepted_tokens)
+        self._lost_tokens = set(lost_tokens)
+        self._items = {}
+        self.get_item_calls = 0
+
+    @staticmethod
+    def _key_of(item):
+        return item['mock_hash']['N'], item['mock_range']['N']
+
+    def transact_write_items(self, *, client_request_token=None, put_items=None, **kwargs):
+        if client_request_token not in self._lost_tokens or client_request_token in self._accepted_tokens:
+            for put in put_items or []:
+                self._items[self._key_of(put[ITEM])] = put[ITEM]
+        if client_request_token in self._lost_tokens:
+            raise ReadTimeoutError(endpoint_url='https://dynamodb.mock')
+        return {}
+
+    def get_item(self, table_name, hash_key, range_key=None, **kwargs):
+        self.get_item_calls += 1
+        item = self._items.get((hash_key, range_key))
+        return {ITEM: item} if item else {}
+
+
+class TestTransactWriteSettlement:
+
+    @staticmethod
+    def _transact_with_lost_response(connection, token, model):
+        transaction = TransactWrite(connection=connection, client_request_token=token)
+        with pytest.raises(ReadTimeoutError):
+            with transaction:
+                transaction.save(model)
+        return transaction
+
+    def test_commit__success_keeps_existing_behavior(self, mocker):
+        connection = Connection()
+        mocker.patch.object(connection, 'transact_write_items', return_value={})
+        model = MockModel(1, 2)
+        transaction = TransactWrite(connection=connection)
+        with transaction:
+            transaction.save(model)
+        assert model.mock_version == 1
+        assert transaction.settlement is None
+
+    def test_settle__committed_and_uncommitted_timeouts(self):
+        connection = StubConnection(accepted_tokens={'token-a'}, lost_tokens={'token-a', 'token-b'})
+        accepted_model = MockModel(1, 2)
+        lost_model = MockModel(3, 4)
+
+        # both legitimate transactions report the same timeout
+        accepted_transaction = self._transact_with_lost_response(connection, 'token-a', accepted_model)
+        lost_transaction = self._transact_with_lost_response(connection, 'token-b', lost_model)
+
+        # neither local version was refreshed while the outcomes were uncertain
+        assert accepted_model.mock_version is None
+        assert lost_model.mock_version is None
+
+        # the accepted transaction is confirmed, then its local version is updated once
+        accepted_result = accepted_transaction.settlement.settle()
+        assert accepted_result.client_request_token == 'token-a'
+        assert accepted_result.status == SettlementStatus.COMMITTED
+        assert accepted_model.mock_version == 1
+
+        # the transaction that never committed keeps its existing version
+        lost_result = lost_transaction.settlement.settle()
+        assert lost_result.client_request_token == 'token-b'
+        assert lost_result.status == SettlementStatus.UNCOMMITTED
+        assert lost_model.mock_version is None
+
+        # repeated reads of the completed receipts do not change the models or re-read the table
+        get_item_calls = connection.get_item_calls
+        assert accepted_transaction.settlement.settle().status == SettlementStatus.COMMITTED
+        assert lost_transaction.settlement.settle().status == SettlementStatus.UNCOMMITTED
+        assert accepted_model.mock_version == 1
+        assert lost_model.mock_version is None
+        assert connection.get_item_calls == get_item_calls
+
+        # the uncommitted model remains usable under the caller's retry policy
+        with TransactWrite(connection=connection, client_request_token='token-b-retry') as retry:
+            retry.save(lost_model)
+        assert lost_model.mock_version == 1
+
+    def test_settle__local_model_modified_in_the_meantime(self):
+        connection = StubConnection(accepted_tokens={'token-a'}, lost_tokens={'token-a'})
+        model = MockModel(1, 2)
+        transaction = self._transact_with_lost_response(connection, 'token-a', model)
+
+        # the caller modified its local model while the outcome was uncertain
+        model.mock_version = 5
+
+        result = transaction.settlement.settle()
+        assert result.client_request_token == 'token-a'
+        assert result.status == SettlementStatus.CONFLICT
+        assert model.mock_version == 5
+
+    def test_settle__stale_receipt_does_not_overwrite_newer_state(self):
+        connection = StubConnection(accepted_tokens={'token-a'}, lost_tokens={'token-a'})
+        model = MockModel(1, 2)
+        transaction = self._transact_with_lost_response(connection, 'token-a', model)
+
+        # another transaction has since updated the same item and been confirmed
+        reloaded = MockModel(1, 2, mock_version=1)
+        with TransactWrite(connection=connection, client_request_token='token-c') as newer:
+            newer.save(reloaded)
+        assert reloaded.mock_version == 2
+
+        # the old settlement is late: its stale client value must not replace the newer state
+        result = transaction.settlement.settle()
+        assert result.client_request_token == 'token-a'
+        assert result.status == SettlementStatus.STALE
+        assert model.mock_version is None
+        assert reloaded.mock_version == 2

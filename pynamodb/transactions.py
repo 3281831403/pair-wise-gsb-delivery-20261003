@@ -1,3 +1,4 @@
+from enum import Enum
 from typing import Tuple, TypeVar, Type, Any, List, Optional, Dict, Union, Text, Generic
 
 from pynamodb.connection import Connection
@@ -29,6 +30,115 @@ class Transaction:
     def __exit__(self, exc_type, exc_val, exc_tb):
         if exc_type is None and exc_val is None and exc_tb is None:
             self._commit()
+
+
+class SettlementStatus(Enum):
+    """
+    The outcome of settling a :py:class:`TransactWriteSettlement` receipt.
+    """
+    PENDING = 'pending'
+    COMMITTED = 'committed'
+    UNCOMMITTED = 'uncommitted'
+    CONFLICT = 'conflict'
+    STALE = 'stale'
+
+
+class TransactWriteSettlement:
+
+    """
+    A re-checkable receipt for a :py:class:`TransactWrite` request whose response was never delivered
+    (e.g. the request timed out), leaving the outcome of the transaction uncertain.
+
+    The receipt is bound to the ``client_request_token`` of the original request and snapshots,
+    for every model that was pending a local version attribute update, the version the model had
+    when the request was sent. Settling the receipt performs consistent reads against the table
+    to determine what actually happened, rather than guessing from the local objects:
+
+    * ``SettlementStatus.COMMITTED`` -- the stored version matches the version the request would
+      have written; the local version attributes are updated once, as if the request had succeeded.
+    * ``SettlementStatus.UNCOMMITTED`` -- the stored version still matches the pre-request version;
+      the transaction never committed and the local models are left untouched, so the caller is
+      free to retry (or otherwise handle it) according to its own policy.
+    * ``SettlementStatus.CONFLICT`` -- the local model was modified while the outcome was uncertain,
+      so its state can no longer be reconciled with the receipt.
+    * ``SettlementStatus.STALE`` -- the stored item has moved past the version the request would
+      have written (e.g. another transaction has since updated it); the receipt is too late and
+      its stale client-side values are not applied over the confirmed newer state.
+
+    Settling is idempotent: once a receipt has been settled, subsequent calls to
+    :py:meth:`settle` return the recorded status without reading or modifying anything.
+    """
+
+    def __init__(
+        self,
+        connection: Connection,
+        client_request_token: Optional[str],
+        models: List[Model],
+    ) -> None:
+        self._connection = connection
+        self.client_request_token = client_request_token
+        self._expected_versions: List[Tuple[Model, int]] = [
+            (model, getattr(model, model._version_attribute_name, None) or 0)
+            for model in models
+            if model._version_attribute_name is not None
+        ]
+        self._status = SettlementStatus.PENDING
+
+    @property
+    def status(self) -> SettlementStatus:
+        return self._status
+
+    def settle(self) -> 'TransactWriteSettlement':
+        """
+        Verifies the outcome of the original request against the table and settles the receipt.
+
+        :return: this receipt, with :py:attr:`status` and :py:attr:`client_request_token` set
+        """
+        if self._status is not SettlementStatus.PENDING:
+            return self
+        if not self._expected_versions:
+            raise ValueError('Cannot settle a transaction without any version attributes to verify')
+        statuses = [
+            self._check_model(model, version_before)
+            for model, version_before in self._expected_versions
+        ]
+        for status in (SettlementStatus.CONFLICT, SettlementStatus.STALE, SettlementStatus.UNCOMMITTED):
+            if status in statuses:
+                self._status = status
+                return self
+        self._status = SettlementStatus.COMMITTED
+        for model, version_before in self._expected_versions:
+            setattr(model, model._version_attribute_name, version_before + 1)
+        return self
+
+    def _check_model(self, model: Model, version_before: int) -> SettlementStatus:
+        expected_after = version_before + 1
+        stored_version = self._get_stored_version(model)
+        if stored_version not in (version_before, expected_after):
+            return SettlementStatus.STALE
+        local_version = getattr(model, model._version_attribute_name, None) or 0
+        if local_version not in (version_before, expected_after):
+            return SettlementStatus.CONFLICT
+        if stored_version == expected_after:
+            return SettlementStatus.COMMITTED
+        if local_version == version_before:
+            return SettlementStatus.UNCOMMITTED
+        return SettlementStatus.CONFLICT
+
+    def _get_stored_version(self, model: Model) -> int:
+        model_cls = type(model)
+        hash_key, range_key = model._get_hash_range_key_serialized_values()
+        data = self._connection.get_item(
+            model_cls.Meta.table_name,
+            hash_key,
+            range_key=range_key,
+            consistent_read=True,
+        )
+        item_data = data.get(ITEM) if data else None
+        if not item_data:
+            return 0
+        stored_model = model_cls.from_raw_data(item_data)
+        return getattr(stored_model, model._version_attribute_name, None) or 0
 
 
 class TransactGet(Transaction):
@@ -89,6 +199,7 @@ class TransactWrite(Transaction):
         self._put_items: List[Dict] = []
         self._update_items: List[Dict] = []
         self._models_for_version_attribute_update: List[Any] = []
+        self.settlement: Optional[TransactWriteSettlement] = None
 
     def condition_check(self, model_cls: Type[_M], hash_key: _KeyType, range_key: Optional[_KeyType] = None, condition: Optional[Condition] = None):
         if condition is None:
@@ -129,15 +240,26 @@ class TransactWrite(Transaction):
         self._models_for_version_attribute_update.append(model)
 
     def _commit(self) -> Any:
-        response = self._connection.transact_write_items(
-            condition_check_items=self._condition_check_items,
-            delete_items=self._delete_items,
-            put_items=self._put_items,
-            update_items=self._update_items,
-            client_request_token=self._client_request_token,
-            return_consumed_capacity=self._return_consumed_capacity,
-            return_item_collection_metrics=self._return_item_collection_metrics,
-        )
+        try:
+            response = self._connection.transact_write_items(
+                condition_check_items=self._condition_check_items,
+                delete_items=self._delete_items,
+                put_items=self._put_items,
+                update_items=self._update_items,
+                client_request_token=self._client_request_token,
+                return_consumed_capacity=self._return_consumed_capacity,
+                return_item_collection_metrics=self._return_item_collection_metrics,
+            )
+        except Exception:
+            # The response was not delivered, so the outcome of the transaction is uncertain:
+            # leave the local version attributes untouched and record a receipt that can be
+            # settled later against the table under the same request identity.
+            self.settlement = TransactWriteSettlement(
+                connection=self._connection,
+                client_request_token=self._client_request_token,
+                models=self._models_for_version_attribute_update,
+            )
+            raise
         for model in self._models_for_version_attribute_update:
             model.update_local_version_attribute()
         return response

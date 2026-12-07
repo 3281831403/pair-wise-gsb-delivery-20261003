@@ -120,6 +120,45 @@ Now, say you make another attempt to debit one of the accounts when they don't h
         assert user2_statement.account_balance == 1000
 
 
+Settling Uncertain Writes
+-------------------------
+
+Sometimes the response to a ``TransactWriteItems`` request never arrives -- for example when the
+connection times out -- even though the service may already have committed the transaction. Because
+the local :ref:`version attributes <optimistic_locking>` are only refreshed when the transaction
+explicitly succeeds, an interrupted commit leaves the local models in an uncertain state.
+
+When the commit raises, the transaction records a :py:class:`TransactWriteSettlement
+<pynamodb.transactions.TransactWriteSettlement>` receipt on its ``settlement`` attribute. The
+receipt is bound to the ``client_request_token`` of the original request and snapshots the version
+each model had when the request was sent. Calling ``settle()`` re-checks the stored items with
+consistent reads (rather than guessing from the local objects) and reports a
+:py:class:`SettlementStatus <pynamodb.transactions.SettlementStatus>`:
+
+* ``COMMITTED`` -- the stored version matches what the request would have written; the local
+  version attributes are updated once, exactly as if the request had succeeded.
+* ``UNCOMMITTED`` -- the stored version is unchanged; the local models keep their existing versions
+  and the caller may retry (or otherwise proceed) according to its own policy.
+* ``CONFLICT`` -- the local model was modified while the outcome was uncertain.
+* ``STALE`` -- the stored item has since been updated past the request's expected version (e.g. by
+  another transaction); the late receipt is not applied over the confirmed newer state.
+
+.. code-block:: python
+
+    from pynamodb.transactions import SettlementStatus, TransactWrite
+
+    transaction = TransactWrite(connection=connection, client_request_token='super-unique-key')
+    try:
+        with transaction:
+            transaction.save(statement)
+    except Exception:
+        settlement = transaction.settlement
+        if settlement is not None and settlement.settle().status is SettlementStatus.COMMITTED:
+            pass  # the write was confirmed; the local version has been updated
+
+Settling is idempotent: once a receipt is settled, subsequent ``settle()`` calls return the recorded
+status without reading the table or modifying the models again.
+
 Condition Check
 ---------------
 
