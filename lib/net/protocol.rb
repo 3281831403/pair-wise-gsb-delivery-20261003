@@ -99,7 +99,20 @@ module Net # :nodoc:
   # Nothing is consumed when this is raised, so the usual response is to
   # close the connection rather than read on under a wider limit.
 
-  class ReadLimitExceeded < ProtocolError; end
+  class ReadLimitExceeded < ProtocolError
+    # Offset, relative to the unconsumed read buffer, at which scanning can
+    # resume once the caller allows a wider limit. This is the start of the
+    # earliest bytes that could still grow into a terminator; everything
+    # before them is known to contain no boundary. It is nil when the
+    # single-terminator Net::BufferedIO#readuntil raises, and always present
+    # for Net::BufferedIO#readuntil_any.
+    attr_reader :resume_at
+
+    def initialize(message = nil, resume_at: nil)
+      super(message)
+      @resume_at = resume_at
+    end
+  end
 
   ##
   # OpenTimeout, a subclass of Timeout::Error, is raised if a connection cannot
@@ -229,12 +242,7 @@ module Net # :nodoc:
     end
 
     def readuntil(terminator, ignore_eof = false, limit: nil)
-      unless limit.nil? || (Integer === limit && limit > 0)
-        # Integer === calls nothing on limit, and only an Integer is
-        # echoed back, so validation never runs the caller's code.
-        got = Integer === limit ? limit : "a non-Integer"
-        raise ArgumentError, "limit must be a positive Integer, got #{got}"
-      end
+      validate_readuntil_limit(limit)
       offset = @rbuf_offset
       begin
         until idx = @rbuf.index(terminator, offset)
@@ -263,9 +271,179 @@ module Net # :nodoc:
       readuntil("\n").chop
     end
 
+    # Reads up to the earliest of several +terminators+, which may share a
+    # prefix. At one position the longest terminator that is fully present
+    # wins, so with "END" and "END+" a buffer ending in "END" keeps waiting
+    # while "END+" is confirmed as soon as the "+" arrives. A terminator
+    # ending earlier is never skipped to look for a longer one later.
+    #
+    # Returns [data, terminator], where data ends with the terminator that
+    # actually matched. With ignore_eof and no terminator before the stream
+    # ends, returns [remaining_buffer, nil].
+    #
+    # limit, when given, bounds the returned data including the terminator,
+    # exactly as for #readuntil. If no terminator can be confirmed inside
+    # the budget the call raises ReadLimitExceeded without consuming
+    # anything. The exception's ReadLimitExceeded#resume_at is the offset
+    # from the current buffer where a retry under a wider limit can resume:
+    # it points at the earliest partial terminator. When a shorter
+    # terminator is fully present and fits the limit, it is returned even
+    # though a longer form would not fit.
+    def readuntil_any(terminators, ignore_eof = false, limit: nil)
+      validate_readuntil_limit(limit)
+      terms = Array(terminators).map do |term|
+        term = term.to_str
+        raise ArgumentError, "empty terminator" if term.empty?
+        term.dup.b.freeze
+      end.uniq.sort_by { |term| -term.bytesize }
+      raise ArgumentError, "at least one terminator is required" if terms.empty?
+
+      search_start = @rbuf_offset
+      begin
+        while true
+          # Earliest position at which any terminator is fully present.
+          # terms is longest first, so among hits at the same position the
+          # longest form is chosen first.
+          found_idx = nil
+          found_term = nil
+          terms.each do |term|
+            idx = @rbuf.index(term, search_start)
+            next unless idx
+            if found_idx.nil? || idx < found_idx
+              found_idx = idx
+              found_term = term
+            end
+          end
+
+          if found_idx
+            # A longer term sharing this position as a prefix keeps the
+            # boundary open only while its trailing bytes have not all
+            # arrived. Once the buffer reaches the longer term's end, the
+            # search above either confirmed it or ruled it out.
+            pending_longer = terms.any? do |term|
+              next false unless term.bytesize > found_term.bytesize
+              next false unless term.start_with?(found_term)
+              @rbuf.bytesize < found_idx + term.bytesize
+            end
+            if pending_longer
+              # Fill first: at EOF the rescue below confirms the short
+              # terminator. If more bytes arrive, the longest possible
+              # form here decides whether the budget can still hold it.
+              search_start = found_idx
+              rbuf_fill
+              longest_here = terms.select do |term|
+                term.start_with?(found_term)
+              end.max_by(&:bytesize)
+              if limit &&
+                 found_idx + longest_here.bytesize - @rbuf_offset > limit
+                raise ReadLimitExceeded.new(
+                  "exceeded the #{limit} byte read limit",
+                  resume_at: found_idx - @rbuf_offset
+                )
+              end
+              next
+            end
+
+            data_len = found_idx + found_term.bytesize - @rbuf_offset
+            if limit.nil? || data_len <= limit
+              return [rbuf_consume(data_len), found_term.dup]
+            end
+
+            # The confirmed terminator runs past the budget. One of its
+            # prefix terminators fully present at the same place and
+            # inside the budget makes a shorter boundary certain.
+            shorter = terms.find do |term|
+              term.bytesize < found_term.bytesize &&
+                found_term.start_with?(term) &&
+                found_idx + term.bytesize - @rbuf_offset <= limit &&
+                @rbuf.byteslice(found_idx, term.bytesize) == term
+            end
+            if shorter
+              data_len = found_idx + shorter.bytesize - @rbuf_offset
+              return [rbuf_consume(data_len), shorter.dup]
+            end
+
+            raise ReadLimitExceeded.new(
+              "exceeded the #{limit} byte read limit",
+              resume_at: found_idx - @rbuf_offset
+            )
+          end
+
+          if limit && rbuf_size > limit
+            raise ReadLimitExceeded.new(
+              "exceeded the #{limit} byte read limit",
+              resume_at: readuntil_resume_offset(terms)
+            )
+          end
+
+          # Rewind to the earliest byte that could still start a
+          # terminator so one split across reads is not missed.
+          search_start =
+            [@rbuf.bytesize - terms.first.bytesize + 1, @rbuf_offset].max
+          rbuf_fill
+        end
+      rescue EOFError
+        # The stream ended while a longer form was still possible. Rescan
+        # the buffer for the earliest fully present terminator: at EOF the
+        # longer forms are now impossible, so the short one is certain.
+        final_idx = nil
+        final_term = nil
+        terms.each do |term|
+          idx = @rbuf.index(term, @rbuf_offset)
+          next unless idx
+          if final_idx.nil? || idx < final_idx
+            final_idx = idx
+            final_term = term
+          end
+        end
+        if final_idx
+          data_len = final_idx + final_term.bytesize - @rbuf_offset
+          if limit.nil? || data_len <= limit
+            return [rbuf_consume(data_len), final_term.dup]
+          end
+          raise ReadLimitExceeded.new(
+            "exceeded the #{limit} byte read limit",
+            resume_at: final_idx - @rbuf_offset
+          )
+        end
+        raise unless ignore_eof
+        return [rbuf_consume, nil]
+      end
+    end
+
     private
 
     BUFSIZE = 1024 * 16
+
+    def validate_readuntil_limit(limit)
+      return if limit.nil?
+      return if Integer === limit && limit > 0
+      # Integer === calls nothing on limit, and only an Integer is
+      # echoed back, so validation never runs the caller's code.
+      got = Integer === limit ? limit : "a non-Integer"
+      raise ArgumentError, "limit must be a positive Integer, got #{got}"
+    end
+
+    # Offset from the start of the unconsumed buffer at which a terminator
+    # could still begin. Bytes before it cannot start even a partial match,
+    # so a retry can skip them when deciding whether the bound was reached.
+    def readuntil_resume_offset(terms)
+      window_start =
+        [@rbuf_offset, @rbuf.bytesize - terms.first.bytesize + 1].max
+      (window_start...@rbuf.bytesize).each do |pos|
+        terms.each do |term|
+          available = @rbuf.bytesize - pos
+          if available >= term.bytesize
+            if @rbuf.byteslice(pos, term.bytesize) == term
+              return pos - @rbuf_offset
+            end
+          elsif term.start_with?(@rbuf.byteslice(pos, available))
+            return pos - @rbuf_offset
+          end
+        end
+      end
+      rbuf_size
+    end
 
     def rbuf_fill
       tmp = @rbuf_empty ? @rbuf : nil

@@ -426,4 +426,130 @@ class TestProtocol < Test::Unit::TestCase
 
     assert_same debug, imio.debug_output
   end
+
+  def test_readuntil_any_takes_the_longest_form_once_it_is_complete
+    io = Net::BufferedIO.new(StringIO.new("bodyEND+tail".dup))
+    assert_equal ["bodyEND+", "END+"], io.readuntil_any(["END", "END+"])
+    assert_equal "tail", io.read_all
+  end
+
+  # The "+" arrives in a later read, so the first call must not settle for
+  # the shorter "END" while the longer form is still undecided.
+  def test_readuntil_any_waits_for_the_last_byte_of_a_longer_terminator
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND", "+tail"]))
+    assert_equal ["bodyEND+", "END+"], io.readuntil_any(["END", "END+"])
+    assert_equal "tail", io.read_all
+  end
+
+  def test_readuntil_any_uses_the_shorter_form_when_no_longer_one_follows
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND", "tail"]))
+    assert_equal ["bodyEND", "END"], io.readuntil_any(["END", "END+"])
+    assert_equal "tail", io.read_all
+  end
+
+  def test_readuntil_any_stops_at_the_earliest_terminator
+    io = Net::BufferedIO.new(StringIO.new("aENDbEND+c".dup))
+    assert_equal ["aEND", "END"], io.readuntil_any(["END+", "END"])
+    assert_equal ["bEND+", "END+"], io.readuntil_any(["END+", "END"])
+    assert_equal "c", io.read_all
+  end
+
+  def test_readuntil_any_does_not_cross_an_earlier_unrelated_terminator
+    io = Net::BufferedIO.new(StringIO.new("xSTOPyEND+z".dup))
+    assert_equal ["xSTOP", "STOP"], io.readuntil_any(["END+", "END", "STOP"])
+    assert_equal ["yEND+", "END+"], io.readuntil_any(["END+", "END", "STOP"])
+  end
+
+  # A terminator longer than the limit whose final byte has not arrived
+  # keeps the boundary undecided: report where to resume and consume nothing.
+  def test_readuntil_any_limit_reports_resume_offset_while_undecided
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND"]))
+    error = assert_raise(Net::ReadLimitExceeded) do
+      io.readuntil_any(["END", "END+"], limit: 6)
+    end
+    assert_equal 4, error.resume_at
+  end
+
+  # The longest form still fits the budget, so wait for its last byte
+  # rather than settle for the shorter terminator.
+  def test_readuntil_any_limit_waits_while_the_long_form_may_still_fit
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND", "+tail"]))
+    assert_equal ["bodyEND+", "END+"],
+                 io.readuntil_any(["END", "END+"], limit: 8)
+    assert_equal "tail", io.read_all
+  end
+
+  # The trailing byte arrives after the short terminator and proves the
+  # long form, but its full length overruns the budget: report the resume
+  # position and leave the buffer untouched for a wider-limit retry.
+  def test_readuntil_any_limit_raises_after_waiting_for_the_long_form
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND", "+"]))
+    error = assert_raise(Net::ReadLimitExceeded) do
+      io.readuntil_any(["END", "END+"], limit: 7)
+    end
+    assert_equal 4, error.resume_at
+    assert_equal ["bodyEND+", "END+"],
+                 io.readuntil_any(["END", "END+"], limit: 8)
+  end
+
+  def test_readuntil_any_limit_resume_offset_points_at_the_partial_match
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["abcdef"]))
+    error = assert_raise(Net::ReadLimitExceeded) do
+      io.readuntil_any(["fg", "f"], limit: 5)
+    end
+    assert_equal 5, error.resume_at
+  end
+
+  def test_readuntil_any_partial_match_resolves_on_the_next_read
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["abcdef", "g"]))
+    assert_equal ["abcdefg", "fg"], io.readuntil_any(["fg", "f"], limit: 8)
+  end
+
+  # The longer form would overrun the budget, but its prefix terminator is
+  # fully present and fits: the shorter boundary is already certain.
+  def test_readuntil_any_limit_prefers_a_fitting_short_terminator_over_a_long_one
+    io = Net::BufferedIO.new(StringIO.new("bodyEND+tail".dup))
+    assert_equal ["bodyEND", "END"], io.readuntil_any(["END", "END+"], limit: 7)
+    assert_equal "+tail", io.read_all
+  end
+
+  def test_readuntil_any_limit_raises_when_every_terminator_overruns
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["bodyEND"]))
+    error = assert_raise(Net::ReadLimitExceeded) do
+      io.readuntil_any(["END", "END+"], limit: 6)
+    end
+    assert_equal 4, error.resume_at
+  end
+
+  # At EOF the longer form is impossible, so the complete short terminator
+  # inside the budget is confirmed instead of waiting for more bytes.
+  def test_readuntil_any_limit_confirms_the_short_terminator_at_eof
+    io = Net::BufferedIO.new(StringIO.new("bodyEND".dup))
+    assert_equal ["bodyEND", "END"],
+                 io.readuntil_any(["END", "END+"], limit: 7)
+  end
+
+  def test_readuntil_any_ignore_eof_returns_the_rest_with_nil_terminator
+    io = Net::BufferedIO.new(FakeReadPartialIO.new(["leftover"]))
+    assert_equal ["leftover", nil], io.readuntil_any(["END", "END+"], true)
+  end
+
+  def test_readuntil_any_accepts_a_single_terminator_and_dedupes
+    io = Net::BufferedIO.new(StringIO.new("abcEND".dup))
+    assert_equal ["abcEND", "END"], io.readuntil_any("END")
+
+    io = Net::BufferedIO.new(StringIO.new("abcEND".dup))
+    assert_equal ["abcEND", "END"], io.readuntil_any(["END", "END"])
+  end
+
+  def test_readuntil_any_rejects_bad_terminators_and_limits
+    io = Net::BufferedIO.new(StringIO.new("abc".dup))
+    assert_raise(ArgumentError) { io.readuntil_any([]) }
+    assert_raise(ArgumentError) { io.readuntil_any([""]) }
+    assert_raise(ArgumentError) { io.readuntil_any(["END"], limit: 0) }
+    error = assert_raise(Net::ReadLimitExceeded) do
+      Net::BufferedIO.new(EndlessIO.new).readuntil("\n", limit: 1024)
+    end
+    assert_nil error.resume_at
+  end
 end
