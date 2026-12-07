@@ -48,7 +48,22 @@ module Que
       }
 
     attr_reader :que_attrs
-    attr_accessor :que_error, :que_resolved
+    attr_accessor :que_error, :que_resolved, :que_failure_registration
+
+    alias failure_registration que_failure_registration
+    alias retry_registration que_failure_registration
+
+    def failure_attempt
+      registration = que_failure_registration
+      return registration.attempt if registration
+
+      FailureRegistration.build_attempt(self) if que_attrs[:id]
+    end
+
+    def attempt_id
+      attempt = failure_attempt
+      attempt.attempt_id if attempt
+    end
 
     def initialize(attrs)
       @que_attrs = attrs

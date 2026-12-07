@@ -36,6 +36,7 @@ module Que
 
   require_relative 'que/connection'
   require_relative 'que/connection_pool'
+  require_relative 'que/failure_registration'
   require_relative 'que/job_methods'
   require_relative 'que/job'
   require_relative 'que/job_buffer'

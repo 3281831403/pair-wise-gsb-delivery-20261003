@@ -32,6 +32,46 @@ module Que
       WHERE id = $4::bigint
     }
 
+  # Register one attempt's failure only while the row still describes that
+  # attempt. This makes a retried registration idempotent: if the first write
+  # committed but its response was lost, the retry sees the updated error_count
+  # (or the newer worker's schedule) and does not increment again.
+  SQL[:set_error_if_current] =
+    %{
+      UPDATE public.que_jobs
+      SET error_count          = error_count + 1,
+          run_at               = now() + $1::float * '1 second'::interval,
+          last_error_message   = left($2::text, 500),
+          last_error_backtrace = left($3::text, 10000)
+      WHERE id = $4::bigint
+        AND error_count = $5::integer
+        AND ($6::timestamptz IS NULL OR run_at = $6::timestamptz)
+        AND finished_at IS NULL
+        AND expired_at IS NULL
+      RETURNING
+        id,
+        error_count,
+        run_at,
+        last_error_message,
+        last_error_backtrace,
+        finished_at,
+        expired_at
+    }
+
+  SQL[:get_job_state] =
+    %{
+      SELECT
+        id,
+        error_count,
+        run_at,
+        last_error_message,
+        last_error_backtrace,
+        finished_at,
+        expired_at
+      FROM public.que_jobs
+      WHERE id = $1::bigint
+    }
+
   module JobMethods
     # Note that we delegate almost all methods to the result of the que_target
     # method, which could be one of a few things, depending on the circumstance.
@@ -64,7 +104,7 @@ module Que
         end
 
       Que.notify_error(error, que_target.que_attrs) if run_error_notifier
-      retry_in_default_interval unless que_target.que_resolved
+      retry_in_default_interval(fallback: true) unless que_target.que_resolved
 
       raise error if reraise_errors
     end
@@ -137,30 +177,46 @@ module Que
       end
     end
 
-    def retry_in_default_interval
+    def retry_in_default_interval(fallback: false)
       return unless que_target
 
-      retry_in(resolve_que_setting(:retry_interval, error_count))
+      retry_in(resolve_que_setting(:retry_interval, error_count), fallback: fallback)
     end
 
     # Explicitly check for the job id in these helpers, because it won't exist
     # if we're running synchronously.
-    def retry_in(period)
+    def retry_in(period, fallback: false)
       return unless que_target
 
       if id = que_target.que_attrs[:id]
-        values = [period]
+        registration = que_target.que_failure_registration
 
-        if e = que_target.que_error
-          values << "#{e.class}: #{e.message}".slice(0, 500) << e.backtrace.join("\n").slice(0, 10000)
-        else
-          values << nil << nil
+        unless registration &&
+               registration.attempt == FailureRegistration.build_attempt(que_target)
+          registration =
+            FailureRegistration.new(que_target, period: period, error: que_target.que_error)
+
+          que_target.que_failure_registration = registration
         end
 
-        Que.execute :set_error, values << id
+        registration.register
+
+        if registration.final? || registration.register_count > 1 || fallback
+          que_target.que_resolved = true
+        elsif que_target.que_error
+          # Leave the attempt unresolved so _run can make one compensating
+          # registration under the same identity. The original job error stays
+          # the error that is reported; storage trouble does not replace it.
+        else
+          # A manual retry (not part of error handling) has no fallback to
+          # compensate its failed write, so surface the unconfirmed result.
+          raise registration.confirmation_error
+        end
+      else
+        que_target.que_resolved = true
       end
 
-      que_target.que_resolved = true
+      true
     end
 
     def destroy

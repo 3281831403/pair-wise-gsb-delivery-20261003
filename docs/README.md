@@ -616,6 +616,31 @@ This method marks the current job to be retried later. You can pass a numeric to
 
 Note that `retry_in` increments the job's `error_count`.
 
+Each failure registration belongs to the execution attempt that was claimed for
+the job, identified by the job id, its claimed `run_at`, and its starting
+`error_count`. If the registration write succeeds but its response is lost,
+Que re-reads the row before retrying the write, so the error count is not
+incremented twice. If another worker has already advanced the row, the old
+attempt does not overwrite that worker's schedule.
+
+The last registration is available on a `Que::Job` instance as
+`que_failure_registration` (also aliased as `failure_registration` and
+`retry_registration`); `failure_attempt` and `attempt_id` expose the current
+attempt's identity even before a registration has been attempted. The
+registration exposes:
+
+- `attempt` and `attempt_id` - the execution identity.
+- `status` and `basis` - whether the registration is `:applied`,
+  `:not_applied`, `:unknown`, `:superseded`, or `:resolved_elsewhere`, and
+  why Que reached that conclusion.
+- `retry_at`, `last_error_message`, and `last_error_backtrace` - the actual
+  values read back from the row when the registration is confirmed.
+
+Call `requery` on a registration whose status is `:unknown` to retry the read
+before deciding whether a compensating registration is allowed. A registration
+confirmed as `:not_applied` can be registered again; Que also uses that fact to
+allow the normal error-handling fallback to compensate once.
+
 ### `error_count`
 
 This method returns the total number of times the job has errored, in case you want to modify the job's behavior after it has failed a given number of times.
