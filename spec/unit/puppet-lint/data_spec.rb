@@ -5,6 +5,37 @@ describe PuppetLint::Data do
 
   let(:lexer) { PuppetLint::Lexer.new }
 
+  describe 'class level delegation' do
+    around(:each) do |example|
+      previous = described_class.current
+      example.run
+    ensure
+      described_class.current = previous
+    end
+
+    it 'delegates class level access to the current instance' do
+      instance = described_class.new
+      described_class.current = instance
+      instance.manifest_lines = ['foo']
+
+      expect(described_class.manifest_lines).to eq(['foo'])
+    end
+
+    it 'keeps data separate between instances' do
+      first = described_class.new
+      second = described_class.new
+      first.manifest_lines = ['first']
+      second.manifest_lines = ['second']
+
+      expect(first.manifest_lines).to eq(['first'])
+      expect(second.manifest_lines).to eq(['second'])
+    end
+
+    it 'provides .instance as a backwards compatible alias for the current instance' do
+      expect(described_class.instance).to equal(described_class.current)
+    end
+  end
+
   describe '.resource_indexes' do
     before(:each) do
       data.tokens = lexer.tokenise(manifest)

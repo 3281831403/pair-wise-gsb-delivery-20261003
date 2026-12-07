@@ -114,8 +114,8 @@ HASH_KEY_TYPES = Set[
 
 PuppetLint.new_check(:legacy_facts) do
   def check
-    if File.extname(PuppetLint::Data.path).downcase.match?(%r{\.ya?ml$})
-      content = PuppetLint::Data.manifest_lines
+    if File.extname(path).downcase.match?(%r{\.ya?ml$})
+      content = manifest_lines
       yaml_content = content.join("\n")
       data = YAML.safe_load(yaml_content, aliases: true, permitted_classes: [Symbol])
       search_yaml(data)
@@ -152,7 +152,7 @@ PuppetLint.new_check(:legacy_facts) do
   end
 
   def find_line_for_content(content)
-    PuppetLint::Data.manifest_lines.each_with_index do |line, index|
+    manifest_lines.each_with_index do |line, index|
       return index + 1 if line.include?(content)
     end
     1

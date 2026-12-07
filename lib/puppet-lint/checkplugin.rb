@@ -9,8 +9,12 @@
 #   end
 class PuppetLint::CheckPlugin
   # Internal: Initialise a new PuppetLint::CheckPlugin.
-  def initialize
+  #
+  # data - The PuppetLint::Data instance the check should read from. When
+  #        nil, the data for the manifest currently being checked is used.
+  def initialize(data = nil)
     @problems = []
+    @data = data || PuppetLint::Data.current
   end
 
   # Internal: Check the manifest for problems and filter out any problems that
@@ -22,10 +26,10 @@ class PuppetLint::CheckPlugin
 
     @problems.each do |problem|
       next if problem[:check] == :syntax
-      next unless PuppetLint::Data.ignore_overrides[problem[:check]].key?(problem[:line])
+      next unless @data.ignore_overrides[problem[:check]].key?(problem[:line])
 
       problem[:kind] = :ignored
-      problem[:reason] = PuppetLint::Data.ignore_overrides[problem[:check]][problem[:line]]
+      problem[:reason] = @data.ignore_overrides[problem[:check]][problem[:line]]
     end
 
     @problems
@@ -57,22 +61,22 @@ class PuppetLint::CheckPlugin
   def tokens
     # When called from a plugins `check` method, the tokens array returned should be a (shallow) copy
     called_from_check = (caller_locations(1..1).first.base_label == 'check')
-    PuppetLint::Data.tokens(duplicate: called_from_check)
+    @data.tokens(duplicate: called_from_check)
   end
 
   def add_token(index, token)
-    PuppetLint::Data.insert(index, token)
+    @data.insert(index, token)
   end
 
   def remove_token(token)
-    PuppetLint::Data.delete(token)
+    @data.delete(token)
   end
 
   # Public: Provides the resource titles to the check plugins.
   #
   # Returns an Array of PuppetLint::Lexer::Token objects.
   def title_tokens
-    PuppetLint::Data.title_tokens
+    @data.title_tokens
   end
 
   # Public: Provides positional information for any resource declarations in
@@ -80,7 +84,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def resource_indexes
-    PuppetLint::Data.resource_indexes
+    @data.resource_indexes
   end
 
   # Public: Provides positional information for any class definitions in the
@@ -88,7 +92,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def class_indexes
-    PuppetLint::Data.class_indexes
+    @data.class_indexes
   end
 
   # Public: Provides positional information for any defined type definitions in
@@ -96,7 +100,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def defined_type_indexes
-    PuppetLint::Data.defined_type_indexes
+    @data.defined_type_indexes
   end
 
   # Public: Provides positional information for any node definitions in the
@@ -104,7 +108,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def node_indexes
-    PuppetLint::Data.node_indexes
+    @data.node_indexes
   end
 
   # Public: Provides positional information for any array definitions in the
@@ -112,7 +116,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an array of hashes containing the position information.
   def array_indexes
-    PuppetLint::Data.array_indexes
+    @data.array_indexes
   end
 
   # Public: Provides positional information for any hash definitions in the
@@ -120,7 +124,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an array of hashes containing the position information.
   def hash_indexes
-    PuppetLint::Data.hash_indexes
+    @data.hash_indexes
   end
 
   # Public: Provides positional information for any default definitions in the
@@ -128,7 +132,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def defaults_indexes
-    PuppetLint::Data.defaults_indexes
+    @data.defaults_indexes
   end
 
   # Public: Provides positional information for any function definition in the
@@ -136,7 +140,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns an Array of Hashes containing the position information.
   def function_indexes
-    PuppetLint::Data.function_indexes
+    @data.function_indexes
   end
 
   # Public: Provides the expanded path of the file being analysed to check
@@ -144,7 +148,7 @@ class PuppetLint::CheckPlugin
   #
   # Returns the String path.
   def fullpath
-    PuppetLint::Data.fullpath
+    @data.fullpath
   end
 
   # Public: Provides the path of the file being analysed as it was provided to
@@ -152,28 +156,28 @@ class PuppetLint::CheckPlugin
   #
   # Returns the String path.
   def path
-    PuppetLint::Data.path
+    @data.path
   end
 
   # Public: Provides the name of the file being analysed to the check plugins.
   #
   # Returns the String file name.
   def filename
-    PuppetLint::Data.filename
+    @data.filename
   end
 
   # Public: Provides a list of formatting tokens to the check plugins.
   #
   # Returns an Array of Symbol token types.
   def formatting_tokens
-    PuppetLint::Data.formatting_tokens
+    @data.formatting_tokens
   end
 
   # Public: Provides a list of manifest lines to the check plugins.
   #
   # Returns an Array of manifest lines.
   def manifest_lines
-    PuppetLint::Data.manifest_lines
+    @data.manifest_lines
   end
 
   # Internal: Prepare default problem report information.

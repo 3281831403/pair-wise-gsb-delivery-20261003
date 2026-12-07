@@ -142,7 +142,8 @@ class PuppetLint
   #
   # Returns the problematic line as a string.
   def get_context(message)
-    PuppetLint::Data.manifest_lines[message[:line] - 1].strip
+    data = @linter.nil? ? PuppetLint::Data : @linter.data
+    data.manifest_lines[message[:line] - 1].strip
   end
 
   # Internal: Print out the line of the manifest on which the problem was found
@@ -221,11 +222,11 @@ class PuppetLint
       return
     end
 
-    linter = PuppetLint::Checks.new
-    @problems = linter.run(@path, @code)
+    @linter = PuppetLint::Checks.new
+    @problems = @linter.run(@path, @code)
     @problems.each { |problem| @statistics[problem[:kind]] += 1 }
 
-    @manifest = linter.manifest if PuppetLint.configuration.fix && supports_fixes?
+    @manifest = @linter.manifest if PuppetLint.configuration.fix && supports_fixes?
   end
 
   # Public: Print any problems that were found out to stdout.

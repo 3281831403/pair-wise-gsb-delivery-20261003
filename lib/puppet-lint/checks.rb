@@ -13,6 +13,15 @@ class PuppetLint::Checks
     @problems = []
   end
 
+  # Internal: The PuppetLint::Data instance holding the manifest currently
+  # being checked. Falls back to the class level (legacy) data source when
+  # no manifest has been loaded yet.
+  #
+  # Returns a PuppetLint::Data instance.
+  def data
+    @data || PuppetLint::Data
+  end
+
   # Internal: Tokenise the manifest code and prepare it for checking.
   #
   # path    - The path to the file as passed to puppet-lint as a String.
@@ -21,11 +30,13 @@ class PuppetLint::Checks
   # Returns nothing.
   def load_data(path, content)
     lexer = PuppetLint::Lexer.new
-    PuppetLint::Data.path = path
-    PuppetLint::Data.manifest_lines = content.split("\n", -1)
+    @data = PuppetLint::Data.new
+    PuppetLint::Data.current = @data
+    @data.path = path
+    @data.manifest_lines = content.split("\n", -1)
     begin
-      PuppetLint::Data.tokens = lexer.tokenise(content)
-      PuppetLint::Data.parse_control_comments
+      @data.tokens = lexer.tokenise(content)
+      @data.parse_control_comments
     rescue PuppetLint::LexerError => e
       message = if e.reason.nil?
                   'Syntax error'
@@ -39,11 +50,11 @@ class PuppetLint::Checks
         message:,
         line: e.line_no,
         column: e.column,
-        fullpath: PuppetLint::Data.fullpath,
-        path: PuppetLint::Data.path,
-        filename: PuppetLint::Data.filename
+        fullpath: @data.fullpath,
+        path: @data.path,
+        filename: @data.filename
       }
-      PuppetLint::Data.tokens = []
+      @data.tokens = []
     end
   end
 
@@ -56,11 +67,13 @@ class PuppetLint::Checks
   def run(fileinfo, data)
     checks_run = []
     if File.extname(fileinfo).downcase.match?(%r{\.ya?ml$})
-      PuppetLint::Data.path = fileinfo
-      PuppetLint::Data.manifest_lines = data.split("\n", -1)
+      @data = PuppetLint::Data.new
+      PuppetLint::Data.current = @data
+      @data.path = fileinfo
+      @data.manifest_lines = data.split("\n", -1)
 
       enabled_checks.select { |check| YAML_COMPATIBLE_CHECKS.include?(check) }.each do |check|
-        klass = PuppetLint.configuration.check_object[check].new
+        klass = PuppetLint.configuration.check_object[check].new(self.data)
         # FIXME: shadowing #problems
         problems = klass.run
         checks_run << [klass, problems]
@@ -69,7 +82,7 @@ class PuppetLint::Checks
       load_data(fileinfo, data)
 
       enabled_checks.each do |check|
-        klass = PuppetLint.configuration.check_object[check].new
+        klass = PuppetLint.configuration.check_object[check].new(self.data)
         # FIXME: shadowing #problems
         problems = klass.run
         checks_run << [klass, problems]
@@ -142,6 +155,6 @@ class PuppetLint::Checks
   #
   # Returns the manifest as a String.
   def manifest
-    PuppetLint::Data.tokens.map(&:to_manifest).join
+    self.data.tokens.map(&:to_manifest).join
   end
 end
