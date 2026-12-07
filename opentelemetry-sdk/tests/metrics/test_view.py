@@ -7,7 +7,7 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from opentelemetry.sdk.metrics import Counter, MeterProvider
-from opentelemetry.sdk.metrics.view import View
+from opentelemetry.sdk.metrics.view import View, ViewConflictPolicy
 
 
 class TestView(TestCase):
@@ -236,3 +236,32 @@ class TestView(TestCase):
         self.assertEqual(view_with_counter._name, "custom_name")
         self.assertEqual(view_with_counter._instrument_name, "my_counter")
         self.assertIs(view_with_counter._instrument_type, Counter)
+
+    def test_view_name_mapping(self):
+        view = View(
+            instrument_name="request_*",
+            name={"Request_Count": "shared"},
+        )
+        self.assertEqual(view._name_for_instrument("request_count"), "shared")
+        self.assertEqual(view._name_for_instrument("other_request"), "other_request")
+
+        mapping_only = View(name={"request_count": "shared"})
+        mock_instrument = Mock()
+        mock_instrument.configure_mock(name="request_count")
+        self.assertTrue(mapping_only._match(mock_instrument))
+        other_instrument = Mock()
+        other_instrument.configure_mock(name="other_request")
+        self.assertFalse(mapping_only._match(other_instrument))
+
+    def test_invalid_view_name_mapping(self):
+        with self.assertRaisesRegex(Exception, "keys and values must be strings"):
+            View(instrument_name="request_count", name={"request_count": 1})
+
+    def test_view_conflict_policy(self):
+        self.assertIsNone(View(instrument_name="a")._conflict_policy)
+        self.assertEqual(
+            View(instrument_name="a", conflict_policy="reject")._conflict_policy,
+            ViewConflictPolicy.REJECT,
+        )
+        with self.assertRaisesRegex(ValueError, "Invalid view conflict policy"):
+            View(instrument_name="a", conflict_policy="unknown")

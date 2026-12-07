@@ -217,3 +217,13 @@ class SynchronousMeasurementConsumer(MeasurementConsumer):
             new_reader_storages = dict(self._reader_storages)
             new_reader_storages.pop(metric_reader)
             self._reader_storages = new_reader_storages
+
+    def get_view_selection_report(
+        self,
+        metric_reader: "opentelemetry.sdk.metrics.MetricReader",
+    ) -> "opentelemetry.sdk.metrics.view.ViewSelectionReport":
+        with self._lock:
+            metric_reader_storage = self._reader_storages.get(metric_reader)
+        if metric_reader_storage is None:
+            return opentelemetry.sdk.metrics.view.ViewSelectionReport()
+        return metric_reader_storage.get_view_selection_report()

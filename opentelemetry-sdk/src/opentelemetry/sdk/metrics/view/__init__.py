@@ -10,7 +10,15 @@ from opentelemetry.sdk.metrics._internal.aggregation import (
     LastValueAggregation,
     SumAggregation,
 )
-from opentelemetry.sdk.metrics._internal.view import View
+from opentelemetry.sdk.metrics._internal.view import (
+    View,
+    ViewConflict,
+    ViewConflictError,
+    ViewConflictPolicy,
+    ViewSelection,
+    ViewSelectionReport,
+    ViewSource,
+)
 
 __all__ = [
     "Aggregation",
@@ -21,4 +29,10 @@ __all__ = [
     "LastValueAggregation",
     "SumAggregation",
     "View",
+    "ViewConflict",
+    "ViewConflictError",
+    "ViewConflictPolicy",
+    "ViewSelection",
+    "ViewSelectionReport",
+    "ViewSource",
 ]

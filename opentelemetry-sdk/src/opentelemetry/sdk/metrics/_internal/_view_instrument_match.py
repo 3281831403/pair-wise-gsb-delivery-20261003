@@ -21,7 +21,11 @@ from opentelemetry.sdk.metrics._internal.aggregation import (
 from opentelemetry.sdk.metrics._internal.instrument import _Instrument
 from opentelemetry.sdk.metrics._internal.measurement import Measurement
 from opentelemetry.sdk.metrics._internal.point import DataPointT
-from opentelemetry.sdk.metrics._internal.view import View
+from opentelemetry.sdk.metrics._internal.view import (
+    View,
+    ViewSelection,
+    ViewSource,
+)
 from opentelemetry.util.types import AnyValue, Attributes
 
 _logger = getLogger(__name__)
@@ -81,8 +85,10 @@ class _ViewInstrumentMatch:
         instrument_class_aggregation: dict[type, Aggregation],
         cardinality_limit: int = _DEFAULT_CARDINALITY_LIMIT,
         reset_on_collect: bool = False,
+        view_index: int | None = None,
     ):
         self._view = view
+        self._view_sources = [ViewSource(view_index, view)] if view_index is not None else []
         self._cardinality_limit = cardinality_limit
         self._reset_on_collect = reset_on_collect
         # Delta aggregations created after a collection continue from it.
@@ -91,7 +97,7 @@ class _ViewInstrumentMatch:
         self._attributes_aggregation: dict[_HashedAttributes, _Aggregation] = {}
         self._lock = Lock()
         self._instrument_class_aggregation = instrument_class_aggregation
-        self._name = self._view._name or self._instrument.name
+        self._name = self._view._name_for_instrument(self._instrument.name)
         self._description = self._view._description or self._instrument.description
         # A view that specifies attribute keys takes precedence over the
         # instrument's attributes advisory. The advisory only applies when no
@@ -116,31 +122,62 @@ class _ViewInstrumentMatch:
                 0,
             )
 
+    @property
+    def view_source_indexes(self) -> tuple[int, ...]:
+        return tuple(source.index for source in self._view_sources)
+
+    def add_view_source(self, view_index: int, view: View) -> None:
+        self._view_sources.append(ViewSource(view_index, view))
+
     def conflicts(self, other: "_ViewInstrumentMatch") -> bool:
+        return self.conflict_reason(other) is not None
+
+    def conflict_reason(self, other: "_ViewInstrumentMatch") -> str | None:
         # pylint: disable=protected-access
 
-        result = (
-            self._name == other._name
-            and self._instrument.unit == other._instrument.unit
-            # The aggregation class is being used here instead of data point
-            # type since they are functionally equivalent.
-            and self._aggregation.__class__ == other._aggregation.__class__
-        )
-        if not result:
-            return result
+        if self._name != other._name:
+            return None
+        if self._instrument.unit != other._instrument.unit:
+            return None
+        if self._attribute_keys != other._attribute_keys:
+            return None
+        if self._aggregation.__class__ != other._aggregation.__class__:
+            return None
 
         if isinstance(self._aggregation, _SumAggregation):
             # if result is True the two aggregation are of the same type
             self._aggregation = cast(_SumAggregation, self._aggregation)
             other._aggregation = cast(_SumAggregation, other._aggregation)
 
-            result = (
-                self._aggregation._instrument_is_monotonic == other._aggregation._instrument_is_monotonic
-                and self._aggregation._instrument_aggregation_temporality
-                == other._aggregation._instrument_aggregation_temporality
-            )
+            if (
+                self._aggregation._instrument_is_monotonic != other._aggregation._instrument_is_monotonic
+                or self._aggregation._instrument_aggregation_temporality
+                != other._aggregation._instrument_aggregation_temporality
+            ):
+                return None
 
-        return result
+        return (
+            f"same exported name {self._name!r}, instrument unit "
+            f"{self._instrument.unit!r}, attribute key set {self._attribute_keys!r}, "
+            f"and aggregation {self._aggregation.__class__.__name__}"
+        )
+
+    def selection(self, status: str, reason: str | None = None) -> ViewSelection:
+        return ViewSelection(
+            source_indexes=self.view_source_indexes,
+            views=tuple(source.view for source in self._view_sources),
+            instrument_name=self._instrument.name,
+            instrument_unit=self._instrument.unit,
+            instrument_type=type(self._instrument).__name__,
+            scope_name=self._instrument.instrumentation_scope.name,
+            metric_name=self._name,
+            description=self._description,
+            attribute_keys=(
+                frozenset(self._attribute_keys) if self._attribute_keys is not None else None
+            ),
+            status=status,
+            reason=reason,
+        )
 
     # pylint: disable=protected-access
     def consume_measurement(self, measurement: Measurement, should_sample_exemplar: bool = True) -> None:

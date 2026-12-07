@@ -1,0 +1,1 @@
+`opentelemetry-sdk`: collapse exact duplicate view registrations, keep distinct same-named streams separated by attributes or units, add configurable view conflict policies and per-instrument name mappings, and expose selected/rejected view provenance through metric readers.

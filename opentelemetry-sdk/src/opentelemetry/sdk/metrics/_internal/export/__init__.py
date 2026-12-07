@@ -285,6 +285,7 @@ class MetricReader(ABC):
         metric_producers: Sequence[MetricProducer] = (),
         otel_component_type: OtelComponentTypeValues | None = None,
     ) -> None:
+        self._meter_provider: "opentelemetry.sdk.metrics.MeterProvider" | None = None
         self._metric_producers: tuple[MetricProducer, ...] = tuple(metric_producers)
         self._collect: (
             Callable[
@@ -439,11 +440,29 @@ class MetricReader(ABC):
         """Called by `MetricReader.collect` when it receives a batch of metrics"""
 
     def _set_meter_provider(self, meter_provider: MeterProvider) -> None:
+        self._meter_provider = meter_provider
         self._metrics = create_metric_reader_metrics(
             self._otel_component_type,
             meter_provider,
             parse_boolean_environment_variable(OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED),
         )
+
+    def get_view_selection_report(
+        self,
+    ) -> "opentelemetry.sdk.metrics.view.ViewSelectionReport":
+        """Returns how configured views were applied to instruments.
+
+        The report includes the source position of every view that contributed
+        to a stream, why rejected views were not applied, and incompatible
+        stream identities together with both source positions. An empty report
+        is returned before the reader is registered with a ``MeterProvider``.
+        """
+        if self._meter_provider is None or not hasattr(
+            self._meter_provider,
+            "get_view_selection_report",
+        ):
+            return opentelemetry.sdk.metrics.view.ViewSelectionReport()
+        return self._meter_provider.get_view_selection_report(self)
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
         self.collect(timeout_millis=timeout_millis)

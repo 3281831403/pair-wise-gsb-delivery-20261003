@@ -59,6 +59,10 @@ from opentelemetry.sdk.metrics._internal.measurement_consumer import (
 from opentelemetry.sdk.metrics._internal.sdk_configuration import (
     SdkConfiguration,
 )
+from opentelemetry.sdk.metrics._internal.view import (
+    ViewConflictPolicy,
+    ViewSelectionReport,
+)
 from opentelemetry.sdk.resources import (
     Resource,
     _get_process_dependent_resource,
@@ -457,6 +461,11 @@ class MeterProvider(APIMeterProvider):
         shutdown_on_exit: If true, registers an `atexit` handler to call
             `MeterProvider.shutdown`
         views: The views to configure the metric output the SDK
+        view_conflict_policy: How incompatible metric stream identities from
+            different views are handled. ``"keep"`` retains them and emits a
+            diagnostic, ``"reject"`` skips the later conflicting view, and
+            ``"error"`` raises :class:`~opentelemetry.sdk.metrics.view.ViewConflictError`.
+            Exact duplicate view registrations are always collapsed.
 
     .. code-block:: python
         :caption: Push-based export with PeriodicExportingMetricReader
@@ -498,6 +507,7 @@ class MeterProvider(APIMeterProvider):
         exemplar_filter: ExemplarFilter | None = None,
         shutdown_on_exit: bool = True,
         views: Sequence[opentelemetry.sdk.metrics.view.View] = (),
+        view_conflict_policy: ViewConflictPolicy | str = ViewConflictPolicy.KEEP,
         *,
         _meter_configurator: _MeterConfiguratorT | None = None,
     ):
@@ -506,12 +516,18 @@ class MeterProvider(APIMeterProvider):
         self._atexit_handler = None
         if resource is None:
             resource = Resource.create({})
+        normalized_view_conflict_policy = ViewConflictPolicy(
+            view_conflict_policy.lower()
+            if isinstance(view_conflict_policy, str)
+            else (view_conflict_policy or ViewConflictPolicy.KEEP)
+        )
         self._sdk_config = SdkConfiguration(
             exemplar_filter=(
                 exemplar_filter or _get_exemplar_filter(environ.get(OTEL_METRICS_EXEMPLAR_FILTER, "trace_based"))
             ),
             resource=resource,
             views=views,
+            view_conflict_policy=normalized_view_conflict_policy,
         )
         self._metric_readers = metric_readers
         self._measurement_consumer = SynchronousMeasurementConsumer(
@@ -584,6 +600,23 @@ class MeterProvider(APIMeterProvider):
                 instrumentation_scope.name,
             )
             return _MeterConfig.default()
+
+    def get_view_selection_report(
+        self,
+        metric_reader: "opentelemetry.sdk.metrics.export.MetricReader | None" = None,
+    ) -> ViewSelectionReport:
+        """Returns the view selection report for a registered metric reader.
+
+        If ``metric_reader`` is omitted, the provider must have exactly one
+        metric reader.
+        """
+        if metric_reader is None:
+            if len(self._metric_readers) != 1:
+                raise ValueError(
+                    "metric_reader is required when the provider has zero or multiple metric readers"
+                )
+            metric_reader = self._metric_readers[0]
+        return self._measurement_consumer.get_view_selection_report(metric_reader)
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
         deadline_ns = time_ns() + timeout_millis * 10**6

@@ -43,12 +43,22 @@ from opentelemetry.sdk.metrics._internal.point import (
 from opentelemetry.sdk.metrics._internal.sdk_configuration import (
     SdkConfiguration,
 )
-from opentelemetry.sdk.metrics._internal.view import View
+from opentelemetry.sdk.metrics._internal.view import (
+    View,
+    ViewConflict,
+    ViewConflictError,
+    ViewConflictPolicy,
+    ViewSelection,
+    ViewSelectionReport,
+)
 from opentelemetry.sdk.util.instrumentation import InstrumentationScope
 
 _logger = getLogger(__name__)
 
 _DEFAULT_VIEW = View(instrument_name="")
+
+_SELECTED = "selected"
+_REJECTED = "rejected"
 
 
 class MetricReaderStorage:
@@ -67,8 +77,16 @@ class MetricReaderStorage:
         self._instrument_class_temporality = instrument_class_temporality
         self._instrument_class_aggregation = instrument_class_aggregation
         self._instrument_class_cardinality_limit = instrument_class_cardinality_limit or {}
+        self._view_conflict_policy = ViewConflictPolicy(self._sdk_config.view_conflict_policy)
+        self._view_selection_rejections: list[ViewSelection] = []
+        self._view_conflicts: list[ViewConflict] = []
 
-    def _new_view_instrument_match(self, view: View, instrument: _Instrument) -> _ViewInstrumentMatch:
+    def _new_view_instrument_match(
+        self,
+        view: View,
+        instrument: _Instrument,
+        view_index: int | None = None,
+    ) -> _ViewInstrumentMatch:
         # pylint: disable=protected-access
         cardinality_limit = view._aggregation_cardinality_limit
         if cardinality_limit is None:
@@ -90,6 +108,7 @@ class MetricReaderStorage:
             instrument_class_aggregation=self._instrument_class_aggregation,
             cardinality_limit=cardinality_limit,
             reset_on_collect=reset_on_collect,
+            view_index=view_index,
         )
 
     def _get_or_init_view_instrument_match(self, instrument: _Instrument) -> list[_ViewInstrumentMatch]:
@@ -235,37 +254,199 @@ class MetricReaderStorage:
         instrument: _Instrument,
         view_instrument_matches: list["_ViewInstrumentMatch"],
     ) -> None:
-        for view in self._sdk_config.views:
+        seen_view_configs: dict[tuple, _ViewInstrumentMatch] = {}
+
+        for source_index, view in enumerate(self._sdk_config.views):
             # pylint: disable=protected-access
             if not view._match(instrument):
                 continue
 
-            if not self._check_view_instrument_compatibility(view, instrument):
+            config_key = view._config_key()
+            existing_match = seen_view_configs.get(config_key)
+            if existing_match is not None:
+                existing_match.add_view_source(source_index, view)
                 continue
 
-            new_view_instrument_match = self._new_view_instrument_match(view, instrument)
+            incompatibility_reason = self._check_view_instrument_compatibility(view, instrument)
+            if incompatibility_reason is not None:
+                _logger.warning(
+                    "View %s at source index %s and instrument %s will produce semantic errors "
+                    "when matched, the view has not been applied: %s",
+                    view,
+                    source_index,
+                    instrument,
+                    incompatibility_reason,
+                )
+                self._view_selection_rejections.append(
+                    self._selection_for_view(
+                        view,
+                        instrument,
+                        source_index,
+                        _REJECTED,
+                        incompatibility_reason,
+                    )
+                )
+                continue
 
-            for existing_view_instrument_matches in self._instrument_view_instrument_matches.values():
-                for existing_view_instrument_match in existing_view_instrument_matches:
-                    if existing_view_instrument_match.conflicts(new_view_instrument_match):
-                        _logger.warning(
-                            "Views %s and %s will cause conflicting metrics identities",
-                            existing_view_instrument_match._view,
-                            new_view_instrument_match._view,
-                        )
+            new_view_instrument_match = self._new_view_instrument_match(
+                view,
+                instrument,
+                source_index,
+            )
+
+            conflicts = []
+            for existing_view_instrument_match in (
+                *view_instrument_matches,
+                *(
+                    match
+                    for matches in self._instrument_view_instrument_matches.values()
+                    for match in matches
+                ),
+            ):
+                conflict_reason = existing_view_instrument_match.conflict_reason(
+                    new_view_instrument_match
+                )
+                if conflict_reason is None:
+                    continue
+                existing_sources = getattr(existing_view_instrument_match, "_view_sources", ())
+                if not isinstance(existing_sources, (list, tuple)):
+                    existing_sources = ()
+                existing_views = tuple(source.view for source in existing_sources)
+                if not existing_views:
+                    existing_views = (existing_view_instrument_match._view,)
+                conflicts.append(
+                    ViewConflict(
+                        metric_name=new_view_instrument_match._name,
+                        left_source_indexes=existing_view_instrument_match.view_source_indexes,
+                        right_source_indexes=(source_index,),
+                        left_views=existing_views,
+                        right_views=(view,),
+                        left_instrument_name=existing_view_instrument_match._instrument.name,
+                        right_instrument_name=instrument.name,
+                        reason=conflict_reason,
+                    )
+                )
+
+            policy = view._conflict_policy or self._view_conflict_policy
+            if conflicts and policy is ViewConflictPolicy.REJECT:
+                first_conflict = conflicts[0]
+                reason = (
+                    "conflicting metric stream identity with source view "
+                    f"{first_conflict.left_source_indexes!r}: {first_conflict.reason}"
+                )
+                _logger.warning(
+                    "View at source index %s was rejected because it conflicts with view "
+                    "source(s) %s: %s",
+                    source_index,
+                    first_conflict.left_source_indexes,
+                    first_conflict.reason,
+                )
+                self._view_conflicts.extend(conflicts)
+                self._view_selection_rejections.append(
+                    self._selection_for_view(
+                        view,
+                        instrument,
+                        source_index,
+                        _REJECTED,
+                        reason,
+                    )
+                )
+                continue
+
+            if conflicts and policy is ViewConflictPolicy.ERROR:
+                first_conflict = conflicts[0]
+                reason = (
+                    "conflicting metric stream identity with source view "
+                    f"{first_conflict.left_source_indexes!r}: {first_conflict.reason}"
+                )
+                self._view_conflicts.extend(conflicts)
+                self._view_selection_rejections.append(
+                    self._selection_for_view(
+                        view,
+                        instrument,
+                        source_index,
+                        _REJECTED,
+                        reason,
+                    )
+                )
+                raise ViewConflictError(
+                    "Views at source indexes "
+                    f"{first_conflict.left_source_indexes!r} and "
+                    f"{first_conflict.right_source_indexes!r} create incompatible metric "
+                    f"stream identity for {first_conflict.metric_name!r}: "
+                    f"{first_conflict.reason}"
+                )
+
+            for conflict in conflicts:
+                _logger.warning(
+                    "Views %s (%r) and %s (%r) will cause conflicting metrics identities: %s",
+                    conflict.left_source_indexes,
+                    conflict.left_views,
+                    conflict.right_source_indexes,
+                    conflict.right_views,
+                    conflict.reason,
+                )
 
             view_instrument_matches.append(new_view_instrument_match)
+            seen_view_configs[config_key] = new_view_instrument_match
+            self._view_conflicts.extend(conflicts)
 
     @staticmethod
-    def _check_view_instrument_compatibility(view: View, instrument: _Instrument) -> bool:
-        """
-        Checks if a view and an instrument are compatible.
+    def _selection_for_view(
+        view: View,
+        instrument: _Instrument,
+        source_index: int,
+        status: str,
+        reason: str | None,
+    ) -> ViewSelection:
+        # pylint: disable=protected-access
+        return ViewSelection(
+            source_indexes=(source_index,),
+            views=(view,),
+            instrument_name=instrument.name,
+            instrument_unit=instrument.unit,
+            instrument_type=type(instrument).__name__,
+            scope_name=instrument.instrumentation_scope.name,
+            metric_name=view._name_for_instrument(instrument.name),
+            description=view._description or instrument.description,
+            attribute_keys=(
+                frozenset(view._attribute_keys) if view._attribute_keys is not None else None
+            ),
+            status=status,
+            reason=reason,
+        )
 
-        Returns `true` if they are compatible and a `_ViewInstrumentMatch`
-        object should be created, `false` otherwise.
-        """
+    def get_view_selection_report(self) -> ViewSelectionReport:
+        with self._lock:
+            selections: list[ViewSelection] = []
+            for instrument, matches in self._instrument_view_instrument_matches.items():
+                for match in matches:
+                    if match._view is _DEFAULT_VIEW:
+                        reason = "no configured view matched; the default view was applied"
+                    elif len(match._view_sources) > 1:
+                        reason = (
+                            "the same view requirement was registered at source indexes "
+                            f"{match.view_source_indexes!r}; one stream was retained"
+                        )
+                    else:
+                        reason = None
+                    selections.append(match.selection(_SELECTED, reason))
+            selections.extend(self._view_selection_rejections)
+            return ViewSelectionReport(
+                selections=tuple(selections),
+                conflicts=tuple(self._view_conflicts),
+            )
 
-        result = True
+    @staticmethod
+    def _check_view_instrument_compatibility(
+        view: View,
+        instrument: _Instrument,
+    ) -> str | None:
+        """
+        Returns ``None`` when a view and an instrument are compatible.
+
+        Otherwise returns the concrete reason the view was rejected.
+        """
 
         # pylint: disable=protected-access
         if isinstance(instrument, Asynchronous) and isinstance(
@@ -275,11 +456,9 @@ class MetricReaderStorage:
                 ExponentialBucketHistogramAggregation,
             ),
         ):
-            _logger.warning(
-                "View %s and instrument %s will produce semantic errors when matched, the view has not been applied.",
-                view,
-                instrument,
+            return (
+                f"the view uses {type(view._aggregation).__name__}, which is not "
+                f"compatible with asynchronous instrument {instrument.name!r}"
             )
-            result = False
 
-        return result
+        return None
