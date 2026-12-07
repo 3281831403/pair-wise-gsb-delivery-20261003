@@ -671,9 +671,15 @@ Supported configuration options:
 
 **WARNING**: this detector is disabled by default and has to be turned on explicitly.
 
-When a table is not used by the application it should usually be dropped from the database.
+When a table is not used by the application it should usually be dropped from
+the database. Some tables are not backed by a Rails model but are still read
+through database views, so each database connection is analyzed against its own
+catalog and view definitions are followed as chains of evidence (for example a
+readable `reports` view reading from a `middle` view that reads from an
+`archive` table retains `archive` even though no model references it).
 
-Running the command below will list all tables that are not referenced by any model:
+Running the command below will list all tables that are neither referenced by a
+model nor reached by a view visible in the catalog:
 
 ```
 bundle exec rake active_record_doctor:unused_tables
@@ -682,7 +688,22 @@ bundle exec rake active_record_doctor:unused_tables
 The output of the command looks like this:
 
 ```
-The users table is not referenced by any Rails model and can be dropped
+The users table is not referenced by any Rails model or view visible in the catalog and can be dropped
+```
+
+A table is never declared droppable on negative evidence alone. When the
+visible catalog cannot confirm how a table is used the table is reported
+separately as uncertain instead, for example when a view references a relation
+absent from the visible catalog, when an unqualified name matches more than one
+relation across schemas, or when a view definition cannot be read with the
+current database privileges. Each connection (and therefore each schema or
+database it can see) is attributed using its own catalog; a table with the same
+name in another scope does not inherit evidence from this one. Dependency
+cycles among views are logged with the chain that was traversed and do not
+participate in retention beyond the point where the cycle closes.
+
+```
+The archive table has no Rails model; its usage could not be confirmed: archive is referenced by reports but not found in the visible catalog
 ```
 
 Supported configuration options:
