@@ -426,4 +426,198 @@ class TestProtocol < Test::Unit::TestCase
 
     assert_same debug, imio.debug_output
   end
+
+  # Scripted, in-memory writer. Each write_nonblock call consumes one entry:
+  # an Integer accepts that many bytes (capped at the fragment size), a Symbol
+  # answers that wait symbol, and an Exception is raised. Nothing here models
+  # a live socket; the recorded string is the only source of truth.
+  class ScriptedWriteIO
+    attr_reader :string, :writes
+
+    def initialize(accepts, closed: false)
+      @accepts = accepts.dup
+      @string = +''.b
+      @writes = 0
+      @closed = closed
+    end
+
+    def to_io; self; end
+    def closed?; @closed; end
+    def wait_writable(_sec); false; end
+    def wait_readable(_sec); false; end
+
+    def write_nonblock(str, exception: true)
+      @writes += 1
+      action = @accepts.shift
+      case action
+      when :wait_writable then :wait_writable
+      when :wait_readable then :wait_readable
+      when Exception then raise action
+      else
+        n = [action, str.bytesize].min
+        @string << str.byteslice(0, n)
+        n
+      end
+    end
+  end
+
+  def test_start_write_returns_a_queryable_waiter_without_sending_anything
+    mockio = ScriptedWriteIO.new([6])
+    io = Net::BufferedIO.new(mockio)
+    waiter = io.start_write("abcd", "ef")
+    assert_kind_of Net::BufferedIO::WriteWaiter, waiter
+
+    progress = waiter.progress
+    assert_kind_of Net::BufferedIO::WriteProgress, progress
+    assert_equal 0, progress.bytes
+    assert_equal 0, progress.fragment
+    assert_equal 0, progress.offset
+    assert_predicate progress, :resumable?
+    assert_not_predicate progress, :settled?
+    assert_equal 0, mockio.writes
+    assert_equal "", mockio.string
+  end
+
+  def test_submit_write_is_alias_for_start_write
+    io = Net::BufferedIO.new(ScriptedWriteIO.new([]))
+    assert_kind_of Net::BufferedIO::WriteWaiter, io.submit_write("a")
+  end
+
+  def test_write_waiter_settles_a_full_write_once_and_reports_the_total
+    mockio = ScriptedWriteIO.new([4, 2])
+    io = Net::BufferedIO.new(mockio)
+    waiter = io.start_write("abcd", "ef")
+
+    assert_equal 6, waiter.wait
+    assert_equal "abcdef", mockio.string
+    assert_equal 2, mockio.writes
+    progress = waiter.progress
+    assert_equal 6, progress.bytes
+    assert_equal 2, progress.fragment
+    assert_equal 0, progress.offset
+    assert_predicate progress, :settled?
+    assert_equal 6, waiter.bytes
+
+    # The last waiter only reads the settled snapshot: another wait or more
+    # progress queries must not put any further bytes on the wire.
+    assert_equal 6, waiter.continue
+    assert_equal 6, waiter.resume
+    assert_equal 6, waiter.progress.bytes
+    assert_equal "abcdef", mockio.string
+    assert_equal 2, mockio.writes
+  end
+
+  def test_write_waiter_continues_from_the_confirmed_prefix_after_a_timeout
+    mockio = ScriptedWriteIO.new([2, :wait_writable, 2, 2])
+    io = Net::BufferedIO.new(mockio)
+    io.write_timeout = 0.1
+    waiter = io.start_write("abcd", "ef")
+
+    assert_raise(Net::WriteTimeout) { waiter.wait }
+    assert_equal "ab", mockio.string
+    progress = waiter.progress
+    assert_equal 2, progress.bytes
+    assert_equal 0, progress.fragment
+    assert_equal 2, progress.offset
+    assert_predicate progress, :resumable?
+    assert_not_predicate progress, :settled?
+
+    # Only "cd" then "ef" go out; the confirmed "ab" never repeats.
+    assert_equal 6, waiter.continue
+    assert_equal "abcdef", mockio.string
+    assert_equal 4, mockio.writes
+    assert_predicate waiter.progress, :settled?
+  end
+
+  def test_write_waiter_progress_points_at_the_next_fragment_when_one_finished
+    mockio = ScriptedWriteIO.new([4, :wait_writable, 2])
+    io = Net::BufferedIO.new(mockio)
+    io.write_timeout = 0.1
+    waiter = io.start_write("abcd", "ef")
+
+    assert_raise(Net::WriteTimeout) { waiter.wait }
+    progress = waiter.progress
+    assert_equal 4, progress.bytes
+    assert_equal 1, progress.fragment
+    assert_equal 0, progress.offset
+
+    assert_equal 6, waiter.continue
+    assert_equal "abcdef", mockio.string
+  end
+
+  def test_write_waiter_rewrites_everything_when_the_first_attempt_wrote_nothing
+    mockio = ScriptedWriteIO.new([:wait_writable, 4, 2])
+    io = Net::BufferedIO.new(mockio)
+    io.write_timeout = 0.1
+    waiter = io.start_write("abcd", "ef")
+
+    assert_raise(Net::WriteTimeout) { waiter.wait }
+    progress = waiter.progress
+    assert_equal 0, progress.bytes
+    assert_equal 0, progress.fragment
+    assert_equal 0, progress.offset
+    assert_predicate progress, :resumable?
+
+    assert_equal 6, waiter.continue
+    assert_equal "abcdef", mockio.string
+    assert_equal 3, mockio.writes
+  end
+
+  def test_write_waiter_refuses_to_continue_on_a_closed_connection
+    mockio = ScriptedWriteIO.new([], closed: true)
+    io = Net::BufferedIO.new(mockio)
+    waiter = io.start_write("abcd", "ef")
+
+    assert_raise(IOError) { waiter.continue }
+    assert_not_predicate waiter.progress, :resumable?
+    assert_raise(IOError) { waiter.continue }
+    assert_equal 0, mockio.writes
+    assert_equal "", mockio.string
+  end
+
+  def test_write_waiter_does_not_invent_a_position_when_acceptance_is_unknown
+    error = IOError.new("peer reset mid-fragment")
+    mockio = ScriptedWriteIO.new([2, error])
+    io = Net::BufferedIO.new(mockio)
+    waiter = io.start_write("abcd", "ef")
+
+    raised = assert_raise(IOError) { waiter.wait }
+    assert_same error, raised
+    progress = waiter.progress
+    assert_equal 2, progress.bytes
+    assert_nil progress.fragment
+    assert_nil progress.offset
+    assert_not_predicate progress, :resumable?
+
+    # Without a definite position there is nothing safe to send.
+    assert_raise(IOError) { waiter.continue }
+    assert_equal "ab", mockio.string
+    assert_equal 2, mockio.writes
+  end
+
+  def test_write_waiter_tracks_byte_offset_inside_a_multibyte_fragment
+    fragment = "\u3042"
+    mockio = ScriptedWriteIO.new([1, :wait_writable, 2])
+    io = Net::BufferedIO.new(mockio)
+    io.write_timeout = 0.1
+    waiter = io.start_write(fragment)
+
+    assert_raise(Net::WriteTimeout) { waiter.wait }
+    assert_equal 1, waiter.progress.offset
+    assert_equal 3, waiter.continue
+    assert_equal fragment.b, mockio.string.b
+  end
+
+  def test_ordinary_write_still_returns_the_byte_count_and_raises_write_timeout
+    mockio = create_mockio
+    io = Net::BufferedIO.new(mockio)
+    io.write_timeout = 0.1
+    assert_equal 10, io.write("a" * 10)
+    assert_equal "a" * 10, mockio.string
+
+    blocked = create_mockio(capacity: 0)
+    blocked_io = Net::BufferedIO.new(blocked)
+    blocked_io.write_timeout = 0.1
+    assert_raise(Net::WriteTimeout) { blocked_io.write("a") }
+  end
 end

@@ -175,7 +175,7 @@ module Net # :nodoc:
     end
 
     def closed?
-      @io.closed?
+      @io.respond_to?(:closed?) && @io.closed?
     end
 
     def close
@@ -350,6 +350,17 @@ module Net # :nodoc:
       }
     end
 
+    # Starts an explicit, resumable write of +strs+ and hands back a
+    # Net::BufferedIO::WriteWaiter without touching the behavior of #write.
+    # The caller drives the first attempt (and every later one) through the
+    # waiter, which records exactly which fragment has been accepted and
+    # never invents a position for a fragment it cannot account for.
+    def start_write(*strs)
+      WriteWaiter.new(self, strs)
+    end
+
+    alias submit_write start_write
+
     private
 
     def writing
@@ -392,6 +403,170 @@ module Net # :nodoc:
           (io = @io.to_io).wait_writable(@write_timeout) or raise Net::WriteTimeout.new(io)
           # continue looping
         end while need_retry
+      end
+    end
+
+    # Value object describing how far a WriteWaiter has got. It is a snapshot,
+    # so reading it never writes to the connection.
+    #
+    # +bytes+ is the number of bytes confirmed on the wire. When the last
+    # accepted byte ends a whole fragment, +fragment+ is the index of the next
+    # fragment to send and +offset+ is zero. When a fragment was only partly
+    # accepted, +fragment+ is its index and +offset+ is the position inside it.
+    # If the underlying IO cannot say whether the fragment in flight was
+    # accepted, +fragment+ and +offset+ are +nil+ rather than a guessed spot.
+    class WriteProgress
+      def initialize(bytes, fragment, offset, resumable, settled)
+        @bytes = bytes
+        @fragment = fragment
+        @offset = offset
+        @resumable = resumable
+        @settled = settled
+      end
+
+      attr_reader :bytes, :fragment, :offset
+
+      def resumable?
+        @resumable
+      end
+
+      alias can_continue? resumable?
+
+      # True once every fragment has been accepted, after which every query
+      # keeps answering the same snapshot and no further bytes are sent.
+      def settled?
+        @settled
+      end
+
+      alias complete? settled?
+
+      def inspect
+        "#<#{self.class} bytes=#{@bytes} fragment=#{@fragment.inspect} offset=#{@offset.inspect} resumable=#{@resumable} settled=#{@settled}>"
+      end
+    end
+
+    # Drives one explicit multi-fragment write and remembers the confirmed
+    # position so it can be continued after a Net::WriteTimeout instead of
+    # resending the whole payload. A single waiter settles the write once;
+    # repeated queries and waits after that are idempotent and send nothing.
+    class WriteWaiter
+      def initialize(buffered_io, strs)
+        @io = buffered_io
+        @strs = strs
+        @fragment = 0
+        @offset = 0
+        @bytes = 0
+        @resumable = true
+        @settled = false
+        @snapshot = nil
+        @running = false
+      end
+
+      # Snapshot of the confirmed progress; never performs IO.
+      def progress
+        return @snapshot if @snapshot
+        WriteProgress.new(@bytes, @fragment, @offset, @resumable, @settled)
+      end
+
+      attr_reader :bytes
+
+      def resumable?
+        @resumable
+      end
+
+      alias can_continue? resumable?
+
+      def settled?
+        @settled
+      end
+
+      alias complete? settled?
+
+      # Runs until every fragment is accepted and returns the total number of
+      # bytes written. A timeout or other IO failure keeps the confirmed
+      # position on this waiter, so it can be raised again and retried.
+      def wait
+        continue
+      end
+
+      alias join wait
+
+      # Continues from the confirmed position. Already accepted bytes are not
+      # sent again, and the write is settled only once. Raises IOError if the
+      # position is unknown or the connection can no longer be reused.
+      def continue
+        return @snapshot.bytes if @settled
+        unless @resumable
+          raise IOError, "write position is unknown, cannot safely continue"
+        end
+        if @io.respond_to?(:closed?) && @io.closed?
+          mark_not_resumable
+          raise IOError, "connection is closed, write cannot continue"
+        end
+        raise IOError, "a write attempt is already in progress" if @running
+
+        @running = true
+        begin
+          run_attempt
+        ensure
+          @running = false
+        end
+
+        settle if @fragment == @strs.size
+        @bytes
+      end
+
+      alias resume continue
+
+      private
+
+      def run_attempt
+        strs = @strs
+        while @fragment < strs.size
+          str = strs[@fragment].byteslice(@offset..-1)
+          begin
+            accepted = @io.io.write_nonblock(str, exception: false)
+          rescue IOError, SystemCallError
+            # The IO may have swallowed some of +str+ without reporting it.
+            # Report the bytes already confirmed and refuse to guess here.
+            mark_unknown
+            raise
+          end
+
+          case accepted
+          when Integer
+            @bytes += accepted
+            remaining = str.bytesize - accepted
+            if remaining == 0
+              @fragment += 1
+              @offset = 0
+            elsif remaining > 0
+              @offset += accepted
+            else
+              mark_unknown
+              raise IOError, "underlying write reported #{accepted} bytes for a #{str.bytesize}-byte fragment"
+            end
+          when :wait_readable
+            (io = @io.io.to_io).wait_readable(@io.write_timeout) or raise Net::WriteTimeout.new(io)
+          when :wait_writable
+            (io = @io.io.to_io).wait_writable(@io.write_timeout) or raise Net::WriteTimeout.new(io)
+          end
+        end
+      end
+
+      def mark_unknown
+        @resumable = false
+        @fragment = nil
+        @offset = nil
+      end
+
+      def mark_not_resumable
+        @resumable = false
+      end
+
+      def settle
+        @settled = true
+        @snapshot = progress.freeze
       end
     end
 
