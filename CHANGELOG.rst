@@ -1,5 +1,13 @@
 Unreleased:
 
+ * Added ``portalocker.AtomicPublishCoordinator`` and
+   ``portalocker.publish_atomic`` for identity-bound retries of
+   ``open_atomic`` publications. Repeated submissions with the same
+   ``operation_id`` recover the verified target and file identity without a
+   second publication; a destination owned by another operation reports a
+   conflict and retains staging/credential evidence; binding or staging
+   identity changes return ``manual_review`` instead of following the current
+   path.
  * Unheld bounded semaphores can again be passed to spawned worker
    processes. Pickle and copy operations recreate the local thread lock
    while preserving the shared slot configuration. Transferring an

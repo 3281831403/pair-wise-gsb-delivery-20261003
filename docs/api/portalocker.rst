@@ -7,6 +7,7 @@ Submodules
 .. toctree::
 
    portalocker.redis
+   portalocker.atomic_publish
    portalocker.constants
    portalocker.exceptions
    portalocker.portalocker

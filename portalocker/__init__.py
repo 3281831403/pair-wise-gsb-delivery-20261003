@@ -31,6 +31,18 @@ Example:
 """
 
 from . import __about__, constants, exceptions, portalocker
+from .atomic_publish import (
+    AtomicPublishCoordinator,
+    AtomicPublishError,
+    FileIdentity,
+    PublishConflictError,
+    PublishCredential,
+    PublishManualReviewError,
+    PublishResult,
+    PublishStatus,
+    publish_atomic,
+    recover_publish,
+)
 from .utils import (
     BoundedSemaphore,
     Lock,
@@ -128,22 +140,32 @@ LockFlags = constants.LockFlags
 #: context wrappers
 
 __all__ = [
+    'AtomicPublishCoordinator',
+    'AtomicPublishError',
     'LOCK_EX',
     'LOCK_NB',
     'LOCK_SH',
     'LOCK_UN',
     'AlreadyLocked',
     'BoundedSemaphore',
+    'FileIdentity',
     'Lock',
     'LockException',
     'LockFlags',
     'LockLostError',
     'NamedBoundedSemaphore',
     'PidFileLock',
+    'PublishConflictError',
+    'PublishCredential',
+    'PublishManualReviewError',
+    'PublishResult',
+    'PublishStatus',
     'RLock',
     'RedisLock',
     'TemporaryFileLock',
     'lock',
     'open_atomic',
+    'publish_atomic',
+    'recover_publish',
     'unlock',
 ]

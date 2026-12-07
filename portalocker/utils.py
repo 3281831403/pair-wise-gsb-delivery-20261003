@@ -138,6 +138,7 @@ def _annotate_preserved_payload(error: BaseException, temp_name: str) -> None:
         error.strerror = f'{error.strerror} ({note})'
     else:
         error.args = (*error.args, note)
+    setattr(error, 'payload_path', temp_name)
 
 
 #: Upper bound on the random temporary names `_open_exclusive_temp`
@@ -302,6 +303,12 @@ def open_atomic(
         publication, but the directory entry is not (no ``fsync`` on the
         directory). After a power loss the name may be missing even
         though the context exited cleanly.
+
+    For retries that must distinguish one identified operation from a
+    different publisher with identical content, use
+    `portalocker.AtomicPublishCoordinator` or `portalocker.publish_atomic`.
+    Those wrappers build on this function while binding an explicit
+    ``operation_id`` to the target and the observed file identities.
 
     https://docs.python.org/3/library/os.html#os.link
 

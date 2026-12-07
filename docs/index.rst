@@ -96,6 +96,7 @@ Choose the lock for your task
     :caption: Guides
 
     platforms
+    atomic-publish
     redis
     cli
     troubleshooting
