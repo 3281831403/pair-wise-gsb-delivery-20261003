@@ -273,6 +273,185 @@ describe Que::JobBuffer do
     end
   end
 
+  describe "reserve" do
+    let :small_job_buffer do
+      Que::JobBuffer.new(maximum_size: 1, priorities: [10])
+    end
+
+    it "should hold space for promised jobs so a second caller can't be promised the same space" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation_a = small_job_buffer.reserve([a])
+      assert_equal [a], reservation_a.metajobs
+
+      # Promised, but not actually in the buffer yet - the two can be
+      # inspected separately.
+      assert_equal 1, small_job_buffer.reserved_count
+      assert_equal 0, small_job_buffer.size
+      assert_equal [], small_job_buffer.to_a
+
+      # A second acquisition seeing the same conditions must not be promised
+      # the same slot.
+      reservation_b = small_job_buffer.reserve([b])
+      assert_equal [], reservation_b.metajobs
+      assert_equal 1, small_job_buffer.reserved_count
+
+      # Only once the reservation is fulfilled does the job formally enter.
+      reservation_a.fulfill
+      assert_equal 0, small_job_buffer.reserved_count
+      assert_equal 1, small_job_buffer.size
+      assert_equal [a], small_job_buffer.to_a
+    end
+
+    it "should free the promised space when released, so a later attempt can be admitted" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation_a = small_job_buffer.reserve([a])
+      assert_equal [], small_job_buffer.reserve([b]).metajobs
+
+      # A gives up (e.g. it couldn't lock the job) - releasing the reservation
+      # returns the promised jobs so their locks can be matched up and
+      # released.
+      assert_equal [a], reservation_a.release
+      assert reservation_a.released?
+      assert_equal 0, small_job_buffer.reserved_count
+
+      # B's new attempt can now be admitted.
+      reservation_b = small_job_buffer.reserve([b])
+      assert_equal [b], reservation_b.metajobs
+      reservation_b.fulfill
+      assert_equal [b], small_job_buffer.to_a
+    end
+
+    it "should not admit the same jobs twice when the same confirmation is reused" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+
+      reservation = small_job_buffer.reserve([a])
+      reservation.fulfill
+      reservation.fulfill
+
+      assert_equal 1, small_job_buffer.size
+      assert_equal [a], small_job_buffer.to_a
+    end
+
+    it "should retain the original batch on the receipt" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation = job_buffer.reserve([b, a])
+      assert_equal [a, b], reservation.batch
+      assert_equal [a, b], reservation.metajobs
+      assert_kind_of Integer, reservation.token
+      refute_equal reservation.token, job_buffer.reserve([a]).token
+    end
+
+    it "should not let the order of candidates change the promise" do
+      buffer_a = Que::JobBuffer.new(maximum_size: 2, priorities: [10])
+      buffer_b = Que::JobBuffer.new(maximum_size: 2, priorities: [10])
+
+      jobs = job_array.first(4)
+
+      reservation_a = buffer_a.reserve(jobs)
+      reservation_b = buffer_b.reserve(jobs.reverse)
+
+      assert_equal reservation_a.metajobs, reservation_b.metajobs
+      assert_equal reservation_a.batch,    reservation_b.batch
+    end
+
+    it "should expire reservations that are never fulfilled or released" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation_a = small_job_buffer.reserve([a], ttl: 0.05)
+      assert_equal [a], reservation_a.metajobs
+      assert_equal 1, small_job_buffer.reserved_count
+
+      sleep_until { reservation_a.expired? }
+      sleep_until_equal(0) { small_job_buffer.reserved_count }
+
+      # The space is available to new reservations again.
+      reservation_b = small_job_buffer.reserve([b])
+      assert_equal [b], reservation_b.metajobs
+    end
+
+    it "should let important jobs displace buffered jobs, but not earlier reservations" do
+      buffer = Que::JobBuffer.new(maximum_size: 2, priorities: [10])
+
+      x = new_metajob(priority: 5, run_at: now, id: 1)
+      a = new_metajob(priority: 2, run_at: now, id: 2)
+      h = new_metajob(priority: 1, run_at: now, id: 3)
+
+      assert_nil buffer.push(x)
+
+      reservation_a = buffer.reserve([a])
+      assert_equal [a], reservation_a.metajobs
+
+      # h is more important than the buffered x, so it can be promised the
+      # space x occupies - but a's earlier reservation is left alone.
+      reservation_h = buffer.reserve([h])
+      assert_equal [h], reservation_h.metajobs
+
+      assert_nil reservation_a.fulfill
+      assert_equal [x], reservation_h.fulfill
+      assert_equal [h, a], buffer.to_a
+    end
+
+    it "should not promise space held by an earlier reservation to a more important job" do
+      a = new_metajob(priority: 5, run_at: now, id: 1)
+      h = new_metajob(priority: 1, run_at: now, id: 2)
+
+      reservation_a = small_job_buffer.reserve([a])
+      assert_equal [a], reservation_a.metajobs
+
+      assert_equal [], small_job_buffer.reserve([h]).metajobs
+    end
+
+    it "should raise an error when fulfilling jobs the reservation doesn't hold" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation = job_buffer.reserve([a])
+
+      error = assert_raises(Que::Error) { reservation.fulfill([b]) }
+      assert_match(/doesn't hold/, error.message)
+    end
+
+    it "should release whatever promised jobs aren't fulfilled" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+      b = new_metajob(priority: 1, run_at: old, id: 2)
+
+      reservation = job_buffer.reserve([a, b])
+      reservation.fulfill([a])
+
+      assert reservation.fulfilled?
+      assert_equal [a], reservation.fulfilled_metajobs
+      assert_equal [b], reservation.released_metajobs
+      assert_equal 0, job_buffer.reserved_count
+      assert_equal [a], job_buffer.to_a
+    end
+
+    it "should be taken into account by accept? and buffer_space" do
+      a = new_metajob(priority: 1, run_at: old, id: 1)
+
+      assert_equal 8, job_buffer.buffer_space
+      job_buffer.reserve([a])
+      assert_equal 7, job_buffer.buffer_space
+
+      acceptable = job_buffer.accept?(job_array)
+      assert_equal 7, acceptable.length
+    end
+
+    it "should promise nothing when the queue is stopping" do
+      job_buffer.stop
+
+      reservation = job_buffer.reserve(job_array)
+      assert_equal [], reservation.metajobs
+      assert_equal 0, job_buffer.reserved_count
+    end
+  end
+
   describe "buffer_space" do
     it "should return how much space is available in the buffer" do
       job_buffer.push(*job_array.sample(3))

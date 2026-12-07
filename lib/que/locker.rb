@@ -41,7 +41,20 @@ module Que
     MESSAGE_RESOLVERS[:job_available] =
       -> (messages) {
         metajobs = messages.map { |key| Metajob.new(key) }
-        push_jobs(lock_jobs(job_buffer.accept?(metajobs)))
+
+        # Reserve space in the buffer for the jobs we're told are available,
+        # so that no other acquisition process can be promised the same space
+        # while we're locking them. The reservation is fulfilled with
+        # whatever jobs we actually locked, and released if we give up.
+        reservation = job_buffer.reserve(metajobs)
+
+        begin
+          push_reserved_jobs(reservation, lock_jobs(reservation.metajobs.dup))
+        ensure
+          # Free up whatever space is still held, and unlock any jobs we
+          # managed to lock but won't be pushing after all.
+          unlock_jobs(reservation.release.select { |mj| @locks.include?(mj.id) })
+        end
       }
 
     RESULT_RESOLVERS[:job_finished] =
@@ -449,7 +462,33 @@ module Que
     def push_jobs(metajobs)
       return if metajobs.empty?
 
-      # First check that the jobs are all still visible/available in the DB.
+      good, bad = verify_jobs(metajobs)
+
+      # Need to unlock any low-importance jobs the new ones may displace.
+      if displaced = @job_buffer.push(*good)
+        bad.concat(displaced)
+      end
+
+      unlock_jobs(bad)
+    end
+
+    def push_reserved_jobs(reservation, metajobs)
+      good, bad = verify_jobs(metajobs)
+
+      # Fulfilling the reservation pushes the good jobs into the buffer and
+      # releases whatever space was held for the rest.
+      if displaced = reservation.fulfill(good)
+        bad.concat(displaced)
+      end
+
+      unlock_jobs(bad)
+    end
+
+    # Check that the jobs are all still visible/available in the DB, and
+    # partition them accordingly.
+    def verify_jobs(metajobs)
+      return [[], []] if metajobs.empty?
+
       ids = metajobs.map(&:id)
 
       verified_ids =
@@ -463,14 +502,7 @@ module Que
           SQL
         ).map{|h| h[:id]}.to_set
 
-      good, bad = metajobs.partition{|mj| verified_ids.include?(mj.id)}
-
-      # Need to unlock any low-importance jobs the new ones may displace.
-      if displaced = @job_buffer.push(*good)
-        bad.concat(displaced)
-      end
-
-      unlock_jobs(bad)
+      metajobs.partition{|mj| verified_ids.include?(mj.id)}
     end
 
     def finish_jobs(metajobs)
