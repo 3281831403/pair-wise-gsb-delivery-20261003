@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "redis/hash_ring"
+require "redis/distributed/himport_rotation"
 
 class Redis
   class Distributed
@@ -26,6 +27,10 @@ class Redis
       # #add_node) so ring membership changes don't leave nodes without the fieldsets that
       # key-routed himport_set calls expect. Initialized before the add_node loop below.
       @himport_fieldsets = {}
+      # Per-logical-name coordinators backing the explicit prepare/publish rotation protocol
+      # (#prepare_himport_rotation and friends). Distinct from @himport_fieldsets, which keeps
+      # the ordinary, single-definition himport_prepare registry unchanged.
+      @himport_coordinators = {}
       node_configs.each { |node_config| add_node(node_config) }
       @subscribed_node = nil
       @watch_key = nil
@@ -48,11 +53,8 @@ class Redis
       options.delete(:tag)
       options.delete(:ring)
       node = Redis.new(options)
-      # Replay registered fieldsets before the node can receive key-routed himport_set calls:
-      # a node joining after a himport_prepare fan-out has neither the server-side fieldset nor
-      # a populated registry to self-recover from "no such fieldset".
-      @himport_fieldsets.each { |name, fields| node.himport_prepare(name, fields) }
-      @ring.add_node node
+      register_ring_node(node)
+      node
     end
 
     # Change the selected database for the current connection.
@@ -1353,15 +1355,144 @@ class Redis
       results
     end
 
-    # Create or fully replace a hash from a fieldset prepared on the key's node.
+    # Create or fully replace a hash from a fieldset prepared on the key's node. A fieldset
+    # published through #prepare_himport_rotation is routed to the generation currently active
+    # at call time; use #himport_batch to pin a generation across many sets so an in-flight
+    # batch keeps the field order it started with when a rotation publishes.
     def himport_set(key, fieldset_name, *values)
       values.flatten!(1)
+      coordinator = @himport_coordinators[fieldset_name.to_s]
+      if coordinator
+        return himport_set_generation(key, fieldset_name, coordinator.active_generation, values)
+      end
+
       node_for(key).himport_set(key, fieldset_name, values)
+    end
+
+    # Start (or retry) the explicit, two-phase rotation of a fieldset's field order. The new
+    # layout is prepared under a fresh generation on every ring node without touching the
+    # active one, so sets already in flight keep pairing values by the original order. Returns
+    # `true` once every node has acknowledged the generation on its current connection. When a
+    # node rejects the PREPARE the error propagates, the active fieldset stays unchanged, and
+    # every node that already confirmed keeps its acknowledgement: calling this method again
+    # with the same fields only prepares the still-missing node instead of redoing confirmed
+    # work. Confirmations are bound to the physical connection they landed on, so a reconnected
+    # node must be prepared again before #publish_himport_rotation succeeds.
+    #
+    # @note HIMPORT rotation is experimental: the client API may change in a future minor
+    #   release without a major version bump.
+    #
+    # @param [String] fieldset_name logical fieldset name callers pass to #himport_set
+    # @param [String, Array<String>] fields the new ordered field list
+    # @return [Boolean] whether every node is ready for #publish_himport_rotation
+    # @api experimental
+    def prepare_himport_rotation(fieldset_name, *fields)
+      fields.flatten!(1)
+      raise ArgumentError, "fields must not be empty" if fields.empty?
+
+      fields.map! { |field| field.dup.freeze }
+      coordinator = @himport_coordinators[fieldset_name.to_s] ||=
+        HimportCoordinator.new(fieldset_name, self)
+      coordinator.prepare!(nodes, fields)
+    end
+
+    # Whether the pending rotation of +fieldset_name+ is acknowledged on every node's current
+    # connection. False while any node still needs the new generation prepared.
+    #
+    # @param [String] fieldset_name
+    # @return [Boolean]
+    # @api experimental
+    def himport_rotation_ready?(fieldset_name)
+      coordinator = @himport_coordinators[fieldset_name.to_s]
+      !!coordinator&.ready?(nodes)
+    end
+
+    # Publish the pending generation of +fieldset_name+ atomically across the ring: afterwards
+    # every new #himport_set uses the new field order, while batches already writing through the
+    # predecessor generation keep using its layout. Raises HimportRotationNotReady unless
+    # #himport_rotation_ready? is true. Call #finish_himport_rotation once those batches drain
+    # to discard the predecessor, or #discard_himport_rotation to abandon an unpublished one.
+    #
+    # @param [String] fieldset_name
+    # @return [Integer] the now-active generation number
+    # @api experimental
+    def publish_himport_rotation(fieldset_name)
+      coordinator = coordinator!(fieldset_name)
+      coordinator.publish!(nodes)
+      coordinator.active_generation
+    end
+
+    # Discard the predecessor generation of +fieldset_name+ after a successful publish and
+    # once no batch references it anymore. Returns the cleaned-up generation number, or nil
+    # when the first published generation had no predecessor. Calling it again without an
+    # intervening publish raises HimportRotationError rather than silently doing nothing.
+    #
+    # @param [String] fieldset_name
+    # @return [Integer, nil]
+    # @api experimental
+    def finish_himport_rotation(fieldset_name)
+      coordinator = coordinator!(fieldset_name)
+      unless coordinator.published?
+        raise HimportRotationError, "fieldset #{fieldset_name.inspect} has no published generation"
+      end
+
+      if coordinator.finish_consumed?
+        raise HimportRotationError,
+              "rotation of #{fieldset_name.inspect} was already finished; publish another generation first"
+      end
+
+      # The first published generation has no predecessor to discard.
+      return nil unless coordinator.needs_finish?
+
+      coordinator.finish!(nodes)
+    end
+
+    # Abandon a rotation that never published: discard its generated fieldset from every node
+    # that acknowledged it. The previously active generation (if any) is untouched. Returns the
+    # discarded generation number, or nil when no rotation was in progress.
+    #
+    # @param [String] fieldset_name
+    # @return [Integer, nil]
+    # @api experimental
+    def discard_himport_rotation(fieldset_name)
+      coordinator = @himport_coordinators[fieldset_name.to_s]
+      return nil unless coordinator
+
+      coordinator.discard_pending!(nodes)
+    end
+
+    # Pin the generation of +fieldset_name+ active at call time and return a batch whose
+    # #himport_set calls always write through that generation, even after a later publish. A
+    # fieldset without any published generation raises HimportRotationError.
+    #
+    # @param [String] fieldset_name
+    # @return [HimportBatch]
+    # @api experimental
+    def himport_batch(fieldset_name)
+      coordinator = @himport_coordinators[fieldset_name.to_s]
+      unless coordinator
+        raise HimportRotationError, "no rotation registered for fieldset #{fieldset_name.inspect}"
+      end
+
+      generation = coordinator.active_generation
+      unless generation
+        raise HimportRotationError,
+              "fieldset #{fieldset_name.inspect} has no published generation to pin"
+      end
+
+      HimportBatch.new(self, fieldset_name, generation)
     end
 
     # Remove a fieldset from every ring node.
     def himport_discard(fieldset_name)
-      results = on_each_node(:himport_discard, fieldset_name)
+      coordinator = @himport_coordinators.delete(fieldset_name.to_s)
+      results = if coordinator
+        # Rotated fieldsets live under generated per-generation names; discard each one on
+        # every node instead of the (never sent) logical name.
+        nodes.map { |node| coordinator.discard_generations_on!(node) }.tap { coordinator.reset! }
+      else
+        on_each_node(:himport_discard, fieldset_name)
+      end
       @himport_fieldsets.delete(fieldset_name.to_s)
       results
     end
@@ -1370,6 +1501,8 @@ class Redis
     def himport_discard_all
       results = on_each_node(:himport_discard_all)
       @himport_fieldsets.clear
+      @himport_coordinators.each_value { |coordinator| coordinator.reset! }
+      @himport_coordinators.clear
       results
     end
 
@@ -1835,6 +1968,50 @@ class Redis
       nodes.map do |node|
         node.send(command, *args)
       end
+    end
+
+    # Replay every fieldset the ring already knows onto +node+ and add it to the ring, before
+    # it can receive key-routed himport_set calls. Split out of #add_node so tests can register
+    # a non-Redis stand-in node without opening a connection.
+    def register_ring_node(node)
+      # Replay registered fieldsets before the node can receive key-routed himport_set calls:
+      # a node joining after a himport_prepare fan-out has neither the server-side fieldset nor
+      # a populated registry to self-recover from "no such fieldset".
+      @himport_fieldsets.each { |name, fields| node.himport_prepare(name, fields) }
+      # Rotated fieldsets replay only their currently published generation; a rotation still in
+      # its prepare phase treats the newcomer as a node that has not acknowledged the new
+      # generation, so publish stays blocked until the caller runs the prepare again.
+      @himport_coordinators.each_value { |coordinator| coordinator.replay_active!(node) }
+      @ring.add_node node
+    end
+
+    private
+
+    def coordinator!(fieldset_name)
+      @himport_coordinators.fetch(fieldset_name.to_s) do
+        raise HimportRotationError, "no rotation registered for fieldset #{fieldset_name.inspect}"
+      end
+    end
+
+    # Route a set at a pinned generation through its concrete, per-generation server-side
+    # fieldset. Called by #himport_set and HimportBatch. +values+ is the flat positional list.
+    def himport_set_generation(key, fieldset_name, generation, values)
+      raise HimportRotationError, "no rotated fieldset #{fieldset_name.inspect}" unless generation
+
+      coordinator = coordinator!(fieldset_name)
+      concrete_name = coordinator.name_for_generation(generation)
+      node_for(key).himport_set(key, concrete_name, values)
+    end
+
+    # Stable identity of the physical server session a node is currently talking to. HIMPORT
+    # fieldsets live on that session, so a PREPARE acknowledgement only counts while the identity
+    # is unchanged. A real Redis node exposes its driver connection via redis-client's public
+    # #raw_connection, which is rebuilt on every reconnect; test doubles implement
+    # #himport_connection_key directly (and bump it when their connection is replaced).
+    def himport_connection_key(node)
+      return node.himport_connection_key if node.respond_to?(:himport_connection_key)
+
+      node._client.raw_connection.object_id
     end
 
     def node_index_for(key)

@@ -1,3 +1,19 @@
+# Unreleased
+
+## New features
+
+- Add an explicit two-phase fieldset rotation protocol to `Redis::Distributed` for the
+  experimental `HIMPORT` family: `prepare_himport_rotation`, `himport_rotation_ready?`,
+  `publish_himport_rotation`, `finish_himport_rotation`, `discard_himport_rotation` and
+  `himport_batch`. Each schema version is prepared under a distinct per-generation fieldset on
+  every node and only becomes active once every node has acknowledged it on its current
+  connection, so a partial prepare failure (one node rejecting the new layout) never changes
+  the field order in-flight writes pair values against. Retries skip nodes that already
+  confirmed, acknowledgements are invalidated when a node's physical connection is replaced,
+  and batches pinned via `himport_batch` keep writing through their original generation until
+  the predecessor is discarded. Ordinary single-definition `himport_prepare` fieldsets are
+  unaffected.
+
 # 6.1.1
 
 ## Bug fixes

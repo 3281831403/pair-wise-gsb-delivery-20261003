@@ -413,6 +413,45 @@ reply per node; `himport_set` routes by key. With `Redis::Cluster`, the same
 commands fan out to every master node and return a single aggregated reply,
 matching the standalone API.
 
+### Rotating a distributed fieldset without reordering in-flight writes
+
+A plain `himport_prepare` with different fields replaces the definition in place on every
+node, so if one node accepts the new layout and another rejects it, the ring is split and a
+write can pair its values against the wrong field order. `Redis::Distributed` therefore offers
+an explicit two-phase rotation that never overwrites the fieldset a write already started
+with:
+
+```ruby
+# 1. Prepare the new layout as a fresh generation. Retry with the same fields if a node
+#    rejects it: nodes that already confirmed are not prepared a second time.
+ring.prepare_himport_rotation("users", ["email", "name"])
+
+# 2. Publish only once every node has acknowledged it on its current connection. A
+#    reconnected node loses its acknowledgement, so the prepare must be run again first.
+ring.publish_himport_rotation("users")
+
+# 3. After the batches still using the old layout have drained, discard the predecessor.
+ring.finish_himport_rotation("users")
+```
+
+Each generation is prepared under a distinct server-side fieldset, so publishing switches the
+whole ring atomically while older batches keep their original field order. Pin a batch to the
+generation that is current when it starts with `himport_batch`; its writes keep using that
+generation even after a later publish:
+
+```ruby
+batch = ring.himport_batch("users")
+# ... a rotation publishes in the meantime ...
+batch.himport_set("user:1", ["alice", "alice@example.com"]) # still the old order
+```
+
+Confirmations are bound to the physical connection they landed on: when a node's connection is
+replaced (reconnect, failover) its prepared fieldsets are destroyed and the rotation cannot be
+published until that node is prepared again. An unpublished rotation can be abandoned with
+`discard_himport_rotation`, which leaves the active generation untouched. Fieldsets managed by
+the ordinary single-definition `himport_prepare` are independent and never receive extra
+prepare requests during a rotation.
+
 ## Hot key tracking (HOTKEYS)
 
 Redis 8.6 adds the `HOTKEYS` command family, which ranks the keys that consume
