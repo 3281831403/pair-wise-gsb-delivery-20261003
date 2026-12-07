@@ -36,6 +36,7 @@ from typing import (
     cast,
 )
 from urllib.parse import urlparse
+import weakref
 from warnings import warn
 
 if TYPE_CHECKING:
@@ -319,10 +320,22 @@ class CloudPath(metaclass=CloudPathMeta):
         # track if local has been written to, if so it may need to be uploaded
         self._dirty = False
 
+        # O(1) weak registration so selective cache cleanup can later observe this
+        # object's handle/dirty state. Only register when a concrete client was supplied;
+        # touching the `client` property here would eagerly build the default client,
+        # which must stay lazy. Paths without a client register once their client resolves.
+        if self._client is not None:
+            self._client._register_cache_path(self)
+        self._registered_for_cache = self._client is not None
+
     @property
     def client(self):
         if getattr(self, "_client", None) is None:
             self._client = self._cloud_meta.client_class.get_default_client()
+
+        if not getattr(self, "_registered_for_cache", False):
+            self._client._register_cache_path(self)
+            self._registered_for_cache = True
 
         return self._client
 
@@ -351,6 +364,8 @@ class CloudPath(metaclass=CloudPathMeta):
     def __setstate__(self, state: Dict[str, Any]) -> None:
         self.__dict__.update(state)
         self._url = urlparse(self._str)
+        # pickled paths drop their client; re-register lazily like __init__
+        self._registered_for_cache = False
 
     @property
     def _no_prefix(self) -> str:
@@ -920,6 +935,20 @@ class CloudPath(metaclass=CloudPathMeta):
 
             # opened for write, so mark dirty
             self._dirty = True
+        else:
+            # Read-only borrow: track the open handle so selective cache cleanup can see
+            # that the cached file is still in use, and release the reference on close.
+            self._handle = buffer
+            wrapped_read_close = buffer.close
+            self_ref = weakref.ref(self)
+
+            def _patched_close_release(*args, **kwargs) -> None:
+                wrapped_read_close(*args, **kwargs)
+                owner = self_ref()
+                if owner is not None:
+                    owner._handle = None
+
+            buffer.close = _patched_close_release  # type: ignore
 
         # if we don't want any cache around, remove the cache as soon as the file is
         # closed; streaming mode only reaches the cache through the append/update

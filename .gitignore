@@ -116,3 +116,6 @@ ENV/
 
 # IDE settings
 .vscode/
+
+# local-only sandbox shim used to run the test suite in restricted environments
+.sandbox/

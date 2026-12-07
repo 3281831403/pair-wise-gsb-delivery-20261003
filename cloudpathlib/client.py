@@ -1,7 +1,7 @@
 import abc
 import mimetypes
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 from tempfile import TemporaryDirectory
 from typing import (
@@ -12,6 +12,7 @@ from typing import (
     Dict,
     Generic,
     Iterable,
+    List,
     Optional,
     Sequence,
     Tuple,
@@ -19,8 +20,10 @@ from typing import (
     TypeVar,
     Union,
 )
+import weakref
 
 from . import env
+from .cache import CacheCandidate, CacheCleanupReport, CacheEntryStatus
 from .cloud_io import _CloudStorageRaw
 from .cloudpath import CloudImplementation, CloudPath, implementation_registry
 from .enums import FileCacheMode
@@ -72,6 +75,16 @@ class Client(abc.ABC, Generic[BoundedCloudPath]):
         self.file_cache_mode = None
         self._cache_tmp_dir = None
         self._cloud_meta.validate_completeness()
+
+        # Every live CloudPath using this client, held weakly so the registry never keeps
+        # objects alive. Object-id keyed because CloudPath equality/hash are path-based
+        # and a plain WeakSet would collapse distinct instances of the same path into one.
+        # Entity grouping (several paths sharing one local file) is derived lazily from
+        # this set only when a cache report is requested, keeping construction O(1) and
+        # off the filesystem.
+        self._cache_paths: "weakref.WeakValueDictionary[int, CloudPath]" = (
+            weakref.WeakValueDictionary()
+        )
 
         # concurrent requests per open streaming file (part uploads / read-ahead);
         # 1 means fully sequential I/O
@@ -174,6 +187,181 @@ class Client(abc.ABC, Generic[BoundedCloudPath]):
                     p.unlink()
                 else:
                     shutil.rmtree(p)
+
+    # =========== selective, candidate-based cache cleanup ===========
+    def _register_cache_path(self, cloud_path: "CloudPath") -> None:
+        """Record a live ``CloudPath`` for later cache inspection. O(1), no I/O."""
+        self._cache_paths[id(cloud_path)] = cloud_path
+
+    def _live_reference_index(self) -> Dict[Path, List["CloudPath"]]:
+        """Group live ``CloudPath`` objects by the resolved local entity they cache.
+
+        Resolving once per live object means several paths pointing at the same local
+        file (for example through symlinks) land in a single group. The index is rebuilt
+        on demand for each report so it always reflects the current registry and never
+        stores stale resolved paths.
+        """
+        index: Dict[Path, List["CloudPath"]] = {}
+        # Snapshot live values; a WeakValueDictionary can drop entries as GC runs.
+        for cloud_path in list(self._cache_paths.values()):
+            try:
+                entity = cloud_path._local.resolve()
+            except Exception:
+                # a key that cannot be mapped to a local path can never have been cached
+                continue
+            index.setdefault(entity, []).append(cloud_path)
+        return index
+
+    def _live_references_for(
+        self, local_path: Path, index: Dict[Path, List["CloudPath"]]
+    ) -> List["CloudPath"]:
+        """Live ``CloudPath`` objects whose cache file resolves to ``local_path``."""
+        return index.get(local_path.resolve(), [])
+
+    def _reconstruct_cloud_path(self, local_path: Path) -> Optional[str]:
+        """Best-effort cloud object string for an orphaned cache file with no live path."""
+        try:
+            relative = PurePosixPath(
+                local_path.relative_to(self._local_cache_dir).as_posix()
+            )
+        except ValueError:
+            return None
+        return f"{self._cloud_meta.path_class.cloud_prefix}{relative.as_posix()}"
+
+    def _classify_cached_file(
+        self, local_path: Path, index: Dict[Path, List["CloudPath"]]
+    ) -> CacheCandidate:
+        """Classify one cached file from the live registry state."""
+        references = self._live_references_for(local_path, index)
+
+        dirty = [cloud_path for cloud_path in references if cloud_path._dirty]
+        borrowed = [
+            cloud_path
+            for cloud_path in references
+            if not cloud_path._dirty and cloud_path._handle is not None
+        ]
+
+        cloud_paths = [str(cloud_path) for cloud_path in references]
+        cloud_path = cloud_paths[0] if cloud_paths else self._reconstruct_cloud_path(local_path)
+
+        if dirty:
+            status = CacheEntryStatus.dirty
+            reasons = tuple(
+                f"{str(cloud_path)} has uncommitted local changes waiting to upload"
+                for cloud_path in dirty
+            ) or ("local changes have not been uploaded",)
+        elif borrowed:
+            status = CacheEntryStatus.borrowed
+            reasons = tuple(
+                f"{str(cloud_path)} has the cached file open for reading"
+                for cloud_path in borrowed
+            ) or ("the cached file is currently open",)
+        else:
+            status = CacheEntryStatus.idle
+            if references:
+                reasons = ("no open handle and no pending uploads",)
+            else:
+                reasons = ("not referenced by any live CloudPath object",)
+
+        return CacheCandidate(
+            local_path=local_path,
+            cloud_path=cloud_path,
+            status=status,
+            reasons=reasons,
+        )
+
+    def cache_candidates(self) -> List[CacheCandidate]:
+        """Inspect every file currently in the local cache without changing anything.
+
+        Each returned :class:`~cloudpathlib.cache.CacheCandidate` reports whether its
+        cached file is genuinely idle, borrowed by an open read handle, or holding
+        uncommitted local changes. Multiple ``CloudPath`` objects pointing at the same
+        local entity produce a single candidate.
+        """
+        if not self._local_cache_dir.exists():
+            return []
+        index = self._live_reference_index()
+        return [
+            self._classify_cached_file(path, index)
+            for path in sorted(self._local_cache_dir.rglob("*"))
+            if path.is_file()
+        ]
+
+    def _prune_empty_cache_dirs(self) -> None:
+        """Remove directories left empty after cache files were reclaimed."""
+        if not self._local_cache_dir.exists():
+            return
+        for directory in sorted(
+            (path for path in self._local_cache_dir.rglob("*") if path.is_dir()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        ):
+            try:
+                directory.rmdir()
+            except OSError:
+                # Still contains something (or the OS refuses to remove it); leave it.
+                pass
+
+    def clear_cache_candidates(
+        self,
+        candidates: Optional[Iterable[CacheCandidate]] = None,
+        *,
+        dry_run: bool = False,
+    ) -> CacheCleanupReport:
+        """Reclaim cached files one candidate at a time, skipping anything still in use.
+
+        Each candidate is re-classified immediately before its file is removed, so a
+        borrow taken after an earlier :meth:`cache_candidates` preview is honored rather
+        than acted on stale information. Only :attr:`CacheEntryStatus.idle` files are
+        deleted; borrowed and dirty files keep their state and data intact.
+
+        Parameters
+        ----------
+        candidates:
+            Candidates from :meth:`cache_candidates` to consider. When ``None``, the
+            whole cache is scanned first.
+        dry_run:
+            When ``True``, report what would be removed without deleting anything.
+
+        Returns
+        -------
+        CacheCleanupReport
+            The decisions made, including per-file I/O errors. A failure on one file
+            does not stop the pass, so conclusions reached before the error survive.
+        """
+        if candidates is None:
+            candidates = self.cache_candidates()
+
+        report = CacheCleanupReport(dry_run=dry_run)
+        # Rebuild the live index once at commit time so every candidate is re-verified
+        # against current borrow/dirty state rather than the earlier preview's snapshot.
+        live_index = self._live_reference_index()
+        for stale in candidates:
+            # Re-verify against the live registry; never trust a possibly-stale preview.
+            if not stale.local_path.exists():
+                report.skipped.append(stale)
+                continue
+
+            current = self._classify_cached_file(stale.local_path, live_index)
+            if current.status is not CacheEntryStatus.idle:
+                report.skipped.append(current)
+                continue
+
+            if dry_run:
+                report.removed.append(current)
+                continue
+
+            try:
+                current.local_path.unlink()
+            except OSError as error:
+                # e.g. Windows sharing violation on a file held open by another process
+                report.errors.append((current, error))
+                continue
+            report.removed.append(current)
+
+        if not dry_run:
+            self._prune_empty_cache_dirs()
+        return report
 
     @abc.abstractmethod
     def _download_file(
