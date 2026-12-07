@@ -272,6 +272,54 @@ def _rebuild_exc(exc, tb):
     return exc
 
 
+class TaskHandoffError(RuntimeError):
+    """A task could not be handed off from the manager to the call queue.
+
+    This is reported on the submitted future when a ``_CallItem`` is rejected
+    by the call queue at its commit point, before the executable side has
+    taken ownership of the work id. The task was therefore never delivered to
+    a worker and no running state is left behind.
+
+    It is distinct from both an exception raised by the task itself (which is
+    reported through a ``_ResultItem``) and from :class:`BrokenProcessPool`
+    (which means the whole pool is unusable): after a handoff failure the
+    executor keeps processing the other work items and the caller may either
+    stop the executor or resubmit the failed call.
+    """
+
+
+def _discard_running_work_item(running_work_items, work_id):
+    # Accounting removal must be idempotent: result processing, the feeder
+    # error hook and the synchronous handoff failure path can all reconcile
+    # the same work id, and a missing marker must not turn a contained
+    # handoff failure into an executor-breaking error.
+    try:
+        running_work_items.remove(work_id)
+    except ValueError:
+        pass
+
+
+def _settle_handoff_failure(
+    pending_work_items, running_work_items, work_id, error
+):
+    """Reconcile a work item whose handoff to the call queue failed.
+
+    Removes every local ownership record for ``work_id`` and settles its
+    future exactly once with ``error``. Returns the removed ``_WorkItem`` or
+    ``None`` if it had already been reconciled.
+    """
+    work_item = pending_work_items.pop(work_id, None)
+    _discard_running_work_item(running_work_items, work_id)
+    if work_item is not None:
+        try:
+            work_item.future.set_exception(error)
+        except InvalidStateError:
+            # The future was cancelled or already finished concurrently. The
+            # single-terminal-state invariant still holds.
+            pass
+    return work_item
+
+
 class _WorkItem:
 
     __slots__ = ["future", "fn", "args", "kwargs"]
@@ -335,10 +383,6 @@ class _SafeQueue(Queue):
         if not isinstance(obj, _CallItem):
             super()._on_queue_feeder_error(e, obj)
             return
-        # work_item can be None if another process terminated. In this
-        # case, the executor_manager_thread fails all work_items with
-        # BrokenProcessPool
-        work_item = self.pending_work_items.pop(obj.work_id, None)
         try:
             # format traceback only works on python3
             if isinstance(e, struct.error):
@@ -354,7 +398,15 @@ class _SafeQueue(Queue):
                 type(e), e, getattr(e, "__traceback__", None)
             )
             raised_error.__cause__ = _RemoteTraceback("".join(tb))
-            self.running_work_items.remove(obj.work_id)
+            # work_item can be None if another process terminated. In this
+            # case, the executor_manager_thread fails all work_items with
+            # BrokenProcessPool
+            _settle_handoff_failure(
+                self.pending_work_items,
+                self.running_work_items,
+                obj.work_id,
+                raised_error,
+            )
         except BaseException as hook_exc:
             # An error here would kill the feeder thread silently and leave
             # every later task unsent: flag the executor as broken instead
@@ -370,9 +422,6 @@ class _SafeQueue(Queue):
                 "Exception in call queue feeder error hook:", exc_info=True
             )
             self.executor_flags.flag_as_broken(raised_error)
-        if work_item is not None:
-            work_item.future.set_exception(raised_error)
-            del work_item
         with self.shutdown_lock:
             self.thread_wakeup.wakeup()
 
@@ -719,23 +768,74 @@ class _ExecutorManagerThread(threading.Thread):
                 work_id = self.work_ids_queue.get(block=False)
             except queue.Empty:
                 return
-            else:
-                work_item = self.pending_work_items[work_id]
+            work_item = self.pending_work_items.get(work_id)
+            if work_item is None:
+                # Stale id: the work item was already removed by a
+                # cancellation or shutdown reconciliation.
+                continue
+            self._hand_off_work_item(work_id, work_item)
 
-                if work_item.future.set_running_or_notify_cancel():
-                    self.running_work_items += [work_id]
-                    self.call_queue.put(
-                        _CallItem(
-                            work_id,
-                            work_item.fn,
-                            work_item.args,
-                            work_item.kwargs,
-                        ),
-                        block=True,
-                    )
-                else:
-                    del self.pending_work_items[work_id]
-                    continue
+    def _hand_off_work_item(self, work_id, work_item):
+        """Hand one work item to the call queue under the cancel rules.
+
+        The handoff boundary has explicit rules and a single terminal state
+        per work id:
+
+        1. ``set_running_or_notify_cancel`` arbitrates with cancellation.
+           A cancel that landed before the claim wins: the future ends
+           cancelled and the id is dropped without ever reaching the queue.
+        2. Once the claim returns True the future is RUNNING and the manager
+           owns the handoff: ``Future.cancel`` can no longer succeed and the
+           ``_CallItem`` is put to the queue exactly once.
+        3. If the queue reports a failure before accepting the call (the
+           ``put`` raises at its commit point), the running marker is
+           released and the future is settled with a
+           :class:`TaskHandoffError`. The failure stays contained to this
+           id: the loop keeps handing the remaining ids and the executor
+           remains usable.
+        """
+        future = work_item.future
+        if not future.set_running_or_notify_cancel():
+            self.pending_work_items.pop(work_id, None)
+            return
+
+        # Record ownership before the queue commit so every reconciliation
+        # path (result, feeder error, synchronous handoff failure) can find
+        # the id in running_work_items.
+        self.running_work_items.append(work_id)
+        call_item = _CallItem(
+            work_id,
+            work_item.fn,
+            work_item.args,
+            work_item.kwargs,
+        )
+        try:
+            self.call_queue.put(call_item, block=True)
+        except Exception as exc:
+            if isinstance(exc, TaskHandoffError):
+                handoff_error = exc
+            else:
+                handoff_error = TaskHandoffError(
+                    f"Task {work_id} could not be handed off to the call "
+                    f"queue before the commit point: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+                handoff_error.__cause__ = exc
+            LOGGER.warning(
+                "Work item %s failed at the local queue handoff; it was "
+                "not delivered and the executor keeps processing other "
+                "tasks.",
+                work_id,
+                exc_info=True,
+            )
+            _settle_handoff_failure(
+                self.pending_work_items,
+                self.running_work_items,
+                work_id,
+                handoff_error,
+            )
+            with self.shutdown_lock:
+                self.thread_wakeup.wakeup()
 
     def wait_result_broken_or_wakeup(self):
         # Wait for a result to be ready in the result_queue while checking
@@ -884,7 +984,9 @@ class _ExecutorManagerThread(threading.Thread):
                     work_item.future.set_exception(result_item.exception)
                 else:
                     work_item.future.set_result(result_item.result)
-                self.running_work_items.remove(result_item.work_id)
+                _discard_running_work_item(
+                    self.running_work_items, result_item.work_id
+                )
 
     def is_shutting_down(self):
         # Check whether we should start shutting down the executor.

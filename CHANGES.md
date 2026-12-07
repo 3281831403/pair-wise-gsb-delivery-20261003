@@ -1,5 +1,19 @@
 ### 3.8.0 - In development
 
+- Fix a enqueue/cancel race in the executor manager's local handoff to the
+  call queue: a work id could be marked running (and listed in
+  ``running_work_items``) even though the queue rejected the ``_CallItem``
+  before accepting it, leaving a future that looked running while no worker
+  side owned the id. The handoff now follows explicit commit rules: a
+  cancellation before the claim wins and the item is dropped; once the claim
+  succeeds the item is delivered exactly once and cancellation can no longer
+  succeed; a failure at the queue commit point releases the ownership
+  records and settles the future with a new ``TaskHandoffError`` that
+  callers can distinguish from task results and from ``BrokenProcessPool``.
+  The manager loop keeps processing the other work ids after such a failure
+  and the executor stays usable. Deterministic coverage uses an in-process
+  queue with scriptable commit points (``tests/test_handoff_race.py``).
+
 - Fix ``Popen._launch`` on POSIX raising ``UnboundLocalError`` instead of the
   real ``OSError`` when ``os.pipe()`` fails, for instance when the parent process
   runs out of file descriptors (``EMFILE``). (#668)
