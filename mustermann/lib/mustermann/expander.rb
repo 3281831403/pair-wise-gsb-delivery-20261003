@@ -2,6 +2,7 @@
 require 'mustermann'
 require 'mustermann/ast/expander'
 require 'mustermann/caster'
+require 'mustermann/cast_error'
 
 module Mustermann
   # Allows fine-grained control over pattern expansion.
@@ -12,21 +13,37 @@ module Mustermann
   #   expander << "/pages/:page_id"
   #
   #   expander.expand(page_id: 58, format: :html5) # => "/pages/58?format=html5"
+  #
+  # @example Verifying casts from two legacy parameters
+  #   expander = Mustermann::Expander.new("/resources/:id")
+  #   expander.cast(:old)   { |_key, value| { id: value } }
+  #   expander.cast(:fresh) { |_key, value| { id: value } }
+  #
+  #   expander.expand(old: 7, fresh: 7) # => "/resources/7"
+  #   expander.expand(old: 1, fresh: 2) # raises Mustermann::CastError
   class Expander
     # @!visibility private
     ADDITIONAL_VALUES = %i[raise ignore append].freeze
 
-    attr_reader :patterns, :additional_values, :caster
+    # @!visibility private
+    CAST_COLLISIONS = %i[raise ignore].freeze
+
+    attr_reader :patterns, :additional_values, :cast_collisions, :caster
 
     # @param [Array<#to_str, Mustermann::Pattern>] patterns list of patterns to expand, see {#add}.
     # @param [Symbol] additional_values behavior when encountering additional values, see {#expand}.
+    # @param [Symbol] cast_collisions behavior when two cast sources produce the same key with
+    #   different values (+:raise+ raises a {Mustermann::CastError}, +:ignore+ keeps the legacy
+    #   last-write-wins merge).
     # @param [Hash] options used when creating/expanding patterns, see {Mustermann.new}.
-    def initialize(*patterns, additional_values: :raise, **options, &block)
+    def initialize(*patterns, additional_values: :raise, cast_collisions: :raise, **options, &block)
       raise ArgumentError, "Illegal value %p for additional_values" % additional_values unless ADDITIONAL_VALUES.include? additional_values
+      raise ArgumentError, "Illegal value %p for cast_collisions" % cast_collisions unless CAST_COLLISIONS.include? cast_collisions
 
       @patterns          = []
       @api_expander      = AST::Expander.new
       @additional_values = additional_values
+      @cast_collisions   = cast_collisions
       @options           = Mustermann.dedup(options)
       @caster            = Caster.new
       add(*patterns, &block)
@@ -147,9 +164,13 @@ module Mustermann
     # @return [String] expanded string
     # @raise [NotImplementedError] raised if expand is not supported.
     # @raise [Mustermann::ExpandError] raised if a value is missing or unknown
+    # @raise [Mustermann::CastError] raised when cast_collisions is +:raise+ and two cast
+    #   sources produce the same key with different values
     def expand(behavior = nil, values = EMPTY_HASH)
       behavior, values = nil, behavior if behavior.is_a? Hash
-      values = map_values(values)
+      original_values    = values
+      values, provenance = cast_values(values)
+      check_cast_collisions!(provenance, original_values, values) if cast_collisions == :raise
 
       case behavior || additional_values
       when :raise  then @api_expander.expand(values)
@@ -221,11 +242,59 @@ module Mustermann
     end
 
     def map_values(values)
-      values = values.dup
-      @api_expander.keys.each { |key| values[key] ||= values.delete(key.to_s) if values.include? key.to_s }
-      caster.cast(values).delete_if { |k, v| v.nil? }
+      cast_values(values).first
     end
 
-    private :with_rest, :slice, :append, :caster, :map_values, :split_values
+    # Runs the registered casts while remembering which original key/value pair
+    # (the "source") produced each resulting entry.
+    #
+    # @return [Array(Hash, Hash)] the cast values and a provenance map
+    # @!visibility private
+    def cast_values(values)
+      values = values.dup
+      @api_expander.keys.each { |key| values[key] ||= values.delete(key.to_s) if values.include? key.to_s }
+      return [values.reject { |_key, value| value.nil? }, EMPTY_HASH] if caster.empty?
+
+      provenance = Hash.new { |hash, key| hash[key] = [] }
+      merge      = {}
+      values.delete_if do |source, value|
+        casted = caster.lazy.map { |rule| rule.cast(source, value) }.detect { |result| result }
+        next false unless casted
+        casted = { source => casted } unless casted.respond_to? :to_hash
+        casted.to_hash.each do |key, casted_value|
+          provenance[key] << { source: source, value: casted_value }
+          merge[key] = casted_value
+        end
+        true
+      end
+      [values.update(merge).delete_if { |_key, value| value.nil? }, provenance]
+    end
+
+    # Raises a {Mustermann::CastError} for any key that received disagreeing
+    # values from more than one cast source. Equal values collapse into the
+    # single, merged entry and therefore never raise.
+    # @!visibility private
+    def check_cast_collisions!(provenance, original_values, values)
+      return if provenance.empty?
+      used_keys = used_cast_keys(values)
+      provenance.each do |key, entries|
+        casted_values = entries.map { |entry| entry[:value] }
+        next if casted_values.uniq.length <= 1
+        sources = entries.map { |entry| [entry[:source], entry[:value]] }.to_h
+        raise CastError.new(key, sources, original_values, used_keys)
+      end
+    end
+
+    # Keys of the cast values that are captures of the pattern actually selected
+    # for these values, falling back to the captures known to any pattern.
+    # @!visibility private
+    def used_cast_keys(values)
+      candidate = @api_expander.expandable_keys(values.keys)
+      return candidate if @api_expander.expandable?(candidate)
+      values.keys & @api_expander.keys
+    end
+
+    private :with_rest, :slice, :append, :caster, :map_values, :cast_values,
+            :check_cast_collisions!, :used_cast_keys, :split_values
   end
 end

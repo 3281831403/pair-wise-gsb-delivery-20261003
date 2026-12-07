@@ -293,6 +293,56 @@ pattern = Mustermann.new('/:slug')
 pattern.expand(:append, slug: "foo", value: "bar") # => "/foo?value=bar"
 ```
 
+### Casting Values
+
+An expander can transform key/value pairs before they are inserted into the pattern. Register a
+block with `cast` and return either a replacement value or a whole hash of new key/value pairs.
+
+``` ruby
+require 'mustermann/expander'
+
+expander = Mustermann::Expander.new("/users/:user_id")
+expander.cast(:user) { |_key, user| { user_id: user.id } }
+
+expander.expand(user: current_user) # => "/users/42"
+```
+
+This is useful when two legacy parameters both represent the same capture of a new template.
+Each source is cast on its own. When they agree on a value, the result collapses into a single
+entry, so no duplicate key ends up in the path or the trailing query string:
+
+``` ruby
+expander = Mustermann::Expander.new("/resources/:id", additional_values: :append)
+expander.cast(:old)   { |_key, value| { id: value } }
+expander.cast(:fresh) { |_key, value| { id: value } }
+
+expander.expand(old: 7, fresh: 7) # => "/resources/7"
+```
+
+When the cast results disagree, the expanded value must not depend on the order of the input
+hash. The expander therefore raises a `Mustermann::CastError` instead of silently overwriting one
+value with the other. The error keeps the original parameters and explains which sources
+conflicted and which cast entries actually match captures of the selected pattern:
+
+``` ruby
+begin
+  expander.expand(old: 1, fresh: 2)
+rescue Mustermann::CastError => error
+  error.key             # => :id
+  error.sources         # => { old: 1, fresh: 2 }
+  error.original_values # => { old: 1, fresh: 2 }
+  error.used_keys       # => [:id]
+  error.used?           # => true
+end
+```
+
+`used_keys` is computed from the pattern actually selected for the given values. If the same
+expander holds several templates and the cast key is not a capture of the chosen template, the
+error reports the captures of that template instead.
+
+The historical last-write-wins merge is still available by passing `cast_collisions: :ignore`
+when creating the expander. The default is `:raise`.
+
 <a name="-generating-templates"></a>
 ## Generating Templates
 

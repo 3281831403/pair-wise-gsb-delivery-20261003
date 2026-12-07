@@ -99,6 +99,100 @@ describe Mustermann::Expander do
     end
   end
 
+  describe :cast_collisions do
+    subject(:expander) do
+      Mustermann::Expander.new('/resources/:id').tap do |e|
+        e.cast(:old)   { |_key, value| { id: value } }
+        e.cast(:fresh) { |_key, value| { id: value } }
+      end
+    end
+
+    example 'merges two sources casting to the same value into one entry' do
+      expander.expand(old: 7, fresh: 7).should be == '/resources/7'
+    end
+
+    example 'does not append the merged entry as a duplicate query string' do
+      appending = Mustermann::Expander.new('/resources/:id', additional_values: :append).tap do |e|
+        e.cast(:old)   { |_key, value| { id: value } }
+        e.cast(:fresh) { |_key, value| { id: value } }
+      end
+      appending.expand(old: 7, fresh: 7).should be == '/resources/7'
+    end
+
+    example 'raises a CastError instead of relying on hash order' do
+      expect { expander.expand(old: 1, fresh: 2) }.to raise_error(Mustermann::CastError)
+      expect { expander.expand(fresh: 2, old: 1) }.to raise_error(Mustermann::CastError)
+    end
+
+    example 'reports the conflicting sources and the target key on the error' do
+      expander.expand(old: 1, fresh: 2)
+    rescue Mustermann::CastError => error
+      error.key.should be == :id
+      error.sources.should be == { old: 1, fresh: 2 }
+      error.values.should be == { old: 1, fresh: 2 }
+    end
+
+    example 'keeps the original values available on the error' do
+      expander.expand(old: 1, fresh: 2)
+    rescue Mustermann::CastError => error
+      error.original_values.should be == { old: 1, fresh: 2 }
+    end
+
+    example 'reports which cast entries are used by the expanded pattern' do
+      expander.expand(old: 1, fresh: 2)
+    rescue Mustermann::CastError => error
+      error.used_keys.should be == [:id]
+      error.should be_used
+      error.should be_a(Mustermann::ExpandError)
+    end
+
+    example 'scopes used_keys to the actually selected template' do
+      multi = Mustermann::Expander.new('/resources/:id', '/other/:name').tap do |e|
+        e.cast(:old)   { |_key, value| { id: value } }
+        e.cast(:fresh) { |_key, value| { id: value } }
+        e.cast(:who)   { |_key, value| { name: value } }
+      end
+      multi.expand(old: 1, fresh: 2, who: 'x')
+    rescue Mustermann::CastError => error
+      error.used_keys.should be == [:id]
+      error.message.should include(':id')
+    end
+
+    example 'marks a conflicting key not captured by any pattern as unused' do
+      extra = Mustermann::Expander.new('/keep/:keep').tap do |e|
+        e.cast(:old)   { |_key, value| { unused: value } }
+        e.cast(:fresh) { |_key, value| { unused: value } }
+        e.cast(:keep)  { |_key, value| { keep: value } }
+      end
+      extra.expand(old: 1, fresh: 2, keep: 'z')
+    rescue Mustermann::CastError => error
+      error.key.should be == :unused
+      error.should_not be_used
+      error.used_keys.should be == [:keep]
+    end
+
+    example 'still tolerates conflicts in expandable?' do
+      expander.expandable?(old: 1, fresh: 2).should be == true
+    end
+
+    context 'cast_collisions: :ignore' do
+      subject(:expander) do
+        Mustermann::Expander.new('/resources/:id', cast_collisions: :ignore).tap do |e|
+          e.cast(:old)   { |_key, value| { id: value } }
+          e.cast(:fresh) { |_key, value| { id: value } }
+        end
+      end
+
+      example 'keeps the legacy last-write-wins merge' do
+        expander.expand(old: 1, fresh: 2).should be == '/resources/2'
+      end
+    end
+
+    context 'illegal value' do
+      example { expect { Mustermann::Expander.new(cast_collisions: :foo) }.to raise_error(ArgumentError) }
+    end
+  end
+
   describe :== do
     example { Mustermann::Expander.new('/foo')               .should     be == Mustermann::Expander.new('/foo') }
     example { Mustermann::Expander.new('/foo')               .should_not be == Mustermann::Expander.new('/bar') }

@@ -4,6 +4,12 @@ Mustermann follows [Semantic Versioning 2.0](http://semver.org/). Anything docum
 
 ## Stable Releases
 
+### Unreleased
+
+#### New features
+
+* `Mustermann::Expander` now detects ambiguous casts instead of letting the result depend on input hash order. When two cast sources produce the same key with different values, it raises `Mustermann::CastError`, which exposes the conflicting sources, the original values, and the cast keys actually used by the selected pattern. Equal values still merge into a single entry and are never duplicated into the query string. Pass `cast_collisions: :ignore` to keep the legacy last-write-wins behavior.
+
 ### Mustermann 4.0.1 (2026-10-10)
 
 #### Bug fixes
