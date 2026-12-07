@@ -45,9 +45,12 @@ Traces::Provider(Protocol::HTTP2::Framer) do
 		Traces.trace("protocol.http2.framer.read_frame") do |span|
 			super.tap do |frame|
 				span["frame.length"] = frame.length
+				span["frame.class"] = frame.class.name
 				span["frame.type"] = frame.type
 				span["frame.flags"] = frame.flags
 				span["frame.stream_id"] = frame.stream_id
+				span["frame.parse_version"] = frame.parse_version
+				span["frame.registry_id"] = frame.registry_id
 			end
 		end
 	end

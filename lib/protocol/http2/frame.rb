@@ -83,6 +83,64 @@ module Protocol
 			attr_accessor :stream_id
 			attr_accessor :payload
 			
+			# The registry which resolved this frame, if it was read by a {Framer}.
+			attr_accessor :parse_registry
+			
+			# The immutable registry snapshot which resolved this frame.
+			attr_accessor :parse_snapshot
+			
+			# The registry generation used to resolve this frame.
+			attr_accessor :parse_generation
+			
+			# The frame class/parser selected for this read.
+			attr_accessor :parse_parser
+			
+			# Whether the selected parser came from an extension registration.
+			attr_accessor :parse_extension
+			
+			# @return [Integer | Nil] The registry generation used to resolve this frame.
+			def registry_generation
+				@parse_generation
+			end
+			alias parse_version registry_generation
+			alias decode_version registry_generation
+			alias generation registry_generation
+			alias version registry_generation
+			alias parser_generation registry_generation
+			
+			# @return [Class | Nil] The parser selected for this read.
+			def parser
+				@parse_parser
+			end
+			alias frame_class parser
+			alias decoder parser
+			alias parser_class parser
+			
+			# @return [Boolean] Whether this frame used an extension parser.
+			def extension?
+				@parse_extension == true
+			end
+			
+			# @return [Boolean] Whether this frame used the default/generic parser.
+			def default?
+				@parse_extension == false
+			end
+			
+			# @return [FrameRegistry | Nil] The registry which resolved this frame.
+			def registry
+				@parse_registry
+			end
+			
+			# @return [FrameRegistry::Snapshot | Nil] The snapshot which resolved this frame.
+			def snapshot
+				@parse_snapshot
+			end
+			
+			# @return [Integer | Nil] The identity of the registry which resolved this frame.
+			def registry_id
+				@parse_registry and @parse_registry.registry_id
+			end
+			
 			# Unpack the frame payload data.
 			# @returns [String] The frame payload.
 			def unpack
