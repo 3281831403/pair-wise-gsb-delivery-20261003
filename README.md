@@ -243,6 +243,46 @@ validate lint check rubocop-Ruby 2.7.2-Puppet ~> 7:
 
 See `puppet-lint --help` for a full list of command line options and checks.
 
+## Cross-file class reference report
+
+The normal puppet-lint workflow checks one manifest at a time. For tools that
+already know the set of manifests and the search roots they belong to,
+puppet-lint also ships an optional, purely static cross-file report. It does
+not evaluate any Puppet code and never loads Puppet.
+
+Each manifest is resolved against the single search root it actually belongs
+to, so two roots can define an identically named class without one shadowing
+the other. When a class name is computed at runtime (for example
+`include $klass`), the reference is reported as dynamic and left unresolved
+instead of being guessed.
+
+```ruby
+require 'puppet-lint'
+
+manifests = [
+  { root: '/environments/red',  path: '/environments/red/worker/manifests/base.pp', code: 'class worker::base { }' },
+  { root: '/environments/blue', path: '/environments/blue/worker/manifests/base.pp', code: 'class worker::base { }' },
+  { root: '/environments/red',  path: '/environments/red/manifests/site.pp',         code: 'include worker::base' },
+]
+
+report = PuppetLint::ClassIndex.resolve(manifests, roots: ['/environments/red', '/environments/blue'])
+```
+
+The returned Hash contains:
+
+* `:roots` - every declared search root and whether it was available.
+* `:definitions` - each class or defined type name with every defining file.
+* `:references` - each `include`/`require`/`contain` reference with the
+  matching definitions found in its own root. The `:status` is `:resolved`,
+  `:ambiguous` (more than one same-root candidate), `:unresolved`, or
+  `:dynamic`, and `:message` explains what could not be verified.
+
+`PuppetLint::ClassIndex.resolve_files` accepts the same shape with file paths
+instead of inline code. A root that cannot be read does not abort the run: the
+definitions confirmed from the readable roots are still delivered, and a later
+retry replaces the earlier missing state. Reordering the input never changes
+the result.
+
 ## Checks
 
 For a complete list of checks, and how to resolve errors on each check, see the Puppet Lint [checks](http://puppet-lint.com/checks/) page.
