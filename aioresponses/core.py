@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import asyncio
-import copy
 import inspect
 import json
 from collections import namedtuple
@@ -43,6 +42,7 @@ from .compat import (
     normalize_url,
     AIOHTTP_VERSION,
 )
+from .snapshot import snapshot_value
 
 _FuncT = TypeVar("_FuncT", bound=Callable[..., Any])
 
@@ -590,14 +590,17 @@ class aioresponses(object):
                             *args: Any,
                             allow_redirects: bool = True,
                             **kwargs: Any):
-        """Return request call."""
+        """Return request call with a point-in-time snapshot of arguments.
+
+        Values that can be deep-copied are stored independently, so later
+        mutations of the caller's objects do not rewrite the history. Values
+        that cannot be copied are represented explicitly with their location
+        instead of keeping a live reference. The original ``args`` and
+        ``kwargs`` are untouched and remain what the callback receives.
+        """
         kwargs.setdefault('allow_redirects', allow_redirects)
         if method == 'POST':
             kwargs.setdefault('data', None)
-
-        try:
-            kwargs_copy = copy.deepcopy(kwargs)
-        except (TypeError, ValueError):
-            # Handle the fact that some values cannot be deep copied
-            kwargs_copy = kwargs
-        return RequestCall(args, kwargs_copy)
+        args_snapshot = snapshot_value(list(args), 'args')
+        kwargs_snapshot = snapshot_value(kwargs, 'kwargs')
+        return RequestCall(tuple(args_snapshot), kwargs_snapshot)

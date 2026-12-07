@@ -28,11 +28,22 @@ except ImportError:
     from aiohttp.http_exceptions import HttpProcessingError
 
 from aioresponses.compat import AIOHTTP_VERSION, URL
-from aioresponses import CallbackResult, aioresponses
+from aioresponses import CallbackResult, UnrecordedValue, aioresponses
 from .base import fail_on, skipIf, AsyncTestCase
 
 
 MINIMUM_AIOHTTP_VERSION = Version('3.4.0')
+
+
+class UncopyableLocalObject:
+    """A local object that refuses to be deep-copied."""
+
+    copy_attempts = 0
+
+    def __deepcopy__(self, memo):
+        UncopyableLocalObject.copy_attempts += 1
+        raise TypeError('local object cannot be copied')
+
 
 @ddt
 class AIOResponsesTestCase(AsyncTestCase):
@@ -495,9 +506,118 @@ class AIOResponsesTestCase(AsyncTestCase):
 
             request = m.requests[key][0]
             self.assertEqual(request.args, tuple())
-            self.assertEqual(request.kwargs,
-                             {'allow_redirects': True,
-                                 "data": generator_value})
+            self.assertEqual(request.kwargs['allow_redirects'], True)
+            unrecorded = request.kwargs['data']
+            self.assertIsInstance(unrecorded, UnrecordedValue)
+            self.assertEqual(unrecorded.field, 'kwargs.data')
+            self.assertEqual(unrecorded.type_name, 'generator')
+
+        # Recording the history must not have consumed or evaluated the
+        # generator; the original object stays fully readable afterwards.
+        self.assertEqual(
+            list(generator_value),
+            ["header1,header2", "v1,v2", "v10,v20"],
+        )
+
+    async def test_history_keeps_snapshot_when_sibling_is_uncopyable(self):
+        shared_list = [1, 2, 3]
+        twin_list = [1, 2, 3]
+        handle = UncopyableLocalObject()
+        UncopyableLocalObject.copy_attempts = 0
+
+        with aioresponses() as m:
+            m.post(self.url, status=201, repeat=2)
+            await self.session.post(
+                self.url,
+                data={'shared': shared_list, 'twin': twin_list},
+                json={'again': shared_list, 'handle': handle},
+            )
+
+            shared_list[:] = ['mutated']
+            twin_list[:] = ['mutated-twin']
+
+            key = ('POST', URL(self.url))
+            recorded = m.requests[key][0].kwargs
+
+            # Both histories keep the value as it was at request time.
+            self.assertEqual(recorded['data']['shared'], [1, 2, 3])
+            self.assertEqual(recorded['json']['again'], [1, 2, 3])
+            self.assertEqual(recorded['data']['twin'], [1, 2, 3])
+
+            # The shared source remains one identity across fields, while the
+            # equal-but-separate list stays a distinct object.
+            self.assertIs(
+                recorded['data']['shared'], recorded['json']['again']
+            )
+            self.assertIsNot(
+                recorded['data']['shared'], recorded['data']['twin']
+            )
+
+            # The uncopiable object is reported by location, never executed.
+            marker = recorded['json']['handle']
+            self.assertIsInstance(marker, UnrecordedValue)
+            self.assertEqual(marker.field, 'kwargs.json.handle')
+            self.assertEqual(UncopyableLocalObject.copy_attempts, 1)
+
+            # Re-reading the history never re-touches the local object.
+            re_read = m.requests[key][0].kwargs
+            self.assertIs(re_read['json']['handle'], marker)
+            repr(marker)
+            self.assertEqual(UncopyableLocalObject.copy_attempts, 1)
+
+            # A later request naturally observes the mutated list.
+            await self.session.post(self.url, json={'again': shared_list})
+            second = m.requests[key][1].kwargs
+            self.assertEqual(second['json']['again'], ['mutated'])
+
+    async def test_history_reads_are_independent_and_idempotent(self):
+        payload = {'rows': [1, 2]}
+        with aioresponses() as m:
+            m.post(self.url, status=200)
+            await self.session.post(self.url, json=payload)
+
+            key = ('POST', URL(self.url))
+            first_read = m.requests[key][0]
+            second_read = m.requests[key][0]
+
+            # The second read returns the same evidence instead of consuming
+            # or replacing the record produced by the first read.
+            self.assertEqual(first_read, second_read)
+            self.assertEqual(len(m.requests[key]), 1)
+            self.assertEqual(first_read.kwargs['json'], {'rows': [1, 2]})
+            self.assertEqual(second_read.kwargs['json'], {'rows': [1, 2]})
+
+    async def test_callback_still_receives_original_uncopyable_value(self):
+        seen = {}
+
+        def callback(url, **kwargs):
+            seen.update(kwargs)
+            return CallbackResult(body='ok')
+
+        def generator():
+            yield 'a'
+            yield 'b'
+
+        stream = generator()
+        with aioresponses() as m:
+            m.post(self.url, callback=callback)
+            await self.session.post(self.url, data=stream)
+
+        # The callback receives the very object the client passed, not the
+        # marker used to display the value in the history.
+        self.assertIs(seen['data'], stream)
+
+    async def test_nested_unrecordable_value_reports_its_field_path(self):
+        with aioresponses() as m:
+            m.post(self.url)
+            nested = {'outer': [{'inner': (item for item in ())}]}
+            await self.session.post(self.url, json=nested)
+
+            key = ('POST', URL(self.url))
+            marker = m.requests[key][0].kwargs['json']['outer'][0]['inner']
+            self.assertIsInstance(marker, UnrecordedValue)
+            self.assertEqual(marker.field, 'kwargs.json.outer[0].inner')
+            self.assertEqual(marker.type_name, 'generator')
 
     async def test_request_retrieval_in_case_no_response(self):
         with aioresponses() as m:
