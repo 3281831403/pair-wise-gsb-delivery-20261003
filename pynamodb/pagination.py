@@ -128,7 +128,13 @@ class PageIterator(Iterator[_T]):
             return self._last_evaluated_key.keys()
 
         # Use the table meta data to determine the key attributes
-        table_meta = self._operation.__self__.get_meta_table()  # type: ignore
+        try:
+            table_meta = self._operation.__self__.get_meta_table()  # type: ignore
+        except AttributeError:
+            raise ValueError(
+                "Unable to determine a safe last evaluated key: "
+                "no key attributes are available from the response or table metadata"
+            ) from None
         return table_meta.get_key_names(self._kwargs.get('index_name'))
 
     @property
@@ -211,7 +217,15 @@ class ResultIterator(Iterator[_T]):
         # The operation should be resumed starting at the last item returned, not the last item evaluated.
         # This can occur if the 'limit' is reached in the middle of a page.
         item = self._items[self._index - 1]
-        return {key: item[key] for key in self.page_iter.key_names}
+        key_names = self.page_iter.key_names
+        missing_key_names = [key for key in key_names if key not in item]
+        if missing_key_names:
+            raise ValueError(
+                "Unable to determine a safe last evaluated key: the last returned item is missing "
+                "the key attributes {}. Include the key attributes in the projection to continue "
+                "reading from the middle of a page.".format(', '.join(missing_key_names))
+            )
+        return {key: item[key] for key in key_names}
 
     @property
     def total_count(self) -> int:

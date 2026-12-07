@@ -40,6 +40,7 @@ from pynamodb.attributes import (
 )
 from pynamodb.connection.table import TableConnection
 from pynamodb.expressions.condition import Condition
+from pynamodb.expressions.projection import _get_document_path
 from pynamodb.types import HASH, RANGE
 from pynamodb.indexes import Index
 from pynamodb.pagination import ResultIterator
@@ -64,6 +65,23 @@ _KeyType = Any
 
 log = logging.getLogger(__name__)
 log.addHandler(logging.NullHandler())
+
+
+def _get_projection_attribute_name(attribute: Any) -> str:
+    return _get_document_path(attribute)[0].split('[', 1)[0]
+
+
+def _get_projection_attributes(attributes_to_get: Iterable[Any], key_names: Iterable[str]) -> List[Any]:
+    if isinstance(attributes_to_get, str):
+        attributes = [attributes_to_get]
+    else:
+        attributes = list(attributes_to_get)
+    requested_names = {_get_projection_attribute_name(attribute) for attribute in attributes}
+    for key_name in key_names:
+        if key_name not in requested_names:
+            attributes.append(key_name)
+            requested_names.add(key_name)
+    return attributes
 
 
 class BatchWrite(Generic[_T]):
@@ -669,6 +687,30 @@ class Model(AttributeContainer, metaclass=MetaModel):
         if page_size is None:
             page_size = limit
 
+        if attributes_to_get is not None and not isinstance(attributes_to_get, str):
+            attributes_to_get = list(attributes_to_get)
+
+        connection = cls._get_connection()
+        requested_attributes_to_get = attributes_to_get
+        include_key_attributes = bool(attributes_to_get) and (
+            index_name is not None or limit is not None or page_size is not None
+        )
+        if include_key_attributes:
+            key_names = connection.get_meta_table().get_key_names(index_name)
+            attributes_to_get = _get_projection_attributes(attributes_to_get, key_names)
+            requested_attributes = _get_projection_attributes(requested_attributes_to_get, [])
+            requested_names = {
+                _get_projection_attribute_name(attribute) for attribute in requested_attributes
+            }
+
+            def map_fn(item: Dict[str, Any]) -> _T:
+                projected_item = {
+                    name: value for name, value in item.items() if name in requested_names
+                }
+                return cls.from_raw_data(projected_item)
+        else:
+            map_fn = cls.from_raw_data
+
         query_args = (hash_key,)
         query_kwargs = dict(
             range_key_condition=range_key_condition,
@@ -682,10 +724,10 @@ class Model(AttributeContainer, metaclass=MetaModel):
         )
 
         return ResultIterator(
-            cls._get_connection().query,
+            connection.query,
             query_args,
             query_kwargs,
-            map_fn=cls.from_raw_data,
+            map_fn=map_fn,
             limit=limit,
             rate_limit=rate_limit,
         )
@@ -726,6 +768,30 @@ class Model(AttributeContainer, metaclass=MetaModel):
         if page_size is None:
             page_size = limit
 
+        if attributes_to_get is not None and not isinstance(attributes_to_get, str):
+            attributes_to_get = list(attributes_to_get)
+
+        connection = cls._get_connection()
+        requested_attributes_to_get = attributes_to_get
+        include_key_attributes = bool(attributes_to_get) and (
+            index_name is not None or limit is not None or page_size is not None
+        )
+        if include_key_attributes:
+            key_names = connection.get_meta_table().get_key_names(index_name)
+            attributes_to_get = _get_projection_attributes(attributes_to_get, key_names)
+            requested_attributes = _get_projection_attributes(requested_attributes_to_get, [])
+            requested_names = {
+                _get_projection_attribute_name(attribute) for attribute in requested_attributes
+            }
+
+            def map_fn(item: Dict[str, Any]) -> _T:
+                projected_item = {
+                    name: value for name, value in item.items() if name in requested_names
+                }
+                return cls.from_raw_data(projected_item)
+        else:
+            map_fn = cls.from_raw_data
+
         scan_args = ()
         scan_kwargs = dict(
             filter_condition=filter_condition,
@@ -739,10 +805,10 @@ class Model(AttributeContainer, metaclass=MetaModel):
         )
 
         return ResultIterator(
-            cls._get_connection().scan,
+            connection.scan,
             scan_args,
             scan_kwargs,
-            map_fn=cls.from_raw_data,
+            map_fn=map_fn,
             limit=limit,
             rate_limit=rate_limit,
         )
