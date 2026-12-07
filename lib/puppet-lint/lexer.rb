@@ -15,16 +15,21 @@ class PuppetLint::LexerError < StandardError
   # Internal: Get the String reason for the error (if known).
   attr_reader :reason
 
+  # Internal: Get the Integer character offset of the error in the source.
+  attr_reader :offset
+
   # Internal: Initialise a new PuppetLint::LexerError object.
   #
   # line_no - The Integer line number of the location of the error.
   # column  - The Integer column number of the location of the error.
   # reason  - A String describing the cause of the error (if known).
+  # offset  - The Integer character offset of the error in the source.
   # rubocop:disable Lint/MissingSuper
-  def initialize(line_no, column, reason = nil)
+  def initialize(line_no, column, reason = nil, offset = nil)
     @line_no = line_no
     @column = column
     @reason = reason
+    @offset = offset
   end
 
   def to_s
@@ -35,9 +40,10 @@ end
 # Internal: The puppet-lint lexer. Converts your manifest into its tokenised
 # form.
 class PuppetLint::Lexer
-  def initialize
-    @line_no = 1
-    @column = 1
+  def initialize(line_no = 1, column = 1, offset = 0)
+    @line_no = line_no
+    @column = column
+    @offset = offset
   end
 
   def self.heredoc_queue
@@ -278,7 +284,7 @@ class PuppetLint::Lexer
           process_string_segments(string_segments)
           length = slurper.consumed_chars + 1
         rescue PuppetLint::Lexer::StringSlurper::UnterminatedStringError
-          raise PuppetLint::LexerError.new(@line_no, @column, 'unterminated string')
+          raise PuppetLint::LexerError.new(@line_no, @column, 'unterminated string', @offset + i)
         end
 
       elsif (heredoc_name = chunk[%r{\A@\(("?.+?"?(:.+?)?#{WHITESPACE_RE}*(/.*?)?)\)}o, 1])
@@ -347,7 +353,7 @@ class PuppetLint::Lexer
         tokens << new_token(:AT, '@')
 
       else
-        raise PuppetLint::LexerError.new(@line_no, @column)
+        raise PuppetLint::LexerError.new(@line_no, @column, nil, @offset + i)
       end
 
       i += length
@@ -355,6 +361,58 @@ class PuppetLint::Lexer
 
     tokens
   end
+
+  # Internal: Tokenise a manifest and retain complete top-level declarations
+  # when an unrelated declaration cannot be tokenised.
+  #
+  # This is an opt-in recovery mode. +tokenise+ remains the strict, all-or-
+  # nothing entry point.
+  #
+  # Returns a PuppetLint::Lexer::RecoveryResult.
+  def tokenise_with_recovery(code)
+    PuppetLint::Lexer.heredoc_queue.clear
+    strict_lexer = PuppetLint::Lexer.new
+
+    begin
+      strict_tokens = strict_lexer.tokenise(code)
+      return PuppetLint::Lexer::RecoveryResult.new(tokens: strict_tokens, complete: true)
+    rescue PuppetLint::LexerError => first_error
+      return recover(code, first_error)
+    end
+  end
+
+  # Internal: Recover complete declarations after the supplied tokenise error.
+  #
+  # Returns a PuppetLint::Lexer::RecoveryResult.
+  def recover(code, first_error = nil)
+    errors = [first_error].compact
+
+    regions = []
+    PuppetLint::Lexer::Recovery.new(code).declarations.each do |declaration|
+      PuppetLint::Lexer.heredoc_queue.clear
+      fragment_lexer = PuppetLint::Lexer.new(declaration.line, declaration.column, declaration.start)
+
+      begin
+        fragment_tokens = fragment_lexer.tokenise(code[declaration.start...declaration.finish])
+        regions << PuppetLint::Lexer::RecoveryResult::Region.new(
+          start: declaration.start,
+          finish: declaration.finish,
+          line: declaration.line,
+          column: declaration.column,
+          tokens: fragment_tokens,
+          raw: code[declaration.start...declaration.finish]
+        )
+      rescue PuppetLint::LexerError => error
+        errors << error unless errors.any? { |existing| error_key(existing) == error_key(error) }
+      end
+    end
+
+    PuppetLint::Lexer.heredoc_queue.clear
+    tokens = regions.flat_map(&:tokens)
+    PuppetLint::Lexer::RecoveryResult.new(tokens: tokens, regions: regions, errors: errors)
+  end
+
+  alias tokenise_partial tokenise_with_recovery
 
   # Internal: Given the tokens already processed, determine if the next token
   # could be a regular expression.
@@ -368,6 +426,10 @@ class PuppetLint::Lexer
     return true if prev_token.nil?
 
     REGEX_PREV_TOKENS.include?(prev_token.type)
+  end
+
+  def error_key(error)
+    [error.line_no, error.column, error.reason]
   end
 
   # Internal: Create a new PuppetLint::Lexer::Token object, calculate its
@@ -497,3 +559,5 @@ class PuppetLint::Lexer
     tokens << new_token(:HEREDOC_POST, post_segment[1], raw: "#{post_segment[1]}#{end_tag[1]}")
   end
 end
+
+require 'puppet-lint/lexer/recovery'

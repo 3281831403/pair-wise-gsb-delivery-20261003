@@ -140,6 +140,59 @@ describe PuppetLint::Checks do
       end
     end
 
+    context 'when an unrelated declaration cannot be tokenised' do
+      let(:fixture) { 'recoverable_syntax.pp' }
+      let(:fileinfo) { File.join('spec', 'fixtures', 'test', 'manifests', fixture) }
+      let(:data) { File.read(fileinfo) }
+      let(:enabled_checks) { [:unquoted_resource_title, :code_on_top_scope, :documentation] }
+
+      before(:each) do
+        allow(instance).to receive(:enabled_checks).and_return(enabled_checks)
+        instance.run(fileinfo, data)
+      end
+
+      it 'retains the syntax error and checks confirmed declarations only' do
+        expect(instance.problems).to include(
+          a_hash_including(check: :syntax, line: 4, column: 1, partial: true, scope: :fragment),
+          a_hash_including(check: :unquoted_resource_title, line: 1, column: 8, partial: true, scope: :fragment),
+          a_hash_including(check: :unquoted_resource_title, line: 13, column: 11, partial: true, scope: :fragment)
+        )
+      end
+
+      it 'does not check resource-looking text inside comments or strings' do
+        expect(instance.problems).not_to include(
+          a_hash_including(check: :unquoted_resource_title, line: 6),
+          a_hash_including(check: :unquoted_resource_title, line: 10)
+        )
+      end
+
+      it 'records the declarations that were confirmed and the checks that were skipped' do
+        expect(PuppetLint::Data.confirmed_regions.map(&:line)).to eq([1, 13])
+        expect(PuppetLint::Data.skipped_checks).to eq([:code_on_top_scope, :documentation])
+        expect(PuppetLint::Data.partial_parse_reason).to match(%r{only confirmed top-level declarations were checked})
+      end
+    end
+
+    context 'when there is no resynchronisation point after the syntax error' do
+      let(:fileinfo) { File.join('spec', 'fixtures', 'test', 'manifests', 'unrecoverable_syntax.pp') }
+      let(:data) { File.read(fileinfo) }
+      let(:enabled_checks) { [:unquoted_resource_title] }
+
+      before(:each) do
+        allow(instance).to receive(:enabled_checks).and_return(enabled_checks)
+        instance.run(fileinfo, data)
+      end
+
+      it 'checks only the declaration before the error' do
+        expect(instance.problems).to include(
+          a_hash_including(check: :syntax, line: 4, column: 1),
+          a_hash_including(check: :unquoted_resource_title, line: 1, column: 8)
+        )
+        expect(instance.problems).not_to include(a_hash_including(check: :unquoted_resource_title, line: 5))
+        expect(PuppetLint::Data.confirmed_regions.map(&:line)).to eq([1])
+      end
+    end
+
     context 'when an unhandled exception is raised' do
       before(:each) do
         allow(instance).to receive(:load_data).with(fileinfo, data).and_raise(StandardError.new('test message')) # rubocop: disable RSpec/SubjectStub

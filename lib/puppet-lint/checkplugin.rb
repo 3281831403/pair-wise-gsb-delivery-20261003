@@ -162,6 +162,35 @@ class PuppetLint::CheckPlugin
     PuppetLint::Data.filename
   end
 
+  # Public: Determine whether the manifest was only tokenised in confirmed
+  # fragments.
+  #
+  # Returns a Boolean.
+  def partial_parse?
+    PuppetLint::Data.partial_parse?
+  end
+
+  # Public: Explain why whole-manifest checks were skipped.
+  #
+  # Returns a String or nil.
+  def partial_parse_reason
+    PuppetLint::Data.partial_parse_reason
+  end
+
+  # Public: Get the declarations that were confirmed before this check ran.
+  #
+  # Returns an Array of region objects.
+  def confirmed_regions
+    PuppetLint::Data.confirmed_regions
+  end
+
+  # Public: Get the checks skipped because they require the complete manifest.
+  #
+  # Returns an Array of Symbols.
+  def skipped_checks
+    PuppetLint::Data.skipped_checks
+  end
+
   # Public: Provides a list of formatting tokens to the check plugins.
   #
   # Returns an Array of Symbol token types.

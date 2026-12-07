@@ -19,6 +19,98 @@ class PuppetLint::Data
     # @api private
     attr_accessor :manifest_lines
 
+    # Get whether the manifest could only be tokenised in independent regions.
+    #
+    # @return [Boolean]
+    #
+    # @api public
+    def partial_parse?
+      !!@partial_parse
+    end
+
+    alias partial? partial_parse?
+
+    # Get the tokenise errors that caused the manifest to be parsed in regions.
+    #
+    # @return [Array[PuppetLint::LexerError]]
+    #
+    # @api public
+    def parse_errors
+      @parse_errors ||= []
+    end
+
+    alias syntax_errors parse_errors
+
+    # Get the complete top-level declarations that were confirmed after a
+    # tokenise error.
+    #
+    # @return [Array[PuppetLint::Lexer::RecoveryResult::Region]]
+    #
+    # @api public
+    def confirmed_regions
+      @confirmed_regions ||= []
+    end
+
+    alias regions confirmed_regions
+
+    # Get the checks that were not run because they require the complete
+    # manifest rather than confirmed regions.
+    #
+    # @return [Array[Symbol]]
+    #
+    # @api public
+    def skipped_checks
+      @skipped_checks ||= []
+    end
+
+    # Get a human readable explanation for why cross-region checks were
+    # skipped.
+    #
+    # @return [String, nil]
+    #
+    # @api public
+    def partial_parse_reason
+      return nil unless partial_parse?
+
+      'manifest contains a syntax error; only confirmed top-level declarations were checked'
+    end
+
+    # Get whether the current data represents the complete manifest rather
+    # than confirmed fragments.
+    #
+    # @return [Boolean]
+    #
+    # @api public
+    def complete_manifest?
+      !partial_parse?
+    end
+
+    # Store the result of a recovered tokenisation.
+    #
+    # @api private
+    def partial_parse=(result)
+      @partial_parse = result.partial?
+      @parse_errors = result.errors
+      @confirmed_regions = result.regions
+    end
+
+    # Reset all parse-result state before checking a manifest.
+    #
+    # @api private
+    def reset_parse_state
+      @partial_parse = false
+      @parse_errors = []
+      @confirmed_regions = []
+      @skipped_checks = []
+    end
+
+    # Store which checks were skipped in partial parse mode.
+    #
+    # @api private
+    def skipped_checks=(checks)
+      @skipped_checks = checks
+    end
+
     # Store the tokenised manifest.
     #
     # @param [Array[PuppetLint::Lexer::Token]] tokens The Array of PuppetLint::Lexer::Token objects to store.

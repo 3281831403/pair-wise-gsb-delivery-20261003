@@ -7,6 +7,7 @@ class PuppetLint::Checks
   attr_accessor :problems
 
   YAML_COMPATIBLE_CHECKS = [:legacy_facts].freeze
+  CROSS_REGION_CHECKS = Set[:code_on_top_scope, :documentation, :variable_scope].freeze
 
   # Public: Initialise a new PuppetLint::Checks object.
   def initialize
@@ -23,27 +24,18 @@ class PuppetLint::Checks
     lexer = PuppetLint::Lexer.new
     PuppetLint::Data.path = path
     PuppetLint::Data.manifest_lines = content.split("\n", -1)
+    PuppetLint::Data.reset_parse_state
+    PuppetLint::Lexer.heredoc_queue.clear
     begin
       PuppetLint::Data.tokens = lexer.tokenise(content)
       PuppetLint::Data.parse_control_comments
     rescue PuppetLint::LexerError => e
-      message = if e.reason.nil?
-                  'Syntax error'
-                else
-                  "Syntax error (#{e.reason})"
-                end
-
-      problems << {
-        kind: :error,
-        check: :syntax,
-        message:,
-        line: e.line_no,
-        column: e.column,
-        fullpath: PuppetLint::Data.fullpath,
-        path: PuppetLint::Data.path,
-        filename: PuppetLint::Data.filename
-      }
-      PuppetLint::Data.tokens = []
+      if e.offset.nil?
+        problems << syntax_problem(e)
+        PuppetLint::Data.tokens = []
+      else
+        recover_data(lexer, content, e)
+      end
     end
   end
 
@@ -68,11 +60,15 @@ class PuppetLint::Checks
     else
       load_data(fileinfo, data)
 
-      enabled_checks.each do |check|
-        klass = PuppetLint.configuration.check_object[check].new
-        # FIXME: shadowing #problems
-        problems = klass.run
-        checks_run << [klass, problems]
+      if PuppetLint::Data.partial_parse?
+        run_partial_checks
+      else
+        enabled_checks.each do |check|
+          klass = PuppetLint.configuration.check_object[check].new
+          # FIXME: shadowing #problems
+          problems = klass.run
+          checks_run << [klass, problems]
+        end
       end
     end
     checks_run.each do |klass, problems|
@@ -85,16 +81,7 @@ class PuppetLint::Checks
 
     @problems
   rescue PuppetLint::SyntaxError => e
-    @problems << {
-      kind: :error,
-      check: :syntax,
-      message: 'Syntax error',
-      fullpath: File.expand_path(fileinfo, ENV.fetch('PWD', nil)),
-      filename: File.basename(fileinfo),
-      path: fileinfo,
-      line: e.token.line,
-      column: e.token.column
-    }
+    @problems << syntax_problem(e.token, fileinfo)
 
     @problems
   rescue StandardError => e
@@ -143,5 +130,99 @@ class PuppetLint::Checks
   # Returns the manifest as a String.
   def manifest
     PuppetLint::Data.tokens.map(&:to_manifest).join
+  end
+
+  private
+
+  def recover_data(lexer, content, first_error)
+    result = lexer.recover(content, first_error)
+    PuppetLint::Data.partial_parse = result
+    PuppetLint::Data.tokens = result.tokens
+    PuppetLint::Data.parse_control_comments
+
+    result.errors.each do |error|
+      problems << syntax_problem(error) unless problems.any? { |problem| syntax_problem_key(problem) == syntax_error_key(error) }
+    end
+  end
+
+  def run_partial_checks
+    skipped_checks = enabled_checks.select { |check| !partial_safe_check?(check) }
+    PuppetLint::Data.skipped_checks = skipped_checks
+    annotate_syntax_problems(skipped_checks)
+
+    combined_tokens = PuppetLint::Data.tokens
+    checks = enabled_checks - skipped_checks
+
+    PuppetLint::Data.confirmed_regions.each do |region|
+      PuppetLint::Data.tokens = region.tokens
+
+      checks.each do |check|
+        klass = PuppetLint.configuration.check_object[check].new
+        begin
+          check_problems = klass.run
+        rescue PuppetLint::SyntaxError => e
+          problems << syntax_problem(e.token) unless problems.any? { |problem| syntax_problem_key(problem) == [e.token.line, e.token.column] }
+          break
+        end
+
+        check_problems.each do |problem|
+          problem[:partial] = true
+          problem[:scope] = :fragment
+        end
+        @problems.concat(check_problems)
+      end
+    end
+
+    PuppetLint::Data.tokens = combined_tokens
+  end
+
+  def annotate_syntax_problems(skipped_checks)
+    problems.each do |problem|
+      next unless problem[:check] == :syntax
+
+      problem[:partial] = true
+      problem[:scope] = :fragment
+      problem[:skipped_checks] = skipped_checks
+    end
+  end
+
+  def partial_safe_check?(check)
+    return false if CROSS_REGION_CHECKS.include?(check)
+
+    klass = PuppetLint.configuration.check_object[check]
+    return false if klass.const_defined?(:PARTIAL_SCOPE, false) && klass.const_get(:PARTIAL_SCOPE, false) == :cross_region
+
+    true
+  end
+
+  def syntax_problem(token_or_error, fileinfo = PuppetLint::Data.path)
+    message = if token_or_error.respond_to?(:reason) && !token_or_error.reason.nil?
+                "Syntax error (#{token_or_error.reason})"
+              else
+                'Syntax error'
+              end
+
+    line = token_or_error.respond_to?(:line_no) ? token_or_error.line_no : token_or_error.line
+    column = token_or_error.respond_to?(:column) ? token_or_error.column : token_or_error.column
+
+    {
+      kind: :error,
+      check: :syntax,
+      message:,
+      line:,
+      column:,
+      fullpath: File.expand_path(fileinfo.to_s, ENV.fetch('PWD', nil)),
+      path: fileinfo,
+      filename: fileinfo.nil? ? nil : File.basename(fileinfo.to_s),
+    }
+  end
+
+  def syntax_error_key(error)
+    [error.line_no, error.column, error.reason]
+  end
+
+  def syntax_problem_key(problem)
+    reason = problem[:message].sub(%r{\ASyntax error \(}, '').sub(%r{\)\z}, '') if problem[:message].start_with?('Syntax error (')
+    [problem[:line], problem[:column], reason]
   end
 end
