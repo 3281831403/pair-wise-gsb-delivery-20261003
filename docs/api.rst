@@ -19,6 +19,12 @@ High Level API
 .. automodule:: pynamodb.pagination
     :members:
 
+Compatibility Aliases
+---------------------
+
+.. automodule:: pynamodb.aliases
+    :members:
+
 Low Level API
 -------------
 

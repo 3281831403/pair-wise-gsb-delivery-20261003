@@ -342,7 +342,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
                         attributes_to_get=attributes_to_get,
                     )
                     for batch_item in page:
-                        yield cls.from_raw_data(batch_item)
+                        yield cls.from_raw_data(batch_item, projection=attributes_to_get)
                     if unprocessed_keys:
                         keys_to_get = unprocessed_keys
                     else:
@@ -375,7 +375,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
                 attributes_to_get=attributes_to_get,
             )
             for batch_item in page:
-                yield cls.from_raw_data(batch_item)
+                yield cls.from_raw_data(batch_item, projection=attributes_to_get)
             if unprocessed_keys:
                 keys_to_get = unprocessed_keys
             else:
@@ -439,6 +439,26 @@ class Model(AttributeContainer, metaclass=MetaModel):
             raise ValueError("Cannot update this item from the returned class: {}".format(stored_cls.__name__))
         self.deserialize(item_data)
         return data
+
+    def remove_compatible_alias(
+        self,
+        alias_name: str,
+        condition: Optional[Condition] = None,
+        *,
+        add_version_condition: bool = True,
+    ) -> Any:
+        """
+        Remove one explicitly requested declared legacy alias with a dedicated update.
+
+        The generated update contains only a ``REMOVE`` action for ``alias_name``;
+        canonical fields and unrelated sibling attributes are not rewritten.
+        """
+        action = self.remove_alias_action(alias_name)
+        return self.update(
+            [action],
+            condition=condition,
+            add_version_condition=add_version_condition,
+        )
 
     def save(self, condition: Optional[Condition] = None, *, add_version_condition: bool = True) -> Dict[str, Any]:
         """
@@ -550,21 +570,28 @@ class Model(AttributeContainer, metaclass=MetaModel):
         if data:
             item_data = data.get(ITEM)
             if item_data:
-                return cls.from_raw_data(item_data)
+                return cls.from_raw_data(item_data, projection=attributes_to_get)
         raise cls.DoesNotExist()
 
     @classmethod
-    def from_raw_data(cls: Type[_T], data: Dict[str, Any]) -> _T:
+    def from_raw_data(
+        cls: Type[_T],
+        data: Dict[str, Any],
+        *,
+        projection: Optional[Iterable[Any]] = None,
+    ) -> _T:
         """
         Returns an instance of this class
         from the raw data
 
         :param data: A serialized DynamoDB object
+        :param projection: The projection requested for this read, if any. This is
+            used only for compatibility provenance and does not alter ``data``.
         """
         if data is None:
             raise ValueError("Received no data to construct object")
 
-        return cls._instantiate(data)
+        return cls._instantiate(data, projection=projection)
 
     @classmethod
     def count(
@@ -685,7 +712,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
             cls._get_connection().query,
             query_args,
             query_kwargs,
-            map_fn=cls.from_raw_data,
+            map_fn=lambda item: cls.from_raw_data(item, projection=attributes_to_get),
             limit=limit,
             rate_limit=rate_limit,
         )
@@ -742,7 +769,7 @@ class Model(AttributeContainer, metaclass=MetaModel):
             cls._get_connection().scan,
             scan_args,
             scan_kwargs,
-            map_fn=cls.from_raw_data,
+            map_fn=lambda item: cls.from_raw_data(item, projection=attributes_to_get),
             limit=limit,
             rate_limit=rate_limit,
         )

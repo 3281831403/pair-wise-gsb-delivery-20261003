@@ -17,6 +17,60 @@ The ``get_value`` method is provided to help when migrating from one attribute t
 If you're writing your own attribute and the ``attr_type`` has not changed you can simply use the base ``Attribute`` implementation of ``get_value``.
 
 
+Compatibility aliases and provenance
+------------------------------------
+
+When a persisted attribute is renamed, historical items may still use the old DynamoDB name while new items use the canonical ``attr_name``.
+Declare the historical names with ``aliases`` (or ``legacy_attr_names``):
+
+.. code-block:: python
+
+    class Customer(Model):
+        class Meta:
+            table_name = 'Customer'
+
+        customer_id = UnicodeAttribute(hash_key=True, attr_name='customerId')
+        display_name = UnicodeAttribute(
+            attr_name='displayName',
+            aliases=['display_name', 'name'],
+            null=True,
+        )
+
+Selection is based on the raw keys present in the DynamoDB response. The canonical name has priority whenever its key is present, even if its value is an explicit empty string or DynamoDB ``NULL``. If the canonical key is absent, PynamoDB tries the aliases in declaration order. A model without aliases keeps the previous one-name behavior.
+
+After deserialization, inspect where each value came from:
+
+.. code-block:: python
+
+    customer = Customer.from_raw_data(raw_item)
+    source = customer.get_attribute_source('display_name')
+
+    source.selected_name       # 'displayName' or one of the legacy names
+    source.selection            # 'canonical' or 'legacy_alias'
+    source.status               # selected, explicit_empty, explicit_null, ...
+    source.complete             # whether canonical precedence could be evaluated
+    customer.compatibility_report()  # JSON-serializable scope and source report
+
+For a projected read such as ``Customer.get(customer_id, attributes_to_get=['display_name'])``, the projection requested for that read is passed into the report. If only a legacy alias was projected and the canonical name was not returned, ``source.complete`` is ``False`` and ``source.reason`` is ``'canonical_not_observed_in_projection'``. The report also lists ``observed_names`` and ``unmapped_names`` so the visible scope of the round is explicit.
+
+Normal serialization writes the canonical ``attr_name``. For a targeted migration that leaves unrelated sibling attributes untouched, build ordinary update actions:
+
+.. code-block:: python
+
+    actions = customer.alias_update_actions()  # SET canonical name from the loaded value
+    customer.update(actions)
+
+Use ``customer.alias_write_plan(policy='source')`` or ``policy='dual'`` when a rewrite should choose the selected legacy name or write both names. The plan's ``merge_raw_record(raw_item)`` helper applies the same decisions to a small raw record while preserving unrelated keys.
+
+To remove exactly one legacy name when explicitly requested, generate a standalone ``REMOVE`` action and submit it through the normal update API:
+
+.. code-block:: python
+
+    customer.update([Customer.remove_alias_action('display_name')])
+
+This update expression contains only ``REMOVE #name`` for the declared alias; it does not rewrite other fields.
+
+
 Writing your own attribute
 --------------------------
 

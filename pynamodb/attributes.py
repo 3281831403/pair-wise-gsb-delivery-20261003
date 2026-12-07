@@ -15,7 +15,7 @@ from datetime import timedelta
 from datetime import timezone
 from inspect import getfullargspec
 from inspect import getmembers
-from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, TypeVar, Type, Union, Set, overload, Iterable
+from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, TypeVar, Type, Union, Set, overload, Iterable, Sequence, Tuple
 from typing import TYPE_CHECKING
 
 from pynamodb._util import attr_value_to_simple_dict
@@ -36,6 +36,12 @@ from pynamodb.constants import STRING_SET
 from pynamodb.exceptions import AttributeDeserializationError
 from pynamodb.exceptions import AttributeNullError
 from pynamodb.expressions.operand import Path
+from pynamodb.aliases import AttributeSource
+from pynamodb.aliases import AliasWritePlan
+from pynamodb.aliases import ReadDiagnostics
+from pynamodb.aliases import build_alias_write_plan
+from pynamodb.aliases import build_read_diagnostics
+from pynamodb.aliases import normalize_alias_names
 
 
 if TYPE_CHECKING:
@@ -46,7 +52,7 @@ if TYPE_CHECKING:
         _Decrement, _IfNotExists, _Increment, _ListAppend
     )
     from pynamodb.expressions.update import (
-        AddAction, DeleteAction, RemoveAction, SetAction
+        Action, AddAction, DeleteAction, RemoveAction, SetAction
     )
 
 
@@ -111,6 +117,8 @@ class Attribute(Generic[_T]):
         default: Optional[Union[_T, Callable[..., _T]]] = None,
         default_for_new: Optional[Union[Any, Callable[..., _T]]] = None,
         attr_name: Optional[str] = None,
+        aliases: Optional[Union[str, Sequence[str]]] = None,
+        legacy_attr_names: Optional[Union[str, Sequence[str]]] = None,
     ) -> None:
         if default is not None and default_for_new is not None:
             raise ValueError("An attribute cannot have both default and default_for_new parameters")
@@ -134,6 +142,9 @@ class Attribute(Generic[_T]):
 
         # __set_name__ will ensure this is a string
         self.attr_path: List[str] = [attr_name]  # type: ignore
+        self.compatible_aliases: Tuple[str, ...] = normalize_alias_names(aliases, legacy_attr_names)
+        self.aliases = self.compatible_aliases
+        self.legacy_attr_names = self.compatible_aliases
 
     @property
     def attr_name(self) -> str:
@@ -167,6 +178,22 @@ class Attribute(Generic[_T]):
 
     def __set_name__(self, owner: Type[Any], name: str) -> None:
         self.attr_name = self.attr_name or name
+        self.compatible_aliases = normalize_alias_names(
+            self.compatible_aliases,
+            exclude=self.attr_name,
+        )
+        self.aliases = self.compatible_aliases
+        self.legacy_attr_names = self.compatible_aliases
+
+    def remove_alias(self, alias_name: str) -> 'RemoveAction':
+        """Return a standalone ``REMOVE`` action for one declared legacy name."""
+        if alias_name not in self.compatible_aliases:
+            raise ValueError(
+                "Attribute '{}' does not declare compatible alias {!r}; declared aliases: {}".format(
+                    self.attr_name, alias_name, ', '.join(self.compatible_aliases) or '<none>'
+                )
+            )
+        return Path([alias_name]).remove()
 
     def _is_map_attribute_class_object(self, instance: 'Attribute') -> bool:
         return isinstance(instance, MapAttribute) and not instance._is_attribute_container()
@@ -305,6 +332,15 @@ class AttributeContainerMeta(type):
             cls._attributes[name] = attribute
             if attribute.attr_name != name:
                 cls._dynamo_to_python_attrs[attribute.attr_name] = name
+            attribute.compatible_aliases = normalize_alias_names(
+                getattr(attribute, 'compatible_aliases', ()),
+                exclude=attribute.attr_name or name,
+            )
+            attribute.aliases = attribute.compatible_aliases
+            attribute.legacy_attr_names = attribute.compatible_aliases
+
+        AttributeContainerMeta._apply_meta_aliases(cls)
+        AttributeContainerMeta._validate_dynamo_name_owners(cls)
 
         # Register the class with the discriminator if necessary.
         discriminators = [name for name, attr in cls._attributes.items() if isinstance(attr, DiscriminatorAttribute)]
@@ -316,6 +352,52 @@ class AttributeContainerMeta(type):
             if not cls._discriminator:
                 raise ValueError("{} does not have a discriminator attribute".format(cls.__name__))
             cls._attributes[cls._discriminator].register_class(cls, discriminator_value)
+
+    @staticmethod
+    def _apply_meta_aliases(cls) -> None:
+        meta = getattr(cls, 'Meta', None)
+        declared_aliases = getattr(meta, 'attribute_aliases', None)
+        if declared_aliases is None:
+            declared_aliases = getattr(meta, 'legacy_attribute_names', None)
+        if not isinstance(declared_aliases, collections.abc.Mapping):
+            return
+
+        for reference, aliases in declared_aliases.items():
+            attribute = cls._attributes.get(reference)
+            if attribute is None:
+                attribute = next(
+                    (attr for attr in cls._attributes.values() if attr.attr_name == reference),
+                    None,
+                )
+            if attribute is None:
+                raise ValueError(
+                    "Meta.attribute_aliases references unknown attribute {!r} on {}".format(
+                        reference, cls.__name__
+                    )
+                )
+            attribute.compatible_aliases = normalize_alias_names(
+                attribute.compatible_aliases,
+                aliases,
+                exclude=attribute.attr_name,
+            )
+            attribute.aliases = attribute.compatible_aliases
+            attribute.legacy_attr_names = attribute.compatible_aliases
+
+    @staticmethod
+    def _validate_dynamo_name_owners(cls) -> None:
+        owners: Dict[str, str] = {}
+        for python_name, attribute in cls._attributes.items():
+            dynamo_names = (attribute.attr_name or python_name,) + attribute.compatible_aliases
+            for dynamo_name in dynamo_names:
+                owner = owners.get(dynamo_name)
+                if owner is not None and owner != python_name:
+                    raise ValueError(
+                        "DynamoDB attribute name {!r} is declared by both {}.{} and {}.{}".format(
+                            dynamo_name, cls.__name__, owner, cls.__name__, python_name
+                        )
+                    )
+                owners[dynamo_name] = python_name
+        cls._dynamo_attribute_owners = owners
 
 
 class AttributeContainer(metaclass=AttributeContainerMeta):
@@ -329,10 +411,103 @@ class AttributeContainer(metaclass=AttributeContainerMeta):
         # using the `python_attr_name` as the dictionary key. "Raw" (i.e. non-subclassed) MapAttribute
         # instances do not have any Attributes defined and instead use this dictionary to store their
         # collection of name-value pairs.
-        self.attribute_values: Dict[str, Any] = {}
+        object.__setattr__(self, 'attribute_values', {})
+        object.__setattr__(self, '_raw_attribute_values', {})
+        object.__setattr__(self, '_read_diagnostics', ReadDiagnostics.empty())
         self._set_discriminator()
         self._set_defaults(_user_instantiated=_user_instantiated)
         self._set_attributes(**attributes)
+
+    @property
+    def raw_data(self) -> Dict[str, Dict[str, Any]]:
+        """A shallow copy of the raw DynamoDB mapping used by the last deserialization."""
+        return dict(self._raw_attribute_values)
+
+    @property
+    def raw_attribute_values(self) -> Dict[str, Dict[str, Any]]:
+        """Alias for :attr:`raw_data`."""
+        return self.raw_data
+
+    @property
+    def read_diagnostics(self) -> ReadDiagnostics:
+        """Provenance and projection-scope information from the last read."""
+        return getattr(self, '_read_diagnostics', ReadDiagnostics.empty())
+
+    @property
+    def attribute_sources(self) -> Dict[str, AttributeSource]:
+        """Mapping from Python attribute name to its selected raw-name provenance."""
+        return dict(self.read_diagnostics.sources)
+
+    @property
+    def alias_sources(self) -> Dict[str, AttributeSource]:
+        """Provenance for only attributes that declare one or more aliases."""
+        return {
+            python_name: source
+            for python_name, source in self.attribute_sources.items()
+            if source.aliases_configured
+        }
+
+    def get_attribute_source(self, python_name: str) -> Optional[AttributeSource]:
+        """Return provenance for one Python attribute."""
+        return self.read_diagnostics.source_for(python_name)
+
+    def get_alias_source(self, python_name: str) -> Optional[AttributeSource]:
+        """Return provenance when ``python_name`` declares compatibility aliases."""
+        source = self.get_attribute_source(python_name)
+        return source if source is not None and source.aliases_configured else None
+
+    def compatibility_report(self) -> Dict[str, Any]:
+        """Return a JSON-serializable report of selected names and visible read scope."""
+        return self.read_diagnostics.to_dict()
+
+    def alias_report(self) -> Dict[str, Any]:
+        """Alias for :meth:`compatibility_report`."""
+        return self.compatibility_report()
+
+    @classmethod
+    def remove_alias_action(cls, alias_name: str) -> 'RemoveAction':
+        """Build a standalone ``REMOVE`` action for a declared compatible alias."""
+        for attribute in cls.get_attributes().values():
+            if alias_name in getattr(attribute, 'compatible_aliases', ()):
+                return attribute.remove_alias(alias_name)
+        raise ValueError(
+            "No attribute on {} declares compatible alias {!r}".format(cls.__name__, alias_name)
+        )
+
+    def alias_write_plan(
+        self,
+        *,
+        policy: str = 'canonical',
+        remove_legacy_aliases: bool = False,
+        attributes: Optional[Sequence[str]] = None,
+        remove_names: Optional[Sequence[str]] = None,
+    ) -> AliasWritePlan:
+        """Build an explicit write/removal plan for declared compatibility aliases."""
+        return build_alias_write_plan(
+            self,
+            policy=policy,
+            remove_legacy_aliases=remove_legacy_aliases,
+            attributes=attributes,
+            remove_names=remove_names,
+        )
+
+    def alias_update_actions(
+        self,
+        *,
+        policy: str = 'canonical',
+        remove_legacy_aliases: bool = False,
+        attributes: Optional[Sequence[str]] = None,
+        remove_names: Optional[Sequence[str]] = None,
+    ) -> List['Action']:
+        """Return ordinary update actions for canonical/alias migration."""
+        return list(
+            self.alias_write_plan(
+                policy=policy,
+                remove_legacy_aliases=remove_legacy_aliases,
+                attributes=attributes,
+                remove_names=remove_names,
+            ).actions
+        )
 
     @classmethod
     def _get_attributes(cls) -> Dict[str, Attribute]:
@@ -421,18 +596,35 @@ class AttributeContainer(metaclass=AttributeContainerMeta):
                 attribute_values[attr.attr_name] = {attr.attr_type: attr_value}
         return attribute_values
 
-    def _container_deserialize(self, attribute_values: Dict[str, Dict[str, Any]]) -> None:
+    def _container_deserialize(
+        self,
+        attribute_values: Dict[str, Dict[str, Any]],
+        *,
+        projection: Optional[Iterable[Any]] = None,
+    ) -> None:
         """
         Sets attributes sent back from DynamoDB on this object
         """
-        self.attribute_values = {}
+        object.__setattr__(self, 'attribute_values', {})
+        object.__setattr__(self, '_raw_attribute_values', dict(attribute_values))
+        object.__setattr__(self, '_read_diagnostics', build_read_diagnostics(
+            type(self),
+            attribute_values,
+            projection=projection,
+        ))
         self._set_discriminator()
         self._set_defaults(_user_instantiated=False)
         for name, attr in self.get_attributes().items():
-            attribute_value = attribute_values.get(attr.attr_name)
-            if attribute_value and NULL not in attribute_value:
+            source = self._read_diagnostics.sources.get(name)
+            selected_name = source.selected_name if source is not None else None
+            if selected_name is None:
+                continue
+            attribute_value = attribute_values[selected_name]
+            if NULL in attribute_value:
+                value = None
+            else:
                 value = attr.deserialize(attr.get_value(attribute_value))
-                setattr(self, name, value)
+            setattr(self, name, value)
 
     @classmethod
     def _update_attribute_types(cls, attribute_values: Dict[str, Dict[str, Any]]):
@@ -477,13 +669,18 @@ class AttributeContainer(metaclass=AttributeContainerMeta):
         return None
 
     @classmethod
-    def _instantiate(cls: Type[_ACT], attribute_values: Dict[str, Dict[str, Any]]) -> _ACT:
+    def _instantiate(
+        cls: Type[_ACT],
+        attribute_values: Dict[str, Dict[str, Any]],
+        *,
+        projection: Optional[Iterable[Any]] = None,
+    ) -> _ACT:
         stored_cls = cls._get_discriminator_class(attribute_values)
         if stored_cls and not issubclass(stored_cls, cls):
             raise ValueError("Cannot instantiate a {} from the returned class: {}".format(
                 cls.__name__, stored_cls.__name__))
         instance = (stored_cls or cls)(_user_instantiated=False)
-        AttributeContainer._container_deserialize(instance, attribute_values)
+        AttributeContainer._container_deserialize(instance, attribute_values, projection=projection)
         return instance
 
     def to_dynamodb_dict(self) -> Dict[str, Dict[str, Any]]:
@@ -1303,6 +1500,8 @@ class ListAttribute(Generic[_T], Attribute[List[_T]]):
         default: Optional[Union[Any, Callable[..., Any]]] = None,
         attr_name: Optional[str] = None,
         of: Optional[Type[_T]] = None,
+        aliases: Optional[Union[str, Sequence[str]]] = None,
+        legacy_attr_names: Optional[Union[str, Sequence[str]]] = None,
     ) -> None:
         super().__init__(
             hash_key=hash_key,
@@ -1310,6 +1509,8 @@ class ListAttribute(Generic[_T], Attribute[List[_T]]):
             null=null,
             default=default,
             attr_name=attr_name,
+            aliases=aliases,
+            legacy_attr_names=legacy_attr_names,
         )
         if of:
             if not issubclass(of, Attribute):
