@@ -130,6 +130,19 @@ class _Aggregation(ABC, Generic[_DataPointVarT]):
                 measurement.context,
             )
 
+    def merge_from(self, other: "_Aggregation") -> None:
+        """Merge accumulated state from a confirmed staging aggregation.
+
+        The per-callback confirmation path merges staging aggregations into the
+        reader storage after a callback completes. Only the aggregation kinds
+        used by asynchronous instruments (sum and last value, plus drop)
+        support this; histogram aggregations cannot be attached to
+        asynchronous instruments by the SDK view compatibility checks.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support merging confirmed callback staging"
+        )
+
 
 class _DropAggregation(_Aggregation):
     def aggregate(self, measurement: Measurement, should_sample_exemplar: bool = True) -> None:
@@ -141,6 +154,9 @@ class _DropAggregation(_Aggregation):
         collection_start_nano: int,
     ) -> _DataPointVarT | None:
         pass
+
+    def merge_from(self, other: _Aggregation) -> None:
+        return None
 
 
 class _SumAggregation(_Aggregation[Sum]):
@@ -171,6 +187,13 @@ class _SumAggregation(_Aggregation[Sum]):
             self._value = self._value + measurement.value
 
         self._sample_exemplar(measurement, should_sample_exemplar)
+
+    def merge_from(self, other: "_SumAggregation") -> None:
+        """Add a confirmed callback staging sum into this aggregation."""
+        with self._lock:
+            if other._value is None:
+                return
+            self._value = other._value if self._value is None else self._value + other._value
 
     def collect(
         self,
@@ -381,6 +404,17 @@ class _LastValueAggregation(_Aggregation[GaugePoint]):
             self._value = measurement.value
 
         self._sample_exemplar(measurement, should_sample_exemplar)
+
+    def merge_from(self, other: "_LastValueAggregation") -> None:
+        """Adopt a confirmed callback's last value.
+
+        Callbacks are committed in registration order, so a later confirmed
+        callback's final observation replaces the previous value, matching the
+        ordinary last-value aggregation semantics.
+        """
+        with self._lock:
+            if other._value is not None:
+                self._value = other._value
 
     def collect(
         self,

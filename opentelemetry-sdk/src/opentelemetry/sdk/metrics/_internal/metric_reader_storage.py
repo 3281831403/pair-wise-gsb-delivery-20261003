@@ -120,6 +120,45 @@ class MetricReaderStorage:
         for view_instrument_match in self._get_or_init_view_instrument_match(measurement.instrument):
             view_instrument_match.consume_measurement(measurement, should_sample_exemplar)
 
+    def series_count(self) -> int:
+        """Return the total number of distinct aggregated series in storage.
+
+        The count is the number of per-attribute-set aggregations across all
+        instrument/view matches, so it reflects the number of distinct series
+        rather than the number of measurements consumed.
+        """
+        with self._lock:
+            return sum(
+                view_instrument_match.series_count()
+                for view_instrument_matches in self._instrument_view_instrument_matches.values()
+                for view_instrument_match in view_instrument_matches
+            )
+
+    def merge_from(self, staging: "MetricReaderStorage") -> None:
+        """Merge a confirmed per-callback staging storage into this storage.
+
+        The staging storage was populated through the same view and
+        aggregation configuration as this storage. Each staged
+        ``_ViewInstrumentMatch`` is matched to the target match for the same
+        view and its per-series aggregations are merged key by key. A callback
+        that failed never reaches this method because its staging is
+        discarded.
+        """
+        with self._lock:
+            for instrument, staged_matches in list(
+                staging._instrument_view_instrument_matches.items()
+            ):
+                target_matches = self._get_or_init_view_instrument_match(instrument)
+                target_by_view = {id(view_match._view): view_match for view_match in target_matches}
+                for staged_match in staged_matches:
+                    target_match = target_by_view.get(id(staged_match._view))
+                    if target_match is None:
+                        # The configurations are identical, so the same views
+                        # must have produced a target match; fall back to the
+                        # default match rather than dropping confirmed data.
+                        target_match = target_matches[0]
+                    target_match.merge_from(staged_match)
+
     def collect(self) -> MetricsData | None:
         # Use a list instead of yielding to prevent a slow reader from holding
         # SDK locks

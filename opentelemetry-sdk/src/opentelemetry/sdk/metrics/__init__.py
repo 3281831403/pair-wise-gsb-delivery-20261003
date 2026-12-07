@@ -4,6 +4,11 @@
 
 from opentelemetry.sdk.metrics import export, view
 from opentelemetry.sdk.metrics._internal import Meter, MeterProvider
+from opentelemetry.sdk.metrics._internal.callback_confirmation import (
+    CallbackCollectResult,
+    CallbackOutcome,
+    collect_confirmed as collect_callback_confirmation,
+)
 from opentelemetry.sdk.metrics._internal.exceptions import MetricsTimeoutError
 from opentelemetry.sdk.metrics._internal.exemplar import (
     AlignedHistogramBucketExemplarReservoir,
@@ -29,7 +34,10 @@ __all__ = [
     "AlignedHistogramBucketExemplarReservoir",
     "AlwaysOffExemplarFilter",
     "AlwaysOnExemplarFilter",
+    "CallbackCollectResult",
+    "CallbackOutcome",
     "Counter",
+    "collect_callback_confirmation",
     "Exemplar",
     "ExemplarFilter",
     "ExemplarReservoir",

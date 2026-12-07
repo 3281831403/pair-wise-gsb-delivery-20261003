@@ -13,6 +13,10 @@ from time import time_ns
 import opentelemetry.sdk.metrics
 import opentelemetry.sdk.metrics._internal.instrument
 from opentelemetry.metrics._internal.instrument import CallbackOptions
+from opentelemetry.sdk.metrics._internal.callback_confirmation import (
+    CallbackCollectResult,
+    collect_instrument_callbacks_confirmed,
+)
 from opentelemetry.sdk.metrics._internal.exceptions import MetricsTimeoutError
 from opentelemetry.sdk.metrics._internal.measurement import Measurement
 from opentelemetry.sdk.metrics._internal.metric_reader_storage import (
@@ -130,6 +134,63 @@ class SynchronousMeasurementConsumer(MeasurementConsumer):
                 result = self._merge_producer_metrics(result, producer_scope_metrics, self._sdk_config.resource)
 
         return result
+
+    def collect_confirmed(
+        self,
+        metric_reader: "opentelemetry.sdk.metrics.export.MetricReader",
+        timeout_millis: float = 10_000,
+    ) -> CallbackCollectResult:
+        """Collect with per-callback commit/rollback confirmation.
+
+        Unlike :meth:`collect`, which streams every yielded measurement into
+        the reader storage as callbacks iterate, this runs each registered
+        callback against a private series-bounded staging storage and commits
+        the staged values only when that callback completes successfully. A
+        failed callback's staging is discarded and its real exception is
+        recorded on the returned :class:`CallbackCollectResult`; other
+        callbacks and already committed statistics are unaffected.
+
+        The returned result also contains the aggregated ``MetricsData`` for
+        the reader (including metric producers), so callers can both read the
+        confirmed data and inspect per-callback outcomes.
+        """
+        with self._lock:
+            metric_reader_storage = self._reader_storages[metric_reader]
+            callback_options = CallbackOptions()
+            deadline_ns = time_ns() + (timeout_millis * 1e6)
+
+            default_timeout_ns = 10000 * 1e6
+            outcomes = []
+
+            for async_instrument in self._async_instruments:
+                remaining_time = deadline_ns - time_ns()
+
+                if remaining_time < default_timeout_ns:
+                    callback_options = CallbackOptions(timeout_millis=remaining_time / 1e6)
+
+                outcomes.extend(
+                    collect_instrument_callbacks_confirmed(
+                        async_instrument,
+                        callback_options,
+                        self._sdk_config,
+                        metric_reader,
+                        metric_reader_storage,
+                    )
+                )
+
+                if time_ns() >= deadline_ns:
+                    raise MetricsTimeoutError(
+                        f"Timed out while executing callback for instrument {async_instrument.name}"
+                    )
+
+            result = self._reader_storages[metric_reader].collect()
+
+            if producer_scope_metrics := self._collect_from_producers(metric_reader, deadline_ns):
+                result = self._merge_producer_metrics(
+                    result, producer_scope_metrics, self._sdk_config.resource
+                )
+
+        return CallbackCollectResult(outcomes=outcomes, metrics_data=result)
 
     @staticmethod
     def _collect_from_producers(

@@ -1,0 +1,7 @@
+`opentelemetry-sdk`: add per-callback confirmed collection
+(`SynchronousMeasurementConsumer.collect_confirmed` and the
+`collect_callback_confirmation` helper) that stages each observable callback's
+observations in a series-bounded storage and commits them only when the
+callback completes successfully; failed callbacks are rolled back with their
+real error recorded on `CallbackOutcome`, while other callbacks keep their
+confirmed statistics.

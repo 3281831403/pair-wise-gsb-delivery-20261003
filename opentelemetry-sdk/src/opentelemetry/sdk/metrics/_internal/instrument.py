@@ -31,6 +31,7 @@ from opentelemetry.metrics._internal.instrument import (
     CallbackOptions,
     _InstrumentAdvisory,
 )
+from opentelemetry.metrics._internal.observation import Observation
 from opentelemetry.sdk.metrics._internal.measurement import Measurement
 from opentelemetry.util.types import Attributes
 
@@ -160,26 +161,38 @@ class _Asynchronous(_Instrument, Asynchronous):
     def _is_enabled(self) -> bool:
         return self._meter_config is None or self._meter_config.is_enabled
 
+    def _measurement_from_observation(self, api_measurement: Observation) -> Measurement | None:
+        """Convert an API observation yielded by a callback into an SDK Measurement.
+
+        Returns ``None`` for non-finite values, which are ignored with a
+        warning. Shared by the streaming :meth:`callback` path and the
+        per-callback confirmed collection path so both apply identical
+        validation and context/timestamp handling.
+        """
+        if not math.isfinite(api_measurement.value):
+            _logger.warning(
+                "Callback returned a non-finite value %s for instrument %s, ignoring measurement.",
+                api_measurement.value,
+                self.name,
+            )
+            return None
+        return Measurement(
+            api_measurement.value,
+            time_unix_nano=time_ns(),
+            instrument=self,
+            context=api_measurement.context or get_current(),
+            attributes=api_measurement.attributes,
+        )
+
     def callback(self, callback_options: CallbackOptions) -> Iterable[Measurement]:
         if not self._is_enabled():
             return
         for callback in self._callbacks:
             try:
                 for api_measurement in callback(callback_options):
-                    if not math.isfinite(api_measurement.value):
-                        _logger.warning(
-                            "Callback returned a non-finite value %s for instrument %s, ignoring measurement.",
-                            api_measurement.value,
-                            self.name,
-                        )
-                        continue
-                    yield Measurement(
-                        api_measurement.value,
-                        time_unix_nano=time_ns(),
-                        instrument=self,
-                        context=api_measurement.context or get_current(),
-                        attributes=api_measurement.attributes,
-                    )
+                    measurement = self._measurement_from_observation(api_measurement)
+                    if measurement is not None:
+                        yield measurement
             except Exception:  # pylint: disable=broad-exception-caught
                 _logger.exception("Callback failed for instrument %s.", self.name)
 

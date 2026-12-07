@@ -224,3 +224,26 @@ class _ViewInstrumentMatch:
         # does not consume a sequence and to be consistent with the rest of
         # collect methods that also return None.
         return data_points or None
+
+    def series_count(self) -> int:
+        """Number of distinct attribute sets with an aggregation in this match."""
+        with self._lock:
+            return len(self._attributes_aggregation)
+
+    def merge_from(self, other: "_ViewInstrumentMatch") -> None:
+        """Merge a confirmed callback staging match into this match.
+
+        Staging and target matches share the same view/instrument and
+        aggregation configuration. Aggregations are combined per hashed
+        attribute key: a series absent from the target adopts the staged
+        aggregation object (including its exemplar reservoir); an existing
+        series merges its accumulated aggregation state. This keeps commit
+        work and retained state proportional to the number of distinct series.
+        """
+        with self._lock:
+            for aggr_key, staged_aggregation in other._attributes_aggregation.items():
+                target_aggregation = self._attributes_aggregation.get(aggr_key)
+                if target_aggregation is None:
+                    self._attributes_aggregation[aggr_key] = staged_aggregation
+                else:
+                    target_aggregation.merge_from(staged_aggregation)
