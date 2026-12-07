@@ -137,4 +137,66 @@ describe 'quoted_booleans', type: :lint do
       expect(problems).to contain_ignored(msg).on_line(5).in_column(25).with_reason('')
     end
   end
+
+  context 'with a nested block ignore for the same check' do
+    let(:code) do
+      <<-END
+        'true'
+        # lint:ignore:quoted_booleans outer reason
+        'true'
+        # lint:ignore:quoted_booleans inner reason
+        'true'
+        'true'
+        # lint:endignore
+        'true'
+        'true' # lint:ignore:quoted_booleans inline reason
+        'true'
+        # lint:endignore
+        'true'
+      END
+    end
+
+    it 'detects two unignored problems' do
+      expect(problems.select { |problem| problem[:kind] == :warning }.size).to eq(2)
+    end
+
+    it 'uses the outer reason before the inner block opens' do
+      expect(problems).to contain_ignored(msg).on_line(3).with_reason('outer reason')
+    end
+
+    it 'uses the inner reason while the inner block is active' do
+      expect(problems).to contain_ignored(msg).on_line(5).with_reason('inner reason')
+      expect(problems).to contain_ignored(msg).on_line(6).with_reason('inner reason')
+    end
+
+    it 'restores the outer reason immediately after the inner block ends' do
+      expect(problems).to contain_ignored(msg).on_line(8).with_reason('outer reason')
+    end
+
+    it 'keeps an end of line ignore limited to its own line' do
+      expect(problems).to contain_ignored(msg).on_line(9).with_reason('inline reason')
+      expect(problems).to contain_ignored(msg).on_line(10).with_reason('outer reason')
+    end
+
+    it 'warns again once the outer block ends' do
+      expect(problems).to contain_warning(msg).on_line(1).in_column(9)
+      expect(problems).to contain_warning(msg).on_line(12).in_column(9)
+    end
+  end
+
+  context 'with a block and an end of line ignore for the same check' do
+    let(:code) do
+      <<~END
+        # lint:ignore:quoted_booleans outer reason
+        'true'
+        'true' # lint:ignore:quoted_booleans inline reason
+        # lint:endignore
+      END
+    end
+
+    it 'lets the more specific end of line reason win on its line' do
+      expect(problems).to contain_ignored(msg).on_line(2).with_reason('outer reason')
+      expect(problems).to contain_ignored(msg).on_line(3).with_reason('inline reason')
+    end
+  end
 end

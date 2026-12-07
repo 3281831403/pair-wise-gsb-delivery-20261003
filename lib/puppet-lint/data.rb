@@ -589,7 +589,12 @@ class PuppetLint::Data
         token.value.strip =~ %r{\Alint:(ignore:[\w\d]+|endignore)}
       end
 
-      stack = []
+      # Stack of open block ignore comments. Each frame records the line and
+      # reason of the opening comment together with the checks it disables so
+      # nested blocks can be unwound independently for every check and the
+      # surrounding (outer) block is restored as soon as an inner block ends.
+      block_stack = []
+
       control_comment_tokens.each do |token|
         comment_data = []
         reason = []
@@ -606,7 +611,8 @@ class PuppetLint::Data
           end
         end
 
-        stack_add = []
+        reason_text = reason.join(' ')
+        frame_checks = []
 
         comment_data.each do |control|
           split_control = control.split(':')
@@ -617,32 +623,55 @@ class PuppetLint::Data
             if token.prev_token && !Set[:NEWLINE, :INDENT].include?(token.prev_token.type)
               # control comment at the end of the line, override applies to
               # a single line only
-              (ignore_overrides[check] ||= {})[token.line] = reason.join(' ')
+              (ignore_overrides[check] ||= {})[token.line] = reason_text
             else
-              stack_add << [token.line, reason.join(' '), check]
+              frame_checks << check
             end
           else
-            top_override = stack.pop
-            if top_override.nil?
+            active_frame = block_stack.pop
+            if active_frame.nil?
               # TODO: refactor to provide a way to expose problems from
               # PuppetLint::Data via the normal problem reporting mechanism.
               warn "WARNING: lint:endignore comment with no opening lint:ignore:<check> comment found on line #{token.line}"
             else
-              top_override.each do |start|
-                next if start.nil?
-
-                (start[0]..token.line).each do |i|
-                  (ignore_overrides[start[2]] ||= {})[i] = start[1]
-                end
-              end
+              apply_block_override(active_frame, token.line)
             end
           end
         end
-        stack << stack_add unless stack_add.empty?
+
+        next if frame_checks.empty?
+
+        block_stack << {
+          line: token.line,
+          reason: reason_text,
+          checks: frame_checks
+        }
       end
 
-      stack.each do |control|
-        warn "WARNING: lint:ignore:#{control[0][2]} comment on line #{control[0][0]} with no closing lint:endignore comment"
+      block_stack.each do |frame|
+        warn "WARNING: lint:ignore:#{frame[:checks].first} comment on line #{frame[:line]} with no closing lint:endignore comment"
+      end
+    end
+
+    # Applies an open block ignore frame over the lines it covers. Lines that
+    # already carry an override (from a nested inner block or an end-of-line
+    # control comment) keep that more specific reason, so ending an inner
+    # block immediately restores the reason of the surrounding outer block.
+    #
+    # @param frame [Hash] the open block frame returned by
+    #   {#parse_control_comments}
+    # @param end_line [Integer] the line number of the closing
+    #   lint:endignore comment
+    #
+    # @return [nil]
+    #
+    # @api private
+    def apply_block_override(frame, end_line)
+      frame[:checks].each do |check|
+        overrides = (ignore_overrides[check] ||= {})
+        (frame[:line]..end_line).each do |line|
+          overrides[line] ||= frame[:reason]
+        end
       end
     end
   end

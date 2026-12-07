@@ -100,6 +100,14 @@ class foo {
 }
 ```
 
+Control comments can be nested. When an inner `lint:ignore` block ends, the
+surrounding outer block takes effect again on the following line, so each
+ignored problem is reported with the reason of the block that actually covers
+it. An end of line `# lint:ignore:<check_name>` only applies to that single
+line and takes precedence over any surrounding block on that line. A
+`lint:endignore` comment always closes the most recently opened block and only
+the checks named by that block; an end of line comment never closes a block.
+
 ## Configuration file
 
 Each time Puppet Lint starts up, it loads configuration from three files in order:
