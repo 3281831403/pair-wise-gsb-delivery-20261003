@@ -226,6 +226,61 @@ end
 
 _**Note**: When using the config context hashes they must use the [block style](#block-style) or [block with argument style](#block-with-argument-style)_
 
+## Atomic Updates
+
+Configuration files and hashes are usually applied one value at a time. If a
+later write hook rejects a value, earlier values from that file have already
+been changed. You can opt in to applying the whole update atomically:
+
+```ruby
+  MyConfig.from_file('~/.myconfig.rb', atomic: true)
+  MyConfig.from_hash({ first_value: 'hi', other_value: 'goodbye' }, atomic: true)
+  MyConfig.merge!({ logging: { max_log_files: 20 } }, atomic: true)
+```
+
+The same option is available on `from_yaml`, `from_json`, `from_toml` and
+`configure`. Existing calls without the option retain their previous,
+value-by-value behavior.
+
+You can also mark a block explicitly:
+
+```ruby
+  MyConfig.transaction do
+    MyConfig.first_value = 'hi'
+    MyConfig.other_value = 'goodbye'
+  end
+```
+
+`atomically` and `with_transaction` are aliases for `transaction`.
+`apply_hash` and `apply_batch` are convenience methods that default to atomic
+behavior.
+
+If any write hook raises, all configuration values changed by the update are
+restored. This includes `config_context`, `config_context_list` and
+`config_context_hash` objects, as well as nested Hash, Array and String values.
+Objects obtained before the update remain the same live objects and read their
+confirmed contents again after rollback. Write hooks still run once, in the
+same order as the incoming data, and any evidence they record outside the
+configuration tree is not rolled back.
+
+Failures keep their original exception class. The exception also exposes the
+failed path:
+
+```ruby
+  begin
+    MyConfig.from_hash({ first_value: 'hi', other_value: :bad }, atomic: true)
+  rescue => error
+    error.path          # => "other_value"
+    error.config_path   # => same path
+  end
+```
+
+Nested `transaction` calls use savepoints: a failed inner update can be caught
+and the outer transaction can still commit. Atomic updates on the same
+configuration tree are serialized, while separate configuration trees remain
+independent. Existing strict-mode validation errors, such as
+`UnknownConfigOptionError`, keep their original class and message.
+
 ## Default Values
 
 Mixlib::Config has a powerful default value facility. In addition to being able to specify explicit default values, you can even specify Ruby code blocks that will run if the config value is not set. This can allow you to build options whose values are based on other options.

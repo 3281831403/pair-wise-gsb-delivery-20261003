@@ -20,6 +20,7 @@
 
 require_relative "config/version"
 require_relative "config/configurable"
+require_relative "config/transaction"
 require_relative "config/unknown_config_option_error"
 require_relative "config/reopened_config_context_with_configurable_error"
 require_relative "config/reopened_configurable_with_config_context_error"
@@ -52,13 +53,18 @@ module Mixlib
     #
     # === Parameters
     # filename<String>:: A filename to read from
-    def from_file(filename)
+    def from_file(filename, options = nil, **kwargs)
+      atomic = atomic_options?(options, **kwargs)
       if %w{ .yml .yaml }.include?(File.extname(filename))
-        from_yaml(filename)
+        from_yaml(filename, atomic: atomic)
       elsif File.extname(filename) == ".json"
-        from_json(filename)
+        from_json(filename, atomic: atomic)
       elsif File.extname(filename) == ".toml"
-        from_toml(filename)
+        from_toml(filename, atomic: atomic)
+      elsif atomic
+        transaction do
+          instance_eval(IO.read(filename), filename, 1)
+        end
       else
         instance_eval(IO.read(filename), filename, 1)
       end
@@ -68,43 +74,105 @@ module Mixlib
     #
     # === Parameters
     # filename<String>:: A filename to read from
-    def from_yaml(filename)
+    def from_yaml(filename, options = nil, **kwargs)
+      atomic = atomic_options?(options, **kwargs)
       require "yaml" unless defined?(YAML)
       # Use safe_load so a config file can never instantiate arbitrary Ruby
       # objects (a deserialization RCE vector). Symbols are permitted because
       # they are commonly used in config files; this matches the default
       # behavior of YAML.load on Psych 4 while remaining safe on older Psych.
-      from_hash(YAML.safe_load(IO.read(filename), permitted_classes: [Symbol], aliases: false))
+      from_hash(
+        YAML.safe_load(IO.read(filename), permitted_classes: [Symbol], aliases: false),
+        atomic: atomic
+      )
     end
 
     # Parses valid JSON structure into Ruby
     #
     # === Parameters
     # filename<String>:: A filename to read from
-    def from_json(filename)
+    def from_json(filename, options = nil, **kwargs)
+      atomic = atomic_options?(options, **kwargs)
       require "json" unless defined?(JSON)
-      from_hash(JSON.parse(IO.read(filename)))
+      from_hash(JSON.parse(IO.read(filename)), atomic: atomic)
     end
 
-    def from_toml(filename)
+    def from_toml(filename, options = nil, **kwargs)
+      atomic = atomic_options?(options, **kwargs)
       require "tomlrb" unless defined?(Tomlrb)
-      from_hash(Tomlrb.parse(IO.read(filename), symbolize_keys: true))
+      from_hash(Tomlrb.parse(IO.read(filename), symbolize_keys: true), atomic: atomic)
     end
 
     # Transforms a Hash into method-style configuration syntax to be processed
     #
     # === Parameters
     # hash<Hash>:: A Hash containing configuration
-    def from_hash(hash)
-      apply_nested_hash(hash)
+    def from_hash(hash = nil, options = nil, atomic: nil, transactional: nil, all_or_nothing: nil, **config_values)
+      if hash.nil?
+        hash = config_values unless config_values.empty?
+      elsif !config_values.empty?
+        hash = hash.merge(config_values)
+      end
+      if atomic_options?(
+        options,
+        atomic: atomic,
+        transactional: transactional,
+        all_or_nothing: all_or_nothing
+      )
+        transaction { apply_nested_hash(hash) }
+      else
+        apply_nested_hash(hash)
+      end
     end
 
     # Pass Mixlib::Config.configure() a block, and it will yield itself
     #
     # === Parameters
     # block<Block>:: A block that is called with self.configuration as the argument.
-    def configure(&block)
-      yield(configuration)
+    def configure(options = nil, **kwargs, &block)
+      raise ArgumentError, "configure requires a block" unless block
+
+      if atomic_options?(options, **kwargs)
+        transaction { yield(configuration) }
+      else
+        yield(configuration)
+      end
+    end
+
+    # Applies a block as a single atomic update. If anything raises, every
+    # configuration value changed by the block is restored, including objects
+    # that were obtained through an earlier reference.
+    #
+    # This is opt-in: the ordinary setters and from_hash/merge! behavior remain
+    # unchanged unless an atomic flag is requested.
+    def transaction(&block)
+      raise ArgumentError, "transaction requires a block" unless block
+
+      config_transaction_monitor.synchronize do
+        ConfigTransaction.run(self, &block)
+      end
+    end
+    alias_method :atomically, :transaction
+    alias_method :with_transaction, :transaction
+
+    # Convenience entry points for callers that describe a batch rather than a
+    # file or hash. New methods default to atomic behavior; existing methods
+    # keep their previous non-atomic behavior unless explicitly opted in.
+    def apply_hash(hash = nil, atomic: true, **config_values)
+      from_hash(hash, atomic: atomic, **config_values)
+    end
+    alias_method :apply_batch, :apply_hash
+
+    def apply(hash = nil, atomic: true, **config_values, &block)
+      if block
+        transaction(&block)
+      elsif hash
+        apply_hash(hash, atomic: atomic, **config_values)
+      elsif !config_values.empty?
+        apply_hash(atomic: atomic, **config_values)
+      else
+        raise ArgumentError, "apply requires a hash or a block"
+      end
     end
 
     # Get the value of a config option
@@ -277,20 +345,24 @@ module Mixlib
     #
     # === Returns
     # self
-    def merge!(hash)
-      hash.each do |key, value|
-        if config_contexts.key?(key)
-          # Grab the config context and let internal_get cache it if so desired
-          config_contexts[key].restore(value)
-        elsif config_context_lists.key?(key)
-          restore_context_list(config_context_lists[key], value)
-        elsif config_context_hashes.key?(key)
-          restore_context_hash(config_context_hashes[key], value)
-        else
-          configuration[key] = value
-        end
+    def merge!(hash = nil, options = nil, atomic: nil, transactional: nil, all_or_nothing: nil, **config_values)
+      if hash.nil?
+        hash = config_values unless config_values.empty?
+      elsif !config_values.empty?
+        hash = hash.merge(config_values)
       end
-      self
+      if atomic_options?(
+        options,
+        atomic: atomic,
+        transactional: transactional,
+        all_or_nothing: all_or_nothing
+      )
+        transaction do
+          merge_without_transaction(hash)
+        end
+      else
+        merge_without_transaction(hash)
+      end
     end
 
     # Return the set of config hash keys.
@@ -402,6 +474,7 @@ module Mixlib
         context = Class.new
         context.extend(::Mixlib::Config)
         context.config_parent = self
+        context.instance_variable_set(:@mixlib_config_path_prefix, symbol)
         config_contexts[symbol] = context
         define_attr_accessor_methods(symbol)
       end
@@ -562,21 +635,85 @@ module Mixlib
     # hash<Hash>:: The hash to apply to the config object
     def apply_nested_hash(hash)
       hash.each do |k, v|
-        if v.is_a?(Hash) && internal_get(k.to_sym).is_a?(Hash)
-          # If it is a plain config key (not a context) and the value is a Hash, plain merge the Hashes.
-          internal_set(k.to_sym, internal_get(k.to_sym).merge(v))
-        elsif v.is_a? Hash
-          # If loading from hash, and we reference a context that doesn't exist
-          # and warning/strict is off, we need to create the config context that we expected to be here.
-          context = internal_get(k.to_sym) || config_context(k.to_sym)
-          context.apply_nested_hash(v)
-        else
-          internal_set(k.to_sym, v)
+        ConfigTransaction.with_path(config_path_for(k.to_sym)) do
+          if v.is_a?(Hash) && internal_get(k.to_sym).is_a?(Hash)
+            # If it is a plain config key (not a context) and the value is a Hash, plain merge the Hashes.
+            internal_set(k.to_sym, internal_get(k.to_sym).merge(v))
+          elsif v.is_a? Hash
+            # If loading from hash, and we reference a context that doesn't exist
+            # and warning/strict is off, we need to create the config context that we expected to be here.
+            context = internal_get(k.to_sym) || config_context(k.to_sym)
+            context.apply_nested_hash(v)
+          else
+            internal_set(k.to_sym, v)
+          end
         end
       end
     end
 
     private
+
+    def merge_without_transaction(hash)
+      hash.each do |key, value|
+        if config_contexts.key?(key)
+          # Grab the config context and let internal_get cache it if so desired
+          config_contexts[key].restore(value)
+        elsif config_context_lists.key?(key)
+          restore_context_list(config_context_lists[key], value)
+        elsif config_context_hashes.key?(key)
+          restore_context_hash(config_context_hashes[key], value)
+        else
+          configuration[key] = value
+        end
+      end
+      self
+    end
+
+    def atomic_options?(options = nil, **kwargs)
+      values = [
+        kwargs[:atomic],
+        kwargs[:transactional],
+        kwargs[:all_or_nothing],
+        kwargs["atomic"],
+        kwargs["transactional"],
+        kwargs["all_or_nothing"],
+      ]
+
+      case options
+      when Hash
+        values.concat(options.values_at(
+          :atomic,
+          :transactional,
+          :all_or_nothing,
+          "atomic",
+          "transactional",
+          "all_or_nothing"
+        ))
+      when true, :atomic, :transactional, :all_or_nothing
+        values << true
+      end
+
+      values.any? { |value| value && value != false }
+    end
+
+    def config_transaction_monitor
+      root = self
+      root = root.config_parent while root.respond_to?(:config_parent) && root.config_parent
+      root.instance_variable_get(:@mixlib_config_transaction_monitor) ||
+        root.instance_variable_set(:@mixlib_config_transaction_monitor, Monitor.new)
+    end
+
+    def config_path_for(symbol)
+      segments = []
+      node = self
+      while node.respond_to?(:config_parent) && node.config_parent
+        prefix = node.instance_variable_get(:@mixlib_config_path_prefix)
+        segments.unshift(prefix) if prefix
+        node = node.config_parent
+      end
+      segments << symbol
+      ConfigPath.new(segments)
+    end
 
     # Given a (nested) Hash, turn it into a single top-level hash using dots as
     # nesting notation. This allows for direction translation into method-style
@@ -606,6 +743,16 @@ module Mixlib
     # value<Object>:: Value to be set in config hash
     #
     def internal_set(symbol, value)
+      if ConfigTransaction.active?
+        ConfigTransaction.with_path(config_path_for(symbol)) do
+          perform_internal_set(symbol, value)
+        end
+      else
+        perform_internal_set(symbol, value)
+      end
+    end
+
+    def perform_internal_set(symbol, value)
       if configurables.key?(symbol)
         configurables[symbol].set(configuration, value)
       elsif config_contexts.key?(symbol)
@@ -683,7 +830,8 @@ module Mixlib
       # Adds a single new context to the list
       meta.send :define_method, singular_symbol do |&block|
         context_list_details = config_context_lists[plural_symbol]
-        new_context = define_context(context_list_details[:definition_blocks])
+        path_prefix = "#{plural_symbol}[#{context_list_details[:values].length}]"
+        new_context = define_context(context_list_details[:definition_blocks], path_prefix)
         context_list_details[:values] << new_context
         # If the block expects no arguments, then instance_eval
         if block.arity == 0
@@ -707,7 +855,8 @@ module Mixlib
         context = if context_hash_details[:values].key? key
                     context_hash_details[:values][key]
                   else
-                    new_context = define_context(context_hash_details[:definition_blocks])
+                    path_prefix = "#{plural_symbol}[#{key.inspect}]"
+                    new_context = define_context(context_hash_details[:definition_blocks], path_prefix)
                     context_hash_details[:values][key] = new_context
                     new_context
                   end
@@ -721,8 +870,9 @@ module Mixlib
     end
 
     def restore_context_list(meta, values)
-      meta[:values] = values.map do |val|
-        context = define_context(meta[:definition_blocks])
+      meta[:values] = values.each_with_index.map do |val, index|
+        path_prefix = context_list_path_prefix(meta, index)
+        context = define_context(meta[:definition_blocks], path_prefix)
         context.restore(val)
         context
       end
@@ -731,16 +881,27 @@ module Mixlib
     def restore_context_hash(meta, values)
       meta[:values] = {}
       values.each do |vkey, val|
-        context = define_context(meta[:definition_blocks])
+        context = define_context(meta[:definition_blocks], context_hash_path_prefix(meta, vkey))
         context.restore(val)
         meta[:values][vkey] = context
       end
     end
 
-    def define_context(definition_blocks)
+    def context_list_path_prefix(meta, index)
+      plural_symbol = config_context_lists.key(meta)
+      plural_symbol ? "#{plural_symbol}[#{index}]" : index
+    end
+
+    def context_hash_path_prefix(meta, key)
+      plural_symbol = config_context_hashes.key(meta)
+      plural_symbol ? "#{plural_symbol}[#{key.inspect}]" : key
+    end
+
+    def define_context(definition_blocks, path_prefix = nil)
       context = Class.new
       context.extend(::Mixlib::Config)
       context.config_parent = self
+      context.instance_variable_set(:@mixlib_config_path_prefix, path_prefix) if path_prefix
       definition_blocks.each do |block|
         context.instance_eval(&block)
       end
