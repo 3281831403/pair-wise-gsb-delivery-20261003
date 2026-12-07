@@ -10,6 +10,7 @@ import time
 import warnings
 import threading
 import multiprocessing as mp
+from copy import deepcopy
 from typing import Any
 
 from .process_executor import ProcessPoolExecutor, EXTRA_QUEUED_CALLS
@@ -45,6 +46,21 @@ def _get_next_executor_id():
         executor_id = _next_executor_id
         _next_executor_id += 1
         return executor_id
+
+
+def _freeze_executor_kwargs(kwargs):
+    """Return a private snapshot of the mutable executor configuration.
+
+    The reusable executor keeps the configuration it was created with so that
+    it can be compared with later requests. Mutable objects such as
+    ``initargs`` and ``env`` must not be shared with the caller: otherwise,
+    mutating them between two calls would silently change the initialization
+    parameters of an already created pool and corrupt the reuse decision.
+
+    Callables (e.g. the ``initializer``) and the ``context`` are copied by
+    reference by :func:`copy.deepcopy`, which keeps their identity.
+    """
+    return {key: deepcopy(value) for key, value in kwargs.items()}
 
 
 def get_reusable_executor(
@@ -185,11 +201,15 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
             is_reused = False
             mp.util.debug(f"Create a executor with max_workers={max_workers}.")
             executor_id = _get_next_executor_id()
-            _executor_storage.executor_kwargs = kwargs
+            # Snapshot mutable configuration so that later mutations of the
+            # caller's objects cannot change the parameters this pool will use
+            # when spawning new workers, nor the reuse comparison below.
+            frozen_kwargs = _freeze_executor_kwargs(kwargs)
+            _executor_storage.executor_kwargs = frozen_kwargs
             _executor_storage.executor = executor = cls(
                 max_workers=max_workers,
                 executor_id=executor_id,
-                **kwargs,
+                **frozen_kwargs,
             )
         else:
             if reuse == "auto":

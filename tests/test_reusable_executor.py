@@ -139,6 +139,19 @@ def do_nothing(arg):
     return True
 
 
+def _set_initializer_state(value):
+    """Module-level initializer so that it can be pickled to the workers."""
+    import loky
+
+    loky._initializer_state = value
+
+
+def _get_initializer_state():
+    import loky
+
+    return getattr(loky, "_initializer_state", "uninitialized")
+
+
 class CrashAtPickle:
     """Bad object that triggers a segfault at pickling time."""
 
@@ -1150,6 +1163,167 @@ class TestGetReusableExecutor(ReusableExecutorMixin):
                 os.environ["LOKY_MAX_CPU_COUNT"] = original_n_cpus
 
 
+class TestReusableExecutorConfigSnapshot:
+    """The reusable executor must own a private snapshot of its configuration.
+
+    These tests do not spawn any worker: the real executor constructor is
+    replaced with a lightweight fake so that the full reuse / re-creation
+    logic of :meth:`_ReusablePoolExecutor.get_reusable_executor` can be
+    exercised without relying on inter-process communication primitives.
+    """
+
+    class _FakeFlags:
+        broken = None
+        shutdown = None
+
+    class _FakeExecutor:
+        def __init__(self, max_workers=None, executor_id=0, **kwargs):
+            self._max_workers = max_workers
+            self.executor_id = executor_id
+            self.queue_size = max_workers
+            self._flags = TestReusableExecutorConfigSnapshot._FakeFlags()
+            self.init_kwargs = kwargs
+            self.shutdown_calls = []
+
+        def shutdown(self, wait=True, kill_workers=False):
+            self.shutdown_calls.append((wait, kill_workers))
+
+        def _resize(self, max_workers):
+            self._max_workers = max_workers
+
+    @pytest.fixture(autouse=True)
+    def fake_executor(self, monkeypatch):
+        monkeypatch.setattr(
+            _ReusablePoolExecutor, "__init__", self._FakeExecutor.__init__
+        )
+        monkeypatch.setattr(
+            _ReusablePoolExecutor, "shutdown", self._FakeExecutor.shutdown
+        )
+        # _executor_storage is thread-local: make sure every test starts clean.
+        from loky.reusable_executor import _executor_storage
+
+        _executor_storage.executor = None
+        _executor_storage.executor_kwargs = None
+        yield
+        _executor_storage.executor = None
+        _executor_storage.executor_kwargs = None
+
+    def _get(self, **kwargs):
+        kwargs.setdefault("max_workers", 2)
+        return _ReusablePoolExecutor.get_reusable_executor(**kwargs)
+
+    def test_snapshot_is_independent_of_caller_mutation(self):
+        initargs = (["A"],)
+        env = {"OUTER": {"INNER": "a"}}
+        executor, reused = self._get(
+            initializer=_set_initializer_state, initargs=initargs, env=env
+        )
+        assert reused is False
+
+        from loky.reusable_executor import _executor_storage
+
+        stored = _executor_storage.executor_kwargs
+        # The pool must not share the caller's mutable objects.
+        assert stored["initargs"] is not initargs
+        assert stored["initargs"][0] is not initargs[0]
+        assert stored["env"] is not env
+        assert stored["env"]["OUTER"] is not env["OUTER"]
+        assert executor.init_kwargs["initargs"] is stored["initargs"]
+        assert executor.init_kwargs["env"] is stored["env"]
+
+        # Mutating the caller's objects after the pool was created must not
+        # change the configuration the existing pool is committed to.
+        initargs[0].append("B")
+        env["OUTER"]["INNER"] = "b"
+        assert stored["initargs"] == (["A"],)
+        assert stored["env"] == {"OUTER": {"INNER": "a"}}
+
+    def test_mutation_then_recreate_keeps_generations_apart(self):
+        # First generation: configuration A, no job submitted yet.
+        initargs = (["A"],)
+        old_executor, reused = self._get(
+            initializer=_set_initializer_state, initargs=initargs
+        )
+        assert reused is False
+
+        # The caller mutates the same list in place before the next round.
+        initargs[0].append("B")
+        new_executor, reused = self._get(
+            initializer=_set_initializer_state, initargs=initargs
+        )
+
+        # The change must be detected (no accidental reuse) and a new pool
+        # created with B while the old pool keeps A.
+        assert reused is False
+        assert new_executor is not old_executor
+        assert new_executor.init_kwargs["initargs"] == (["A", "B"],)
+        assert old_executor.init_kwargs["initargs"] == (["A"],)
+        assert old_executor.shutdown_calls  # the old pool was shut down
+
+        # A fresh, independent configuration identical to B reuses the new
+        # (B) generation, even though it is a different object.
+        independent = (["A", "B"],)
+        third_executor, reused = self._get(
+            initializer=_set_initializer_state, initargs=independent
+        )
+        assert reused is True
+        assert third_executor is new_executor
+
+    def test_initializer_callable_keeps_identity(self):
+        executor, _ = self._get(
+            initializer=_set_initializer_state, initargs=(["A"],)
+        )
+        assert executor.init_kwargs["initializer"] is _set_initializer_state
+
+        from loky.reusable_executor import _executor_storage
+
+        assert (
+            _executor_storage.executor_kwargs["initializer"]
+            is _set_initializer_state
+        )
+
+    def test_env_value_change_triggers_recreation(self):
+        env = {"PLAIN": "one"}
+        old_executor, reused = self._get(env=env)
+        assert reused is False
+
+        # Only a plain environment value changes: a new generation is needed.
+        env["PLAIN"] = "two"
+        new_executor, reused = self._get(env=env)
+        assert reused is False
+        assert new_executor is not old_executor
+        assert new_executor.init_kwargs["env"] == {"PLAIN": "two"}
+        assert old_executor.init_kwargs["env"] == {"PLAIN": "one"}
+
+    def test_unchanged_nested_content_is_reused(self):
+        initargs = (["A", {"K": ["V"]}],)
+        env = {"OUTER": {"INNER": "a"}}
+        executor, reused = self._get(initargs=initargs, env=env)
+        assert reused is False
+
+        # A separate object with identical nested content must be reused.
+        same_executor, reused = self._get(
+            initargs=(["A", {"K": ["V"]}],),
+            env={"OUTER": {"INNER": "a"}},
+        )
+        assert reused is True
+        assert same_executor is executor
+
+    def test_explicit_reuse_true_unchanged(self):
+        executor, reused = self._get(
+            initargs=(["A"],), env={"K": "V"}
+        )
+        assert reused is False
+
+        # Explicit reuse=True must keep reusing the existing pool even if the
+        # caller passes different configuration values.
+        reused_executor, reused = self._get(
+            reuse=True, initargs=(["B"],), env={"K": "W"}
+        )
+        assert reused is True
+        assert reused_executor is executor
+
+
 class TestExecutorInitializer(ReusableExecutorMixin):
     def _initializer(self, x):
         loky._initialized_state = x
@@ -1181,6 +1355,45 @@ class TestExecutorInitializer(ReusableExecutorMixin):
         executor = get_reusable_executor(max_workers=4)
         for x in executor.map(self._test_initializer, delay=0.1):
             assert x == "uninitialized"
+
+    def test_reusable_initializer_snapshot_survives_in_place_mutation(self):
+        # The configuration promised to a pool must be frozen at creation time.
+        # Mutating the caller's mutable ``initargs`` afterwards must not change
+        # the parameters an existing pool uses when spawning new workers, while
+        # a later call with the mutated configuration creates a new generation.
+        initargs = (["A"],)
+        old_executor = get_reusable_executor(
+            max_workers=1,
+            initializer=_set_initializer_state,
+            initargs=initargs,
+        )
+        # No job submitted yet: no worker has been spawned at this point.
+        assert old_executor._executor_manager_thread is None
+
+        # The caller reuses and mutates the very same list for the next round.
+        initargs[0].append("B")
+        new_executor = get_reusable_executor(
+            max_workers=1,
+            initializer=_set_initializer_state,
+            initargs=initargs,
+        )
+        assert new_executor is not old_executor
+
+        # The new pool initializes its workers with B.
+        result_b = new_executor.submit(_get_initializer_state).result()
+        assert result_b == ["A", "B"]
+
+        # The old pool, which never started a worker, still initializes newly
+        # spawned workers with the configuration it was promised (A).
+        assert old_executor.submit(_get_initializer_state).result() == ["A"]
+
+        # An independent configuration identical to B reuses the B generation.
+        reused_executor = get_reusable_executor(
+            max_workers=1,
+            initializer=_set_initializer_state,
+            initargs=(["A", "B"],),
+        )
+        assert reused_executor is new_executor
 
     # XXX: not sure if #369 has been fixed or not. Let's not make it XFAIL
     # for now to see if it is still flaky on CI.
