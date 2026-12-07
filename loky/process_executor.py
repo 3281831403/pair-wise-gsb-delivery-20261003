@@ -642,6 +642,23 @@ class _ExecutorManagerThread(threading.Thread):
         # of new processes or shut down
         self.processes_management_lock = executor._processes_management_lock
 
+        # Number of workers requested to stop in order to honor a smaller
+        # max_workers value but whose shutdown has not been acknowledged by
+        # the worker yet. Acknowledgement happens when the worker sends its
+        # PID back through the result queue.
+        self.n_pending_shutdown = 0
+
+        # Number of resize shutdowns already translated into a None sentinel
+        # pushed on the call_queue but not acknowledged yet. Sentinels that
+        # have been queued cannot be withdrawn anymore, only pending requests
+        # without a sentinel can be canceled when max_workers grows again.
+        self.n_sentinels_sent = 0
+
+        # Total number of workers that effectively exited to honor a shrink
+        # request, either after receiving a sentinel or after timing out while
+        # a shutdown was pending.
+        self.n_resized_workers = 0
+
         # Long-running executors can recycle workers many times over their
         # lifetime; the user only needs to hear about it once.
         self.recycling_warned = False
@@ -678,6 +695,7 @@ class _ExecutorManagerThread(threading.Thread):
 
     def _run_loop(self):
         while True:
+            self.adjust_process_count()
             self.add_call_item_to_queue()
 
             result_item, is_broken, bpe = self.wait_result_broken_or_wakeup()
@@ -712,30 +730,93 @@ class _ExecutorManagerThread(threading.Thread):
     def add_call_item_to_queue(self):
         # Fills call_queue with _WorkItems from pending_work_items.
         # This function never blocks.
+        executor = self.executor_reference()
+        if executor is not None:
+            target_workers = executor._max_workers
+        else:
+            target_workers = len(self.processes)
         while True:
             if self.call_queue.full():
+                return
+            # After max_workers has been lowered, queued items must wait until
+            # the number of items actually running fits within the new target.
+            if len(self.running_work_items) >= target_workers:
                 return
             try:
                 work_id = self.work_ids_queue.get(block=False)
             except queue.Empty:
                 return
-            else:
-                work_item = self.pending_work_items[work_id]
+            work_item = self.pending_work_items.get(work_id)
+            if work_item is None:
+                # The item can already be gone if it was cancelled elsewhere.
+                continue
 
-                if work_item.future.set_running_or_notify_cancel():
-                    self.running_work_items += [work_id]
-                    self.call_queue.put(
-                        _CallItem(
-                            work_id,
-                            work_item.fn,
-                            work_item.args,
-                            work_item.kwargs,
-                        ),
-                        block=True,
-                    )
-                else:
-                    del self.pending_work_items[work_id]
-                    continue
+            if work_item.future.set_running_or_notify_cancel():
+                self.running_work_items += [work_id]
+                self.call_queue.put(
+                    _CallItem(
+                        work_id,
+                        work_item.fn,
+                        work_item.args,
+                        work_item.kwargs,
+                    ),
+                    block=True,
+                )
+            else:
+                del self.pending_work_items[work_id]
+                continue
+
+    def adjust_process_count(self):
+        # Reconcile the pool of worker processes with the executor target
+        # concurrency (executor._max_workers). This never blocks: shrinking the
+        # pool only schedules the shutdown of idle workers while the already
+        # running items keep producing their results.
+        executor = self.executor_reference()
+        if (
+            executor is None
+            or executor._flags.shutdown
+            or executor._flags.broken
+        ):
+            return
+
+        target_workers = executor._max_workers
+        with self.processes_management_lock:
+            n_processes = len(self.processes)
+
+            # Workers currently busy cannot be stopped until they finish their
+            # current item. The excess workers that are actually idle are the
+            # only ones a sentinel can be sent to right now.
+            n_idle_workers = n_processes - len(self.running_work_items)
+            n_excess = n_processes - target_workers
+
+            # Number of workers that still have to stop for the pool to reach
+            # the target. It can only shrink the pool, never drop below the
+            # requests already turned into a sentinel: those cannot be
+            # withdrawn anymore.
+            desired_pending = max(0, n_excess)
+            cancellable = self.n_pending_shutdown - self.n_sentinels_sent
+            if desired_pending > self.n_pending_shutdown:
+                self.n_pending_shutdown = desired_pending
+            elif desired_pending < self.n_pending_shutdown:
+                self.n_pending_shutdown -= min(
+                    cancellable,
+                    self.n_pending_shutdown - desired_pending,
+                )
+
+            n_sentinels_to_send = min(
+                self.n_pending_shutdown - self.n_sentinels_sent, n_idle_workers
+            )
+            for _ in range(n_sentinels_to_send):
+                try:
+                    self.call_queue.put_nowait(None)
+                except queue.Full:
+                    # The manager loop runs again on the next wakeup or result
+                    # and will retry sending the remaining sentinels then.
+                    break
+                self.n_sentinels_sent += 1
+
+            if n_processes < target_workers:
+                executor._adjust_process_count()
 
     def wait_result_broken_or_wakeup(self):
         # Wait for a result to be ready in the result_queue while checking
@@ -824,6 +905,7 @@ class _ExecutorManagerThread(threading.Thread):
             # Clean shutdown of a worker using its PID, either on request
             # by the executor.shutdown method or by the timeout of the worker
             # itself: we should not mark the executor as broken.
+            worker_was_resized = self.n_pending_shutdown > 0
             with self.processes_management_lock:
                 p = self.processes.pop(result_item, None)
 
@@ -835,6 +917,15 @@ class _ExecutorManagerThread(threading.Thread):
                 )
                 p.join()
                 del p
+
+            # Acknowledge the resize-driven shutdown. A worker that times out
+            # while a shutdown was still pending also fulfills that pending
+            # request: no extra sentinel needs to be sent for it.
+            if worker_was_resized:
+                self.n_pending_shutdown -= 1
+                if self.n_sentinels_sent:
+                    self.n_sentinels_sent -= 1
+                self.n_resized_workers += 1
 
             # Make sure the executor have the right number of worker, even if a
             # worker timeout while some jobs were submitted. If some work is
@@ -1151,9 +1242,64 @@ class ShutdownExecutorError(RuntimeError):
     """
 
 
+def _validate_max_workers(max_workers):
+    if not isinstance(max_workers, int) or isinstance(max_workers, bool):
+        raise TypeError("max_workers must be an integer")
+    if max_workers <= 0:
+        raise ValueError("max_workers must be greater than 0")
+
+
 class ProcessPoolExecutor(Executor):
 
     _at_exit = None
+
+    @property
+    def max_workers(self):
+        """Target number of worker processes currently in effect."""
+        return self._max_workers
+
+    @max_workers.setter
+    def max_workers(self, max_workers):
+        """Dynamically change the target number of worker processes.
+
+        The new target is applied immediately: the call never waits for
+        running tasks or for worker processes to exit. When the target grows,
+        new workers are spawned up to the target and shutdown requests that
+        have not been sent to a worker yet are withdrawn. When it shrinks,
+        already running items keep producing their results and idle workers
+        are progressively retired until the number of running items fits the
+        new target; queued items are not dispatched before that.
+        """
+        _validate_max_workers(max_workers)
+        if sys.platform == "win32" and max_workers > _MAX_WINDOWS_WORKERS:
+            warnings.warn(
+                f"On Windows, max_workers cannot exceed {_MAX_WINDOWS_WORKERS} "
+                "due to limitations of the operating system."
+            )
+            max_workers = _MAX_WINDOWS_WORKERS
+
+        self._max_workers = max_workers
+        thread_wakeup = self._executor_manager_thread_wakeup
+        if thread_wakeup is not None:
+            # Wake up the manager thread so the pool is reconciled promptly.
+            with self._shutdown_lock:
+                thread_wakeup.wakeup()
+
+    def set_max_workers(self, max_workers):
+        """Non-blocking resize, equivalent to ``self.max_workers = n``."""
+        self.max_workers = max_workers
+
+    @property
+    def n_pending_worker_retirements(self):
+        """Resize shutdowns requested but not yet acknowledged by a worker."""
+        manager = self._executor_manager_thread
+        return manager.n_pending_shutdown if manager is not None else 0
+
+    @property
+    def n_retired_workers(self):
+        """Workers that effectively exited to honor a shrink request."""
+        manager = self._executor_manager_thread
+        return manager.n_resized_workers if manager is not None else 0
 
     def __init__(
         self,
@@ -1193,21 +1339,18 @@ class ProcessPoolExecutor(Executor):
         _check_system_limits()
 
         if max_workers is None:
-            self._max_workers = cpu_count()
+            max_workers = cpu_count()
         else:
-            if max_workers <= 0:
-                raise ValueError("max_workers must be greater than 0")
-            self._max_workers = max_workers
+            _validate_max_workers(max_workers)
 
-        if (
-            sys.platform == "win32"
-            and self._max_workers > _MAX_WINDOWS_WORKERS
-        ):
+        if sys.platform == "win32" and max_workers > _MAX_WINDOWS_WORKERS:
             warnings.warn(
                 f"On Windows, max_workers cannot exceed {_MAX_WINDOWS_WORKERS} "
                 "due to limitations of the operating system."
             )
-            self._max_workers = _MAX_WINDOWS_WORKERS
+            max_workers = _MAX_WINDOWS_WORKERS
+
+        self._max_workers = max_workers
 
         if context is None:
             context = get_context()

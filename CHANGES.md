@@ -1,5 +1,15 @@
 ### 3.8.0 - In development
 
+- ``ProcessPoolExecutor.max_workers`` can now be changed at runtime through
+  a non-blocking property setter (or the ``set_max_workers`` alias). Lowering
+  the target takes effect immediately without waiting for the already running
+  tasks: idle workers are progressively retired and queued items are not
+  dispatched until the number of running items fits the new target. Raising
+  the target withdraws the shutdown requests that have not been sent to a
+  worker yet and only replenishes the workers that already exited. The target
+  and the effective worker retirements stay queryable through
+  ``n_pending_worker_retirements`` and ``n_retired_workers``.
+
 - Fix ``Popen._launch`` on POSIX raising ``UnboundLocalError`` instead of the
   real ``OSError`` when ``os.pipe()`` fails, for instance when the parent process
   runs out of file descriptors (``EMFILE``). (#668)

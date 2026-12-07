@@ -247,15 +247,11 @@ class _ReusablePoolExecutor(ProcessPoolExecutor):
 
         self._wait_job_completion()
 
-        # Some process might have returned due to timeout so check how many
-        # children are still alive. Use the _process_management_lock to
-        # ensure that no process are spawned or timeout during the resize.
-        with self._processes_management_lock:
-            processes = list(self._processes.values())
-            nb_children_alive = sum(p.is_alive() for p in processes)
-            self._max_workers = max_workers
-            for _ in range(max_workers, nb_children_alive):
-                self._call_queue.put(None)
+        # Delegate the actual reconciliation to the non-blocking dynamic
+        # resize mechanism, then wait until the pool matches the target so
+        # that returning from get_reusable_executor keeps its historical
+        # "resized on return" guarantee.
+        self.max_workers = max_workers
         while len(self._processes) > max_workers and not self._flags.broken:
             time.sleep(1e-3)
 
