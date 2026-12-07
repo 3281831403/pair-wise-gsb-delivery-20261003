@@ -28,6 +28,9 @@ module Mustermann
     # @return [Regexp, nil] the regular expression that produced the match, if available
     attr_reader :regexp
 
+    # @return [Object, nil] additional diagnostics recorded while producing the match, if available
+    attr_reader :diagnostics
+
     # @overload initialize(pattern, string, **options)
     #   @param pattern [Mustermann::Pattern] the pattern that produced the match
     #   @param string [String] the string that was matched
@@ -45,7 +48,8 @@ module Mustermann
     # @option options [Regexp] :regexp the regular expression that produced the match
     # @option options [String] :post_match the post match string
     # @option options [String] :pre_match the pre match string
-    def initialize(pattern_or_match, string_or_match = nil, matched: nil, params: nil, post_match: nil, pre_match: nil, captures: nil, named_captures: nil, regexp: nil)
+    # @option options [Object] :diagnostics optional diagnostics recorded while producing the match
+    def initialize(pattern_or_match, string_or_match = nil, matched: nil, params: nil, post_match: nil, pre_match: nil, captures: nil, named_captures: nil, regexp: nil, diagnostics: nil)
       case pattern_or_match
       when Mustermann::Match, MatchData then match = pattern_or_match
       when Mustermann::Pattern          then pattern = pattern_or_match
@@ -67,6 +71,7 @@ module Mustermann
       @captures       = captures       || match&.captures       || @params.values
       @named_captures = named_captures || match&.named_captures || @params
       @matched        = matched        || match&.to_s           || @string
+      @diagnostics    = diagnostics    || (match.diagnostics if match.respond_to? :diagnostics)
 
       unless @regexp = regexp
         @regexp = match.regexp if match.respond_to?(:regexp)
@@ -76,6 +81,63 @@ module Mustermann
 
     # @return [Array<String>] the names of the named captures
     def names = named_captures.keys
+
+    # Returns the boundary selected for each part of a concatenated pattern,
+    # if the match was produced by a concatenation.
+    # @return [Array<Integer>, nil]
+    def boundaries = diagnostics&.[](:boundaries)
+
+    # Returns the offset after each part of a concatenated pattern, if available.
+    # @return [Array<Integer>, nil]
+    def offsets = diagnostics&.[](:offsets)
+
+    # Returns the number of candidate boundaries evaluated while producing the match, if available.
+    # @return [Integer, nil]
+    def attempts = diagnostics&.[](:attempts)
+
+    # Returns the resolution status of a concatenated match, if available.
+    # @return [Symbol, nil]
+    def status = diagnostics&.[](:status)
+
+    # Returns the final boundary selected by a concatenated match, if available.
+    # @return [Integer, nil]
+    def selected_boundary = diagnostics&.[](:selected_boundary)
+    alias_method :boundary, :selected_boundary
+    alias_method :split, :selected_boundary
+
+    # @return [Array<Integer>, nil] offsets between the individual concatenated parts
+    def split_points = diagnostics&.[](:split_points)
+
+    # @return [Integer, nil] the offset after the final concatenated part
+    def final_boundary = diagnostics&.[](:final_boundary)
+    alias_method :offset, :final_boundary
+
+    # @return [Integer] the number of matched characters
+    def matched_length = to_s.size
+
+    # Returns the matches produced by the individual parts of a concatenated pattern,
+    # if available. The +post_match+ of each part corresponds to the boundary chosen
+    # during resolution, not to the first prefix match of that part.
+    # @return [Array<Mustermann::Match>, nil]
+    def parts = diagnostics&.[](:parts)
+
+    # Alias for {#parts}.
+    # @return [Array<Mustermann::Match>, nil]
+    def part_matches = parts
+
+    # @return [Mustermann::Match, nil] the match for the first concatenated part
+    def first_part = parts&.first
+    alias_method :head, :first_part
+
+    # @return [Mustermann::Match, nil] the match for the last concatenated part
+    def last_part = parts&.last
+
+    # Alias for {#diagnostics}.
+    # @return [Object, nil]
+    def trace = diagnostics
+
+    # @return [String, nil] a human readable explanation of how the match was resolved
+    def explanation = diagnostics&.to_s
 
     # @overload [](key)
     #   Access named captures by key.

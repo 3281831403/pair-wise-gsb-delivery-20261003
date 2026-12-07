@@ -110,6 +110,46 @@ about.params("/main/about") # => {"prefix" => "main"}
 
 Patterns of different types can be mixed. The availability of `to_templates` and `expand` depends on the patterns being concatenated.
 
+### Ambiguous Boundaries
+
+Boundary resolution starts with the first prefix match of each part. If that
+leaves the following part without enough input, other legal boundaries are
+tried. This keeps ordinary concatenations unchanged while fixing lazy prefixes
+such as a splat that stop too early. Resolution can be configured per pattern
+or per call:
+
+``` ruby
+prefix = Mustermann.new("/x/*rest")
+suffix = Mustermann.new("/end", uri_decode: false)
+
+pattern = Mustermann::Concat.new(prefix, suffix, backtrack: true)
+pattern.params("/x/end/y/end")                  # => {"rest" => "end/y"}
+pattern.peek_params("/x/end/y/end/more/end")    # => [{"rest" => "end/y"}, 12]
+```
+
+The default `:declared` strategy tries the first match returned by the part and
+then other boundaries without changing the result of unambiguous
+concatenations. Use `strategy: :shortest` or `strategy: :longest` to choose a
+specific boundary rule when several boundaries are legal, or
+`strategy: :off` to restore the old first-match-only behaviour.
+
+The number of attempted boundaries is always bounded. `max_attempts` can
+lower the default bound. If it is exhausted, `resolve` returns a result with
+status `:limit_exceeded`; `peek_match` and friends return `nil`. Pass
+`on_limit: :raise` to raise `Mustermann::Concat::AttemptLimitError` instead.
+
+Diagnostics are recorded while resolving and are available on the returned
+match without resolving again:
+
+``` ruby
+match = pattern.peek_match("/x/end/y/end/more/end")
+match.boundaries       # => [8, 12]
+match.status           # => :matched
+match.post_match       # => "/more/end"
+match.parts.first.post_match # => "/end/more/end"
+match.diagnostics.attempts   # => 12
+```
+
 <a name="-regexp-look-alike"></a>
 ## Regexp Look Alike
 

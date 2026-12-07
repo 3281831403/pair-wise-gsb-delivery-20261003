@@ -132,4 +132,73 @@ describe Mustermann::Concat do
     it { should generate_template("/{foo}") }
     it { should generate_template("{bar}") }
   end
+
+  describe "boundary resolution" do
+    let(:prefix) { Mustermann.new("/x/*rest") }
+    let(:suffix) { Mustermann.new("/end", uri_decode: false) }
+    let(:pattern) { Mustermann::Concat.new(prefix, suffix, backtrack: true) }
+
+    it "resolves ambiguous boundaries by default and can be switched off" do
+      expect(pattern.peek_match("/x/end/y/end").params).to eq("rest" => "end/y")
+      expect(Mustermann::Concat.new(prefix, suffix, strategy: :off).peek_match("/x/end/y/end")).to be_nil
+    end
+
+    it "tries later boundaries and captures from the selected position" do
+      match = pattern.peek_match("/x/end/y/end")
+      expect(match.to_s).to eq("/x/end/y/end")
+      expect(match.params).to eq("rest" => "end/y")
+      expect(match.boundaries).to eq([8, 12])
+      expect(match.status).to eq(:matched)
+      expect(pattern.params("/x/end/y/end")).to eq("rest" => "end/y")
+    end
+
+    it "keeps peek params, post_match and part post_matches on the selected split" do
+      string = "/x/end/y/end/more/end"
+      match  = pattern.peek_match(string)
+      params, size = pattern.peek_params(string)
+
+      expect(match.to_s).to eq("/x/end/y/end")
+      expect(match.post_match).to eq("/more/end")
+      expect(size).to eq(match.to_s.size)
+      expect(params).to eq(match.params)
+      expect(match.parts.first.post_match).to eq("/end/more/end")
+      expect(match.diagnostics.attempts).to be <= match.diagnostics.max_attempts
+    end
+
+    it "chooses deterministically between multiple legal boundaries" do
+      string = "/x/end/y/end/more/end"
+
+      expect(pattern.peek_params(string).first).to eq("rest" => "end/y")
+      expect(Mustermann::Concat.new(prefix, suffix, strategy: :shortest).peek_params(string).first).to eq("rest" => "end/y")
+      expect(Mustermann::Concat.new(prefix, suffix, strategy: :longest).peek_params(string).first).to eq("rest" => "end/y/end/more")
+    end
+
+    it "reports an explicit status when the attempt limit is exhausted" do
+      limited = Mustermann::Concat.new(prefix, suffix, backtrack: true, max_attempts: 1)
+      result  = limited.resolve("/x/end/y/end")
+
+      expect(result.status).to eq(:limit_exceeded)
+      expect(result.limit_exceeded?).to be true
+      expect(result.diagnostics.attempts).to be <= 1
+      expect(limited.peek_match("/x/end/y/end")).to be_nil
+      expect(limited.last_diagnostics.status).to eq(:limit_exceeded)
+    end
+
+    it "returns the same diagnostics for the same request without resolving again" do
+      pattern.peek_match("/x/end/y/end")
+      diagnostics = pattern.last_diagnostics
+
+      expect(pattern.diagnostics_for("/x/end/y/end")).to equal(diagnostics)
+      expect(pattern.last_diagnostics.attempts).to eq(diagnostics.attempts)
+    end
+
+    it "supports resolution options given to the matching call" do
+      expect(pattern.peek_match("/x/end/y/end", strategy: :longest).params).to eq("rest" => "end/y")
+    end
+
+    it "raises only when configured to do so" do
+      limited = Mustermann::Concat.new(prefix, suffix, backtrack: true, max_attempts: 1, on_limit: :raise)
+      expect { limited.peek_match("/x/end/y/end") }.to raise_error(Mustermann::Concat::AttemptLimitError)
+    end
+  end
 end
