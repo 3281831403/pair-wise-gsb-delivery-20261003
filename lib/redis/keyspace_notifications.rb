@@ -56,4 +56,5 @@ end
 require "redis/keyspace_notifications/channels"
 require "redis/keyspace_notifications/notification"
 require "redis/keyspace_notifications/parser"
+require "redis/keyspace_notifications/archive"
 require "redis/keyspace_notifications/manager"

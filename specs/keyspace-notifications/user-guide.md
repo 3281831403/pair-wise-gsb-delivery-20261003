@@ -89,6 +89,7 @@ lib/redis/keyspace_notifications/
   channels.rb        # channel/pattern builders for all six families
   notification.rb    # Notification value object (family, db, event, key, subkeys, ...)
   parser.rb          # binary-safe (channel, payload) -> Notification parser
+  archive.rb         # optional Archive: evidence-based correlation + traceable results
   manager.rb         # standalone manager: own connection + listener thread + handlers
 
 cluster/lib/redis/cluster/keyspace_notifications.rb   # cluster manager: all-primaries fan-out
@@ -230,6 +231,55 @@ end
   `channel`, `payload`, `pattern`, plus `subkey` and `subkey_family?`. `key`/`subkeys` are
   BINARY-encoded (keys are bytes on the wire); `force_encoding("UTF-8")` if you know better.
 
+### 5.1 Optional archival and evidence-based correlation
+
+A monitor watching **both** keyspace and keyevent channels can see one underlying update more than
+once: the keyspace channel carries the event in the payload while the keyevent channel carries the
+key, so the same update arrives under two different wire shapes. A separate, equally real situation
+is the same key changing twice in a row, producing two notifications whose text happens to match.
+Because the transport supplies **no stable sequence number**, equal text and proximity in time are
+not evidence that two observations are one update. `Redis::KeyspaceNotifications::Archive` is an
+optional, connectionless sink that keeps the two cases honestly separated. It changes nothing about
+normal delivery — keep your existing per-subscription callbacks and hand each parsed notification
+to the archive as well:
+
+```ruby
+archive = Redis::KeyspaceNotifications::Archive.new
+
+redis.psubscribe(...) do |on|
+  on.pmessage do |matched, channel, payload|
+    n = Redis::KeyspaceNotifications::Parser.parse(channel, payload, pattern: matched)
+    next if n.nil?
+
+    # `delivery` is an OUT-OF-BAND token only an upstream that knows two messages
+    # are one delivery can supply (e.g. a proxy/header that marks a fan-out).
+    archive.record(n, delivery: correlation_token, declarations: [matched])
+  end
+end
+```
+
+- `record(notification, delivery: nil, declarations: nil)` files one `Notification`. `record_message`
+  is the parse-then-record convenience for a raw `(channel, payload)` pair (non-notification channels
+  return `nil`). `declarations:` defaults to the notification's own `pattern` and records which
+  subscribed declarations matched.
+- Correlation requires **explicit evidence**: observations carrying the same non-nil `delivery`
+  token in the same round are grouped into one `Archive::Entry` flagged `correlated?`, and the entry's
+  `evidence` hash records the token, the basis (`:shared_delivery_token`) and the observation
+  sequences it ties together. An observation with no token (`status: :unconfirmed`) or a token with no
+  sibling (`status: :marked`) is never merged on textual grounds; it stays its own entry whose
+  `correlation_unknown?` is true, so a later identical-looking record is preserved as an independent
+  observation that cannot be confirmed — nor denied — to be the same update.
+- **Rounds model a delivery context.** Call `archive.begin_round` when a connection is (re-)made.
+  Correlation tokens are scoped to a round, so after a reconnect an observation that reuses an old
+  token cannot merge against evidence from the dead connection (there is no shared source across the
+  boundary). Previous rounds are retained: `entries(round)`, `rounds` and `all_entries` keep each
+  separated result independently traceable.
+- Counts: `observation_count` counts every parsed notification (including both members of a
+  correlated pair); `entry_count` counts distinct results; `confirmed_update_count` counts only
+  evidence-backed correlated entries.
+- Keys and tokens use the same BINARY semantics as the rest of the layer — a key containing raw
+  delimiter bytes is treated purely as bytes; the archive never re-parses or splits a key.
+
 ## 6. Cluster — why a manager is required, not optional
 
 In a cluster, keyspace notifications are **node-local**: each node publishes events only for keys
@@ -314,6 +364,10 @@ How it works:
 - `test/redis/keyspace_notifications/*` — pure unit tests for builders/parser/value object, plus
   manager dispatch/lifecycle tests driven by real server-emitted notifications (key writes with
   `notify-keyspace-events` enabled — nothing is ever published to notification channels manually).
+- `test/redis/keyspace_notifications/archive_test.rb` — connectionless unit tests for the Archive;
+  notifications are parsed locally from legal wire shapes (no server), covering explicit-token
+  correlation, the unconfirmed duplicate-looking record, binary keys, and round isolation across a
+  reconnect.
 - `test/redis/keyspace_notifications_test.rb` — end-to-end against real server events; subkey
   cases are gated `target_version("8.8")` and need the `KEASTIV` flags.
 - `cluster/test/keyspace_notifications_test.rb` — fan-out proof (events from every primary),

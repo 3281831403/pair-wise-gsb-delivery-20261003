@@ -1,3 +1,16 @@
+# Unreleased
+
+## New features
+
+- Add `Redis::KeyspaceNotifications::Archive`, an optional, connectionless sink for parsed
+  keyspace/keyevent notifications. It records the family and matched declarations of each
+  observation and correlates two differently-shaped notifications into one update only when an
+  upstream explicitly marks them as a shared delivery (a `delivery:` token within the same
+  connection round); an identical-looking record without that corroboration stays an independent,
+  `correlation_unknown?` observation, so legal repeated updates are never deduplicated by text or
+  timing. `begin_round` scopes evidence to a connection context, so post-reconnect notifications
+  never reuse stale confirmation basis and each round's results remain independently traceable.
+
 # 6.1.1
 
 ## Bug fixes

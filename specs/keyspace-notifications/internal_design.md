@@ -53,6 +53,7 @@ lib/redis/keyspace_notifications.rb              namespace, ParseError, Redis#ke
 lib/redis/keyspace_notifications/channels.rb     channel/pattern builders (pure functions)
 lib/redis/keyspace_notifications/parser.rb       wire-format parser (pure functions)
 lib/redis/keyspace_notifications/notification.rb deep-frozen value object
+lib/redis/keyspace_notifications/archive.rb      optional Archive: evidence-based correlation (pure, no socket)
 lib/redis/keyspace_notifications/manager.rb      standalone manager (1 connection, 1 thread)
 
 cluster/lib/redis/cluster/keyspace_notifications.rb               cluster manager (fan-out)
@@ -138,6 +139,41 @@ a documented comparison rule.
 events flow through old client versions untouched. The cost is no compile-time typo
 protection on event names; the benefit is zero forced-upgrade coupling to the server's
 event vocabulary.
+
+### 3.4 Archive — optional, evidence-based correlation (no socket)
+
+`Archive` is a Layer-1 sink the application feeds already-parsed `Notification`s to; it
+owns no connection and changes nothing about the per-subscription callbacks, which keep
+working exactly as before. It exists to answer two questions a monitor that subscribes to
+both classic families faces: *which family/declarations did this arrive as*, and *do two
+observations describe the same update?*
+
+The second question has no transport-level answer — pub/sub carries no sequence number, and
+the same key legitimately changes twice. The design therefore makes correlation depend on
+**explicit, out-of-band evidence only**:
+
+- The sole correlation axis is a caller-supplied non-nil `delivery` token that an upstream
+  which genuinely knows two messages are one delivery (a proxy that fans the keyspace and
+  keyevent shapes out, for example) attaches. Observations sharing a token within a round
+  merge into one `Entry` (`:correlated`); the entry's `evidence` records the token, the basis
+  and the observation sequences, so the grouping is auditable rather than implicit.
+- Identical text and close timing are deliberately never a merge key. An observation with no
+  token stays `:unconfirmed`; one carrying a token that finds no sibling in the round stays
+  `:marked`. Both keep `correlation_unknown?` true and remain independent entries — a later,
+  identical-looking record is preserved as its own observation that cannot be confirmed (nor
+  denied) to be the same update, so a legal second update is never silently deduplicated away.
+- **Rounds are the evidence boundary.** A round is one connected delivery context;
+  `begin_round` (called on connect/reconnect) starts a fresh token map. Tokens do not cross
+  rounds: after a reconnect there is no shared source, so stale confirmation evidence can
+  never merge a new observation. Each round's entries are retained and queryable on their own,
+  keeping the separated results independently traceable.
+
+The Archive reuses the layer's BINARY semantics rather than touching key bytes: it stores the
+parsed `Notification` as-is, so a key containing raw delimiter bytes (`:`, `|`, `,`, `\n`)
+needs no special handling — parsing stayed in `Parser`, where the binary-safe grammar lives.
+Returned `Entry`/`Observation` objects are frozen snapshots (the archive keeps a mutable
+accumulator internally), mirroring `Notification`'s immutability contract; counts separate raw
+`observation_count` from `entry_count` and evidence-backed `confirmed_update_count`.
 
 ## 4. Standalone manager
 
