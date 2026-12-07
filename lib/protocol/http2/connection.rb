@@ -19,6 +19,9 @@ module Protocol
 		class Connection
 			include FlowControlled
 			
+			# The default limit for the number of priority updates retained for idle streams.
+			DEFAULT_PENDING_PRIORITY_UPDATES_LIMIT = 16
+			
 			# Initialize a new HTTP/2 connection.
 			# @parameter framer [Framer] The frame handler for reading/writing HTTP/2 frames.
 			# @parameter local_stream_id [Integer] The starting stream ID for locally-initiated streams.
@@ -49,6 +52,10 @@ module Protocol
 				
 				# The lowest Last-Stream-ID received in a GOAWAY frame, or nil if no GOAWAY frame has been received:
 				@goaway_stream_id = nil
+				
+				# Priority updates received for streams which are still idle, keyed by stream id. They are retained until the stream is created (and the update adopted), or reclaimed because the stream can no longer be created. Retention is bounded by {#pending_priority_updates_limit}.
+				@pending_priority_updates = {}
+				@pending_priority_updates_limit = DEFAULT_PENDING_PRIORITY_UPDATES_LIMIT
 			end
 			
 			# The connection stream ID (always 0 for connection-level operations).
@@ -102,6 +109,12 @@ module Protocol
 			# The lowest Last-Stream-ID received in a GOAWAY frame.
 			attr :goaway_stream_id
 			
+			# Priority updates received for streams which are still idle, keyed by stream id.
+			attr :pending_priority_updates
+			
+			# The maximum number of priority updates retained for idle streams. Once the limit is exceeded, the oldest retained update is evicted.
+			attr_accessor :pending_priority_updates_limit
+			
 			# Whether the connection is effectively or actually closed.
 			def closed?
 				@state == :closed || @framer.nil?
@@ -147,6 +160,9 @@ module Protocol
 				
 				@streams.each_value{|stream| stream.close(error)}
 				@streams.clear
+				
+				# No new streams can be created, so any retained priority updates can never be adopted:
+				@pending_priority_updates.clear
 				
 			ensure
 				if @framer
@@ -244,6 +260,9 @@ module Protocol
 			# Transition the connection into the closed state.
 			def close!
 				@state = :closed
+				
+				# No new streams can be created, so any retained priority updates can never be adopted:
+				@pending_priority_updates.clear
 				
 				return self
 			end
@@ -486,11 +505,34 @@ module Protocol
 					raise ProtocolError, "Cannot create stream with id #{id}, already exists!"
 				end
 				
-				if block_given?
-					return yield(self, id)
+				stream = if block_given?
+					yield(self, id)
 				else
-					return Stream.create(self, id)
+					Stream.create(self, id)
 				end
+				
+				adopt_pending_priority_update(stream)
+				
+				return stream
+			end
+			
+			# Adopt a priority update which was received before the stream was created, if any. Only the last update received for the stream is retained, and it is adopted at most once.
+			#
+			# @parameter stream [Stream] The newly created stream.
+			# @returns [Boolean] Whether a pending priority update was adopted.
+			def adopt_pending_priority_update(stream)
+				if stream.is_a?(Stream) and priority = @pending_priority_updates.delete(stream.id)
+					stream.priority = priority
+					
+					return true
+				end
+				
+				return false
+			end
+			
+			# Reclaim retained priority updates for streams which can no longer be created, e.g. because the remote peer has opened a higher stream id.
+			def reclaim_pending_priority_updates
+				@pending_priority_updates.delete_if{|stream_id, priority| closed_stream_id?(stream_id)}
 			end
 			
 			# Create a push promise stream.
@@ -530,6 +572,9 @@ module Protocol
 						stream = accept_stream(stream_id)
 						@remote_stream_id = stream_id
 						
+						# Streams below the one just accepted can no longer be created:
+						reclaim_pending_priority_updates
+						
 						stream.receive_headers(frame)
 					else
 						raise ProtocolError, "Exceeded maximum concurrent streams"
@@ -545,7 +590,17 @@ module Protocol
 			end
 			
 			# Receive and process a PRIORITY_UPDATE frame.
+			#
+			# The update is handled according to the state of the stream it refers to:
+			#
+			# - If the stream is active, its priority is updated directly and `:applied` is returned.
+			# - If the stream is still idle, the update is retained and `:deferred` is returned. Only the last update received for a given stream is retained, and retention is bounded by {#pending_priority_updates_limit}. When the stream is subsequently created, the retained update is adopted as its initial priority. An explicit priority carried by the stream's own HEADERS (e.g. the `priority` header field) arrives later and therefore takes precedence if the application applies it.
+			# - If the stream can never be created (it is already closed, or the connection is closed), the update is discarded and `:ignored` is returned, so updates for streams which never arrive cannot accumulate without bound.
+			#
+			# A retained update is only ever adopted by a stream on this connection, and is not reported as applied before the stream exists.
+			#
 			# @parameter frame [PriorityUpdateFrame] The priority update frame.
+			# @returns [Symbol] One of `:applied`, `:deferred` or `:ignored`.
 			# @raises [ProtocolError] If the stream ID is invalid.
 			def receive_priority_update(frame)
 				if frame.stream_id != 0
@@ -554,9 +609,28 @@ module Protocol
 				
 				stream_id, value = frame.unpack
 				
-				# Apparently you can set the priority of idle streams, but I'm not sure why that makes sense, so for now let's ignore it.
+				if stream_id.zero?
+					raise ProtocolError, "Cannot update priority of stream 0!"
+				end
+				
 				if stream = @streams[stream_id]
+					# The stream is active, so the update is applied directly:
 					stream.priority = Protocol::HTTP::Header::Priority.new(value)
+					
+					return :applied
+				elsif self.closed? or closed_stream_id?(stream_id)
+					# The stream can never be created on this connection, so the update is discarded rather than retained indefinitely:
+					return :ignored
+				else
+					# The stream is still idle, so the update is retained until the stream is created, replacing any update previously retained for the same stream:
+					@pending_priority_updates[stream_id] = Protocol::HTTP::Header::Priority.new(value)
+					
+					while @pending_priority_updates.size > @pending_priority_updates_limit
+						# Evict the oldest retained update to keep retention bounded:
+						@pending_priority_updates.shift
+					end
+					
+					return :deferred
 				end
 			end
 			
