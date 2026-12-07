@@ -151,5 +151,34 @@ module Protocol
 				super message, FLOW_CONTROL_ERROR
 			end
 		end
+
+		# Raised when a SETTINGS_INITIAL_WINDOW_SIZE change cannot be applied to every
+		# active stream. The settings are not committed and no acknowledgement is sent,
+		# while the streams which were already adjusted remain adjusted, so that the
+		# caller can inspect exactly which streams were affected before recovering or
+		# terminating the connection.
+		class SettingsApplicationError < FlowControlError
+			# Initialize a settings application error.
+			# @parameter message [String] The error message.
+			# @parameter applied [Array(Stream)] The streams whose window was adjusted before the failure.
+			# @parameter failed [Stream | Nil] The stream whose window rejected the change, if any.
+			# @parameter cause [Exception | Nil] The underlying error raised by the rejecting stream.
+			def initialize(message, applied: [], failed: nil, cause: nil)
+				super(message)
+
+				@applied = applied
+				@failed = failed
+				@cause = cause
+			end
+
+			# The streams whose flow-control window was successfully adjusted.
+			attr :applied
+
+			# The stream whose flow-control window rejected the new capacity.
+			attr :failed
+
+			# The underlying error raised by the rejecting stream, if available.
+			attr :cause
+		end
 	end
 end

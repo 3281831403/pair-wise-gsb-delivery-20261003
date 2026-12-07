@@ -322,29 +322,67 @@ module Protocol
 				end
 			end
 			
-			# Update local settings and adjust stream window capacities.
-			# @parameter changes [Hash] The settings changes to apply locally.
-			def update_local_settings(changes)
-				capacity = @local_settings.initial_window_size
+			# Apply a new initial window size to every active stream's window.
+			#
+			# Only streams still held in {#streams} are considered: a stream which has
+			# been closed or reset is removed from the collection, so it can never be
+			# counted as part of this application. The windows are adjusted by the
+			# difference between the new and old capacity (see {Window#capacity=}), which
+			# preserves any quota already in use rather than resetting it.
+			#
+			# The adjustment is applied to the streams one at a time. If a stream
+			# rejects the change, the error is wrapped in a {SettingsApplicationError}
+			# which records the streams that were adjusted as well as the stream that
+			# refused, so the caller can determine the real outcome without treating the
+			# partial application as a success. Already adjusted streams are left in
+			# place and are not silently rolled back.
+			#
+			# @parameter window_name [Symbol] The window reader to adjust, e.g. `:local_window` or `:remote_window`.
+			# @parameter capacity [Integer] The new initial window size to apply.
+			# @raises [SettingsApplicationError] If any active stream rejects the new capacity.
+			def apply_initial_window_size(window_name, capacity)
+				applied = []
 				
 				@streams.each_value do |stream|
-					stream.local_window.capacity = capacity
+					begin
+						stream.public_send(window_name).capacity = capacity
+					rescue FlowControlError => cause
+						raise SettingsApplicationError.new(
+							"Could not apply initial window size #{capacity} to stream #{stream.id}: #{cause.message}",
+							applied: applied,
+							failed: stream,
+							cause: cause,
+						)
+					end
+					
+					applied << stream
 				end
+				
+				return applied
+			end
+			
+			# Update local settings and adjust stream window capacities.
+			# @parameter changes [Hash] The settings changes to apply locally.
+			# @parameter capacity [Integer] The newly acknowledged local initial window size.
+			def update_local_settings(changes, capacity = @local_settings.initial_window_size)
+				apply_initial_window_size(:local_window, capacity)
 				
 				@local_window.desired = capacity
 			end
 			
 			# Update remote settings and adjust stream window capacities.
 			# @parameter changes [Hash] The settings changes to apply to remote peer.
-			def update_remote_settings(changes)
-				capacity = @remote_settings.initial_window_size
-				
-				@streams.each_value do |stream|
-					stream.remote_window.capacity = capacity
-				end
+			# @parameter capacity [Integer] The new remote initial window size.
+			def update_remote_settings(changes, capacity = @remote_settings.initial_window_size)
+				apply_initial_window_size(:remote_window, capacity)
 			end
 			
 			# In addition to changing the flow-control window for streams that are not yet active, a SETTINGS frame can alter the initial flow-control window size for streams with active flow-control windows (that is, streams in the "open" or "half-closed (remote)" state).  When the value of SETTINGS_INITIAL_WINDOW_SIZE changes, a receiver MUST adjust the size of all stream flow-control windows that it maintains by the difference between the new value and the old value.
+			#
+			# The change is applied to every active stream before anything else is
+			# committed. If any active stream rejects the new window size, a
+			# {SettingsApplicationError} is raised, the settings are left unchanged and no
+			# acknowledgement is sent: a mixed result must never be confirmed as applied.
 			#
 			# @return [Boolean] whether the frame was an acknowledgement
 			def process_settings(frame)
@@ -352,19 +390,34 @@ module Protocol
 					# The remote end has confirmed the settings have been received:
 					changes = @local_settings.acknowledge
 					
-					update_local_settings(changes)
+					capacity = @local_settings.initial_window_size
+					
+					# Apply the acknowledged capacity to every active stream before the
+					# acknowledgement is considered fully processed. A failure here is
+					# surfaced rather than silently leaving some streams on the old quota.
+					update_local_settings(changes, capacity)
 					
 					return true
 				else
-					# The remote end is updating the settings, we reply with acknowledgement:
-					reply = frame.acknowledge
-					
-					write_frame(reply)
-					
 					changes = frame.unpack
+					
+					initial_window_size = changes.find do |key, value|
+						key == Settings::INITIAL_WINDOW_SIZE
+					end&.last
+					
+					# Adjust every active stream by the new initial window size first. If
+					# this fails, the settings are not committed and no acknowledgement is
+					# sent, so the peer cannot be told that a partial application succeeded.
+					if initial_window_size
+						update_remote_settings(changes, initial_window_size)
+					end
+					
+					# Only once all active streams have been adjusted, commit the new
+					# settings and acknowledge the frame:
 					@remote_settings.update(changes)
 					
-					update_remote_settings(changes)
+					reply = frame.acknowledge
+					write_frame(reply)
 					
 					return false
 				end
