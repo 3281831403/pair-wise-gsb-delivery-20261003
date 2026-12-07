@@ -246,9 +246,13 @@ module Mustermann
           [matcher, node, names, fast]
         end
 
-        @fast_static     = Mustermann.dedup(@fast_static)
-        @dynamic_entries = Mustermann.dedup(@dynamic_entries)
-        @byte_lookup     = Mustermann.dedup(@byte_lookup)
+        # Child tries are mutable while new patterns are added. Only canonicalize
+        # the lookup tables themselves, never their values.
+        @fast_static     = @fast_static&.to_h { |key, node| [Mustermann.dedup(key), node] }&.freeze
+        @dynamic_entries = @dynamic_entries&.map do |matcher, node, names, fast|
+          [Mustermann.dedup(matcher), node, Mustermann.dedup(names), fast].freeze
+        end&.freeze
+        @byte_lookup     = @byte_lookup&.dup&.freeze
       end
 
       protected

@@ -171,7 +171,7 @@ set = Mustermann::Set.new(use_cache: true)  # default
 set = Mustermann::Set.new(use_cache: false) # disable
 ```
 
-The cache is transparent: `set.match(string)` returns the same `Set::Match` object on repeated calls with the same string instance without re-running the trie or linear scan. Adding a new pattern clears the cache entirely.
+The cache is transparent: `set.match(string)` returns the same `Set::Match` object on repeated calls with the same string instance without re-running the trie or linear scan. Adding a new pattern invalidates only cached entries that the new pattern could reach, based on literals every match must contain. Cached hits, misses, and prefix (`peek_match`) results are tracked separately. If the new pattern cannot be narrowed down to a useful literal anchor, the cache falls back to clearing all entries.
 
 The cache is most valuable when the same path strings are looked up repeatedly in a long-running process (e.g. a Rack application handling many requests for the same resource). It has no benefit for one-shot scripts or benchmarks that generate unique strings for every call.
 

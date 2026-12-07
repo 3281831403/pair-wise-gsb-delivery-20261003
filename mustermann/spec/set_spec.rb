@@ -581,6 +581,124 @@ describe Mustermann::Set do
       set.add('/:name', :handler)
       expect(set.peek_match('/foo/extra').value).to eq :handler
     end
+
+    it 'invalidates only entries the added pattern can reach' do
+      set = described_class.new(use_trie: false, use_cache: true)
+      set.add('/foo', :foo)
+
+      set.match('/foo')       # hit
+      set.match('/bar')       # miss that the new pattern will match
+      set.match('/unrelated') # miss outside the new pattern's range
+
+      calls = Hash.new(0)
+      set.patterns.each do |pattern|
+        allow(pattern).to receive(:match).and_wrap_original do |original, string|
+          calls[string] += 1
+          original.call(string)
+        end
+      end
+
+      set.add('(/:slug)?/bar', :optional)
+
+      expect(set.match('/bar').value).to eq :optional
+      expect(set.match('/unrelated')).to be_nil
+      expect(calls['/unrelated']).to eq 0
+    end
+
+    it 'invalidates a cached success when a newly added route takes precedence' do
+      set = described_class.new(use_trie: true, use_cache: true)
+      set.add('/:id', :dynamic)
+      expect(set.match('/foo').value).to eq :dynamic
+
+      set.add('/foo', :static)
+      expect(set.match('/foo').value).to eq :static
+    end
+
+    it 'keeps full and prefix results in separate cache entries' do
+      cache_class = Mustermann::Set.const_get(:Cache)
+      matcher = Class.new do
+        attr_reader :calls
+
+        def initialize
+          @calls = Hash.new(0)
+        end
+
+        def add(*) = nil
+
+        def match(string, all: false, peek: false)
+          @calls[[all, peek, string]] += 1
+          :prefix if peek && string.start_with?('/foo')
+        end
+      end.new
+
+      cache = cache_class.new(matcher)
+      cache.match('/foo/bar', peek: false)
+      cache.match('/foo/bar', peek: true)
+      cache.add(Mustermann.new('/foo'))
+
+      cache.match('/foo/bar', peek: false)
+      cache.match('/foo/bar', peek: true)
+
+      expect(matcher.calls[[false, false, '/foo/bar']]).to eq 1
+      expect(matcher.calls[[false, true, '/foo/bar']]).to eq 2
+    end
+
+    it 'clears the cache for patterns without a usable literal anchor' do
+      cache_class = Mustermann::Set.const_get(:Cache)
+      matcher = Class.new do
+        attr_reader :calls
+
+        def initialize
+          @calls = Hash.new(0)
+        end
+
+        def add(*) = nil
+
+        def match(string, **)
+          @calls[string] += 1
+        end
+      end.new
+
+      cache = cache_class.new(matcher)
+      cache.match('/foo')
+      cache.match('/foo/bar')
+      cache.add(Mustermann.new('/:slug'))
+
+      cache.match('/foo')
+      cache.match('/foo/bar')
+
+      expect(matcher.calls['/foo']).to eq 2
+      expect(matcher.calls['/foo/bar']).to eq 2
+    end
+
+    it 'keeps unaffected entries usable when recomputing another entry fails' do
+      cache_class = Mustermann::Set.const_get(:Cache)
+      matcher = Class.new do
+        attr_reader :calls
+        attr_accessor :failure
+
+        def initialize
+          @calls = Hash.new(0)
+        end
+
+        def add(*) = nil
+
+        def match(string, **)
+          @calls[string] += 1
+          raise 'recompute failed' if failure == string
+          :safe if string == '/safe'
+        end
+      end.new
+
+      cache = cache_class.new(matcher)
+      cache.match('/safe')
+      matcher.failure = '/bar'
+      cache.add(Mustermann.new('(/:slug)?/bar'))
+
+      expect { cache.match('/bar') }.to raise_error('recompute failed')
+      expect(cache.match('/safe')).to eq :safe
+      expect(matcher.calls['/safe']).to eq 1
+    end
   end
 
   # ── inspect and pretty_print ─────────────────────────────────────────────
