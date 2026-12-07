@@ -44,6 +44,7 @@ import abc
 import atexit
 import collections.abc
 import contextlib
+import enum
 import errno
 import inspect
 import logging
@@ -56,6 +57,7 @@ import time
 import typing
 import warnings
 import weakref
+from collections import deque
 from types import FrameType
 
 from . import constants, exceptions, portalocker, types
@@ -903,6 +905,230 @@ def _chain_release_error(
         )
 
 
+class ReleasePhase(str, enum.Enum):
+    """Checkpoint reached by one recorded RLock final release.
+
+    The phase is evidence from the controlled release steps, not a guess
+    derived from the exception that escaped ``release``.
+    """
+
+    #: The record exists and no release step has completed yet.
+    CREATED = 'created'
+    #: The underlying unlock call is running.
+    UNLOCKING = 'unlocking'
+    #: The unlock step raised before its success was recorded.
+    UNLOCK_FAILED = 'unlock_failed'
+    #: The underlying unlock returned successfully.
+    UNLOCKED = 'unlocked'
+    #: The handle close call is running.
+    CLOSING = 'closing'
+    #: The close step raised before its success was recorded.
+    CLOSE_FAILED = 'close_failed'
+    #: Unlock and close both completed for this release record.
+    COMPLETED = 'completed'
+
+
+class ReleaseRecoveryOutcome(str, enum.Enum):
+    """Result of asking a recorded failed release to make progress."""
+
+    #: The failed release round is now fully settled; do not touch it again.
+    COMPLETED = 'completed'
+    #: The same recorded handle still has a checkpoint that needs cleanup.
+    TAKEOVER_REQUIRED = 'takeover_required'
+
+
+#: Readable alias for callers that prefer the retry terminology.
+ReleaseRetryOutcome = ReleaseRecoveryOutcome
+
+
+class ReleaseDiagnosis(typing.NamedTuple):
+    """Read-only view of a :class:`ReleaseRecord`."""
+
+    release_id: int
+    phase: ReleasePhase
+    outcome: ReleaseRecoveryOutcome | None
+    operation_active: bool
+    unlock_attempted: bool
+    unlock_succeeded: bool
+    close_attempted: bool
+    close_succeeded: bool
+    handle_id: int
+    fileno: int | None
+    handle_alive: bool | None
+    handle_exited: bool
+    current_handle_id: int | None
+    current_handle_matches_record: bool
+    recoverable: bool
+    completed: bool
+    takeover_required: bool
+    retry_count: int
+    attempts: int
+    events: tuple[str, ...]
+    errors: tuple[BaseException, ...]
+    unlock_error: BaseException | None
+    close_error: BaseException | None
+    created_at: float
+    updated_at: float
+    completed_at: float | None
+
+    @property
+    def unlock_called(self) -> bool:
+        """Alias for `unlock_attempted`."""
+        return self.unlock_attempted
+
+    @property
+    def close_called(self) -> bool:
+        """Alias for `close_attempted`."""
+        return self.close_attempted
+
+
+class ReleaseRecord:
+    """Verifiable progress and handle identity for one final RLock release.
+
+    A record is created when an acquire count reaches zero and the stored
+    handle is claimed. Its ``release_id`` never changes across diagnostic
+    reads or controlled retries: retries resume the same failed release
+    instead of starting a newer acquisition's release.
+    """
+
+    def __init__(
+        self,
+        release_id: int,
+        filename: str,
+        handle_id: int,
+        fileno: int | None,
+        handle: typing.IO[typing.Any] | None = None,
+    ) -> None:
+        """Bind the record to the release's original handle identity."""
+        self.release_id = release_id
+        self.filename = filename
+        self.handle_id = handle_id
+        self.fileno = fileno
+        self.handle = handle
+        self.phase = ReleasePhase.CREATED
+        self.operation_active = False
+        self.unlock_called = False
+        self.unlock_succeeded = False
+        self.close_called = False
+        self.close_succeeded = False
+        self.handle_exited = False
+        self.unlock_error: BaseException | None = None
+        self.close_error: BaseException | None = None
+        self.events: list[str] = []
+        self.attempts = 0
+        self.retry_count = 0
+        self.created_at = time.perf_counter()
+        self.updated_at = self.created_at
+        self.completed_at: float | None = None
+        self.last_outcome: ReleaseRecoveryOutcome | None = None
+
+    def add_event(self, event: str) -> None:
+        """Append one ordered, externally observable release event."""
+        self.events.append(event)
+        self.updated_at = time.perf_counter()
+
+    def is_complete(self) -> bool:
+        """Return whether both controlled exit steps are confirmed."""
+        return (
+            self.phase is ReleasePhase.COMPLETED
+            and self.unlock_succeeded
+            and self.close_succeeded
+            and self.handle_exited
+        )
+
+    def is_recoverable(self) -> bool:
+        """Return whether this record has a checkpoint a retry can resume."""
+        return self.phase in {
+            ReleasePhase.UNLOCK_FAILED,
+            ReleasePhase.CLOSE_FAILED,
+        } and not self.is_complete()
+
+    @property
+    def handle_exit_record(self) -> ReleaseDiagnosis:
+        """Return this record's read-only handle-exit evidence."""
+        return self.snapshot()
+
+    def snapshot(
+        self,
+        current_handle: typing.IO[typing.Any] | None = None,
+    ) -> ReleaseDiagnosis:
+        """Build an immutable diagnostic copy without performing I/O."""
+        current_handle_id = (
+            id(current_handle) if current_handle is not None else None
+        )
+        if self.handle_exited:
+            handle_alive: bool | None = False
+        elif isinstance(getattr(self.handle, 'closed', None), bool):
+            handle_alive = not self.handle.closed
+        else:
+            handle_alive = None
+
+        completed = self.is_complete()
+        recoverable = self.is_recoverable()
+        if completed:
+            outcome: ReleaseRecoveryOutcome | None = (
+                ReleaseRecoveryOutcome.COMPLETED
+            )
+        elif recoverable:
+            outcome = ReleaseRecoveryOutcome.TAKEOVER_REQUIRED
+        else:
+            outcome = None
+
+        errors = tuple(
+            error
+            for error in (self.unlock_error, self.close_error)
+            if error is not None
+        )
+        return ReleaseDiagnosis(
+            release_id=self.release_id,
+            phase=self.phase,
+            outcome=outcome,
+            operation_active=self.operation_active,
+            unlock_attempted=self.unlock_called,
+            unlock_succeeded=self.unlock_succeeded,
+            close_attempted=self.close_called,
+            close_succeeded=self.close_succeeded,
+            handle_id=self.handle_id,
+            fileno=self.fileno,
+            handle_alive=handle_alive,
+            handle_exited=self.handle_exited,
+            current_handle_id=current_handle_id,
+            current_handle_matches_record=(
+                current_handle is not None and current_handle is self.handle
+            ),
+            recoverable=recoverable,
+            completed=completed,
+            takeover_required=recoverable,
+            retry_count=self.retry_count,
+            attempts=self.attempts,
+            events=tuple(self.events),
+            errors=errors,
+            unlock_error=self.unlock_error,
+            close_error=self.close_error,
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+            completed_at=self.completed_at,
+        )
+
+
+class ReleaseRetryResult(typing.NamedTuple):
+    """Outcome of a controlled retry against one failed release record."""
+
+    outcome: ReleaseRecoveryOutcome
+    record: ReleaseRecord
+    diagnosis: ReleaseDiagnosis
+
+    @property
+    def completed(self) -> bool:
+        """Whether the original failed release round is fully settled."""
+        return self.outcome is ReleaseRecoveryOutcome.COMPLETED
+
+    @property
+    def takeover_required(self) -> bool:
+        """Whether the same record still needs another cleanup attempt."""
+        return self.outcome is ReleaseRecoveryOutcome.TAKEOVER_REQUIRED
+
+
 class Lock(LockBase[IOT]):
     """Lock manager with built-in timeout.
 
@@ -1575,6 +1801,7 @@ class RLock(Lock[IOT]):
         check_interval: float = DEFAULT_CHECK_INTERVAL,
         fail_when_locked: bool = False,
         flags: constants.LockFlags = LOCK_METHOD,
+        raise_on_release_error: bool = False,
     ) -> None: ...
 
     @typing.overload
@@ -1586,6 +1813,7 @@ class RLock(Lock[IOT]):
         check_interval: float = DEFAULT_CHECK_INTERVAL,
         fail_when_locked: bool = False,
         flags: constants.LockFlags = LOCK_METHOD,
+        raise_on_release_error: bool = False,
     ) -> None: ...
 
     # Catch-all for non-literal modes, see the matching `Lock` overload.
@@ -1598,6 +1826,7 @@ class RLock(Lock[IOT]):
         check_interval: float = DEFAULT_CHECK_INTERVAL,
         fail_when_locked: bool = False,
         flags: constants.LockFlags = LOCK_METHOD,
+        raise_on_release_error: bool = False,
     ) -> None: ...
 
     def __init__(
@@ -1608,6 +1837,7 @@ class RLock(Lock[IOT]):
         check_interval: float = DEFAULT_CHECK_INTERVAL,
         fail_when_locked: bool = False,
         flags: constants.LockFlags = LOCK_METHOD,
+        raise_on_release_error: bool = False,
     ) -> None:
         """Configure the lock and start with an acquire count of zero.
 
@@ -1620,10 +1850,14 @@ class RLock(Lock[IOT]):
             check_interval: See `LockBase`.
             fail_when_locked: See `LockBase`.
             flags: Locking flags, see `Lock`.
+            raise_on_release_error: Report a checkpoint failure from the
+                final `release` instead of storing it on the release record
+                and logging it. Diagnostic and controlled-retry APIs keep
+                returning their result either way.
 
         Note:
-            Unlike `Lock`, this constructor takes neither
-            ``raise_on_release_error`` nor extra `open` keyword arguments.
+            Unlike `Lock`, this constructor still takes no extra `open`
+            keyword arguments.
         """
         # `Lock.__init__` is overloaded, and no overload's `self` type
         # can bind this class's still-unsolved type variable, so the
@@ -1635,9 +1869,16 @@ class RLock(Lock[IOT]):
             check_interval,
             fail_when_locked,
             flags,
-            raise_on_release_error=False,
+            raise_on_release_error=raise_on_release_error,
         )
         self._acquire_count = 0
+        self._release_sequence = 0
+        self._release_record: ReleaseRecord | None = None
+        self._release_records: deque[ReleaseRecord] = deque(maxlen=64)
+        # Condition waits are always taken through the short state lock.
+        # The condition shares that reentrant lock, so a waiting retry is
+        # notified when a release round publishes its terminal checkpoint.
+        self._release_condition = threading.Condition(self._state_lock)
 
     def acquire(
         self,
@@ -1697,28 +1938,361 @@ class RLock(Lock[IOT]):
     def release(self) -> None:
         """Drop one acquire, unlocking once the count reaches zero.
 
+        A nested release only lowers the acquire count. It does not touch
+        the published handle, so the caller keeps read/write capability.
+        The final release claims the handle and records the two physical
+        exit checkpoints independently: the underlying unlock and the
+        handle close. A failure at either checkpoint is retained on that
+        release's `ReleaseRecord`; the acquire count is not restored.
+
         Raises:
             ~portalocker.exceptions.LockException: Released more often than
                 acquired. That is a bookkeeping error rather than contention,
                 so it is reported rather than ignored, unlike the tolerant
                 `Lock.release` this eventually delegates to.
         """
-        fh: types.IO | None
+        record: ReleaseRecord | None = None
         with self._state_lock:
             if self._acquire_count == 0:
                 raise exceptions.LockException(
                     'Cannot release more times than acquired',
                 )
             self._acquire_count -= 1
+            if self._acquire_count != 0:
+                return
+
             # The count reaching zero and the claim of the filehandle
             # must be one atomic step: with the claim in a later scope a
             # racing acquire slipped in between, saw the count at zero
             # with the handle still published, and its fast path handed
             # out the very handle this thread then closed.
-            fh = self._claim_fh() if self._acquire_count == 0 else None
-        # Only the OS unlock and close run outside the state lock.
-        if fh is not None:
-            self._release_claimed_fh(fh)
+            self._release_sequence += 1
+            record = ReleaseRecord(
+                release_id=self._release_sequence,
+                filename=self.filename,
+                handle_id=id(self.fh) if self.fh is not None else -1,
+                fileno=_safe_release_fileno(self.fh),
+                handle=self.fh,
+            )
+            record.attempts = 1
+            self._release_records.append(record)
+            self._release_record = record
+            claimed_fh = self._claim_fh()
+            if claimed_fh is not None and claimed_fh is not record.handle:
+                record.handle = claimed_fh
+                record.handle_id = id(claimed_fh)
+                record.fileno = _safe_release_fileno(claimed_fh)
+            record.operation_active = True
+
+        # Only the OS unlock and close run outside the state lock. The
+        # record keeps the checkpoint and original handle identity so a
+        # failed round can be diagnosed and resumed without restoring the
+        # acquire count or touching a newer acquisition's handle.
+        assert record is not None
+        try:
+            self._run_release_record(record)
+        finally:
+            with self._state_lock:
+                record.operation_active = False
+                self._release_condition.notify_all()
+        self._raise_or_log_record_errors(record)
+
+    def diagnose_release(
+        self,
+        release_id: int | None = None,
+    ) -> ReleaseDiagnosis | None:
+        """Read a release checkpoint without performing release I/O.
+
+        This takes only the short state lock, copies the record's
+        observable progress, and never calls unlock, close, claim or retry.
+        In particular it does not release a handle acquired by a later use
+        of the same `RLock` instance.
+
+        Args:
+            release_id: Optional :attr:`ReleaseRecord.release_id`. When
+                omitted, the latest final-release record is returned; after
+                a failure that is still the record for that failed round
+                unless another final release has since run.
+
+        Returns:
+            An immutable diagnosis, or `None` if this RLock has no release
+            record yet.
+        """
+        with self._state_lock:
+            record = self._select_release_record_locked(
+                release_id,
+                recoverable_only=False,
+            )
+            if record is None:
+                return None
+            return record.snapshot(self.fh)
+
+    #: Common diagnostic aliases used by callers with different vocabulary.
+    inspect_release = diagnose_release
+    release_diagnostic = diagnose_release
+    get_release_progress = diagnose_release
+
+    @property
+    def release_record(self) -> ReleaseRecord | None:
+        """The latest final-release record, if any."""
+        with self._state_lock:
+            return self._release_record
+
+    @property
+    def last_release_record(self) -> ReleaseRecord | None:
+        """Alias for :attr:`release_record`."""
+        return self.release_record
+
+    @property
+    def release_phase(self) -> ReleasePhase | None:
+        """The phase of the latest release record, or `None`."""
+        diagnosis = self.diagnose_release()
+        return diagnosis.phase if diagnosis is not None else None
+
+    def retry_release(
+        self,
+        release_id: int | None = None,
+        *,
+        wait: bool = True,
+        timeout: float | None = None,
+    ) -> ReleaseRetryResult:
+        """Resume the checkpointed cleanup of one failed release record.
+
+        The retry always operates on the record's original handle. It
+        does not decrement or restore `_acquire_count`, and it never uses
+        the instance's current ``fh`` if a later acquisition published a
+        different handle.
+
+        If another release round for the same record is still running and
+        ``wait`` is true, this call waits for that round and then reports
+        its settled outcome. A completed record returns
+        `ReleaseRecoveryOutcome.COMPLETED`; a record whose remaining
+        checkpoint still fails returns
+        `ReleaseRecoveryOutcome.TAKEOVER_REQUIRED`. Both results carry the
+        same `ReleaseRecord` identity and ordered handle-exit evidence as
+        the original failed release.
+
+        Args:
+            release_id: Specific record to retry. `None` selects the most
+                recent recoverable record.
+            wait: Wait for an in-progress operation on that record.
+            timeout: Maximum seconds to wait for an in-progress round.
+
+        Returns:
+            The terminal/takeover result and its verifiable record.
+
+        Raises:
+            ~portalocker.exceptions.LockException: No matching release
+                record exists.
+        """
+        deadline: float | None = (
+            None if timeout is None else time.monotonic() + timeout
+        )
+        with self._state_lock:
+            record = self._select_release_record_locked(
+                release_id,
+                recoverable_only=True,
+            )
+            if record is None:
+                raise exceptions.LockException(
+                    'No unfinished RLock release record is available '
+                    'for controlled retry',
+                )
+
+            while record.operation_active and wait:
+                remaining: float | None = None
+                if deadline is not None:
+                    remaining = max(0.0, deadline - time.monotonic())
+                if not self._release_condition.wait(remaining):
+                    return ReleaseRetryResult(
+                        ReleaseRecoveryOutcome.TAKEOVER_REQUIRED,
+                        record,
+                        record.snapshot(self.fh),
+                    )
+
+            if record.operation_active:
+                return ReleaseRetryResult(
+                    ReleaseRecoveryOutcome.TAKEOVER_REQUIRED,
+                    record,
+                    record.snapshot(self.fh),
+                )
+
+            if not record.is_recoverable():
+                diagnosis = record.snapshot(self.fh)
+                outcome = (
+                    ReleaseRecoveryOutcome.COMPLETED
+                    if record.is_complete()
+                    else ReleaseRecoveryOutcome.TAKEOVER_REQUIRED
+                )
+                record.last_outcome = outcome
+                return ReleaseRetryResult(outcome, record, diagnosis)
+
+            record.operation_active = True
+            record.retry_count += 1
+            record.attempts += 1
+            record.last_outcome = None
+
+        try:
+            self._run_release_record(record)
+        finally:
+            with self._state_lock:
+                record.operation_active = False
+                self._release_condition.notify_all()
+
+        with self._state_lock:
+            diagnosis = record.snapshot(self.fh)
+            outcome = (
+                ReleaseRecoveryOutcome.COMPLETED
+                if record.is_complete()
+                else ReleaseRecoveryOutcome.TAKEOVER_REQUIRED
+            )
+            record.last_outcome = outcome
+        return ReleaseRetryResult(outcome, record, diagnosis)
+
+    #: Controlled-retry aliases.
+    recover_release = retry_release
+    retry_failed_release = retry_release
+    takeover_release = retry_release
+
+    def _select_release_record_locked(
+        self,
+        release_id: int | None,
+        *,
+        recoverable_only: bool,
+    ) -> ReleaseRecord | None:
+        """Select a record while the caller holds `_state_lock`."""
+        if release_id is not None:
+            return next(
+                (
+                    record
+                    for record in self._release_records
+                    if record.release_id == release_id
+                ),
+                None,
+            )
+        if recoverable_only:
+            for record in reversed(self._release_records):
+                if record.is_recoverable():
+                    return record
+        return self._release_record
+
+    def _update_release_record(
+        self,
+        record: ReleaseRecord,
+        **changes: typing.Any,
+    ) -> None:
+        """Update record checkpoints under the short instance state lock."""
+        with self._state_lock:
+            for name, value in changes.items():
+                setattr(record, name, value)
+            record.updated_at = time.perf_counter()
+
+    def _add_release_event(self, record: ReleaseRecord, event: str) -> None:
+        """Append an ordered record event under the short state lock."""
+        with self._state_lock:
+            record.events.append(event)
+            record.updated_at = time.perf_counter()
+
+    def _run_release_record(self, record: ReleaseRecord) -> None:
+        """Resume or execute the checkpointed unlock/close sequence.
+
+        A failed step stops at its checkpoint. The original handle remains
+        attached to the record so `retry_release` can resume that same
+        release; no count is restored and no newer handle is substituted.
+        """
+        if not record.unlock_succeeded and not record.is_complete():
+            self._add_release_event(record, 'unlock')
+            self._update_release_record(
+                record,
+                phase=ReleasePhase.UNLOCKING,
+                unlock_called=True,
+            )
+            try:
+                self._release_record_unlock(record)
+            except Exception as error:  # noqa: BLE001 - recorded for recovery
+                self._update_release_record(
+                    record,
+                    phase=ReleasePhase.UNLOCK_FAILED,
+                    unlock_error=error,
+                )
+                return
+            self._update_release_record(
+                record,
+                phase=ReleasePhase.UNLOCKED,
+                unlock_succeeded=True,
+                unlock_error=None,
+            )
+
+        if record.unlock_succeeded and not record.close_succeeded:
+            self._add_release_event(record, 'close')
+            self._update_release_record(
+                record,
+                phase=ReleasePhase.CLOSING,
+                close_called=True,
+            )
+            try:
+                self._release_record_close(record)
+            except Exception as error:  # noqa: BLE001 - recorded for recovery
+                self._update_release_record(
+                    record,
+                    phase=ReleasePhase.CLOSE_FAILED,
+                    close_error=error,
+                )
+                return
+            self._update_release_record(
+                record,
+                phase=ReleasePhase.COMPLETED,
+                close_succeeded=True,
+                close_error=None,
+                handle_exited=True,
+                completed_at=time.perf_counter(),
+            )
+
+    def _release_record_unlock(self, record: ReleaseRecord) -> None:
+        """Call the platform unlock for the record's original handle."""
+        assert record.handle is not None, 'a recoverable record retains fh'
+        portalocker.unlock(record.handle)
+
+    def _release_record_close(self, record: ReleaseRecord) -> None:
+        """Close the record's original handle as the final cleanup step."""
+        assert record.handle is not None, 'a recoverable record retains fh'
+        record.handle.close()
+
+    def _raise_or_log_record_errors(self, record: ReleaseRecord) -> None:
+        """Apply RLock's release error policy after a recorded round."""
+        errors = [
+            error
+            for error in (record.unlock_error, record.close_error)
+            if error is not None
+        ]
+        if not errors:
+            return
+        if self.raise_on_release_error:
+            if (
+                record.unlock_error is not None
+                and record.close_error is not None
+            ):
+                raise record.unlock_error from record.close_error
+            if record.unlock_error is not None:
+                raise record.unlock_error
+            if record.close_error is not None:
+                raise record.close_error
+        for release_error in errors:
+            logger.warning(
+                'suppressed error while releasing reentrant lock on %r: %r',
+                self.filename,
+                release_error,
+            )
+
+
+def _safe_release_fileno(fh: types.IO | None) -> int | None:
+    """Return a handle's descriptor for diagnostics without raising."""
+    if fh is None:
+        return None
+    try:
+        return fh.fileno()
+    except Exception:  # noqa: BLE001 - diagnostics must not mask state
+        return None
 
 
 def _fh_matches_path(fh: types.IO, filename: str) -> bool:  # pragma: not-posix

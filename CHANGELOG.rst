@@ -1,5 +1,11 @@
 Unreleased:
 
+ * ``RLock`` final release now records checkpointed unlock/close progress
+   with a stable ``ReleaseRecord``. ``RLock.diagnose_release`` reads the
+   state without releasing a later handle, and ``RLock.retry_release``
+   resumes the same failed release or reports that it is already complete.
+   The acquire count is not restored blindly, and nested releases still only
+   decrement the count and leave the filehandle usable.
  * Unheld bounded semaphores can again be passed to spawned worker
    processes. Pickle and copy operations recreate the local thread lock
    while preserving the shared slot configuration. Transferring an

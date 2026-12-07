@@ -121,6 +121,38 @@ False
 >>> fh.closed
 True
 
+Recovering a failed final release
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The final ``RLock.release`` checkpoints the two physical exit steps:
+``portalocker.unlock`` and closing the filehandle. A release I/O error does
+not by itself prove whether the underlying lock was removed, so the lock keeps
+a :class:`~portalocker.ReleaseRecord` for that release.
+
+Use :meth:`~portalocker.RLock.diagnose_release` to read the checkpoint without
+performing another unlock or close:
+
+.. code-block:: python
+
+    diagnosis = lock.diagnose_release()
+    if diagnosis is not None and diagnosis.recoverable:
+        result = lock.retry_release()
+        if result.completed:
+            print("the original failed release is fully settled")
+        else:
+            print("the same handle still needs takeover cleanup")
+
+``UNLOCK_FAILED`` means the unlock checkpoint did not confirm, while
+``CLOSE_FAILED`` means unlock succeeded but closing was not confirmed.
+``retry_release`` resumes the same ``release_id`` and original handle; it does
+not restore the acquire count and never substitutes a handle acquired by a
+later use of the same instance. A completed record returns
+:attr:`~portalocker.ReleaseRecoveryOutcome.COMPLETED` without replaying cleanup.
+Diagnostic reads and repeated successful retries do not release a newer
+handle. Pass ``raise_on_release_error=True`` to ``RLock`` when the final
+``release`` should raise the recorded I/O error; the recovery record remains
+available afterwards.
+
 BoundedSemaphore
 -----------------
 
