@@ -76,6 +76,124 @@ class json(unittest.TestCase):
                 self.cache(chunks, driver, cache_root, docpath, "coq", "xz")
                 self.assertRegex(out.getvalue().strip(), r"\ARecompression requested.*\Z")
 
+class goalstore(unittest.TestCase):
+    @staticmethod
+    def mkhyp(name, body, ty):
+        from alectryon.core import Hypothesis
+        return Hypothesis([name], body, ty)
+
+    @staticmethod
+    def mkgoal(ccl, hyps, name=None):
+        from alectryon.core import Goal
+        return Goal(name, ccl, hyps)
+
+    def test_dedup_and_body_distinction(self):
+        """Repeated hypotheses are stored once; local definitions with equal
+        names but different values are not merged."""
+        from alectryon.json import GoalStore
+        h0, h1 = self.mkhyp("m", "0", "nat"), self.mkhyp("m", "1", "nat")
+        g0, g1 = self.mkgoal("m = 0", [h0]), self.mkgoal("m = 0", [h1])
+        store = GoalStore()
+        for source, goal in enumerate([g0, g1, g0, g1, g0]):
+            self.assertTrue(store.add_goal(goal, source))
+        js = store.encode()
+        self.assertEqual(len(js["hypotheses"]), 2) # h0 and h1 stored once each
+        self.assertEqual([g["hyps"] for g in js["goals"]],
+                         [[0], [1], [0], [1], [0]])
+        # Replay keeps the two look-alike goals apart
+        self.assertEqual(GoalStore.decode_goal(js, 0).hypotheses[0].body, "0")
+        self.assertEqual(GoalStore.decode_goal(js, 1).hypotheses[0].body, "1")
+        self.assertEqual(GoalStore.decode(js).goals, [g0, g1, g0, g1, g0])
+
+    def test_budget_exhaustion_is_explicit(self):
+        from alectryon.json import GoalStore
+        hs = [self.mkhyp("H%d" % i, None, "nat") for i in range(4)]
+        goals = [self.mkgoal("True", [hs[0], hs[1]]), # fits: 2 records
+                 self.mkgoal("True", [hs[2]]),        # dropped: needs a 3rd
+                 self.mkgoal("True", [hs[1]]),        # fits: already interned
+                 self.mkgoal("True", [hs[3], hs[0]])] # dropped: needs a 3rd
+        store = GoalStore(budget=2)
+        kept = [store.add_goal(g, i) for i, g in enumerate(goals)]
+        self.assertEqual(kept, [True, False, True, False])
+        self.assertEqual(store.dropped, [1, 3])
+        js = store.encode()
+        self.assertEqual(js["dropped"], [1, 3])
+        self.assertIsNone(js["goals"][1]["hyps"])
+        self.assertIsNone(js["goals"][3]["hyps"])
+        # Dropped records keep their conclusion so they can be identified
+        self.assertEqual(js["goals"][1]["conclusion"], "True")
+        # Preserved goals still decode; dropped ones decode to None
+        self.assertEqual(GoalStore.decode_goal(js, 0).hypotheses, [hs[0], hs[1]])
+        self.assertIsNone(GoalStore.decode_goal(js, 1))
+        self.assertEqual(GoalStore.decode_goal(js, 2).hypotheses, [hs[1]])
+        restored = GoalStore.decode(js)
+        self.assertEqual(restored.dropped, [1, 3])
+        with self.assertRaises(KeyError):
+            restored.hypotheses_of(1)
+        self.assertEqual(restored.hypotheses_of(2), [hs[1]])
+
+    def test_single_goal_decode_skips_history(self):
+        """Decoding one goal must not unpack the rest of the store."""
+        from alectryon.json import GoalStore
+        hs = [self.mkhyp("H%d" % i, None, "nat") for i in range(3)]
+        store = GoalStore()
+        for i, h in enumerate(hs):
+            store.add_goal(self.mkgoal("G%d" % i, [h]), i)
+        js = store.encode()
+        # Corrupt every record except goal 1's and its hypothesis's: decoding
+        # goal 1 must still succeed, proving that nothing else is unpacked.
+        for i in (0, 2):
+            js["goals"][i] = {"corrupt": True}
+        js["hypotheses"][0] = js["hypotheses"][2] = {"corrupt": True}
+        self.assertEqual(GoalStore.decode_goal(js, 1),
+                         self.mkgoal("G1", [hs[1]]))
+        self.assertEqual(GoalStore.decode_hypotheses_of(js, 1), [hs[1]])
+
+    def test_space_increment_on_duplicate_goals(self):
+        """A thousand duplicate short goals: restricted output is much smaller
+        than a direct save, and grows only by tiny increments."""
+        import json as jsonlib
+        from alectryon.core import Sentence
+        from alectryon.json import GoalStore, PlainSerializer
+        hyps = [self.mkhyp("n", None, "nat"),
+                self.mkhyp("m", None, "nat"),
+                self.mkhyp("Hadd", None, "forall a b : nat, a + b = b + a"),
+                self.mkhyp("Hmul", None, "forall a b : nat, a * b = b * a"),
+                self.mkhyp("Hpos", None, "0 < n + m"),
+                self.mkhyp("H", None, "n + m = m + n")]
+        def synthetic(count):
+            goal = self.mkgoal("n + m = m + n", hyps)
+            return [Sentence("exact H.", [], [goal]) for _ in range(count)]
+        def sizes(count):
+            sentences = synthetic(count)
+            direct = jsonlib.dumps(PlainSerializer.encode(sentences))
+            store = GoalStore.from_annotated([[s] for s in sentences])
+            return len(direct), len(jsonlib.dumps(store.encode()))
+        direct_1k, store_1k = sizes(1000)
+        direct_2k, store_2k = sizes(2000)
+        self.assertLess(store_1k * 5, direct_1k) # significantly smaller
+        # Each extra thousand goals adds only a small constant increment,
+        # instead of duplicating every hypothesis.
+        self.assertLess((store_2k - store_1k) * 5, direct_2k - direct_1k)
+
+    def test_unlimited_store_keeps_everything(self):
+        """Without a budget (no selection limit), nothing is dropped."""
+        from alectryon.json import GoalStore
+        goals = [self.mkgoal("G", [self.mkhyp("H%d" % i, None, "T")])
+                 for i in range(10)]
+        store = GoalStore() # No budget: unlimited
+        for g in goals:
+            self.assertTrue(store.add_goal(g))
+        self.assertEqual(store.dropped, [])
+        self.assertEqual(GoalStore.decode(store.encode()).goals, goals)
+
+    def test_coq_context(self):
+        from alectryon.json import GoalStore
+        goal = self.mkgoal("m = 0", [self.mkhyp("b", None, "bool"),
+                                     self.mkhyp("m", "0", "nat")])
+        self.assertEqual(GoalStore.coq_context(goal),
+                         "forall (b : bool), let m := 0 in m = 0")
+
 class lsp(unittest.TestCase):
     def test_styles(self):
         from alectryon.dafny import DafnyClient

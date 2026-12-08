@@ -246,6 +246,229 @@ class FullyDeduplicatingSerializer:
             return js
         return decode(js)
 
+class GoalStore:
+    """A budget-limited, hypothesis-deduplicating store for proof goals.
+
+    Documents with hundreds of short subgoals tend to repeat the same
+    hypotheses over and over, which inflates JSON caches.  ``GoalStore``
+    interns hypotheses in a shared table and lets each goal refer to them by
+    index, so repeated hypotheses are stored once.  Hypotheses are keyed by
+    their full contents (names, body, and type), so two goals that project to
+    the same text but bind different values in local definitions (say, ``m :=
+    0`` vs. ``m := 1``) are *not* merged: replaying the store keeps them
+    apart.
+
+    ``budget`` caps the number of distinct hypothesis records retained
+    (``None`` means unlimited, which preserves all goals).  A goal whose
+    hypotheses would exceed the budget is recorded with ``hyps: null`` and its
+    index is appended to ``dropped``, so it is always explicit which records
+    were not fully preserved.
+
+    The encoded form is a plain JSON dictionary.  ``decode_goal`` and
+    ``decode_hypotheses_of`` read a single goal straight from that dictionary
+    without unpacking the rest of the history.
+
+    >>> from .core import Hypothesis as H, Goal as G
+    >>> h0, h1 = H(["m"], "0", "nat"), H(["m"], "1", "nat")
+    >>> g0, g1 = G(None, "m = 0", [h0]), G(None, "m = 0", [h1])
+
+    Goals whose hypotheses differ only in local definition values stay apart:
+    >>> store = GoalStore()
+    >>> store.add_goal(g0, source=0), store.add_goal(g1, source=0)
+    (True, True)
+    >>> store.add_goal(g0, source=1) # Truly identical state: shares records
+    True
+    >>> js = store.encode()
+    >>> js["hypotheses"]
+    [{'names': ['m'], 'body': '0', 'type': 'nat'},
+     {'names': ['m'], 'body': '1', 'type': 'nat'}]
+    >>> [g["hyps"] for g in js["goals"]]
+    [[0], [1], [0]]
+
+    When the retention budget is exhausted, dropped records are explicit:
+    >>> limited = GoalStore(budget=1)
+    >>> limited.add_goal(g0), limited.add_goal(g1), limited.add_goal(g0)
+    (True, False, True)
+    >>> limited.dropped
+    [1]
+    >>> limited.encode()["goals"][1]
+    {'name': None, 'conclusion': 'm = 0', 'hyps': None, 'source': None}
+
+    Single goals decode without unpacking the whole store:
+    >>> GoalStore.decode_goal(js, 1)
+    Goal(name=None, conclusion='m = 0', hypotheses=[Hypothesis(names=['m'], body='1', type='nat')])
+    >>> GoalStore.decode_goal(limited.encode(), 1) is None # Dropped
+    True
+
+    Full roundtrip:
+    >>> GoalStore.decode(js).goals == [g0, g1, g0]
+    True
+    """
+
+    TYPE = "goalstore"
+    VERSION = 1
+
+    def __init__(self, budget: Optional[int] = None):
+        self.budget = budget
+        self.hypotheses: List[core.Hypothesis] = []
+        self._hyp_ids: Dict[Tuple[Tuple[str, ...], Optional[str], str], int] = {}
+        self.goals: List[Optional[core.Goal]] = []
+        self.sources: List[Optional[int]] = []
+        self.dropped: List[int] = []
+
+    @staticmethod
+    def _hyp_key(hyp: core.Hypothesis) -> Tuple[Tuple[str, ...], Optional[str], str]:
+        # The body is part of the key: local definitions with the same name
+        # but different values must not be merged.
+        return (tuple(hyp.names), hyp.body, hyp.type)
+
+    def _intern(self, hyp: core.Hypothesis) -> int:
+        key = self._hyp_key(hyp)
+        idx = self._hyp_ids.get(key)
+        if idx is None:
+            idx = len(self.hypotheses)
+            self.hypotheses.append(hyp)
+            self._hyp_ids[key] = idx
+        return idx
+
+    def add_goal(self, goal: core.Goal, source: Optional[int] = None) -> bool:
+        """Add `goal` to this store; return ``False`` if it was dropped.
+
+        A goal is dropped (recorded with ``hyps: null``) when interning its
+        hypotheses would exceed this store's budget.  Dropping is atomic per
+        goal: either all of its hypotheses are preserved, or none are.  The
+        name and conclusion of a dropped goal are still recorded, so it is
+        always possible to tell which records were not fully preserved.
+        """
+        fresh = {self._hyp_key(h) for h in goal.hypotheses} - self._hyp_ids.keys()
+        if self.budget is not None and len(self.hypotheses) + len(fresh) > self.budget:
+            self.dropped.append(len(self.goals))
+            self.goals.append(goal)
+            self.sources.append(source)
+            return False
+        for hyp in goal.hypotheses:
+            self._intern(hyp)
+        self.goals.append(goal)
+        self.sources.append(source)
+        return True
+
+    @classmethod
+    def from_annotated(cls, annotated: "List[List[core.Fragment]]",
+                       budget: Optional[int] = None) -> "GoalStore":
+        """Collect the goals of an annotated document into a new store.
+
+        Each goal is tagged with the ordinal of its sentence in the document,
+        so saved results can be traced back to the branch that produced them.
+        """
+        store = cls(budget)
+        source = 0
+        for fragments in annotated:
+            for fr in fragments:
+                if isinstance(fr, core.Sentence):
+                    for goal in fr.goals:
+                        store.add_goal(goal, source)
+                    source += 1
+        return store
+
+    def hypotheses_of(self, idx: int) -> List[core.Hypothesis]:
+        """Return the hypotheses of goal `idx` (all premises of that branch)."""
+        goal = self.goals[idx]
+        if goal is None or idx in self.dropped:
+            raise KeyError("Goal {} was dropped (retention budget exhausted)".format(idx))
+        return list(goal.hypotheses)
+
+    def encode(self) -> Dict[str, Any]:
+        """Encode this store as a plain JSON dictionary."""
+        dropped = set(self.dropped)
+        def encode_goal(idx, goal, source):
+            if goal is None or idx in dropped:
+                name = conclusion = None
+                if goal is not None:
+                    name, conclusion = goal.name, goal.conclusion
+                return {"name": name, "conclusion": conclusion,
+                        "hyps": None, "source": source}
+            return {"name": goal.name,
+                    "conclusion": goal.conclusion,
+                    "hyps": [self._hyp_ids[self._hyp_key(h)] for h in goal.hypotheses],
+                    "source": source}
+        return {"_type": self.TYPE,
+                "version": self.VERSION,
+                "budget": self.budget,
+                "hypotheses": [{"names": list(h.names), "body": h.body, "type": h.type}
+                               for h in self.hypotheses],
+                "goals": [encode_goal(i, g, s)
+                          for i, (g, s) in enumerate(zip(self.goals, self.sources))],
+                "dropped": list(self.dropped)}
+
+    @classmethod
+    def _check_header(cls, js: Dict[str, Any]) -> None:
+        if js.get("_type") != cls.TYPE:
+            raise ValueError("Not a GoalStore document: {!r}".format(js.get("_type")))
+        if js.get("version") != cls.VERSION:
+            raise ValueError("Unsupported GoalStore version: {!r}".format(js.get("version")))
+
+    @staticmethod
+    def _decode_hyp(js: Dict[str, Any]) -> core.Hypothesis:
+        return core.Hypothesis(list(js["names"]), js["body"], js["type"])
+
+    @classmethod
+    def decode_goal(cls, js: Dict[str, Any], idx: int) -> Optional[core.Goal]:
+        """Decode goal `idx` of an encoded store, or ``None`` if it was dropped.
+
+        Only that goal's record and the hypotheses it refers to are unpacked;
+        the rest of the history is left untouched.
+        """
+        cls._check_header(js)
+        g = js["goals"][idx]
+        if g["hyps"] is None:
+            return None
+        hyps = [cls._decode_hyp(js["hypotheses"][h]) for h in g["hyps"]]
+        return core.Goal(g["name"], g["conclusion"], hyps)
+
+    @classmethod
+    def decode_hypotheses_of(cls, js: Dict[str, Any], idx: int) -> Optional[List[core.Hypothesis]]:
+        """Decode just the hypotheses of goal `idx` (``None`` if dropped)."""
+        goal = cls.decode_goal(js, idx)
+        return None if goal is None else list(goal.hypotheses)
+
+    @classmethod
+    def decode(cls, js: Dict[str, Any]) -> "GoalStore":
+        """Decode an encoded store in full."""
+        cls._check_header(js)
+        store = cls(js.get("budget"))
+        store.hypotheses = [cls._decode_hyp(h) for h in js["hypotheses"]]
+        store._hyp_ids = {cls._hyp_key(h): i for i, h in enumerate(store.hypotheses)}
+        for g in js["goals"]:
+            if g["hyps"] is None:
+                store.goals.append(None)
+            else:
+                hyps = [store.hypotheses[h] for h in g["hyps"]]
+                store.goals.append(core.Goal(g["name"], g["conclusion"], hyps))
+            store.sources.append(g.get("source"))
+        store.dropped = list(js["dropped"])
+        return store
+
+    @staticmethod
+    def coq_context(goal: core.Goal) -> str:
+        """Render `goal` as a Coq term binding its hypotheses before its conclusion.
+
+        Hypotheses with a body become ``let`` bindings (local definitions);
+        the others become ``forall`` binders.  The result is a self-contained
+        term that Coq can consume to recheck candidates against this branch's
+        own premises.
+
+        >>> from .core import Hypothesis as H, Goal as G
+        >>> GoalStore.coq_context(G(None, "m = 0", [H(["b"], None, "bool"), H(["m"], "0", "nat")]))
+        'forall (b : bool), let m := 0 in m = 0'
+        """
+        term = goal.conclusion
+        for hyp in reversed(goal.hypotheses):
+            if hyp.body is None:
+                term = "forall ({} : {}), {}".format(" ".join(hyp.names), hyp.type, term)
+            else:
+                term = "let {} := {} in {}".format(hyp.names[0], hyp.body, term)
+        return term
+
 def deprecated(fn, old_name):
     @wraps(fn)
     def _fn(*args, **kwargs):

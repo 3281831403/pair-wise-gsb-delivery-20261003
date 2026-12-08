@@ -5,6 +5,8 @@
 Unreleased
 ==========
 
+- Added ``alectryon.json.GoalStore``, a budget-limited, hypothesis-deduplicating store for proof goals.  Repeated hypotheses are interned in a shared table (keyed by names, body, and type, so look-alike goals whose local definitions bind different values stay distinct), an optional retention budget caps how many distinct hypothesis records are kept (goals that do not fit are recorded with ``hyps: null`` and listed in ``dropped``), and single goals can be decoded straight from the JSON dictionary with ``decode_goal`` without unpacking the rest of the history.  ``GoalStore.coq_context`` renders a stored goal as a self-contained Coq term, so restored contexts can be rechecked with Coq itself.
+
 - Alectryon now supports extracting and running proof snippets found in Typst documents.  When invoked on a Typst file containing ``{coq}`` raw blocks, Alectryon generates a separate ``.alectryon.json`` file containing recorded goals and outputs, which can then be loaded and rendered by a new ``alectryon`` Typst plugin while compiling the Typst sources. [0a78737f, 2e401a09, 99107d7e, 7525b57b]
 
 - Alectryon now supports literate programming in Typst: Typst documents mixing proofs and prose can now be converted back and forth between Typst and Rocq, Lean, or Dafny code files, and edited in Emacs with ``alectryon-mode``. [fc10efc9, 6095200c]
