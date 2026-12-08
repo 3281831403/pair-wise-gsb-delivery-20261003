@@ -21,4 +21,6 @@ with the version in `src/`!
 
 * `aesop.py`: Example of how to use the `aesop` tactic
 * `sketch.py`: Example of loading a sketch
+* `branch-combine.py`: Combining proof branches that share an existential
+  witness, distinguishing continuation, conflict and constrained results
 

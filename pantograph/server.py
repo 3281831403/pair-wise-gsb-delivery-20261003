@@ -272,6 +272,28 @@ class Server:
 
     goal_root = to_sync(goal_root_async)
 
+    async def goal_print_async(self, state: GoalState, goals: bool = False, root_expr: bool = False) -> dict:
+        """
+        Raw `goal.print` payload for a state.
+
+        When `root_expr` is true the payload contains the partially assembled
+        root expression and the `rootHasMVar` / `rootHasSorry` flags. When
+        `goals` is true it also contains the pretty printed goals.
+
+        :meta private:
+        """
+        args = {"stateId": state.state_id}
+        if goals:
+            args["goals"] = True
+        if root_expr:
+            args["rootExpr"] = True
+        result = await self.run_async('goal.print', args)
+        if "error" in result:
+            raise ServerError(result)
+        return result
+
+    goal_print = to_sync(goal_print_async)
+
     async def goal_tactic_async(self, state: GoalState, tactic: Tactic, site: Site = Site()) -> GoalState:
         """
         Execute a tactic on `goal_id` of `state`
