@@ -19,6 +19,7 @@ __pycache__/
 
 # tests
 /tests/spec_*/
+/tests/_synth_*/
 *.vcd
 *.gtkw
 
