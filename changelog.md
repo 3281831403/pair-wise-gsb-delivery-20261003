@@ -2,6 +2,12 @@
 
 A summary of changes for PyAMG.
 
+## Unreleased
+- add budgeted directional AIR for thin-channel convection-diffusion in
+  `pyamg.channel`, with bounded near-neighbor storage, three-state solve
+  results, outlet flux and interior probe diagnostics, and an ASan-clean
+  native restriction-truncation kernel
+
 ## [5.4.1]
 - fix Windows source distribution
 

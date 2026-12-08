@@ -1,7 +1,7 @@
 """amg_core - a C++ implementation of AMG-related routines."""
 
-from . import (evolution_strength, graph, krylov, linalg, relaxation,
-               ruge_stuben, smoothed_aggregation)
+from . import (channel_air, evolution_strength, graph, krylov, linalg,
+               relaxation, ruge_stuben, smoothed_aggregation)
 
 from .evolution_strength import (apply_absolute_distance_filter, apply_distance_filter,
                                  min_blocks, evolution_strength_helper,
@@ -42,9 +42,12 @@ from .smoothed_aggregation import (symmetric_strength_of_connection, standard_ag
 
 from .air import (one_point_interpolation, approx_ideal_restriction_pass1,
                   approx_ideal_restriction_pass2, block_approx_ideal_restriction_pass2)
+from .channel_air import (budgeted_restriction_pass1,
+                         budgeted_restriction_pass2)
 
 __all__ = [
     'evolution_strength',
+    'channel_air',
     'graph',
     'krylov',
     'linalg',
@@ -126,5 +129,8 @@ __all__ = [
     'one_point_interpolation',
     'approx_ideal_restriction_pass1',
     'approx_ideal_restriction_pass2',
-    'block_approx_ideal_restriction_pass2'
+    'block_approx_ideal_restriction_pass2',
+    # channel air
+    'budgeted_restriction_pass1',
+    'budgeted_restriction_pass2'
 ]

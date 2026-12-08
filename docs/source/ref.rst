@@ -54,6 +54,16 @@ Krylov Methods
 
     krylov
 
+Thin-Channel Convection-Diffusion
+---------------------------------
+
+.. currentmodule:: pyamg
+
+.. autosummary::
+    :toctree: generated/
+
+    channel
+
 Gallery Problems
 ----------------
 

@@ -2,6 +2,7 @@
 *.pyc
 *.bak
 *.so
+*.pyd
 *.swp
 *.dSYM
 *.whl

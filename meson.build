@@ -21,6 +21,7 @@ if meson.get_compiler('cpp').get_id() == 'msvc'
 endif
 
 amg_core_headers = ['air',
+                    'channel_air',
                     'evolution_strength',
                     'graph',
                     'krylov',
