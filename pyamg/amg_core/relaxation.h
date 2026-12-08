@@ -1298,6 +1298,239 @@ void block_gauss_seidel(const I Ap[], const int Ap_size,
 }
 
 /*
+ * In-place Gaussian elimination with partial pivoting on a small dense
+ * n x n system stored in row-major order.
+ *
+ * Only the free rows and columns gathered in p[] participate, so the same
+ * scratch storage handles a partially constrained block.  The matrix A is
+ * overwritten with its LU factors and the right hand side with the solution.
+ *
+ * Returns 0 on success and 1 if a singular pivot is encountered.
+ */
+template<class I, class T, class F>
+I dense_solve_pivoted(T A[], I p[], const I nfree, T rhs[])
+{
+    F scale = 0.0;
+    for(I t = 0; t < nfree*nfree; t++) {
+        F mag = mynorm(A[t]);
+        if(mag > scale) {
+            scale = mag;
+        }
+    }
+    const F pivot_tol = (scale == 0.0)
+                      ? std::numeric_limits<F>::epsilon()
+                      : scale*std::numeric_limits<F>::epsilon();
+
+    // LU factorization with partial pivoting
+    for(I k = 0; k < nfree; k++) {
+        F max_abs = mynorm(A[p[k]*nfree + p[k]]);
+        I pivot = k;
+        for(I r = k + 1; r < nfree; r++) {
+            F val = mynorm(A[p[r]*nfree + p[k]]);
+            if(val > max_abs) {
+                max_abs = val;
+                pivot = r;
+            }
+        }
+        if(max_abs <= pivot_tol) {
+            return 1;
+        }
+        if(pivot != k) {
+            I tmp = p[k];
+            p[k] = p[pivot];
+            p[pivot] = tmp;
+            T trhs = rhs[pivot];
+            rhs[pivot] = rhs[k];
+            rhs[k] = trhs;
+        }
+
+        const T pivot_val = A[p[k]*nfree + p[k]];
+        for(I r = k + 1; r < nfree; r++) {
+            T factor = A[p[r]*nfree + p[k]] / pivot_val;
+            A[p[r]*nfree + p[k]] = factor;
+            for(I c = k + 1; c < nfree; c++) {
+                A[p[r]*nfree + p[c]] -=
+                    factor*A[p[k]*nfree + p[c]];
+            }
+        }
+    }
+
+    // Forward substitution (Ly = Pb), overwriting rhs
+    for(I r = 1; r < nfree; r++) {
+        T sum = rhs[r];
+        for(I c = 0; c < r; c++) {
+            sum -= A[p[r]*nfree + p[c]]*rhs[c];
+        }
+        rhs[r] = sum;
+    }
+
+    // Back substitution (Ux = y), solution lands back in free ordering
+    for(I r = nfree - 1; r >= 0; r--) {
+        T sum = rhs[r];
+        for(I c = r + 1; c < nfree; c++) {
+            sum -= A[p[r]*nfree + p[c]]*rhs[c];
+        }
+        rhs[r] = sum / A[p[r]*nfree + p[r]];
+    }
+
+    return 0;
+}
+
+/*
+ * Block Gauss-Seidel with per-component prescribed values.
+ *
+ * Identical sweep structure to ``block_gauss_seidel``, except that any
+ * component flagged in the fixed mask is held at its prescribed value and
+ * never updated.  The free components of a block are still solved as a
+ * coupled reduced system, so mixed constraints (some components fixed, some
+ * free) keep the displacement components of a node together.  No matrix or
+ * adjacency storage is duplicated per block: each diagonal block is read in
+ * place through the existing BSR arrays and only small fixed-size scratch
+ * buffers are reused across the sweep.
+ *
+ * Refer to block_gauss_seidel for the sweep and BSR storage conventions.
+ *
+ * Parameters
+ * ----------
+ * Ap, Aj, Ax : arrays
+ *     BSR pointer, index and data arrays of A, square blocks.
+ * x : array
+ *     Approximate solution, modified in place.
+ * b : array
+ *     Right hand side.
+ * Tx : array
+ *     Inverse diagonal blocks, accepted for signature compatibility with
+ *     block_gauss_seidel; the constrained local solve uses A directly.
+ * fixed_mask : int array
+ *     Length of x, nonzero entries mark prescribed components.
+ * fixed_vals : T array
+ *     Length of x, prescribed value for each fixed component.
+ * row_start, row_stop, row_step : int
+ *     Block-row slice defining one sweep.
+ * blocksize : int
+ *     Dimension of the square BSR blocks.
+ *
+ * Returns
+ * -------
+ * None
+ *     Result in place.
+ */
+template<class I, class T, class F>
+void block_gauss_seidel_fixed(const I Ap[], const int Ap_size,
+                              const I Aj[], const int Aj_size,
+                              const T Ax[], const int Ax_size,
+                                    T  x[], const int  x_size,
+                              const T  b[], const int  b_size,
+                              const T Tx[], const int Tx_size,
+                              const I fixed_mask[], const int fixed_mask_size,
+                              const T fixed_vals[], const int fixed_vals_size,
+                              const I row_start,
+                              const I row_stop,
+                              const I row_step,
+                              const I blocksize)
+{
+    const T zero = 0.0;
+    const I blocksize_sq = blocksize*blocksize;
+
+    T *rsum = new T[blocksize];
+    T *v = new T[blocksize];
+    T *diag = new T[blocksize_sq];
+    T *local_rhs = new T[blocksize];
+    I *free_idx = new I[blocksize];
+    I *work_idx = new I[blocksize];
+
+    for(I i = row_start; i != row_stop; i += row_step) {
+        const I start = Ap[i];
+        const I end   = Ap[i+1];
+        const I iblocksize = i*blocksize;
+        std::fill(&(rsum[0]), &(rsum[blocksize]), zero);
+
+        I diag_pos = -1;
+        for(I jj = start; jj < end; jj++) {
+            if(Aj[jj] == i) {
+                diag_pos = jj;
+                continue;
+            }
+            gemm<I, T>(&(Ax[jj*blocksize_sq]), blocksize, blocksize, 'F',
+                 &(x[Aj[jj]*blocksize]),  blocksize, 1,         'F',
+                 &(v[0]),                 blocksize, 1,         'F',
+                 'T');
+            for(I k = 0; k < blocksize; k++) {
+                rsum[k] += v[k];
+            }
+        }
+
+        I nfree = 0;
+        for(I k = 0; k < blocksize; k++) {
+            if(fixed_mask[iblocksize + k] != 0) {
+                x[iblocksize + k] = fixed_vals[iblocksize + k];
+            }
+            else {
+                free_idx[nfree] = k;
+                nfree++;
+            }
+        }
+
+        if(nfree == 0 || diag_pos < 0) {
+            continue;
+        }
+
+        const T *diag_block = &(Ax[diag_pos*blocksize_sq]);
+        for(I r = 0; r < nfree; r++) {
+            const I row = free_idx[r];
+            T rhs_val = b[iblocksize + row] - rsum[row];
+            for(I c = 0; c < blocksize; c++) {
+                if(fixed_mask[iblocksize + c] != 0) {
+                    rhs_val -= diag_block[row*blocksize + c]
+                             * fixed_vals[iblocksize + c];
+                }
+            }
+            local_rhs[r] = rhs_val;
+        }
+
+        if(nfree == blocksize) {
+            for(I r = 0; r < blocksize; r++) {
+                for(I c = 0; c < blocksize; c++) {
+                    diag[r*blocksize + c] =
+                        diag_block[r*blocksize + c];
+                }
+            }
+            for(I k = 0; k < blocksize; k++) {
+                work_idx[k] = k;
+            }
+            if(dense_solve_pivoted<I, T, F>(diag, work_idx, blocksize,
+                                         local_rhs) == 0) {
+                for(I k = 0; k < blocksize; k++) {
+                    x[iblocksize + k] = local_rhs[k];
+                }
+            }
+        }
+        else {
+            for(I r = 0; r < nfree; r++) {
+                for(I c = 0; c < nfree; c++) {
+                    diag[r*nfree + c] =
+                        diag_block[free_idx[r]*blocksize + free_idx[c]];
+                }
+                work_idx[r] = r;
+            }
+            if(dense_solve_pivoted<I, T, F>(diag, work_idx, nfree,
+                                         local_rhs) == 0) {
+                for(I r = 0; r < nfree; r++) {
+                    x[iblocksize + free_idx[r]] = local_rhs[r];
+                }
+            }
+        }
+    }
+
+    delete[] work_idx;
+    delete[] free_idx;
+    delete[] local_rhs;
+    delete[] diag;
+    delete[] v;
+    delete[] rsum;
+}
+
+/*
  * Extract diagonal blocks from A and insert into a linear array.
  *
  * This is a helper function for overlapping_schwarz_csr.

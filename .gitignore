@@ -24,3 +24,10 @@ dist/
 var/
 generated/
 pyamg.egg-info/
+
+# local native build directories
+build-local/
+build-mixedbc/
+build-mixedbc2/
+build-asan/
+pyamg/amg_core/tests/bind_examples.cp312-win_amd64.pyd

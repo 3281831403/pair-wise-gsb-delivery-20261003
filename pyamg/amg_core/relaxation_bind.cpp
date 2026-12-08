@@ -583,6 +583,55 @@ void _block_gauss_seidel(
 }
 
 template<class I, class T, class F>
+void _block_gauss_seidel_fixed(
+      py::array_t<I> & Ap,
+      py::array_t<I> & Aj,
+      py::array_t<T> & Ax,
+       py::array_t<T> & x,
+       py::array_t<T> & b,
+      py::array_t<T> & Tx,
+      py::array_t<I> & fixed_mask,
+      py::array_t<T> & fixed_vals,
+        const I row_start,
+         const I row_stop,
+         const I row_step,
+        const I blocksize
+                         )
+{
+    auto py_Ap = Ap.unchecked();
+    auto py_Aj = Aj.unchecked();
+    auto py_Ax = Ax.unchecked();
+    auto py_x = x.mutable_unchecked();
+    auto py_b = b.unchecked();
+    auto py_Tx = Tx.unchecked();
+    auto py_fixed_mask = fixed_mask.unchecked();
+    auto py_fixed_vals = fixed_vals.unchecked();
+    const I *_Ap = py_Ap.data();
+    const I *_Aj = py_Aj.data();
+    const T *_Ax = py_Ax.data();
+    T *_x = py_x.mutable_data();
+    const T *_b = py_b.data();
+    const T *_Tx = py_Tx.data();
+    const I *_fixed_mask = py_fixed_mask.data();
+    const T *_fixed_vals = py_fixed_vals.data();
+
+    return block_gauss_seidel_fixed<I, T, F>(
+                      _Ap, Ap.shape(0),
+                      _Aj, Aj.shape(0),
+                      _Ax, Ax.shape(0),
+                       _x, x.shape(0),
+                       _b, b.shape(0),
+                      _Tx, Tx.shape(0),
+              _fixed_mask, fixed_mask.shape(0),
+              _fixed_vals, fixed_vals.shape(0),
+                row_start,
+                 row_stop,
+                 row_step,
+                blocksize
+                                          );
+}
+
+template<class I, class T, class F>
 void _extract_subblocks(
       py::array_t<I> & Ap,
       py::array_t<I> & Aj,
@@ -698,6 +747,7 @@ PYBIND11_MODULE(relaxation, m) {
     block_jacobi
     block_jacobi_indexed
     block_gauss_seidel
+    block_gauss_seidel_fixed
     extract_subblocks
     overlapping_schwarz_csr
     )pbdoc";
@@ -1444,6 +1494,66 @@ row_start : int
     Beginning of the sweep.
 row_stop : int
     End of the sweep (i.e. one past the last unknown).
+row_step : int
+    Stride used during the sweep (may be negative).
+blocksize : int
+    Dimension of square blocks in BSR matrix A.
+
+Returns
+-------
+None
+    Result in place.)pbdoc");
+
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int, float, float>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int, double, double>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int, std::complex<float>, float>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int, std::complex<double>, double>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int64_t, float, float>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int64_t, double, double>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int64_t, std::complex<float>, float>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"));
+    m.def("block_gauss_seidel_fixed", &_block_gauss_seidel_fixed<int64_t, std::complex<double>, double>,
+        py::arg("Ap").noconvert(), py::arg("Aj").noconvert(), py::arg("Ax").noconvert(), py::arg("x").noconvert(), py::arg("b").noconvert(), py::arg("Tx").noconvert(), py::arg("fixed_mask").noconvert(), py::arg("fixed_vals").noconvert(), py::arg("row_start"), py::arg("row_stop"), py::arg("row_step"), py::arg("blocksize"),
+R"pbdoc(
+Block Gauss-Seidel iteration with per-component prescribed values.
+
+Performs one block Gauss-Seidel sweep on the BSR system Ax = b while
+holding every component flagged in ``fixed_mask`` at the value given in
+``fixed_vals``.  Free components of a partially fixed block are updated
+together as the coupled reduced block system, so mixed boundary
+conditions keep the displacement components of each node coupled.
+
+Refer to block_gauss_seidel for the sweep and storage conventions.
+
+Parameters
+----------
+Ap : array
+    BSR row pointer.
+Aj : array
+    BSR index array.
+Ax : array
+    BSR data array, blocks assumed square.
+x : array
+    Approximate solution, modified in place.
+b : array
+    Right hand side.
+Tx : array
+    Inverse diagonal blocks (signature compatibility with
+    block_gauss_seidel; unused in the constrained solve).
+fixed_mask : int array
+    Nonzero entries mark prescribed components of x.
+fixed_vals : array
+    Prescribed value for each fixed component.
+row_start : int
+    Beginning of the sweep (block row index).
+row_stop : int
+    End of the sweep (i.e. one past the last block row).
 row_step : int
     Stride used during the sweep (may be negative).
 blocksize : int

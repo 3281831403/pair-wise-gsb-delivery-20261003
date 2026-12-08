@@ -2,6 +2,11 @@
 
 A summary of changes for PyAMG.
 
+## Unreleased
+- add per-component prescribed values (mixed constraints) to
+  block_gauss_seidel; partially fixed blocks keep their free displacement
+  components coupled through a reduced block solve
+
 ## [5.4.1]
 - fix Windows source distribution
 

@@ -500,7 +500,7 @@ def block_jacobi(A, x, b, Dinv=None, blocksize=1, iterations=1, omega=1.0):
 
 
 def block_gauss_seidel(A, x, b, iterations=1, sweep='forward', blocksize=1,
-                       Dinv=None):
+                       Dinv=None, fixed_mask=None, fixed_vals=None):
     """Perform block Gauss-Seidel iteration on the linear system Ax=b.
 
     Parameters
@@ -520,6 +520,17 @@ def block_gauss_seidel(A, x, b, iterations=1, sweep='forward', blocksize=1,
         size (N/blocksize, blocksize, blocksize)
     blocksize : int
         Desired dimension of blocks
+    fixed_mask : ndarray, optional
+        Integer mask of length N; a nonzero entry marks a component of x
+        that is prescribed and must never be updated.  Blocks containing
+        fixed components still solve their free components as a coupled
+        reduced system, so mixed constraints (e.g. only the transverse
+        displacement of a node is locked) keep the displacement components
+        coupled.  When ``None``, every component is free and the original
+        unconstrained native kernel runs unchanged.
+    fixed_vals : ndarray, optional
+        Prescribed values of length N, read at the positions flagged in
+        ``fixed_mask``.  Required when ``fixed_mask`` is given.
 
 
     Returns
@@ -562,6 +573,46 @@ def block_gauss_seidel(A, x, b, iterations=1, sweep='forward', blocksize=1,
     elif (Dinv.shape[1] != blocksize) or (Dinv.shape[2] != blocksize):
         raise ValueError('Dinv and blocksize are incompatible')
 
+    if fixed_mask is None:
+        if fixed_vals is not None:
+            raise ValueError('fixed_vals given without fixed_mask')
+
+        if sweep == 'forward':
+            row_start, row_stop, row_step = 0, int(len(x)/blocksize), 1
+        elif sweep == 'backward':
+            row_start, row_stop, row_step = int(len(x)/blocksize)-1, -1, -1
+        elif sweep == 'symmetric':
+            for _iter in range(iterations):
+                block_gauss_seidel(A, x, b, iterations=1, sweep='forward',
+                                   blocksize=blocksize, Dinv=Dinv)
+                block_gauss_seidel(A, x, b, iterations=1, sweep='backward',
+                                   blocksize=blocksize, Dinv=Dinv)
+            return
+        else:
+            raise ValueError('valid sweep directions: "forward", '
+                             '"backward", and "symmetric"')
+
+        for _iter in range(iterations):
+            amg_core.block_gauss_seidel(A.indptr, A.indices,
+                                        np.ravel(A.data),
+                                        x, b, np.ravel(Dinv),
+                                        row_start, row_stop, row_step,
+                                        blocksize)
+        return
+
+    # Constrained path: validate and normalize the prescribed-component
+    # arrays once, then run the native kernel that keeps each block's free
+    # components coupled while holding the fixed components at their values.
+    if fixed_vals is None:
+        raise ValueError('fixed_vals is required when fixed_mask is set')
+    fixed_mask = np.ascontiguousarray(
+        np.ravel(fixed_mask), dtype=A.indices.dtype)
+    fixed_vals = np.ascontiguousarray(
+        np.ravel(fixed_vals), dtype=A.data.dtype)
+    if fixed_mask.shape != x.shape or fixed_vals.shape != x.shape:
+        raise ValueError('fixed_mask and fixed_vals must match the length '
+                         'of x')
+
     if sweep == 'forward':
         row_start, row_stop, row_step = 0, int(len(x)/blocksize), 1
     elif sweep == 'backward':
@@ -569,17 +620,24 @@ def block_gauss_seidel(A, x, b, iterations=1, sweep='forward', blocksize=1,
     elif sweep == 'symmetric':
         for _iter in range(iterations):
             block_gauss_seidel(A, x, b, iterations=1, sweep='forward',
-                               blocksize=blocksize, Dinv=Dinv)
+                               blocksize=blocksize, Dinv=Dinv,
+                               fixed_mask=fixed_mask,
+                               fixed_vals=fixed_vals)
             block_gauss_seidel(A, x, b, iterations=1, sweep='backward',
-                               blocksize=blocksize, Dinv=Dinv)
+                               blocksize=blocksize, Dinv=Dinv,
+                               fixed_mask=fixed_mask,
+                               fixed_vals=fixed_vals)
         return
     else:
-        raise ValueError('valid sweep directions: "forward", "backward", and "symmetric"')
+        raise ValueError('valid sweep directions: "forward", "backward", '
+                         'and "symmetric"')
 
     for _iter in range(iterations):
-        amg_core.block_gauss_seidel(A.indptr, A.indices, np.ravel(A.data),
-                                    x, b, np.ravel(Dinv),
-                                    row_start, row_stop, row_step, blocksize)
+        amg_core.block_gauss_seidel_fixed(
+            A.indptr, A.indices, np.ravel(A.data),
+            x, b, np.ravel(Dinv),
+            fixed_mask, fixed_vals,
+            row_start, row_stop, row_step, blocksize)
 
 
 def polynomial(A, x, b, coefficients, iterations=1):
