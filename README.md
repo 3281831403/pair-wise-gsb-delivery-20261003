@@ -161,6 +161,50 @@ The `type` is defined based on gdb's various [mi output record types](<(https://
 - `target` - output from remote target
 - `done` - when gdb has finished its output
 
+## Repeated keys, locations, and frames
+
+GDB emits multiple breakpoint locations and stack frames by repeating the
+same name, or by omitting the name after the first item. `pygdbmi` keeps the
+ordinary dictionary/list view for existing scripts and also records every
+entry in source order.
+
+```python
+response = gdbmiparser.parse_response(
+    '^done,stack=['
+    'frame={level="0",addr="0x11",func="foo",args=[{name="x",value="1"}]},'
+    'frame={level="1",addr="0x22",func="main"}]'
+)
+stack = response["payload"]["stack"]
+
+stack.getall("frame")                # all frames, in order
+stack.entries                        # [("frame", frame0), ("frame", frame1)]
+stack.raw_entries                    # exact keys from GDB (None if omitted)
+stack[0]["args"].entries             # [(None, {"name": "x", "value": "1"})]
+```
+
+`GdbMiDict` and `GdbMiList` are `dict` and `list` subclasses, so normal
+indexing, iteration, equality checks, and JSON serialization continue to
+work. JSON uses the ordinary mapping/list view; `entries` is the lossless
+view. Supporting accessors include:
+
+- `entries`: all values in order; an omitted name inherits the preceding
+  name at the same level.
+- `raw_entries`: values with the name exactly as GDB wrote it (`None` when
+  omitted).
+- `getall(key)` / `get_all(key)` / `values_for(key)`: every value for a
+  name, including locations GDB emitted anonymously.
+- `occurrences`, `duplicates`, and `repeated_keys`: names grouped by their
+  values.
+- `level`: nesting depth of the dictionary or list itself.
+
+An explicitly empty value remains present (`payload["empty"] == ""` and
+`("empty", "") in payload.entries`), which is distinct from a name that never
+appeared at that level.
+
+For chunked reads, `IoManager.get_incomplete_output(stream)` returns the raw
+bytes retained because the final record did not end in a newline. Those bytes
+are never emitted as a complete MI record.
+
 ## Contributing
 
 Documentation fixes, bug fixes, performance improvements, and functional improvements are welcome. You may want to create an issue before beginning work to make sure I am interested in merging it to the master branch.

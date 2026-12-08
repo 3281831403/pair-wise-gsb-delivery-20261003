@@ -6,6 +6,7 @@ dist
 __pycache__
 *egg*
 __pycache__
+_pygdbmi_live_*/
 *.dSYM
 .mypy_cache/
 venv

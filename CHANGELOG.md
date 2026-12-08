@@ -2,7 +2,13 @@
 
 ## <0.11.0.1>.dev0
 
-- *Replace this line with new entries*
+- Preserve repeated MI result keys and array element names in source order
+  through the new `GdbMiDict` and `GdbMiList` containers, while keeping regular
+  `dict`/`list` access compatible with existing scripts
+- Keep anonymous breakpoint locations and stack frames, including their
+  nesting level, available through `entries`, `raw_entries`, and `getall`
+- Distinguish an explicitly empty MI value from a name absent at that level
+- Expose buffered incomplete output with `IoManager.get_incomplete_output`
 
 ## 0.11.0.0
 

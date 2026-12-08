@@ -222,6 +222,26 @@ class IoManager:
 
         return responses
 
+    @property
+    def incomplete_output(self) -> Dict[str, Optional[bytes]]:
+        """Return the raw bytes buffered because a record was not complete.
+
+        Each stream has its own buffer.  A complete line which was not
+        terminated by a newline before the read ended remains available here
+        instead of being parsed as a complete MI record.
+        """
+        return dict(self._incomplete_output)
+
+    def get_incomplete_output(
+        self, stream: Optional[str] = None
+    ) -> Union[Dict[str, Optional[bytes]], Optional[bytes]]:
+        """Return buffered incomplete output for one stream or for all streams."""
+        if stream is None:
+            return self.incomplete_output
+        if stream not in self._incomplete_output:
+            raise ValueError("unknown stream: %s" % stream)
+        return self._incomplete_output[stream]
+
     def write(
         self,
         mi_cmd_to_write: Union[str, List[str]],
