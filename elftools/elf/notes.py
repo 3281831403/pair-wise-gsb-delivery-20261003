@@ -13,6 +13,17 @@ from typing import TYPE_CHECKING
 
 from ..common.utils import bytes2str, roundup, struct_parse
 from ..construct import CString
+from .core_threads import (
+    CoreNoteIssue,
+    CoreThread,
+    CoreThreadCollection,
+    collect_core_threads,
+    core_threads_from_notes,
+    get_core_thread,
+    get_thread_registers,
+    iter_core_threads,
+    iter_thread_registers,
+)
 from .enums import ENUM_ANDROID_NOTE_N_TYPE, ENUM_CORE_NOTE_N_TYPE, ENUM_NOTE_N_TYPE
 
 if TYPE_CHECKING:

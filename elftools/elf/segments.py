@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ..construct import Container
+    from .core_threads import CoreThread, CoreThreadCollection
     from .elffile import ELFFile
     from .sections import Section
 
@@ -141,3 +142,17 @@ class NoteSegment(Segment):
             others.
         """
         return iter_notes(self.elffile, self['p_offset'], self['p_filesz'])
+
+    def get_core_threads(self) -> CoreThreadCollection:
+        """ Group this segment's notes into thread-scoped register evidence. """
+        from .core_threads import core_threads_from_notes
+
+        return core_threads_from_notes(self.elffile, self.iter_notes())
+
+    def iter_core_threads(self) -> Iterator[CoreThread]:
+        """ Yield one register record for each thread in this note segment. """
+        return iter(self.get_core_threads().threads)
+
+    def iter_thread_registers(self) -> Iterator[CoreThread]:
+        """ Alias for :meth:`iter_core_threads`. """
+        return self.iter_core_threads()

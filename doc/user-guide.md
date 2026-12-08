@@ -135,6 +135,20 @@ count and enumerate them. There are also some special segment classes
 that have more information about well-known segments. Take a look at
 `elftools/elf/segments.py` for more details.
 
+### Core dump thread registers
+
+For `ET_CORE` files, `ELFFile.iter_core_threads()` yields one
+`CoreThread` per `NT_PRSTATUS` note. General-purpose registers come from
+that note; `NT_FPREGSET` and Linux XSTATE records are paired with the
+same thread even when process notes or unknown records appear between
+them. Missing register samples are `None`, while a captured value of zero
+stays `0`.
+
+`ELFFile.get_core_threads()` returns a `CoreThreadCollection` that also
+exposes process-level notes and records whose thread attribution cannot be
+confirmed. Calling `iter_notes()` remains the way to read every raw note,
+including unknown note types and their original descriptor bytes.
+
 ### Structs and headers
 
 Most objects in ELF and DWARF have \"headers\", and such objects usually

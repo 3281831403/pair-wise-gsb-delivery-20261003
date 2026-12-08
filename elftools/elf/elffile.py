@@ -22,6 +22,11 @@ from ..dwarf.dwarf_util import _file_crc32
 from ..dwarf.dwarfinfo import DebugSectionDescriptor, DwarfConfig, DWARFInfo
 from ..ehabi.ehabiinfo import EHABIInfo
 from .constants import SHN_INDICES
+from .core_threads import (
+    CoreThread,
+    CoreThreadCollection,
+    collect_core_threads,
+)
 from .dynamic import DynamicSection, DynamicSegment
 from .gnuversions import GNUVerDefSection, GNUVerNeedSection, GNUVerSymSection
 from .hash import ELFHashSection, GNUHashSection
@@ -48,8 +53,6 @@ if TYPE_CHECKING:
     from typing import Self
 
     from ..construct.lib.container import Container
-
-
 class ELFFile:
     """ Creation: the constructor accepts a stream (file-like object) with the
         contents of an ELF file.
@@ -260,6 +263,32 @@ class ELFFile:
             segment = self.get_segment(i)
             if type is None or segment['p_type'] == type:
                 yield segment
+
+    def get_core_threads(self) -> CoreThreadCollection:
+        """ Read thread-scoped register evidence from an ELF core file.
+
+            The returned collection pairs each ``NT_PRSTATUS`` note with the
+            floating-point and extended-state notes that belong to the same
+            thread. Notes with no confirmed thread owner remain available in
+            the collection's raw note lists.
+        """
+        return collect_core_threads(self)
+
+    def iter_core_threads(self) -> Iterator[CoreThread]:
+        """ Yield one thread-scoped register record per ``NT_PRSTATUS``. """
+        return iter(self.get_core_threads().threads)
+
+    def get_core_thread(self, thread_id: int) -> CoreThread | None:
+        """ Return the thread whose ``pr_pid`` is *thread_id*, if present. """
+        return self.get_core_threads().get(thread_id)
+
+    def iter_thread_registers(self) -> Iterator[CoreThread]:
+        """ Alias for :meth:`iter_core_threads`. """
+        return self.iter_core_threads()
+
+    def get_thread_registers(self, thread_id: int) -> CoreThread | None:
+        """ Alias for :meth:`get_core_thread`. """
+        return self.get_core_thread(thread_id)
 
     def address_offsets(self, start: int, size: int = 1) -> Iterator[int]:
         """ Yield a file offset for each ELF segment containing a memory region.
