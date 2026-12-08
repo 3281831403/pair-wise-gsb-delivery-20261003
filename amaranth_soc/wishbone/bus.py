@@ -6,7 +6,8 @@ from amaranth.utils import exact_log2
 from ..memory import MemoryMap
 
 
-__all__ = ["CycleType", "BurstTypeExt", "Feature", "Signature", "Interface", "Decoder", "Arbiter"]
+__all__ = ["CycleType", "BurstTypeExt", "Feature", "ArbiterState", "Signature", "Interface",
+           "Decoder", "Arbiter"]
 
 
 class CycleType(enum.Enum):
@@ -33,6 +34,21 @@ class Feature(enum.Enum):
     LOCK  = "lock"
     CTI   = "cti"
     BTE   = "bte"
+
+
+class ArbiterState(enum.Enum, shape=unsigned(2)):
+    """State of the frame currently visible on the shared bus.
+
+    ``IDLE`` means that no frame is in flight, ``BUSY`` means that a granted frame has not been
+    terminated yet, and ``DONE`` means that the subordinate has asserted ACK, ERR, or RTY for
+    the granted frame.  ``NONE``, ``ACTIVE``, and ``TERMINATED`` are aliases.
+    """
+    IDLE       = 0
+    BUSY       = 1
+    DONE       = 2
+    NONE       = 0
+    ACTIVE     = 1
+    TERMINATED = 2
 
 
 class Signature(wiring.Signature):
@@ -445,7 +461,23 @@ class Decoder(wiring.Component):
 class Arbiter(wiring.Component):
     """Wishbone bus arbiter.
 
-    A round-robin arbiter for initiators accessing a shared Wishbone bus.
+    A bounded round-robin arbiter for initiators accessing a shared Wishbone bus.
+
+    Once a frame has been granted, the initiator keeps the bus until the subordinate terminates
+    the frame with ACK, ERR, or RTY.  A registered-feedback burst is additionally kept until
+    CTI indicates the end of the burst, and a LOCKed sequence is kept while LOCK is asserted.
+    At a legal frame boundary the arbiter rotates to the next waiting initiator.  If nobody else
+    is waiting, the same initiator is immediately granted the next frame without an artificial
+    idle cycle.
+
+    If ``max_cycles`` is specified, an initiator that keeps one frame active for more cycles
+    than its limit is aborted: the shared bus is released, ``timeout`` is asserted, and the
+    initiator remains blocked until it negates CYC.  No ACK is fabricated for such a frame.
+    If ``max_wait`` is specified, a waiting initiator that remains ungranted for at least that
+    many clock cycles is reported on ``timeout`` and is selected at the next legal boundary.
+    The waiting bound is meaningful when initiators obey their cycle limits and the subordinate
+    terminates requests within the negotiated latency; both limits are observable rather than
+    silently converted into successful transfers.
 
     Parameters
     ----------
@@ -457,23 +489,68 @@ class Arbiter(wiring.Component):
         Granularity. See :class:`Signature`
     features : iter(:class:`Feature`)
         Optional signal set. See :class:`Signature`.
+    max_cycles : int or ``None``
+        Default maximum number of clock cycles for one granted frame. Optional. A value of
+        ``None`` disables cycle-timeout enforcement by default.
+    max_wait : int or ``None``
+        Default maximum number of clock cycles an initiator may wait for a grant. Optional.
 
     Attributes
     ----------
     bus : :class:`Interface`
         Shared Wishbone bus.
+    state : :class:`ArbiterState`
+        State of the frame on the shared bus.
+    status : :class:`ArbiterState`
+        Alias of ``state``.
+    grant_valid : :class:`Signal`
+        Asserted while a request is selected on the shared bus.
+    cycle_timeout : :class:`Signal`
+        Asserted when the granted frame stays active without a legal termination for longer
+        than ``max_cycles``.
+    wait_timeout : :class:`Signal`
+        Asserted while an initiator has waited for a grant for at least ``max_wait`` cycles.
+    timeout : :class:`Signal`
+        Aggregation of ``cycle_timeout`` and ``wait_timeout``.  Overlong frames remain visible
+        as a level while their CYC is asserted, and expired waiters remain visible until they
+        are granted or withdraw their request.
     """
-    def __init__(self, *, addr_width, data_width, granularity=None, features=frozenset()):
-        super().__init__({"bus": Out(Signature(addr_width=addr_width, data_width=data_width,
-                                               granularity=granularity, features=features))})
+    def __init__(self, *, addr_width, data_width, granularity=None, features=frozenset(),
+                 max_cycles=None, max_wait=None, timeout=None):
+        if timeout is not None:
+            if max_cycles is not None:
+                raise TypeError("The timeout alias and max_cycles may not be used together")
+            max_cycles = timeout
+        if max_cycles is not None and (not isinstance(max_cycles, int) or max_cycles <= 0):
+            raise ValueError(f"Maximum cycle count must be a positive integer, not "
+                             f"{max_cycles!r}")
+        if max_wait is not None and (not isinstance(max_wait, int) or max_wait <= 0):
+            raise ValueError(f"Maximum wait count must be a positive integer, not {max_wait!r}")
+        super().__init__({
+            "bus":       Out(Signature(addr_width=addr_width, data_width=data_width,
+                                       granularity=granularity, features=features)),
+            "state":     Out(ArbiterState),
+            "status":    Out(ArbiterState),
+            "grant_valid": Out(1),
+            "cycle_timeout": Out(1),
+            "wait_timeout": Out(1),
+            "timeout":   Out(1),
+        })
         self._intrs = []
+        self._max_cycles = max_cycles
+        self._max_wait = max_wait
+        self._intr_max_cycles = []
+        self._intr_max_wait = []
 
-    def add(self, intr_bus):
+    def add(self, intr_bus, *, max_cycles=None, max_wait=None):
         """Add an initiator bus to the arbiter.
 
         The initiator bus must have the same address width and data width as the arbiter. The
         granularity of the initiator bus must be greater than or equal to the granularity of
         the arbiter.
+
+        The optional ``max_cycles`` and ``max_wait`` arguments override the arbiter-wide defaults
+        for this initiator.
         """
         if not isinstance(intr_bus, Interface):
             raise TypeError(f"Initiator bus must be an instance of wishbone.Interface, not "
@@ -487,59 +564,327 @@ class Arbiter(wiring.Component):
         if intr_bus.data_width != self.bus.data_width:
             raise ValueError(f"Initiator bus has data width {intr_bus.data_width}, which is not "
                              f"the same as arbiter data width {self.bus.data_width}")
+        if max_cycles is not None and (not isinstance(max_cycles, int) or max_cycles <= 0):
+            raise ValueError(f"Maximum cycle count must be a positive integer, not "
+                             f"{max_cycles!r}")
+        if max_wait is not None and (not isinstance(max_wait, int) or max_wait <= 0):
+            raise ValueError(f"Maximum wait count must be a positive integer, not {max_wait!r}")
         self._intrs.append(intr_bus)
+        self._intr_max_cycles.append(max_cycles)
+        self._intr_max_wait.append(max_wait)
 
     def elaborate(self, platform):
         m = Module()
 
-        requests = Signal(len(self._intrs))
-        grant    = Signal(range(len(self._intrs)))
-        m.d.comb += requests.eq(Cat(intr_bus.cyc for intr_bus in self._intrs))
+        count = len(self._intrs)
 
-        with m.If(~self.bus.cyc):
-            with m.Switch(grant):
-                for i in range(len(requests)):
+        m.d.comb += [
+            self.bus.cyc.eq(0),
+            self.bus.stb.eq(0),
+            self.bus.adr.eq(0),
+            self.bus.dat_w.eq(0),
+            self.bus.sel.eq(0),
+            self.bus.we.eq(0),
+            self.state.eq(ArbiterState.IDLE),
+            self.status.eq(ArbiterState.IDLE),
+            self.grant_valid.eq(0),
+            self.cycle_timeout.eq(0),
+            self.wait_timeout.eq(0),
+            self.timeout.eq(0),
+        ]
+        if hasattr(self.bus, "lock"):
+            m.d.comb += self.bus.lock.eq(0)
+        if hasattr(self.bus, "cti"):
+            m.d.comb += self.bus.cti.eq(CycleType.CLASSIC)
+        if hasattr(self.bus, "bte"):
+            m.d.comb += self.bus.bte.eq(BurstTypeExt.LINEAR)
+
+        if count == 0:
+            return m
+
+        requests = Signal(count)
+        blocked = Signal(count)
+        request_mask = Signal(count)
+        any_request = Signal()
+        other_request = Signal()
+        candidate = Signal(range(count))
+        candidate_normal = Signal(range(count))
+        candidate_urgent = Signal(range(count))
+        urgent_mask = Signal(count)
+        any_urgent = Signal()
+        # The initial round-robin pointer is the predecessor of initiator 0.
+        rr = Signal(range(count), init=count - 1)
+        owner = Signal(range(count))
+        active = Signal()
+        selected = Signal(range(count))
+        selected_valid = Signal()
+        owner_cyc = Signal()
+        owner_cti = Signal(CycleType)
+        owner_lock = Signal()
+        burst_continues = Signal()
+        terminated = Signal()
+        cycle_count = Signal()
+        cycle_timeout = Signal()
+        timeout_pulse = Signal()
+        blocked_active = Signal()
+        wait_timeout = Signal()
+
+        cycle_limits = [
+            limit if limit is not None else self._max_cycles
+            for limit in self._intr_max_cycles
+        ]
+        wait_limits = [
+            limit if limit is not None else self._max_wait
+            for limit in self._intr_max_wait
+        ]
+        max_cycle_limit = max((limit for limit in cycle_limits if limit is not None),
+                              default=None)
+        max_wait_limit = max((limit for limit in wait_limits if limit is not None),
+                             default=None)
+        if max_cycle_limit is not None:
+            cycle_count = Signal(range(max_cycle_limit + 1))
+        if max_wait_limit is not None:
+            wait_count = [Signal(range(max_wait_limit + 1)) for _ in range(count)]
+            wait_expired = Signal(count)
+
+        m.d.comb += [
+            requests.eq(Cat(intr_bus.cyc for intr_bus in self._intrs)),
+            request_mask.eq(Cat(intr_bus.cyc & ~blocked[i]
+                                for i, intr_bus in enumerate(self._intrs))),
+            any_request.eq(request_mask.any()),
+            other_request.eq(0),
+            blocked_active.eq((blocked & requests).any()),
+            cycle_timeout.eq(0),
+            wait_timeout.eq(0),
+        ]
+
+        def rotate(mask, result):
+            with m.Switch(rr):
+                for i in range(count):
                     with m.Case(i):
-                        for pred in reversed(range(i)):
-                            with m.If(requests[pred]):
-                                m.d.sync += grant.eq(pred)
-                        for succ in reversed(range(i + 1, len(requests))):
-                            with m.If(requests[succ]):
-                                m.d.sync += grant.eq(succ)
+                        first = True
+                        for offset in range(1, count + 1):
+                            index = (i + offset) % count
+                            if first:
+                                context = m.If(mask[index])
+                                first = False
+                            else:
+                                context = m.Elif(mask[index])
+                            with context:
+                                m.d.comb += result.eq(index)
+                        with m.Else():
+                            m.d.comb += result.eq(0)
 
-        with m.Switch(grant):
+        rotate(request_mask, candidate_normal)
+        with m.Switch(owner):
+            for i in range(count):
+                with m.Case(i):
+                    with m.If(request_mask[i]):
+                        m.d.comb += other_request.eq(
+                            (request_mask & ~(1 << i)).any())
+
+        # A request that reached its wait limit is preferred at the next boundary.
+        if max_wait_limit is not None:
+            m.d.comb += wait_expired.eq(0)
+            for i, limit in enumerate(wait_limits):
+                if limit is None:
+                    continue
+                with m.If(self._intrs[i].cyc & (wait_count[i] >= limit)):
+                    m.d.comb += wait_expired[i].eq(1)
+            m.d.comb += urgent_mask.eq(request_mask & wait_expired)
+            m.d.comb += any_urgent.eq(urgent_mask.any())
+            rotate(urgent_mask, candidate_urgent)
+            with m.If(any_urgent):
+                m.d.comb += candidate.eq(candidate_urgent)
+            with m.Else():
+                m.d.comb += candidate.eq(candidate_normal)
+        else:
+            m.d.comb += candidate.eq(candidate_normal)
+
+        with m.Switch(owner):
+            for i, intr_bus in enumerate(self._intrs):
+                with m.Case(i):
+                    m.d.comb += owner_cyc.eq(intr_bus.cyc)
+                    if hasattr(intr_bus, "cti"):
+                        m.d.comb += owner_cti.eq(intr_bus.cti)
+                    if hasattr(intr_bus, "lock"):
+                        m.d.comb += owner_lock.eq(intr_bus.lock)
+
+        m.d.comb += burst_continues.eq((owner_cti == CycleType.CONST_BURST) |
+                                       (owner_cti == CycleType.INCR_BURST))
+
+        m.d.comb += selected.eq(0)
+        m.d.comb += selected_valid.eq(0)
+        with m.If(active & owner_cyc):
+            m.d.comb += [
+                selected.eq(owner),
+                selected_valid.eq(1),
+            ]
+        with m.Elif(any_request):
+            m.d.comb += [
+                selected.eq(candidate),
+                selected_valid.eq(1),
+            ]
+
+        m.d.comb += self.grant_valid.eq(selected_valid)
+
+        terminated_value = self.bus.ack
+        if hasattr(self.bus, "err"):
+            terminated_value = terminated_value | self.bus.err
+        if hasattr(self.bus, "rty"):
+            terminated_value = terminated_value | self.bus.rty
+        m.d.comb += terminated.eq(terminated_value)
+
+        with m.Switch(selected):
             for i, intr_bus in enumerate(self._intrs):
                 m.submodules[f"shim_{i}"] = shim = \
                     _FeatureShim(intr_bus.addr_width, intr_bus.data_width, intr_bus.granularity,
                                  intr_features=intr_bus.features, sub_features=self.bus.features)
                 connect(m, intr_bus, shim.intr_bus)
 
-                m.d.comb += shim.sub_bus.dat_r.eq(self.bus.dat_r)
+                m.d.comb += shim.sub_bus.dat_r.eq(0)
                 if hasattr(self.bus, "stall"):
                     m.d.comb += shim.sub_bus.stall.eq(1)
 
                 with m.Case(i):
                     ratio = intr_bus.granularity // self.bus.granularity
                     m.d.comb += [
-                        self.bus.adr.eq(shim.sub_bus.adr),
-                        self.bus.dat_w.eq(shim.sub_bus.dat_w),
-                        self.bus.sel.eq(Cat(sel.replicate(ratio) for sel in shim.sub_bus.sel)),
-                        self.bus.we.eq(shim.sub_bus.we),
-                        self.bus.cyc.eq(shim.sub_bus.cyc),
-                        self.bus.stb.eq(shim.sub_bus.stb),
-                        shim.sub_bus.ack.eq(self.bus.ack)
+                        self.bus.adr.eq(Mux(selected_valid, shim.sub_bus.adr, 0)),
+                        self.bus.dat_w.eq(Mux(selected_valid, shim.sub_bus.dat_w, 0)),
+                        self.bus.sel.eq(Mux(selected_valid,
+                                            Cat(sel.replicate(ratio)
+                                                for sel in shim.sub_bus.sel), 0)),
+                        self.bus.we.eq(Mux(selected_valid, shim.sub_bus.we, 0)),
+                        self.bus.cyc.eq(shim.sub_bus.cyc & selected_valid),
+                        self.bus.stb.eq(shim.sub_bus.stb & selected_valid),
+                        shim.sub_bus.dat_r.eq(Mux(selected_valid, self.bus.dat_r, 0)),
+                        shim.sub_bus.ack.eq(self.bus.ack & selected_valid),
                     ]
                     if hasattr(self.bus, "lock"):
-                        m.d.comb += self.bus.lock.eq(shim.sub_bus.lock)
+                        m.d.comb += self.bus.lock.eq(
+                            Mux(selected_valid, shim.sub_bus.lock, 0))
                     if hasattr(self.bus, "cti"):
-                        m.d.comb += self.bus.cti.eq(shim.sub_bus.cti)
+                        m.d.comb += self.bus.cti.eq(
+                            Mux(selected_valid, shim.sub_bus.cti, 0))
                     if hasattr(self.bus, "bte"):
-                        m.d.comb += self.bus.bte.eq(shim.sub_bus.bte)
+                        m.d.comb += self.bus.bte.eq(
+                            Mux(selected_valid, shim.sub_bus.bte, 0))
                     if hasattr(self.bus, "err"):
-                        m.d.comb += shim.sub_bus.err.eq(self.bus.err)
+                        m.d.comb += shim.sub_bus.err.eq(self.bus.err & selected_valid)
                     if hasattr(self.bus, "rty"):
-                        m.d.comb += shim.sub_bus.rty.eq(self.bus.rty)
+                        m.d.comb += shim.sub_bus.rty.eq(self.bus.rty & selected_valid)
                     if hasattr(self.bus, "stall"):
                         m.d.comb += shim.sub_bus.stall.eq(self.bus.stall)
+
+        with m.If(self.bus.cyc & self.bus.stb):
+            with m.If(terminated):
+                m.d.comb += [
+                    self.state.eq(ArbiterState.DONE),
+                    self.status.eq(ArbiterState.DONE),
+                ]
+            with m.Else():
+                m.d.comb += [
+                    self.state.eq(ArbiterState.BUSY),
+                    self.status.eq(ArbiterState.BUSY),
+                ]
+
+        if max_cycle_limit is not None:
+            owner_cycle_limit = Signal(range(max_cycle_limit + 1))
+            m.d.comb += owner_cycle_limit.eq(0)
+            for i, limit in enumerate(cycle_limits):
+                if limit is not None:
+                    with m.If(owner == i):
+                        m.d.comb += owner_cycle_limit.eq(limit)
+            with m.If(active & (owner_cycle_limit != 0)):
+                with m.If(cycle_count + 1 >= owner_cycle_limit):
+                    with m.If(~terminated | burst_continues | owner_lock):
+                        m.d.comb += cycle_timeout.eq(1)
+
+        m.d.sync += timeout_pulse.eq(0)
+
+        def advance_count():
+            if max_cycle_limit is not None:
+                m.d.sync += cycle_count.eq(cycle_count + 1)
+
+        def reset_count():
+            if max_cycle_limit is not None:
+                m.d.sync += cycle_count.eq(0)
+
+        with m.If(active):
+            with m.If(~owner_cyc):
+                # The initiator withdrew CYC (or terminated the burst by dropping it).
+                with m.If(any_request):
+                    m.d.sync += [
+                        owner.eq(candidate),
+                        rr.eq(candidate),
+                        active.eq(1),
+                    ]
+                    reset_count()
+                with m.Else():
+                    m.d.sync += active.eq(0)
+                    reset_count()
+            with m.Elif(terminated):
+                with m.If(burst_continues | owner_lock):
+                    # Do not split a CTI burst or a LOCKed sequence.
+                    with m.If(cycle_timeout):
+                        m.d.sync += [
+                            blocked.bit_select(owner, 1).eq(1),
+                            active.eq(0),
+                            timeout_pulse.eq(1),
+                        ]
+                        reset_count()
+                    with m.Else():
+                        advance_count()
+                with m.Else():
+                    # This is a legal frame boundary.  Serve the next waiter, or keep the
+                    # current initiator without an idle cycle when it is the only requester.
+                    with m.If(other_request):
+                        m.d.sync += [
+                            owner.eq(candidate),
+                            rr.eq(candidate),
+                            active.eq(1),
+                        ]
+                        reset_count()
+                    with m.Else():
+                        m.d.sync += rr.eq(owner)
+                        reset_count()
+            with m.Else():
+                with m.If(cycle_timeout):
+                    m.d.sync += [
+                        blocked.bit_select(owner, 1).eq(1),
+                        active.eq(0),
+                        timeout_pulse.eq(1),
+                    ]
+                    reset_count()
+                with m.Else():
+                    advance_count()
+        with m.Else():
+            with m.If(any_request):
+                m.d.sync += [
+                    owner.eq(candidate),
+                    rr.eq(candidate),
+                    active.eq(1),
+                ]
+                reset_count()
+
+        if max_wait_limit is not None:
+            for i, limit in enumerate(wait_limits):
+                if limit is None:
+                    continue
+                with m.If(~self._intrs[i].cyc | (selected_valid & (selected == i))):
+                    m.d.sync += wait_count[i].eq(0)
+                with m.Elif(self._intrs[i].cyc & (wait_count[i] < limit)):
+                    m.d.sync += wait_count[i].eq(wait_count[i] + 1)
+            m.d.comb += wait_timeout.eq((wait_expired & request_mask).any())
+
+        for i, intr_bus in enumerate(self._intrs):
+            with m.If(~intr_bus.cyc):
+                m.d.sync += blocked[i].eq(0)
+
+        m.d.comb += [
+            self.cycle_timeout.eq(timeout_pulse | cycle_timeout | blocked_active),
+            self.wait_timeout.eq(wait_timeout),
+            self.timeout.eq(self.cycle_timeout | self.wait_timeout),
+        ]
 
         return m

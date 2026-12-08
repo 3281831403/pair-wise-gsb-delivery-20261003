@@ -896,3 +896,275 @@ class ArbiterSimulationTestCase(unittest.TestCase):
         sim.add_testbench(testbench)
         with sim.write_vcd(vcd_file="test.vcd"):
             sim.run()
+
+    def test_state_and_no_bubble(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8)
+        sig = wishbone.Signature(addr_width=8, data_width=8)
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+        intr_2 = sig.create(path=("intr_2",))
+        dut.add(intr_2)
+
+        async def testbench(ctx):
+            self.assertEqual(ctx.get(dut.state), wishbone.ArbiterState.IDLE)
+            self.assertEqual(ctx.get(dut.status), wishbone.ArbiterState.IDLE)
+            self.assertEqual(ctx.get(dut.grant_valid), 0)
+            self.assertEqual(ctx.get(dut.timeout), 0)
+
+            ctx.set(intr_1.adr, 0x12)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            self.assertEqual(ctx.get(dut.state), wishbone.ArbiterState.BUSY)
+            self.assertEqual(ctx.get(dut.status), wishbone.ArbiterState.BUSY)
+            self.assertEqual(ctx.get(dut.grant_valid), 1)
+
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(dut.state), wishbone.ArbiterState.DONE)
+            self.assertEqual(ctx.get(dut.status), wishbone.ArbiterState.DONE)
+            self.assertEqual(ctx.get(intr_1.ack), 1)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+
+            # The only initiator keeps CYC asserted.  It remains granted and the bus
+            # does not insert an idle cycle between consecutive frames.
+            for _ in range(4):
+                await ctx.tick()
+                self.assertEqual(ctx.get(dut.bus.cyc), 1)
+                self.assertEqual(ctx.get(dut.bus.adr), 0x12)
+                self.assertEqual(ctx.get(intr_1.ack), 1)
+                self.assertEqual(ctx.get(intr_2.ack), 0)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_hold_through_wait_states_and_owner_ack(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8)
+        sig = wishbone.Signature(addr_width=8, data_width=8)
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+        intr_2 = sig.create(path=("intr_2",))
+        dut.add(intr_2)
+
+        async def testbench(ctx):
+            ctx.set(intr_1.adr, 0x10)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            ctx.set(intr_2.adr, 0x20)
+            ctx.set(intr_2.cyc, 1)
+            ctx.set(intr_2.stb, 1)
+
+            # Intr_1 wins the first grant.  Wait states keep the same owner and do not
+            # leak ACK to the waiting initiator.
+            for _ in range(3):
+                self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+                self.assertEqual(ctx.get(dut.bus.cyc), 1)
+                self.assertEqual(ctx.get(intr_1.ack), 0)
+                self.assertEqual(ctx.get(intr_2.ack), 0)
+                await ctx.tick()
+
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(intr_1.ack), 1)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+            self.assertEqual(ctx.get(dut.state), wishbone.ArbiterState.DONE)
+            await ctx.tick()
+
+            # At the frame boundary the waiting initiator is selected.  The old
+            # initiator still requests, so this is not a cancellation test.
+            ctx.set(dut.bus.ack, 0)
+            self.assertEqual(ctx.get(dut.bus.adr), 0x20)
+            self.assertEqual(ctx.get(dut.bus.cyc), 1)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 1)
+            await ctx.tick()
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_withdraw_before_handoff(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8)
+        sig = wishbone.Signature(addr_width=8, data_width=8)
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+        intr_2 = sig.create(path=("intr_2",))
+        dut.add(intr_2)
+
+        async def testbench(ctx):
+            ctx.set(intr_1.adr, 0x10)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            ctx.set(intr_2.adr, 0x20)
+            ctx.set(intr_2.cyc, 1)
+            ctx.set(intr_2.stb, 1)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+
+            # Intr_2 cancels while intr_1 still owns the bus.
+            ctx.set(intr_2.cyc, 0)
+            ctx.set(intr_2.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+
+            # Intr_1 terminates without ACK from the subordinate.  A cancelled
+            # request must not leave CYC asserted on the shared bus.
+            ctx.set(intr_1.cyc, 0)
+            ctx.set(intr_1.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.cyc), 0)
+            self.assertEqual(ctx.get(dut.bus.adr), 0)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+            self.assertEqual(ctx.get(dut.state), wishbone.ArbiterState.IDLE)
+
+            # A later request from the same initiator is still eligible.
+            ctx.set(intr_2.cyc, 1)
+            ctx.set(intr_2.stb, 1)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.adr), 0x20)
+            self.assertEqual(ctx.get(dut.bus.cyc), 1)
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 1)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_cycle_timeout_is_observable_and_frees_bus(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8, max_cycles=3)
+        sig = wishbone.Signature(addr_width=8, data_width=8)
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+
+        async def testbench(ctx):
+            ctx.set(intr_1.adr, 0x10)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+
+            seen_timeout = False
+            for _ in range(8):
+                await ctx.tick()
+                seen_timeout |= bool(ctx.get(dut.timeout))
+                self.assertEqual(ctx.get(dut.wait_timeout), 0)
+
+            self.assertTrue(seen_timeout)
+            # The illegal frame is never reported as a successful transfer, and it
+            # no longer occupies the subordinate.
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(dut.bus.cyc), 0)
+            self.assertEqual(ctx.get(dut.bus.stb), 0)
+            self.assertEqual(ctx.get(dut.grant_valid), 0)
+
+            # Negating CYC clears the overlong-frame block; a new legal request can
+            # acquire the bus again.
+            ctx.set(intr_1.cyc, 0)
+            ctx.set(intr_1.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.timeout), 0)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.cyc), 1)
+            self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_wait_limit_and_late_request_are_visible(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8, max_cycles=8, max_wait=3)
+        sig = wishbone.Signature(addr_width=8, data_width=8)
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+        intr_2 = sig.create(path=("intr_2",))
+        dut.add(intr_2)
+
+        async def testbench(ctx):
+            ctx.set(intr_1.adr, 0x10)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            ctx.set(intr_2.adr, 0x20)
+            ctx.set(intr_2.cyc, 1)
+            ctx.set(intr_2.stb, 1)
+
+            seen_timeout = False
+            for _ in range(4):
+                await ctx.tick()
+                seen_timeout |= bool(ctx.get(dut.timeout))
+                self.assertEqual(ctx.get(dut.cycle_timeout), 0)
+            self.assertTrue(seen_timeout)
+            self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+
+            # The subordinate terminates the protracted but still legal frame.
+            # The waiter must then be served, and its ACK may only reach it.
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(intr_1.ack), 1)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+            await ctx.tick()
+            ctx.set(dut.bus.ack, 0)
+            self.assertEqual(ctx.get(dut.bus.adr), 0x20)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+
+            ctx.set(dut.bus.ack, 1)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 1)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_burst_is_not_split(self):
+        dut = wishbone.Arbiter(addr_width=8, data_width=8, features={"cti"})
+        sig = wishbone.Signature(addr_width=8, data_width=8, features={"cti"})
+        intr_1 = sig.create(path=("intr_1",))
+        dut.add(intr_1)
+        intr_2 = sig.create(path=("intr_2",))
+        dut.add(intr_2)
+
+        async def testbench(ctx):
+            ctx.set(intr_1.adr, 0x10)
+            ctx.set(intr_1.cyc, 1)
+            ctx.set(intr_1.stb, 1)
+            ctx.set(intr_1.cti, wishbone.CycleType.INCR_BURST)
+            ctx.set(intr_2.adr, 0x20)
+            ctx.set(intr_2.cyc, 1)
+            ctx.set(intr_2.stb, 1)
+            ctx.set(dut.bus.ack, 1)
+
+            for _ in range(4):
+                self.assertEqual(ctx.get(dut.bus.adr), 0x10)
+                self.assertEqual(ctx.get(dut.bus.cti), wishbone.CycleType.INCR_BURST.value)
+                self.assertEqual(ctx.get(intr_1.ack), 1)
+                self.assertEqual(ctx.get(intr_2.ack), 0)
+                await ctx.tick()
+
+            ctx.set(intr_1.cti, wishbone.CycleType.END_OF_BURST)
+            self.assertEqual(ctx.get(intr_1.ack), 1)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+            await ctx.tick()
+            ctx.set(dut.bus.ack, 0)
+            self.assertEqual(ctx.get(dut.bus.adr), 0x20)
+            self.assertEqual(ctx.get(intr_1.ack), 0)
+            self.assertEqual(ctx.get(intr_2.ack), 0)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
