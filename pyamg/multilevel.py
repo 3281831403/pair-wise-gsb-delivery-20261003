@@ -71,6 +71,12 @@ class MultilevelSolver:
         A measure of the rate of coarsening.
     operator_complexity()
         A measure of the size of the multigrid hierarchy.
+    transfer_complexity()
+        A measure of the transfer-operator storage in the hierarchy.
+    transfer_level_nnz()
+        Per-level transfer-operator storage in the hierarchy.
+    transfer_nnz()
+        Total transfer-operator storage in the hierarchy.
     solve()
         Iteratively solves a linear system for the right hand side.
     change_solve_matrix(A)
@@ -316,6 +322,29 @@ class MultilevelSolver:
         """
         return sum(level.A.shape[0] for level in self.levels) /\
             float(self.levels[0].A.shape[0])
+
+    def transfer_nnz(self):
+        """Return the number of stored prolongation and restriction nonzeros."""
+        total = 0
+        for level in self.levels[:-1]:
+            total += level.P.nnz
+            if hasattr(level, 'R'):
+                total += level.R.nnz
+        return int(total)
+
+    def transfer_level_nnz(self):
+        """Return stored transfer nonzeros for each non-coarsest level."""
+        result = []
+        for level in self.levels[:-1]:
+            nnz = level.P.nnz
+            if hasattr(level, 'R'):
+                nnz += level.R.nnz
+            result.append(int(nnz))
+        return result
+
+    def transfer_complexity(self):
+        """Return transfer storage relative to the finest matrix nonzeros."""
+        return self.transfer_nnz() / float(self.levels[0].A.nnz)
 
     def change_solve_matrix(self, A):
         """Change matrix solve/preconditioning matrix.

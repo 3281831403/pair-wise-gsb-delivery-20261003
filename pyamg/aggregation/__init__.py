@@ -4,7 +4,7 @@ from .adaptive import adaptive_sa_solver
 from .aggregate import (standard_aggregation, naive_aggregation,
                         lloyd_aggregation, balanced_lloyd_aggregation,
                         metis_aggregation)
-from .aggregation import smoothed_aggregation_solver
+from .aggregation import TransferBudgetError, smoothed_aggregation_solver
 from .tentative import fit_candidates
 from .smooth import (jacobi_prolongation_smoother, richardson_prolongation_smoother,
                      energy_prolongation_smoother)
@@ -12,6 +12,7 @@ from .rootnode import rootnode_solver
 from .pairwise import pairwise_solver
 
 __all__ = [
+    'TransferBudgetError',
     'adaptive_sa_solver',
     'balanced_lloyd_aggregation',
     'energy_prolongation_smoother',

@@ -5,11 +5,33 @@ from numpy.testing import TestCase, assert_approx_equal, \
     assert_array_almost_equal
 from scipy import sparse
 from scipy.sparse import SparseEfficiencyWarning
+from scipy.sparse.linalg import gmres
 
 from pyamg.util.utils import diag_sparse
 from pyamg.gallery import poisson, linear_elasticity, \
     gauge_laplacian, load_example
-from pyamg.aggregation.aggregation import smoothed_aggregation_solver
+from pyamg.aggregation.aggregation import (
+    smoothed_aggregation_solver, TransferBudgetError)
+
+
+def jump_diffusion_matrix(grid_size, jump=1e4):
+    graph = poisson((grid_size, grid_size), format='csr').tolil()
+    graph.setdiag(0)
+    graph = graph.tocsr()
+
+    coefficient = np.ones((grid_size, grid_size))
+    coefficient[3:6, :] = jump
+    coefficient[15:17, 5:10] = 1.0 / jump
+    coefficient[9:11, 17:20] = 1.0 / jump
+
+    rows, cols = graph.nonzero()
+    edge_coefficient = np.sqrt(
+        coefficient.ravel()[rows] * coefficient.ravel()[cols])
+    data = graph.data * edge_coefficient
+    A = sparse.csr_array(
+        (data, (rows, cols)), shape=(grid_size**2, grid_size**2))
+    A = A + sparse.diags(-np.asarray(A.sum(axis=1)).ravel() + 1.0)
+    return A.tocsr()
 
 
 class TestParameters(TestCase):
@@ -586,3 +608,211 @@ class TestComplexSolverPerformance(TestCase):
         x64 = ml.solve(b, x0=x, maxiter=1)
 
         assert_array_almost_equal(x32, x64, decimal=5)
+
+
+class TestTransferBudget(TestCase):
+    def test_default_does_not_enable_budget(self):
+        A = poisson((12, 12), format='csr')
+        ml = smoothed_aggregation_solver(A, max_coarse=10)
+
+        assert not hasattr(ml, 'transfer_budget')
+        assert not hasattr(ml, 'transfer_budget_nnz')
+        assert len(ml.transfer_level_nnz()) == len(ml.levels) - 1
+
+    def test_budget_and_candidate_representation(self):
+        A = jump_diffusion_matrix(24)
+        B = np.ones((A.shape[0], 1))
+        baseline = smoothed_aggregation_solver(A, B, max_coarse=10, keep=True)
+        budget = int(np.floor((2.0 / 3.0) * baseline.transfer_nnz()))
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10, transfer_budget=budget, keep=True)
+
+        assert len(ml.levels) == len(baseline.levels)
+        assert ml.transfer_nnz() <= budget
+        assert ml.transfer_nnz() < (2.0 / 3.0) * baseline.transfer_nnz()
+        assert ml.transfer_nnz() == ml.transfer_budget_nnz
+        assert not ml.transfer_budget_exceeded
+        assert sum(ml.transfer_budget_level_nnz) == ml.transfer_nnz()
+
+        for level, coarse_level in zip(ml.levels[:-1], ml.levels[1:], strict=False):
+            candidate_error = np.max(np.abs(
+                level.P @ coarse_level.B - level.B))
+            tentative_error = np.max(np.abs(
+                level.T @ coarse_level.B - level.B))
+            assert candidate_error <= max(1e-12, 10 * tentative_error)
+            assert level.P.nnz >= level.T.nnz
+
+    def test_interface_solution_and_cycle_count(self):
+        A = jump_diffusion_matrix(24, jump=10.0)
+        B = np.ones((A.shape[0], 1))
+        baseline = smoothed_aggregation_solver(A, B, max_coarse=10)
+        budget = int(np.floor((2.0 / 3.0) * baseline.transfer_nnz()))
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10, transfer_budget=budget)
+
+        rng = np.random.default_rng(2)
+        exact = rng.normal(size=A.shape[0])
+        b = A @ exact
+
+        baseline_residuals = []
+        budget_residuals = []
+        x_baseline = baseline.solve(
+            b, accel='cg', tol=1e-10, maxiter=120,
+            residuals=baseline_residuals)
+        x_budget = ml.solve(
+            b, accel='cg', tol=1e-10, maxiter=150,
+            residuals=budget_residuals)
+
+        interface_nodes = np.array([
+            24 * y + x for y in (5, 6, 8, 9, 14, 15)
+            for x in range(4, 21)])
+        assert np.max(np.abs(x_budget[interface_nodes] - exact[interface_nodes])) < 1e-7
+        assert np.max(np.abs(x_budget[interface_nodes]
+                             - x_baseline[interface_nodes])) < 1e-6
+        assert len(budget_residuals) <= int(
+            1.25 * len(baseline_residuals)) + 2
+
+    def test_island_numbering_swap(self):
+        A = jump_diffusion_matrix(24)
+        B = np.ones((A.shape[0], 1))
+        baseline = smoothed_aggregation_solver(A, B, max_coarse=10)
+        budget = int(np.floor((2.0 / 3.0) * baseline.transfer_nnz()))
+
+        island_one = np.array([
+            24 * y + x for y in range(15, 17) for x in range(5, 8)])
+        island_two = np.array([
+            24 * y + x for y in range(9, 11) for x in range(17, 20)])
+        permutation = np.arange(A.shape[0])
+        permutation[island_one] = island_two
+        permutation[island_two] = island_one
+        inverse = np.argsort(permutation)
+
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10, transfer_budget=budget)
+        permuted_ml = smoothed_aggregation_solver(
+            A[permutation, :][:, permutation], B, max_coarse=10,
+            transfer_budget=budget)
+
+        rng = np.random.default_rng(4)
+        b = A @ rng.normal(size=A.shape[0])
+        x = ml.solve(b, tol=1e-10, maxiter=150)
+        permuted_x = permuted_ml.solve(
+            b[permutation], tol=1e-10, maxiter=150)
+        restored_x = permuted_x[inverse]
+
+        assert permuted_ml.transfer_budget_nnz == ml.transfer_budget_nnz
+        assert permuted_ml.transfer_budget_exceeded == ml.transfer_budget_exceeded
+        assert np.max(np.abs(restored_x - x)) < 1e-9
+
+    def test_infeasible_budget_is_distinguishable(self):
+        A = jump_diffusion_matrix(24)
+        B = np.ones((A.shape[0], 1))
+
+        with self.assertRaises(TransferBudgetError):
+            smoothed_aggregation_solver(
+                A, B, max_coarse=10, transfer_budget=1)
+
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10,
+            transfer_budget={'max_nnz': 100000,
+                             'include_restriction': False})
+        assert not ml.transfer_budget_exceeded
+        assert ml.transfer_budget_nnz == sum(
+            level.P.nnz for level in ml.levels[:-1])
+
+        with self.assertRaises(ValueError):
+            smoothed_aggregation_solver(
+                A, B, max_coarse=10,
+                transfer_budget={'max_nnz': 10, 'unknown_option': True})
+
+    def test_nonsymmetric_budget(self):
+        data = load_example('recirc_flow')
+        A = data['A'].tocsr()
+        B = data['B']
+        options = {
+            'symmetry': 'nonsymmetric',
+            'strength': [('evolution', {'k': 2, 'epsilon': 8.0})],
+            'smooth': ('energy', {'krylov': 'gmres'}),
+            'max_coarse': 25,
+        }
+        baseline = smoothed_aggregation_solver(A, B, **options)
+        budget = int(np.floor(0.9 * baseline.transfer_nnz()))
+        ml = smoothed_aggregation_solver(
+            A, B, transfer_budget=budget, keep=True, **options)
+
+        rng = np.random.default_rng(0)
+        b = A @ rng.normal(size=A.shape[0])
+        x_baseline, info_baseline = gmres(
+            A, b, M=baseline.aspreconditioner(),
+            rtol=1e-8, atol=0, maxiter=60)
+        x_budget, info_budget = gmres(
+            A, b, M=ml.aspreconditioner(),
+            rtol=1e-8, atol=0, maxiter=60)
+
+        assert info_baseline == 0
+        assert info_budget == 0
+        assert ml.transfer_nnz() <= budget
+        assert np.max(np.abs(x_budget - x_baseline)) < 1e-6
+        for level, coarse_level in zip(
+                ml.levels[:-1], ml.levels[1:], strict=False):
+            assert np.max(np.abs(level.P @ coarse_level.B - level.B)) < 1e-13
+            left_error = level.R.T.conjugate() @ coarse_level.BH - level.BH
+            assert np.max(np.abs(left_error)) < 1e-13
+
+    def test_budget_controls_finer_grid(self):
+        coarse_A = jump_diffusion_matrix(24)
+        fine_A = jump_diffusion_matrix(30)
+        coarse_B = np.ones((coarse_A.shape[0], 1))
+        fine_B = np.ones((fine_A.shape[0], 1))
+
+        coarse_base = smoothed_aggregation_solver(
+            coarse_A, coarse_B, max_coarse=10)
+        fine_base = smoothed_aggregation_solver(
+            fine_A, fine_B, max_coarse=10)
+        coarse_budget = int(np.floor(
+            (2.0 / 3.0) * coarse_base.transfer_nnz()))
+        fine_budget = int(np.floor(
+            (2.0 / 3.0) * fine_base.transfer_nnz()))
+
+        coarse_ml = smoothed_aggregation_solver(
+            coarse_A, coarse_B, max_coarse=10,
+            transfer_budget=coarse_budget)
+        fine_ml = smoothed_aggregation_solver(
+            fine_A, fine_B, max_coarse=10,
+            transfer_budget=fine_budget)
+
+        assert fine_ml.transfer_nnz() < fine_budget
+        assert fine_ml.transfer_nnz() < (2.0 / 3.0) * fine_base.transfer_nnz()
+        assert len(fine_ml.transfer_level_nnz()) == len(fine_ml.levels) - 1
+        assert all(nnz > 0 for nnz in fine_ml.transfer_level_nnz())
+        assert fine_base.transfer_nnz() > coarse_base.transfer_nnz()
+
+    def test_single_precision_budget(self):
+        A = poisson((12, 12), dtype=np.float32, format='csr')
+        B = np.ones((A.shape[0], 1), dtype=np.float32)
+        baseline = smoothed_aggregation_solver(A, B, max_coarse=10)
+        budget = int(np.floor(0.7 * baseline.transfer_nnz()))
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10, transfer_budget=budget, keep=True)
+
+        assert ml.transfer_nnz() <= budget
+        for level, coarse_level in zip(
+                ml.levels[:-1], ml.levels[1:], strict=False):
+            candidate_error = np.max(np.abs(
+                level.P @ coarse_level.B - level.B))
+            assert candidate_error < 1e-5
+
+    def test_bsr_budget_preserves_block_candidates(self):
+        A, B = linear_elasticity((12, 12), format='bsr')
+        baseline = smoothed_aggregation_solver(A, B, max_coarse=10)
+        budget = int(np.floor(0.7 * baseline.transfer_nnz()))
+        ml = smoothed_aggregation_solver(
+            A, B, max_coarse=10, transfer_budget=budget, keep=True)
+
+        assert ml.transfer_nnz() <= budget
+        for level, coarse_level in zip(
+                ml.levels[:-1], ml.levels[1:], strict=False):
+            assert level.P.blocksize == level.T.blocksize
+            candidate_error = np.max(np.abs(
+                level.P @ coarse_level.B - level.B))
+            assert candidate_error < 1e-12

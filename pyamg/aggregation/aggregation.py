@@ -2,13 +2,15 @@
 
 
 from warnings import warn
+import numbers
 import numpy as np
 from scipy.sparse import csr_array, issparse, SparseEfficiencyWarning
 
 from ..multilevel import MultilevelSolver
 from ..relaxation.smoothing import change_smoothers
 from ..util.utils import eliminate_diag_dom_nodes, get_blocksize, asfptype, \
-    levelize_strength_or_aggregation, levelize_smooth_or_improve_candidates
+    levelize_strength_or_aggregation, levelize_smooth_or_improve_candidates, \
+    filter_operator, unamal
 from ..strength import classical_strength_of_connection, \
     symmetric_strength_of_connection, evolution_strength_of_connection, \
     energy_based_strength_of_connection, distance_strength_of_connection, \
@@ -21,6 +23,314 @@ from .smooth import jacobi_prolongation_smoother, \
     richardson_prolongation_smoother, energy_prolongation_smoother
 
 from ..relaxation.utils import relaxation_as_linear_operator
+
+
+class TransferBudgetError(MemoryError):
+    """Raised when a transfer-operator storage budget cannot be satisfied."""
+
+
+def _parse_transfer_budget(budget):
+    if budget is None:
+        return None
+
+    if isinstance(budget, numbers.Number):
+        budget = {'max_nnz': budget}
+    elif not isinstance(budget, dict):
+        raise TypeError('transfer_budget must be None, a positive number, or a dict')
+
+    allowed = {'max_nnz', 'include_restriction'}
+    unknown = set(budget) - allowed
+    if unknown:
+        unknown_name = ', '.join(sorted(unknown))
+        raise ValueError(f'Unknown transfer_budget option(s): {unknown_name}')
+
+    max_nnz = budget.get('max_nnz')
+    if not isinstance(max_nnz, numbers.Number) or isinstance(max_nnz, bool):
+        raise TypeError('transfer_budget["max_nnz"] must be a positive number')
+    if max_nnz <= 0:
+        raise ValueError('transfer_budget["max_nnz"] must be positive')
+
+    include_restriction = bool(budget.get('include_restriction', True))
+    return {'max_nnz': int(np.ceil(max_nnz)),
+            'include_restriction': include_restriction,
+            'used_nnz': 0,
+            'reserved_nnz': 0,
+            'level_nnz': []}
+
+
+def _transfer_nnz(P, R, include_restriction):
+    nnz = int(P.nnz)
+    if include_restriction and R is not None:
+        nnz += int(R.nnz)
+    return nnz
+
+
+def _sparsity_pattern(operator, allowed_nnz):
+    pattern = operator.tocsr().copy()
+    block_values = pattern.data.reshape(pattern.nnz, -1)
+    magnitude = np.abs(block_values).max(axis=1)
+
+    if allowed_nnz < pattern.nnz:
+        keep_count = max(0, int(allowed_nnz))
+        if keep_count == 0:
+            keep = np.zeros(pattern.nnz, dtype=bool)
+        else:
+            discard = np.argpartition(magnitude, pattern.nnz - keep_count - 1)
+            discard = discard[:pattern.nnz - keep_count]
+            keep = np.ones(pattern.nnz, dtype=bool)
+            keep[discard] = False
+        pattern.data[~keep] = 0
+
+    pattern = pattern.tocsr()
+    pattern.sum_duplicates()
+    pattern.eliminate_zeros()
+    pattern.data[:] = np.ones(1, dtype=operator.dtype)
+    return pattern
+
+
+def _required_sparsity_pattern(operator, required, allowed_nnz):
+    blocksize = required.blocksize
+    block_size = int(np.prod(blocksize))
+    required_block_count = required.data.shape[0]
+    required_pattern = required.tocsr().copy()
+    required_pattern.data[:] = np.ones(1, dtype=operator.dtype)
+
+    operator_block_count = operator.data.shape[0]
+    if allowed_nnz >= operator.nnz:
+        pattern = _sparsity_pattern(operator, operator_block_count)
+        return pattern
+
+    if block_size != 1:
+        block_rows = csr_array(
+            (np.ones(required.data.shape[0], dtype=required.dtype),
+             required.indices.copy(), required.indptr.copy()),
+            shape=(required.shape[0] // blocksize[0],
+                   required.shape[1] // blocksize[1]))
+        required_block_count = block_rows.data.shape[0]
+        required_pattern = block_rows
+        operator_block_rows = csr_array(
+            (np.ones(operator.data.shape[0], dtype=operator.dtype),
+             operator.indices.copy(), operator.indptr.copy()),
+            shape=(operator.shape[0] // blocksize[0],
+                   operator.shape[1] // blocksize[1]))
+        allowed_blocks = int(np.ceil(allowed_nnz / block_size))
+        extra_pattern = operator_block_rows - required_pattern
+        extra_pattern.eliminate_zeros()
+        extra_budget = allowed_blocks - required_block_count
+        selected_extra = _sparsity_pattern(extra_pattern, extra_budget)
+        pattern = required_pattern + selected_extra
+        pattern.sum_duplicates()
+        pattern.eliminate_zeros()
+        pattern.data[:] = np.ones(1, dtype=operator.dtype)
+        return unamal(pattern, blocksize[0], blocksize[1])
+
+    candidate_pattern = required_pattern.copy()
+    candidate_pattern.data[:] = np.ones(1, dtype=operator.dtype)
+    extra_pattern = _sparsity_pattern(operator, operator_block_count)
+    extra_pattern.data[:] = np.ones(1, dtype=operator.dtype)
+    extra_pattern = extra_pattern - candidate_pattern
+    extra_pattern.eliminate_zeros()
+    extra_operator = extra_pattern
+
+    extra_budget = int(allowed_nnz) - required_pattern.nnz
+    selected_extra = _sparsity_pattern(extra_operator, extra_budget)
+    pattern = required_pattern + selected_extra
+    pattern.sum_duplicates()
+    pattern.eliminate_zeros()
+    pattern.data[:] = np.ones(1, dtype=operator.dtype)
+    if block_size != 1:
+        pattern = unamal(pattern, blocksize[0], blocksize[1])
+    return pattern
+
+
+def _project_transfer(operator, required, allowed_nnz, B_coarse, B_fine):
+    pattern = _required_sparsity_pattern(operator, required, allowed_nnz)
+    pattern = pattern.tobsr(required.blocksize)
+    projected = filter_operator(
+        operator, pattern,
+        np.asarray(B_coarse, dtype=operator.dtype),
+        np.asarray(B_fine, dtype=operator.dtype))
+    return projected.asformat(operator.format)
+
+
+def _future_minimum_transfer_nnz(A, T, B_coarse, strength, aggregate,
+                                 max_levels, max_coarse,
+                                 include_restriction):
+    def unpack_arg(v):
+        if isinstance(v, tuple):
+            return v[0], v[1]
+        return v, {}
+
+    reserved_nnz = 0
+    coarse_A = T.T.conjugate() @ A @ T
+    coarse_A.symmetry = A.symmetry
+    coarse_B = B_coarse
+
+    for level in range(max_levels - 1):
+        if int(coarse_A.shape[0] / get_blocksize(coarse_A)) <= max_coarse:
+            break
+
+        strength_fn, strength_kwargs = unpack_arg(strength[min(level, len(strength)-1)])
+        aggregate_fn, aggregate_kwargs = unpack_arg(
+            aggregate[min(level, len(aggregate)-1)])
+        if strength_fn not in (None, 'symmetric', 'classical',
+                               'evolution', 'energy_based') or\
+                aggregate_fn != 'standard':
+            unknown_nodes = int(coarse_A.shape[0] / T.blocksize[0])
+            reserved_nnz += int(unknown_nodes * T.blocksize[1])
+            if include_restriction:
+                reserved_nnz += int(unknown_nodes * T.blocksize[1])
+            break
+
+        if strength_fn == 'symmetric':
+            coarse_C = symmetric_strength_of_connection(
+                coarse_A, **strength_kwargs)
+        elif strength_fn == 'classical':
+            coarse_C = classical_strength_of_connection(
+                coarse_A, **strength_kwargs)
+        elif strength_fn == 'evolution':
+            coarse_C = evolution_strength_of_connection(
+                coarse_A, coarse_B, **strength_kwargs)
+        elif strength_fn == 'energy_based':
+            coarse_C = energy_based_strength_of_connection(
+                coarse_A, **strength_kwargs)
+        else:
+            coarse_C = coarse_A.tocsr()
+
+        coarse_Agg, _ = standard_aggregation(coarse_C, **aggregate_kwargs)
+        coarse_T, coarse_B = fit_candidates(coarse_Agg, coarse_B)
+        level_nnz = int(coarse_T.nnz)
+        reserved_nnz += level_nnz
+        if include_restriction:
+            reserved_nnz += level_nnz
+        next_coarse_A = coarse_T.T.conjugate() @ coarse_A @ coarse_T
+        next_coarse_A.symmetry = A.symmetry
+        coarse_A = next_coarse_A
+
+    return reserved_nnz
+
+
+def _apply_transfer_budget(P, T, B_coarse, B_fine, R, TH, BH_coarse, BH_fine,
+                           budget, symmetry, required_nnz):
+    """Limit stored transfer nnz while keeping the candidate pattern."""
+    include_restriction = budget['include_restriction']
+    remaining_nnz = budget['max_nnz'] - budget['used_nnz']
+
+    if required_nnz > remaining_nnz:
+        raise TransferBudgetError(
+            'Transfer budget cannot preserve the required candidate pattern: '
+            f'{required_nnz} nonzeros are required, but only {remaining_nnz} '
+            'remain in the budget.')
+
+    available_nnz = remaining_nnz - budget.get('reserved_nnz', 0)
+    if available_nnz < required_nnz:
+        raise TransferBudgetError(
+            'Transfer budget cannot preserve the required candidate pattern: '
+            f'{required_nnz} nonzeros are required, but only {available_nnz} '
+            'can be allocated after reserving later levels.')
+
+    if include_restriction and TH is None:
+        minimum_nnz = 2 * int(T.nnz)
+
+        if minimum_nnz > available_nnz:
+            raise TransferBudgetError(
+                'Transfer budget cannot preserve the required candidate '
+                f'pattern: {minimum_nnz} nonzeros are required, but only '
+                f'{available_nnz} remain in the budget.')
+
+        if P.nnz <= available_nnz // 2:
+            stored_nnz = 2 * int(P.nnz)
+        else:
+            P = _project_transfer(
+                P, T, available_nnz // 2 - available_nnz % 2,
+                B_coarse, B_fine)
+            if symmetry == 'symmetric':
+                R = P.T
+            else:
+                R = P.T.conjugate()
+            stored_nnz = int(P.nnz) + int(R.nnz)
+
+            if stored_nnz > available_nnz:
+                raise TransferBudgetError(
+                    'Transfer budget could not be satisfied after enforcing '
+                    'the near-nullspace constraints.')
+
+        budget['used_nnz'] += stored_nnz
+        budget['level_nnz'].append(stored_nnz)
+        return P, R, stored_nnz
+
+    if include_restriction and R is not None and TH is not None:
+        operators = (P, R)
+        tentative = (T, TH.T.conjugate())
+        coarse_candidates = (B_coarse, BH_coarse)
+        fine_candidates = (B_fine, BH_fine)
+    else:
+        operators = (P,)
+        tentative = (T,)
+        coarse_candidates = (B_coarse,)
+        fine_candidates = (B_fine,)
+
+    unfiltered_nnz = sum(int(operator.nnz) for operator in operators)
+    if unfiltered_nnz <= available_nnz:
+        stored_nnz = unfiltered_nnz
+    else:
+        minimum_share = [int(operator.nnz) for operator in tentative]
+        extra_available = available_nnz - sum(minimum_share)
+        extra_unfiltered = unfiltered_nnz - sum(minimum_share)
+        allowed = minimum_share.copy()
+
+        if extra_unfiltered > 0:
+            shares = np.floor(
+                extra_available
+                * np.asarray(
+                    [max(int(operator.nnz) - int(required.nnz), 0)
+                     for operator, required in zip(operators, tentative, strict=True)],
+                    dtype=float)
+                / extra_unfiltered
+            ).astype(int)
+            for index, share in enumerate(shares):
+                allowed[index] += int(share)
+
+            remaining = extra_available - int(np.sum(shares))
+            candidates = [
+                index for index, operator in enumerate(operators)
+                if allowed[index] < operator.nnz
+            ]
+            for index in candidates[:remaining]:
+                allowed[index] += 1
+
+        filtered = []
+        for index, operator in enumerate(operators):
+            filter_operator_matrix = operator
+            required_operator = tentative[index]
+            filter_coarse_candidates = coarse_candidates[index]
+            filter_fine_candidates = fine_candidates[index]
+            if index == 1 and TH is not None:
+                filter_operator_matrix = operator.T.conjugate()
+                required_operator = TH
+                filter_coarse_candidates = BH_coarse
+                filter_fine_candidates = BH_fine
+
+            projected = _project_transfer(
+                filter_operator_matrix, required_operator, allowed[index],
+                filter_coarse_candidates, filter_fine_candidates)
+            if projected.shape != operator.shape:
+                projected = projected.T.conjugate()
+            filtered.append(projected)
+
+        P = filtered[0]
+        if len(filtered) > 1:
+            R = filtered[1]
+
+        stored_nnz = _transfer_nnz(P, R, include_restriction)
+        if stored_nnz > available_nnz:
+            raise TransferBudgetError(
+                'Transfer budget could not be satisfied after enforcing the '
+                'near-nullspace constraints.')
+
+    budget['used_nnz'] += stored_nnz
+    budget['level_nnz'].append(stored_nnz)
+    return P, R, stored_nnz
 
 
 def smoothed_aggregation_solver(A, B=None, BH=None,
@@ -37,7 +347,7 @@ def smoothed_aggregation_solver(A, B=None, BH=None,
                                                     None),
                                 max_levels=10, max_coarse=10,
                                 diagonal_dominance=False,
-                                keep=False, **kwargs):
+                                keep=False, transfer_budget=None, **kwargs):
     """Create a multilevel solver using classical-style Smoothed Aggregation (SA).
 
     Parameters
@@ -101,6 +411,17 @@ def smoothed_aggregation_solver(A, B=None, BH=None,
         Flag to indicate keeping extra operators in the hierarchy for
         diagnostics.  For example, if True, then strength of connection (C),
         tentative prolongation (T), and aggregation (AggOp) are kept.
+    transfer_budget : None, int, float, dict
+        Optional hard limit on stored transfer-operator nonzeros. A scalar is
+        equivalent to ``{'max_nnz': scalar}``. The dictionary accepts:
+
+        - ``'max_nnz'``: maximum total number of nonzeros stored in ``P`` and,
+          by default, ``R`` over all levels.
+        - ``'include_restriction'``: when False, count and filter only ``P``.
+
+        Filtering always retains the tentative prolongator pattern, so the
+        supplied near-nullspace candidates remain representable. A
+        ``MemoryError`` is raised if the required pattern does not fit.
     **kwargs : dict
         Extra keywords passed to the Multilevel class
 
@@ -210,6 +531,7 @@ def smoothed_aggregation_solver(A, B=None, BH=None,
                             'or be convertible to csr_array') from e
 
     A = asfptype(A)
+    transfer_budget = _parse_transfer_budget(transfer_budget)
 
     if symmetry not in ('symmetric', 'hermitian', 'nonsymmetric'):
         raise ValueError('Expected "symmetric", "nonsymmetric" or "hermitian" '
@@ -270,15 +592,23 @@ def smoothed_aggregation_solver(A, B=None, BH=None,
     while len(levels) < max_levels and\
             int(levels[-1].A.shape[0]/get_blocksize(levels[-1].A)) > max_coarse:
         _extend_hierarchy(levels, strength, aggregate, smooth,
-                          improve_candidates, diagonal_dominance, keep)
+                          improve_candidates, diagonal_dominance, keep,
+                          transfer_budget, max_levels, max_coarse)
 
     ml = MultilevelSolver(levels, **kwargs)
+    if transfer_budget is not None:
+        ml.transfer_budget = transfer_budget
+        ml.transfer_budget_nnz = transfer_budget['used_nnz']
+        ml.transfer_budget_exceeded = (
+            ml.transfer_budget_nnz > transfer_budget['max_nnz'])
+        ml.transfer_budget_level_nnz = transfer_budget['level_nnz']
     change_smoothers(ml, presmoother, postsmoother)
     return ml
 
 
 def _extend_hierarchy(levels, strength, aggregate, smooth, improve_candidates,
-                      diagonal_dominance=False, keep=True):
+                      diagonal_dominance=False, keep=True,
+                      transfer_budget=None, max_levels=10, max_coarse=10):
     """Extend the multigrid hierarchy.
 
     Service routine to implement the strength of connection, aggregation,
@@ -369,9 +699,29 @@ def _extend_hierarchy(levels, strength, aggregate, smooth, improve_candidates,
     # Compute the tentative prolongator, T, which is a tentative interpolation
     # matrix from the coarse-grid to the fine-grid.  T exactly interpolates
     # B_fine = T B_coarse.
+    B_fine = B
+    BH_fine = BH
     T, B = fit_candidates(AggOp, B)
     if A.symmetry == 'nonsymmetric':
         TH, BH = fit_candidates(AggOp, BH)
+    else:
+        TH = None
+        BH = None
+
+    required_nnz = int(T.nnz)
+    if transfer_budget is not None and transfer_budget['include_restriction']:
+        required_nnz += int(TH.nnz if TH is not None else T.nnz)
+
+    if transfer_budget is not None:
+        transfer_budget['reserved_nnz'] = 0
+        coarse_nodes = int(B.shape[0] / T.blocksize[0])
+        another_level = (
+            len(levels) + 1 < max_levels and coarse_nodes > max_coarse)
+        if another_level:
+            transfer_budget['reserved_nnz'] = _future_minimum_transfer_nnz(
+                A, T, B, strength, aggregate,
+                max_levels - len(levels), max_coarse,
+                transfer_budget['include_restriction'])
 
     # Smooth the tentative prolongator, so that it's accuracy is greatly
     # improved for algebraically smooth error.
@@ -412,11 +762,19 @@ def _extend_hierarchy(levels, strength, aggregate, smooth, improve_candidates,
     else:
         raise ValueError('Unrecognized symmetry.')
 
+    if transfer_budget is not None:
+        P, R, transfer_nnz = _apply_transfer_budget(
+            P, T, B, B_fine, R, TH, BH, BH_fine, transfer_budget, symmetry,
+            required_nnz)
+        levels[-1].transfer_nnz = transfer_nnz
+
     if keep:
         levels[-1].C = C            # strength of connection matrix
         levels[-1].AggOp = AggOp    # aggregation operator
         levels[-1].Cnodes = Cnodes  # centers used to generate aggregates
         levels[-1].T = T            # tentative prolongator
+        if TH is not None:
+            levels[-1].TH = TH
 
     levels[-1].P = P  # smoothed prolongator
     levels[-1].R = R  # restriction operator

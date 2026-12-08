@@ -133,6 +133,22 @@ class TestMultilevel(TestCase):
         assert_equal(mg.cycle_complexity(cycle='AMLI'), 388.0/100.0)  # 2,4,8,4
         assert_equal(mg.cycle_complexity(cycle='F'), 366.0/100.0)  # 2,4,6,3
 
+    def test_transfer_complexity(self):
+        levels = []
+        levels.append(MultilevelSolver.Level())
+        levels[0].A = sparse.csr_array(np.ones((10, 10)))
+        levels[0].P = sparse.csr_array(np.ones((10, 5)))
+        levels.append(MultilevelSolver.Level())
+        levels[1].A = sparse.csr_array(np.ones((5, 5)))
+        levels[1].P = sparse.csr_array(np.ones((5, 3)))
+        levels.append(MultilevelSolver.Level())
+        levels[2].A = sparse.csr_array(np.ones((3, 3)))
+
+        ml = MultilevelSolver(levels)
+        assert_equal(ml.transfer_nnz(), 130)
+        assert_equal(ml.transfer_level_nnz(), [100, 30])
+        assert_almost_equal(ml.transfer_complexity(), 1.3)
+
 
 class TestComplexMultilevel(TestCase):
     def test_coarse_grid_solver(self):
