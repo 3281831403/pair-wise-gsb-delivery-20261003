@@ -16,3 +16,6 @@ __pycache__/
 # tests
 *.vcd
 *.gtkw
+
+# local synthesis / waveform artifacts
+/build
