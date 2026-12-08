@@ -225,6 +225,15 @@ with ProofFile(os.path.join(os.getcwd(), "examples/readme.v")) as proof_file:
             print("Proof attempt not valid.")
 ```
 
+`change_proof` and `change_steps` return a `ChangeResult` for every applied
+edit. A successful batch is committed as a whole. If one edit fails, the
+exception still exposes the per-edit results: use `change_results` (or
+`results`), `applied_changes`, `committed_changes`,
+`failed_change_index`, and `failed_change` to distinguish edits that were
+valid while the candidate was checked from edits that caused the rejection.
+The file, coq-lsp document, context, goals, and proof objects are restored to
+the last accepted state before the exception is raised.
+
 ## Tests
 
 To run the core tests for CoqPyt go to the folder ``coqpyt`` and run:

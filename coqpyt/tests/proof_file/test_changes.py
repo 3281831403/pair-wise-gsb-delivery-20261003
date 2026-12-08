@@ -1,3 +1,7 @@
+import os
+import shutil
+import tempfile
+
 import pytest
 
 from coqpyt.coq.lsp.structs import *
@@ -790,3 +794,195 @@ class TestProofChangeGoals(SetupProofFile):
         # [\nreflexivity.] leaves no open goals
         # Must check if the goals were properly updated
         assert len(proof_file.current_goals.goals.goals) == 0
+
+
+class TestProofEditRollback(SetupProofFile):
+    def setup_method(self, method):
+        self.setup("test_edit_rollback.v")
+
+    @staticmethod
+    def __proof_state(proof_file):
+        def proof_state(proof):
+            return (
+                proof.text,
+                [step.text for step in proof.steps],
+                [repr(step.diagnostics) for step in proof.steps],
+                [repr(step.goals) for step in proof.steps],
+            )
+
+        return (
+            [proof_state(proof) for proof in proof_file.proofs],
+            [proof_state(proof) for proof in proof_file.open_proofs],
+        )
+
+    @staticmethod
+    def __server_state(proof_file):
+        return (
+            repr(proof_file.current_goals),
+            repr(proof_file.diagnostics),
+            repr(proof_file.context.terms),
+        )
+
+    def __edit_position(self):
+        proof = self.proof_file.unproven_proofs[0]
+        proof_index = self.proof_file.steps.index(proof.step)
+        simpl_indexes = [
+            i
+            for i, step in enumerate(proof.steps)
+            if step.text.strip().startswith("simpl")
+        ]
+        insert_index = proof_index + simpl_indexes[-1] + 1
+        self.proof_file.exec(insert_index - self.proof_file.steps_taken)
+        return proof, insert_index
+
+    def test_failed_batch_restores_proof_state_and_can_continue(self):
+        proof_file = self.proof_file
+        _, insert_index = self.__edit_position()
+
+        before_proofs, before_open_proofs = self.__proof_state(proof_file)
+        before_server = self.__server_state(proof_file)
+        with open(proof_file.path, encoding="utf8") as f:
+            before_text = f.read()
+        side_proof = proof_file.proofs[0]
+        side_steps = [(step.text, repr(step.goals)) for step in side_proof.steps]
+
+        failed_changes = [
+            CoqAdd("\n    rewrite IH.", insert_index),
+            CoqAdd("\n    assumption.", insert_index + 1),
+        ]
+        with pytest.raises(InvalidChangeException) as exc:
+            proof_file.change_steps(failed_changes)
+
+        assert [result.status for result in exc.value.results] == [
+            "rolled_back",
+            "failed",
+        ]
+        assert exc.value.failed_change_index == 1
+        assert exc.value.failed_change == failed_changes[1]
+        assert exc.value.applied_changes == [failed_changes[0]]
+        assert exc.value.accepted_changes == [failed_changes[0]]
+        assert exc.value.committed_changes == []
+        assert exc.value.errors
+
+        assert proof_file.steps_taken == insert_index
+        assert self.__server_state(proof_file) == before_server
+        assert self.__proof_state(proof_file) == (
+            before_proofs,
+            before_open_proofs,
+        )
+        with open(proof_file.path, encoding="utf8") as f:
+            assert f.read() == before_text
+        assert [
+            (step.text, repr(step.goals)) for step in side_proof.steps
+        ] == side_steps
+
+        accepted_changes = [
+            CoqAdd("\n    rewrite IH.", insert_index),
+            CoqAdd("\n    reflexivity.", insert_index + 1),
+        ]
+        results = proof_file.change_steps(accepted_changes)
+        assert [result.status for result in results] == ["applied", "applied"]
+        assert [result.committed for result in results] == [True, True]
+        proof_file.run()
+
+        proof = proof_file.unproven_proofs[0]
+        proof_file.pop_step(proof)
+        proof_file.append_step(proof, "\nQed.")
+        proof_file.run()
+
+        assert proof_file.unproven_proofs == []
+        assert "independent_after" in proof_file.context.terms
+        proof_file.save_vo()
+        assert os.path.exists(os.path.splitext(proof_file.path)[0] + ".vo")
+
+    def test_control_edit_matches_server_state(self):
+        proof_file = self.proof_file
+        _, insert_index = self.__edit_position()
+        accepted_changes = [
+            CoqAdd("\n    rewrite IH.", insert_index),
+            CoqAdd("\n    reflexivity.", insert_index + 1),
+        ]
+        results = proof_file.change_steps(accepted_changes)
+        assert [result.status for result in results] == ["applied", "applied"]
+        assert [result.committed for result in results] == [True, True]
+        accepted_server = self.__server_state(proof_file)
+
+        reference_path = os.path.join(
+            tempfile.gettempdir(),
+            "edit_rollback_reference_" + str(os.getpid()) + ".v",
+        )
+        shutil.copyfile(
+            os.path.join("tests/resources", "test_edit_rollback.v"),
+            reference_path,
+        )
+        try:
+            with ProofFile(reference_path, timeout=60) as reference:
+                reference.run()
+                proof = reference.unproven_proofs[0]
+                proof_index = reference.steps.index(proof.step)
+                simpl_indexes = [
+                    i
+                    for i, step in enumerate(proof.steps)
+                    if step.text.strip().startswith("simpl")
+                ]
+                insert_index = proof_index + simpl_indexes[-1] + 1
+                reference.exec(insert_index - reference.steps_taken)
+                reference.change_steps(
+                    [
+                        CoqAdd("\n    rewrite IH.", insert_index),
+                        CoqAdd("\n    reflexivity.", insert_index + 1),
+                    ]
+                )
+                assert self.__server_state(reference) == accepted_server
+        finally:
+            if os.path.exists(reference_path):
+                os.remove(reference_path)
+
+    def test_change_proof_reports_original_proof_changes(self):
+        proof_file = self.proof_file
+        proof = proof_file.unproven_proofs[0]
+        proof_file.pop_step(proof)
+        proof_changes = [
+            ProofAppend("\n    rewrite IH."),
+            ProofAppend("\n    assumption."),
+        ]
+        with pytest.raises(InvalidChangeException) as exc:
+            proof_file.change_proof(proof, proof_changes)
+
+        assert [result.change for result in exc.value.results] == proof_changes
+        assert exc.value.failed_change_index == 1
+        assert exc.value.failed_change == proof_changes[1]
+        assert exc.value.applied_changes == [proof_changes[0]]
+        assert exc.value.committed_changes == []
+
+    def test_repeated_failed_batches_do_not_retain_full_history(self):
+        proof_file = self.proof_file
+        _, insert_index = self.__edit_position()
+        uri = "file://" + proof_file.path
+        failed_changes = [
+            CoqAdd("\n    rewrite IH.", insert_index),
+            CoqAdd("\n    assumption.", insert_index + 1),
+        ]
+
+        for _ in range(20):
+            with pytest.raises(InvalidChangeException):
+                proof_file.change_steps(failed_changes)
+            assert proof_file.steps_taken == insert_index
+            assert len(proof_file.coq_lsp_client.file_progress.get(uri, [])) <= 1
+
+        reference_path = os.path.join(
+            tempfile.gettempdir(),
+            "edit_rollback_fresh_" + str(os.getpid()) + ".v",
+        )
+        shutil.copyfile(
+            os.path.join("tests/resources", "test_edit_rollback.v"),
+            reference_path,
+        )
+        try:
+            with ProofFile(reference_path, timeout=60) as reference:
+                reference.run()
+                assert "independent_after" in reference.context.terms
+                reference.save_vo()
+        finally:
+            if os.path.exists(reference_path):
+                os.remove(reference_path)

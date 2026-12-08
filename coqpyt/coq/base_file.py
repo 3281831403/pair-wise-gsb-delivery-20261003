@@ -3,7 +3,7 @@ import shutil
 import uuid
 import tempfile
 from copy import deepcopy
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Union
 
 from coqpyt.lsp.structs import (
     TextDocumentItem,
@@ -155,8 +155,12 @@ class CoqFile(object):
     def __init_steps(self, text: str, ast: List[RangedSpan]):
         lines = text.split("\n")
         self.steps: List[Step] = []
+        # coq-lsp 0.2.4 includes AST-less sentinel spans in an AST-enabled
+        # document. They don't correspond to executable steps.
+        if any(span.span is not None for span in ast):
+            ast = [span for span in ast if span.span is not None]
         # NOTE: We remove the last step if it is an empty step
-        if ast[-1].span == None:
+        if len(ast) > 0 and ast[-1].span == None:
             ast = ast[:-1]
         for i, curr_ast in enumerate(ast):
             self.steps.append(self.__init_step(lines, i, curr_ast, ast[i - 1]))
@@ -231,30 +235,104 @@ class CoqFile(object):
             self.context.undo_step(self.prev_step)
         self.steps_taken += sign
 
-    def _make_change(self, change_function, *args):
+    def _snapshot_change_state(self):
+        uri = f"file://{self._path}"
+        return {
+            "steps": self.steps[:],
+            "steps_taken": self.steps_taken,
+            "is_valid": self.is_valid,
+            "diagnostics": self.coq_lsp_client.lsp_endpoint.diagnostics[uri],
+            "text": self.__read(),
+            "context": self.context._snapshot_state(),
+        }
+
+    def _restore_change_state(self, state):
+        uri = f"file://{self._path}"
+        self.steps = state["steps"]
+        self.steps_taken = state["steps_taken"]
+        self.is_valid = state["is_valid"]
+        with open(self.path, "w") as f:
+            f.write(state["text"])
+        self.__refresh()
+        self.coq_lsp_client.lsp_endpoint.diagnostics[uri] = state["diagnostics"]
+        self.context._restore_state(state["context"])
+
+    def _make_change(self, change_function, *args, _state=None):
         uri = f"file://{self._path}"
         if not self.is_valid:
             raise InvalidFileException(self.path)
 
+        state = self._snapshot_change_state() if _state is None else _state
         self.__set_backup_steps()
-        old_steps_taken = self.steps_taken
-        old_diagnostics = self.coq_lsp_client.lsp_endpoint.diagnostics[uri]
         self.coq_lsp_client.lsp_endpoint.diagnostics[uri] = []
-        old_text = self.__read()
 
         try:
-            change_function(*args)
+            return change_function(*args)
         except InvalidChangeException as e:
             # Rollback changes
-            self.steps = self.__backup_steps
-            self.steps_taken = old_steps_taken
-            self.is_valid = True
-            with open(self.path, "w") as f:
-                f.write(old_text)
-            e.diagnostics = self.coq_lsp_client.lsp_endpoint.diagnostics[uri]
-            self.__refresh()
-            self.coq_lsp_client.lsp_endpoint.diagnostics[uri] = old_diagnostics
+            e.diagnostics = list(self.coq_lsp_client.lsp_endpoint.diagnostics[uri])
+            try:
+                self._restore_change_state(state)
+            finally:
+                # Exception tracebacks may be retained by callers. Do not
+                # keep a full file/context snapshot alive for every failure.
+                state.clear()
             raise e
+
+    def __changes_plan(self, changes: List[CoqChange]) -> List[Union[Step, CoqAdd]]:
+        plan: List[Union[Step, CoqAdd]] = self.steps[:]
+        for change in changes:
+            if isinstance(change, CoqAdd):
+                plan.insert(change.previous_step_index + 1, change)
+            elif isinstance(change, CoqDelete):
+                plan.pop(change.step_index)
+            else:
+                raise NotImplementedError(f"Unknown change: {change}")
+        return plan
+
+    def __change_results(
+        self,
+        changes: List[CoqChange],
+        plan: List[Union[Step, CoqAdd]],
+        succeeded: bool,
+    ) -> List[ChangeResult]:
+        add_positions = {
+            id(step): index
+            for index, step in enumerate(plan)
+            if isinstance(step, CoqAdd)
+        }
+        results = []
+        for index, change in enumerate(changes):
+            diagnostics = []
+            status = "applied"
+            if isinstance(change, CoqAdd):
+                position = add_positions.get(id(change))
+                if position is None:
+                    status = "superseded"
+                elif position < len(self.steps):
+                    diagnostics = self.steps[position].diagnostics
+                    if any(diagnostic.severity == 1 for diagnostic in diagnostics):
+                        status = "failed"
+                    elif not succeeded:
+                        status = "rolled_back"
+                elif not succeeded:
+                    status = "failed"
+            elif not succeeded:
+                status = "rolled_back"
+            results.append(
+                ChangeResult(
+                    change=change,
+                    index=index,
+                    status=status,
+                    diagnostics=diagnostics,
+                    coq_change=change,
+                )
+            )
+
+        if not succeeded and not any(result.failed for result in results):
+            if results:
+                results[-1].status = "failed"
+        return results
 
     def __delete_step_text(self, step_index: int):
         with open(self._path, "r") as f:
@@ -443,6 +521,7 @@ class CoqFile(object):
         previous_steps_takens = self.steps_taken
         offset_steps, offset_steps_taken = 0, self._get_steps_taken_offset(changes)
         previous_steps_size = len(self.steps)
+        plan = self.__changes_plan(changes)
         CoqFile.exec(self, -self.steps_taken)
 
         for change in changes:
@@ -467,11 +546,15 @@ class CoqFile(object):
         # NOTE: We check the expected offset, because a given step text might contain
         # two steps or something that might lead to similar unwanted behaviour.
         if len(self.steps) != previous_steps_size + offset_steps or not self.is_valid:
+            results = self.__change_results(changes, plan, succeeded=False)
             CoqFile.exec(self, previous_steps_takens + offset_steps_taken)
-            raise InvalidChangeException()
+            # The exception object may outlive this stack frame.
+            plan = None
+            raise InvalidChangeException(results)
 
         self.__copy_steps()
         CoqFile.exec(self, previous_steps_takens + offset_steps_taken)
+        return self.__change_results(changes, plan, succeeded=True)
 
     @property
     def curr_step(self):
@@ -586,7 +669,7 @@ class CoqFile(object):
         """
         self._make_change(self._add_step, previous_step_index, step_text)
 
-    def change_steps(self, changes: List[CoqChange]):
+    def change_steps(self, changes: List[CoqChange], _state=None):
         """Changes the steps of the original Coq file transactionally.
         If an exception is thrown the file will not be changed.
 
@@ -597,8 +680,12 @@ class CoqFile(object):
             InvalidFileException: If the file being changed is not valid.
             InvalidChangeException: If the file is invalid after applying the changes.
             NotImplementedError: If the changes contain a CoqChange that is not a CoqAdd or CoqDelete.
+
+        Returns:
+            List[ChangeResult]: The outcome of each change. ``committed`` is
+                false for all changes when the transaction is rejected.
         """
-        self._make_change(self.__change_steps, changes)
+        return self._make_change(self.__change_steps, changes, _state=_state)
 
     def save_vo(self):
         """Compiles the vo file for this Coq file."""

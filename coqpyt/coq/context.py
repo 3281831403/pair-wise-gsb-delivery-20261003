@@ -1,5 +1,6 @@
 import re
 import subprocess
+from copy import deepcopy
 from packaging import version
 from typing import Optional, List, Dict, Tuple, Union
 
@@ -92,6 +93,24 @@ class FileContext:
         self.__last_terms: List[Tuple[str, Term]] = []
         self.__segments = SegmentStack()
         self.__anonymous_id: Optional[int] = None
+
+    def _snapshot_state(self) -> Dict:
+        """Capture the mutable state needed to restore a failed file edit."""
+        return {
+            "terms": {name: terms[:] for name, terms in self.__terms.items()},
+            "last_terms": [terms[:] for terms in self.__last_terms],
+            "segments": deepcopy(self.__segments),
+            "anonymous_id": self.__anonymous_id,
+            "libraries": dict(self.libraries),
+        }
+
+    def _restore_state(self, state: Dict):
+        """Restore mutable state captured by :meth:`_snapshot_state`."""
+        self.__terms = state["terms"]
+        self.__last_terms = state["last_terms"]
+        self.__segments = state["segments"]
+        self.__anonymous_id = state["anonymous_id"]
+        self.libraries = state["libraries"]
 
     def __repr__(self) -> str:
         res = ""

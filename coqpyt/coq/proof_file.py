@@ -404,6 +404,44 @@ class ProofFile(CoqFile):
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
 
+    @staticmethod
+    def __snapshot_proofs(proofs: List[ProofTerm]):
+        return [
+            (proof, proof.steps[:], proof.context[:], proof.program)
+            for proof in proofs
+        ]
+
+    @staticmethod
+    def __restore_proofs(proofs):
+        restored = []
+        for proof, steps, context, program in proofs:
+            proof.steps = steps
+            proof.context = context
+            proof.program = program
+            restored.append(proof)
+        return restored
+
+    def _snapshot_change_state(self):
+        state = super()._snapshot_change_state()
+        state.update(
+            {
+                "proofs": self.__snapshot_proofs(self.__proofs),
+                "open_proofs": self.__snapshot_proofs(self.__open_proofs),
+                "program_context": dict(self.__program_context),
+                "aux_text": self.__aux_file.read(),
+            }
+        )
+        return state
+
+    def _restore_change_state(self, state):
+        super()._restore_change_state(state)
+        self.__proofs = self.__restore_proofs(state["proofs"])
+        self.__open_proofs = self.__restore_proofs(state["open_proofs"])
+        self.__program_context = state["program_context"]
+        self.__aux_file.write(state["aux_text"])
+        self.__last_end_pos = None
+        self.__current_goals = None
+
     def _handle_exception(self, e):
         try:
             super()._handle_exception(e)
@@ -966,6 +1004,18 @@ class ProofFile(CoqFile):
         step_index = self.__find_step_index(proof.ast.range)
         self.delete_step(step_index + len(proof.steps))
 
+    def __bind_proof_results(
+        self,
+        results: List[ChangeResult],
+        proof_changes: List[ProofChange],
+        coq_changes: List[CoqChange],
+    ):
+        for result, proof_change, coq_change in zip(
+            results, proof_changes, coq_changes
+        ):
+            result.change = proof_change
+            result.coq_change = coq_change
+
     def change_proof(self, proof: ProofTerm, proof_changes: List[ProofChange]):
         """Changes the steps of a proof transactionally.
         If an exception is thrown the file will not be changed.
@@ -977,20 +1027,34 @@ class ProofFile(CoqFile):
             InvalidFileException: If the file being changed is not valid.
             InvalidChangeException: If the file is invalid after applying the changes.
             NotImplementedError: If the changes contain an unknown ProofChange.
+
+        Returns:
+            List[ChangeResult]: The outcome of each change.
         """
         step_index = self.__find_step_index(proof.ast.range)
         changes: List[CoqChange] = []
+        mapped_proof_changes: List[ProofChange] = []
         offset = len(proof.steps)
 
         for change in proof_changes:
             if isinstance(change, ProofPop):
                 changes.append(CoqDelete(step_index + offset))
+                mapped_proof_changes.append(change)
                 offset -= 1
             elif isinstance(change, ProofAppend):
                 changes.append(CoqAdd(change.step_text, step_index + offset))
+                mapped_proof_changes.append(change)
                 offset += 1
 
-        self.change_steps(changes)
+        try:
+            results = self.change_steps(changes)
+        except InvalidChangeException as e:
+            self.__bind_proof_results(
+                e.change_results, mapped_proof_changes, changes
+            )
+            raise
+        self.__bind_proof_results(results, mapped_proof_changes, changes)
+        return results
 
     def add_step(self, previous_step_index: int, step_text: str):
         # We need to calculate this here because the _add_step
@@ -1015,8 +1079,8 @@ class ProofFile(CoqFile):
             self.__delete_step(deleted)
 
     def change_steps(self, changes: List[CoqChange]):
+        state = self._snapshot_change_state()
         adds, deletes, new_steps_taken = self.__get_changes_data(changes)
-        old_steps_taken = self.steps_taken
 
         nsteps = 0 if len(deletes) == 0 else max(0, self.steps_taken - deletes[0])
         nsteps = nsteps if len(adds) == 0 else max(nsteps, self.steps_taken - adds[0])
@@ -1027,19 +1091,14 @@ class ProofFile(CoqFile):
         # the corresponding proof term. This is to avoid popping the proof term too early
         for delete in reversed(deletes):
             self.__delete_step(self.steps[delete])
-        try:
-            super().change_steps(changes)  # Apply (faster) changes in CoqFile
-        except InvalidChangeException as e:
-            # Rollback deleted steps
-            for delete in deletes:
-                self.__add_step(delete)
-            self.__local_exec(old_steps_taken - self.steps_taken)
-            raise e
+        # Apply (faster) changes in CoqFile
+        results = super().change_steps(changes, _state=state)
 
         # Add ProofSteps to ProofFile after Steps are added to CoqFile
         for add in adds:
             self.__add_step(add)
         self.__local_exec(new_steps_taken - self.steps_taken)
+        return results
 
     def close(self):
         super().close()

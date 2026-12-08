@@ -13,10 +13,11 @@ class CoqLspClient(LspClient):
     """Abstraction to interact with coq-lsp
 
     Attributes:
-        file_progress (Dict[str, List[CoqFileProgressParams]]): Contains all
-            the `$/coq/fileProgress` notifications sent by the server. The
-            keys are the URIs of the files and the values are the list of
-            notifications.
+        file_progress (Dict[str, List[CoqFileProgressParams]]): Contains the
+            latest `$/coq/fileProgress` notification sent by the server for
+            each file. Keeping only the latest notification avoids retaining
+            a full, growing processing history while a file is edited many
+            times.
     """
 
     __DEFAULT_INIT_OPTIONS = {
@@ -115,10 +116,7 @@ class CoqLspClient(LspClient):
     def __handle_file_progress(self, params: Dict):
         coqFileProgressKind = CoqFileProgressParams.parse(params)
         uri = coqFileProgressKind.textDocument.uri
-        if uri not in self.file_progress:
-            self.file_progress[uri] = [coqFileProgressKind]
-        else:
-            self.file_progress[uri].append(coqFileProgressKind)
+        self.file_progress[uri] = [coqFileProgressKind]
 
     def __wait_for_operation(self):
         timeout = not self.__completed_operation.wait(self.lsp_endpoint.timeout)
@@ -185,7 +183,7 @@ class CoqLspClient(LspClient):
             Optional[FlecheDocument]: Serialized version of Fleche's document
         """
         result_dict = self.lsp_endpoint.call_method(
-            "coq/getDocument", textDocument=textDocument
+            "coq/getDocument", textDocument=textDocument, ast=True
         )
         return FlecheDocument.parse(result_dict)
 
