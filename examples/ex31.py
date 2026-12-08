@@ -421,10 +421,17 @@ if __name__ == "__main__":
                         default=int(HAS_NUMBA),
                         type=int,
                         help="Use Number compiled coefficient")
+    parser.add_argument("--seam-case",
+                        action='store_true',
+                        help="Run the coarse/fine tangential seam acceptance entry")
 
     args = parser.parse_args()
     args.numba = bool(args.numba)
     parser.print_options(args)
+
+    if args.seam_case:
+        from seam_hcurl import main as seam_main
+        raise SystemExit(seam_main(["--mode", "matrix", "--strict"]))
 
     order = args.order
 
