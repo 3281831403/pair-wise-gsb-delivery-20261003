@@ -1,4 +1,12 @@
 from lean_interact.config import LeanREPLConfig
+from lean_interact.compare import (
+    GoalComparator,
+    GoalMatch,
+    GoalSignature,
+    GoalVerdict,
+    StateComparison,
+    compare_proof_states,
+)
 from lean_interact.interface import (
     Command,
     FileCommand,
@@ -21,6 +29,12 @@ from lean_interact.sessioncache import PickleSessionCache, ReplaySessionCache
 
 __all__ = [
     "LeanREPLConfig",
+    "GoalComparator",
+    "GoalMatch",
+    "GoalSignature",
+    "GoalVerdict",
+    "StateComparison",
+    "compare_proof_states",
     "LeanServer",
     "AutoLeanServer",
     "LeanServerPool",

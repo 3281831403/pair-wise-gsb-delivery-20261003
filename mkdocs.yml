@@ -147,6 +147,7 @@ nav:
       - Interface: api/interface.md
       - Projects: api/project.md
       - Session Cache: api/sessioncache.md
+      - Proof State Comparison: api/compare.md
       - Utils: api/utils.md
   - Contributing: contributing.md
   - Changelog: changelog.md
