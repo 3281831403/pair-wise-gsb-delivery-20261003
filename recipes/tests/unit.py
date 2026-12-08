@@ -400,6 +400,44 @@ class literate(unittest.TestCase):
         self.assertEqual(nums["A."], 5)
         self.assertEqual(nums["B."], 8)
 
+class proofstate(unittest.TestCase):
+    @staticmethod
+    def goals():
+        from alectryon.core import Goal, Hypothesis
+        hyp = Hypothesis(["H"], None, "True")
+        return (Goal(None, "True", [hyp]), Goal(None, "True -> True", [hyp]))
+
+    def test_trace_before_after_and_comments(self):
+        from alectryon.core import Sentence, Text
+        from alectryon.proofstate import trace_from_annotated
+        g0, g1 = self.goals()
+        annotated = [[Text("(* comment *)"), Sentence("split.", [], [g0, g1]),
+                      Text(" "), Sentence("exact I.", [], [])]]
+        trace = trace_from_annotated(annotated, select=[0, 1])
+        self.assertEqual(trace.state(0).before, [])
+        self.assertEqual(trace.state(0).after, [g0, g1])
+        self.assertEqual(trace.state(1).before, [g0, g1])
+        self.assertEqual(trace.state(1).after, [])
+        self.assertIn("(* comment *)", trace.comments())
+
+    def test_selection_forms(self):
+        from alectryon.proofstate import SentenceSelection
+        self.assertTrue(SentenceSelection(3)(3, "exact I."))
+        self.assertFalse(SentenceSelection([0, 2])(1, "split."))
+        self.assertTrue(SentenceSelection(r"exact").__call__(0, "exact I."))
+        self.assertTrue(SentenceSelection(lambda i: i == 1)(1, "split."))
+        self.assertTrue(SentenceSelection(lambda i, s: s == "split.")(1, "split."))
+
+    def test_failed_after_is_none(self):
+        from alectryon.proofstate import SentenceState
+        g0, g1 = self.goals()
+        state = SentenceState(1, "exact I.", [g1], None, [g1], "expected True")
+        self.assertTrue(state.failed)
+        self.assertFalse(state.unchanged)
+        self.assertIsNone(state.after)
+        self.assertEqual(state.at_error, state.before)
+        self.assertNotEqual(g0, g1)
+
 if __name__ == '__main__':
     r = unittest.main(testRunner=unittest.TextTestRunner(stream=io.StringIO()), exit=False).result
     for t, tb in [*r.failures, *r.errors]:

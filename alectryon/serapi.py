@@ -27,6 +27,7 @@ from . import sexp as sx
 from .core import UnexpectedError, REPLDriver, \
     Hypothesis, Goal, Message, Sentence, Text, Fragment, \
     PrettyPrinted, PosStr, View, Position, Range, indent, debug
+from .proofstate import ProofTrace, SentenceSelection, SentenceState
 from .coq import CoqIdents
 
 def sexp_hd(sexp):
@@ -289,6 +290,24 @@ class SerAPI(REPLDriver):
         messages: List[ApiMessage] = list(self._collect_messages((ApiMessage,), chunk, sid))
         return [self._pprint_message(msg) for msg in messages]
 
+    def _exec_state(self, sid, chunk):
+        """Execute one sentence and return its messages and the first error, if any."""
+        self._send([b'Exec', sid])
+        messages: List[ApiMessage] = []
+        error: Union[str, None] = None
+        responses = self._collect_messages((ApiMessage, ApiExn), chunk, sid)
+        for response in responses:
+            if isinstance(response, ApiMessage):
+                messages.append(response)
+            elif isinstance(response, ApiExn):
+                # An error raised while executing this sentence is fatal for it
+                # even if SerAPI attributes it to an earlier span (this happens
+                # when a previous sentence failed and the current one was
+                # therefore never entered).
+                if error is None or response.sids is None or sid in response.sids:
+                    error = sx.tostr(response.exn)
+        return [self._pprint_message(msg) for msg in messages], error
+
     def _add(self, chunk):
         self._send([b'Add', [], sx.escape(chunk)])
         prev_end, spans, messages = 0, [], []
@@ -363,6 +382,69 @@ class SerAPI(REPLDriver):
                 fragment.messages.append(Message(message.pp))
         return fragments
 
+    def _run_with_states(self, chunk, selection: SentenceSelection, offset: int):
+        chunk = PosView(chunk)
+        spans, messages = self._add(chunk)
+        fragments: List[Fragment] = []
+        fragments_by_id = {}
+        fragments_by_index = {}
+        states = {}
+        previous: List[Goal] = []
+        index = offset
+        for span_id, contents in spans:
+            contents = str(contents, encoding='utf-8')
+            if span_id is None:
+                fragments.append(Text(contents))
+                continue
+            selected = selection(index, contents)
+            before = list(previous)
+            exec_messages, error = self._exec_state(span_id, chunk)
+            messages.extend(exec_messages)
+            if error is None:
+                after: Union[List[Goal], None] = list(self._goals(span_id, chunk))
+                at_error = None
+            else:
+                # A failed command is rolled back; Coq remains at `before`.
+                # Crucially, do not query `_goals` here: it would report the
+                # state of a later sentence as if this sentence had succeeded.
+                after = None
+                at_error = list(before)
+            state = SentenceState(index, contents, before, after, at_error, error)
+            if selected:
+                states[index] = state
+            fragment = Sentence(contents, messages=[],
+                                goals=list(after) if selected and after is not None else [])
+            fragments.append(fragment)
+            fragments_by_id[span_id] = fragment
+            fragments_by_index[index] = fragment
+            previous = list(after if after is not None else before)
+            index += 1
+        # Messages for span n + δ can arrive during processing of span n or
+        # during _add, so we delay message processing until the very end.
+        for message in messages:
+            fragment = fragments_by_id.get(message.sid)
+            if fragment is None: # pragma: no cover
+                self._warn_orphaned(chunk, message)
+            else:
+                fragment.messages.append(Message(message.pp))
+        for idx, state in states.items():
+            states[idx] = state._replace(messages=list(fragments_by_index[idx].messages))
+        return fragments, states, index
+
+    def annotate_with_states(self, chunks: list[str], select=None) -> ProofTrace:
+        """Annotate `chunks`, retaining exact states for selected sentences."""
+        selection = SentenceSelection(select)
+        with self as api:
+            fragments: List[List[Fragment]] = []
+            states = {}
+            index = 0
+            for chunk in chunks:
+                chunk_fragments, chunk_states, index = \
+                    api._run_with_states(chunk, selection, index)
+                fragments.append(chunk_fragments)
+                states.update(chunk_states)
+        return ProofTrace(fragments, states, index, selection)
+
     def annotate(self, chunks: list[str]) -> List[List[Fragment]]:
         with self as api:
             return [api.run(chunk) for chunk in chunks]
@@ -380,7 +462,17 @@ class SerAPI_noexec(SerAPI):
     def _goals(self, sid, chunk):
         return []
 
+    def annotate_with_states(self, chunks: list[str], select=None) -> ProofTrace:
+        from .proofstate import trace_from_annotated
+        return trace_from_annotated(self.annotate(chunks), SentenceSelection(select))
+
 def annotate(chunks: list[str], sertop_args=(), fpath="-", binpath=None) \
     -> List[List[Fragment]]:
     r"""Annotate multiple `chunks` of Coq code."""
     return SerAPI(args=sertop_args, fpath=fpath, binpath=binpath).annotate(chunks)
+
+def annotate_with_states(chunks: list[str], sertop_args=(), fpath="-", binpath=None,
+                         select=None) -> ProofTrace:
+    """Annotate `chunks` and retain exact proof states for selected sentences."""
+    return SerAPI(args=sertop_args, fpath=fpath, binpath=binpath) \
+        .annotate_with_states(chunks, select=select)

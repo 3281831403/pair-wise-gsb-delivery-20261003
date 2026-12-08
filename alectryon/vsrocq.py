@@ -27,11 +27,13 @@ import dataclasses
 import re
 
 from .core import Document, DriverInfo, JSON, Range, TextDocument, Fragment, \
-    Goal, Hypothesis, Message, Positioned, Sentence, must
+    Goal, Hypothesis, Message, Positioned, Sentence, Text, must
 from .lsp import LSPClient, LSPClientInitializeRequest, LSPClientNotification, \
     LSPClientRequest, LSPDiagnostic, LSPDriver, LSPFile, LSPServerException, \
     LSPServerNotification, LSPServerNotifications
 from .coq import CoqIdents
+from .transforms import coalesce_text
+from .proofstate import ProofTrace, SentenceSelection, SentenceState
 
 class Notifications(LSPServerNotifications):
     PROOF_VIEW = "prover/proofView"
@@ -238,6 +240,51 @@ class VsRocqFile(LSPFile[VsRocqClient]):
             if pv.blocked_on_error:
                 break
 
+    def process_states(self, selection: SentenceSelection,
+                       states: dict[int, SentenceState]) -> Iterable[Positioned[Fragment]]:
+        VsRocqReadyMonitor(self.client, self.uri).wait()
+
+        diagnostics: set[LSPDiagnostic] = set()
+        previous: list[Goal] = []
+        index = 0
+        for _ in self._compute_ranges():
+            pv = StepForwardNotification(self.client, self.fpath, self.uri).send()
+            messages, goals = VsRocqOutput.parse_proof_view(must(pv.proof_view))
+            beg, end = self.doc.range2offsets(Range.of_lsp(self.fpath, must(pv.proof_view)["range"]))
+            contents = self.doc[beg:end]
+            errors = [diag.message for diag in pv.diagnostics if diag.severity == 1]
+            failed = bool(pv.blocked_on_error or errors)
+            error = (errors[0] if errors else
+                     (messages[-1].contents if failed and messages else
+                      ("Blocked on error" if failed else None)))
+            selected = selection(index, contents)
+            after_state = None if failed else list(goals)
+            if selected:
+                if failed:
+                    at_error = list(goals or previous)
+                else:
+                    at_error = None
+                state = SentenceState(index, contents, list(previous), after_state,
+                                      at_error, error, list(messages))
+                states[index] = state
+                sentence = Sentence(contents, messages, list(after_state or []))
+            else:
+                sentence = Sentence(contents, [], [])
+            yield Positioned(beg, end, sentence)
+            previous = list(after_state) if after_state is not None else list(previous)
+            index += 1
+
+            # Print severe diagnostics eagerly
+            for diag in pv.diagnostics:
+                if diag not in diagnostics:
+                    diagnostics.add(diag)
+                    if diag.severity < 3:
+                        diag.notify(self.doc, self.client)
+
+            if pv.blocked_on_error or failed:
+                break
+        selection.finish(index)
+
 class VsRocq(LSPDriver[VsRocqClient]):
     BIN = "vsrocqtop"
     NAME = "VsRocq"
@@ -267,6 +314,23 @@ class VsRocq(LSPDriver[VsRocqClient]):
         """Find sentences in the document using VsRocq."""
         return VsRocqFile(self, document).process()
 
+    def annotate_with_states(self, chunks: list[str], select=None) -> ProofTrace:
+        selection = SentenceSelection(select)
+        document = self._encode(chunks)
+        states: dict[int, SentenceState] = {}
+        with self as api:
+            try:
+                fragments = list(document.intersperse_text_fragments(
+                    VsRocqFile(self, document).process_states(selection, states)))
+                grouped = list(document.recover_chunks(coalesce_text(fragments)))
+            except LSPServerException as e:
+                msg = f"LSP Server exception: {e}"
+                api.observer.notify(None, msg, Range.default(api.fpath), level=3)
+                grouped = [[Text(c)] for c in chunks]
+        total = sum(1 for chunk in grouped for fr in chunk
+                    if isinstance(fr, Sentence))
+        return ProofTrace(grouped, states, total, selection)
+
 
 def annotate(chunks: list[str], vsrocq_args=(), fpath="-", binpath=None) \
     -> list[list[Fragment]]:
@@ -276,3 +340,9 @@ def annotate(chunks: list[str], vsrocq_args=(), fpath="-", binpath=None) \
     [[Sentence(contents='Check 1.', messages=[Message(contents='1\n     : nat')], goals=[])]]
     """
     return VsRocq(args=vsrocq_args, fpath=fpath, binpath=binpath).annotate(chunks)
+
+def annotate_with_states(chunks: list[str], vsrocq_args=(), fpath="-", binpath=None,
+                         select=None) -> ProofTrace:
+    """Annotate `chunks` and retain exact proof states for selected sentences."""
+    return VsRocq(args=vsrocq_args, fpath=fpath, binpath=binpath) \
+        .annotate_with_states(chunks, select=select)

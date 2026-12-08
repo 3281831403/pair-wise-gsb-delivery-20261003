@@ -196,6 +196,16 @@ Use ``alectryon.vsrocq.annotate(chunks: list[str])``, which returns an object wi
 
 The results of ``annotate`` can be fed to ``alectryon.html.HtmlGenerator(highlighter).gen()`` to generate HTML (with CSS classes defined in ``alectryon.css``).  Pass ``highlighter=alectryon.pygments.highlight_html`` to use Pygments, or any other function from strings to ``dominate`` tags to use a custom syntax highlighter.
 
+For step-by-step explanations, use ``annotate_with_states`` to retrieve the proof state *before* and *after* selected sentences, together with the state reported at an error stop::
+
+    from alectryon.serapi import annotate_with_states
+    trace = annotate_with_states([code], select=[2])
+    state = trace.state(2)
+    [goal.conclusion for goal in state.before]  # e.g. ['True /\ (True -> True)']
+    [goal.conclusion for goal in state.after]   # e.g. ['True', 'True -> True']
+
+``SentenceState`` exposes ``before``, ``after``, ``at_error``, and ``error``; ``after`` is ``None`` when the sentence failed, so a later sentence's state is never used to fill in a failed one.  ``select`` accepts sentence ordinals, a regular expression, or a predicate, and unselected sentences do not retain goal pairs.  The same entry point is available as ``alectryon.proofstate.annotate_with_states``, ``alectryon.serapi.annotate_with_states``, ``alectryon.coqlsp.annotate_with_states``, and ``alectryon.vsrocq.annotate_with_states``.
+
 See `<recipes/api.py>`__ and `<recipes/api.rst>`__ for examples of using Alectryon as a library.  See `defining custom drivers <custom-drivers_>`__ below for advanced uses.
 
 .. _controlling-output:

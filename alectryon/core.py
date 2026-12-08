@@ -814,6 +814,17 @@ class Driver():
         """
         raise NotImplementedError()
 
+    def annotate_with_states(self, chunks: list[str], select=None):
+        """Annotate `chunks` and retain proof states for selected sentences.
+
+        The default implementation derives snapshots from regular annotations.
+        Drivers with access to exact prover states (SerAPI, CoqLSP) override
+        this method to report the state at sentence start, at successful end,
+        and at an error stop.
+        """
+        from .proofstate import SentenceSelection, trace_from_annotated
+        return trace_from_annotated(self.annotate(chunks), SentenceSelection(select))
+
 class CLIDriver(Driver): # pylint: disable=abstract-method
     BIN: ClassVar[str]
     NAME: ClassVar[str]
@@ -1088,6 +1099,15 @@ class DriverConfigs:
             return self._annotate(chunks, lang, fpath, caches)
         assert False # Pacify pyright
 
+    def annotate_chunks_with_states(self, chunks: list[str], lang: str, fpath: _Path,
+                                    select=None):
+        """Annotate `chunks` with selected proof-state snapshots.
+
+        State requests bypass the annotation cache: sentence ordinals and
+        failure information are tied to the exact document and selection.
+        """
+        return self.init_driver(lang, fpath).annotate_with_states(chunks, select=select)
+
 @dataclass
 class CodeSnippet:
     lang: str
@@ -1132,3 +1152,17 @@ class CodeSnippet:
                 block = must(next(it, None))
             yield block
         assert next(it, None) is None
+
+
+_PROOF_STATE_EXPORTS = {
+    "ProofState", "ProofStates", "ProofTrace", "SentenceSelection",
+    "SentenceSnapshot", "SentenceState", "StateSnapshot",
+    "annotate_with_states", "annotate_states", "states_of",
+}
+
+def __getattr__(name: str):
+    """Lazily expose proof-state helpers from :mod:`alectryon.proofstate`."""
+    if name in _PROOF_STATE_EXPORTS:
+        from . import proofstate
+        return getattr(proofstate, name)
+    raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))

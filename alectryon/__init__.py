@@ -27,3 +27,16 @@ filterwarnings("ignore", module=r"dominate[.].*", category=DeprecationWarning,
 __version__ = "2.0.0"
 __author__ = 'Clément Pit-Claudel'
 GENERATOR = "Alectryon"
+
+_PROOF_STATE_EXPORTS = {
+    "ProofState", "ProofStates", "ProofTrace", "SentenceSelection",
+    "SentenceSnapshot", "SentenceState", "StateSnapshot",
+    "annotate_with_states", "annotate_states", "states_of",
+}
+
+def __getattr__(name: str):
+    """Lazily expose proof-state helpers from :mod:`alectryon.proofstate`."""
+    if name in _PROOF_STATE_EXPORTS:
+        from . import proofstate
+        return getattr(proofstate, name)
+    raise AttributeError("module {!r} has no attribute {!r}".format(__name__, name))
