@@ -1,0 +1,212 @@
+{
+  "started_at": "2026-12-09T03:24:02",
+  "compile": [
+    {
+      "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\BudgetStorm.lean",
+      "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe BudgetStorm.lean",
+      "returncode": 0,
+      "ok": true,
+      "duration_s": 1.184,
+      "stdout": "'TacticTraceDelivery.BudgetStorm.storm_demo' depends on axioms: [propext, Quot.sound]\n",
+      "stderr": ""
+    },
+    {
+      "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\Equivalence.lean",
+      "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe Equivalence.lean",
+      "returncode": 0,
+      "ok": true,
+      "duration_s": 0.989,
+      "stdout": "'TacticTraceDelivery.isEven_forward' depends on axioms: [propext, Quot.sound]\n'TacticTraceDelivery.isEven_reverse' depends on axioms: [propext, Quot.sound]\n'TacticTraceDelivery.isEven_iff_mod_two' depends on axioms: [propext, Quot.sound]\n",
+      "stderr": ""
+    },
+    {
+      "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\TraceSamples.lean",
+      "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe TraceSamples.lean",
+      "returncode": 0,
+      "ok": true,
+      "duration_s": 1.104,
+      "stdout": "'TacticTraceDelivery.TraceSamples.sample_rollback' depends on axioms: [propext]\n'TacticTraceDelivery.TraceSamples.sample_first_success' does not depend on any axioms\n",
+      "stderr": ""
+    }
+  ],
+  "samples": {
+    "Equivalence": {
+      "theorems": [
+        "parity_bridge",
+        "isEven_forward",
+        "isEven_reverse",
+        "isEven_iff_mod_two"
+      ],
+      "env": 1,
+      "short_records": {
+        "parity_bridge": "reports\\Equivalence.parity_bridge.short.json",
+        "isEven_forward": "reports\\Equivalence.isEven_forward.short.json",
+        "isEven_reverse": "reports\\Equivalence.isEven_reverse.short.json",
+        "isEven_iff_mod_two": "reports\\Equivalence.isEven_iff_mod_two.short.json"
+      }
+    },
+    "TraceSamples": {
+      "theorems": [
+        "gated_mod_cases",
+        "parity_cert_all",
+        "sample_rollback",
+        "sample_first_success"
+      ],
+      "env": 3,
+      "short_records": {
+        "gated_mod_cases": "reports\\TraceSamples.gated_mod_cases.short.json",
+        "parity_cert_all": "reports\\TraceSamples.parity_cert_all.short.json",
+        "sample_rollback": "reports\\TraceSamples.sample_rollback.short.json",
+        "sample_first_success": "reports\\TraceSamples.sample_first_success.short.json"
+      }
+    },
+    "BudgetStorm": {
+      "theorems": [
+        "storm_demo"
+      ],
+      "env": 5,
+      "short_records": {
+        "storm_demo": "reports\\BudgetStorm.storm_demo.short.json"
+      }
+    }
+  },
+  "elapsed_s": 28.27,
+  "checks": [
+    {
+      "name": "lean compile: BudgetStorm.lean",
+      "ok": true,
+      "detail": "exit=0 1.184s"
+    },
+    {
+      "name": "lean compile: Equivalence.lean",
+      "ok": true,
+      "detail": "exit=0 0.989s"
+    },
+    {
+      "name": "lean compile: TraceSamples.lean",
+      "ok": true,
+      "detail": "exit=0 1.104s"
+    },
+    {
+      "name": "goal-only entry (tracing off) valid",
+      "ok": true,
+      "detail": "1.9837226867675781s, errors=0, warnings=0"
+    },
+    {
+      "name": "Equivalence: reverse theorem analyzed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Equivalence: rollback detected",
+      "ok": true,
+      "detail": "outcome=rollback committed=arm1"
+    },
+    {
+      "name": "Equivalence: winning branch applies the top-level parity_bridge",
+      "ok": true,
+      "detail": "committed closing step is `exact parity_bridge n h`"
+    },
+    {
+      "name": "Equivalence: failed arm really produced two subgoals",
+      "ok": true,
+      "detail": "decomposition goalsBefore=1 goalsAfter=2"
+    },
+    {
+      "name": "Equivalence: failed arm advanced the witness goal 2->1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Equivalence: same-name fact resolves to the real top-level helper",
+      "ok": true,
+      "detail": "selected=TacticTraceDelivery.parity_bridge; candidates=['TacticTraceDelivery.parity_bridge', '<local:parity_bridge>']"
+    },
+    {
+      "name": "Equivalence: failed attempt replay captures the type-mismatch error",
+      "ok": true,
+      "detail": "Type mismatch"
+    },
+    {
+      "name": "Equivalence: replay names the shadowing local parity_bridge mismatch",
+      "ok": true,
+      "detail": "the rolled-back arm fails while using its local same-named parity_bridge against the equality goal"
+    },
+    {
+      "name": "Python short record reopens the preserved failed attempt",
+      "ok": true,
+      "detail": "observations=5 progression=20"
+    },
+    {
+      "name": "Equivalence: completion corresponds to the passing reverse proof",
+      "ok": true,
+      "detail": "standalone lean compile exit=0; REPL command has no errors; arm1 goalsAfter=[]"
+    },
+    {
+      "name": "TraceSamples: rollback sample outcome",
+      "ok": true,
+      "detail": "outcome=rollback commit=arm1"
+    },
+    {
+      "name": "TraceSamples: rollback gated arm fails on the odd condition",
+      "ok": true,
+      "detail": "Application type mismatch: The argument"
+    },
+    {
+      "name": "BudgetStorm: 40 short attempts + winner branches",
+      "ok": true,
+      "detail": "branches=41 committed=arm40"
+    },
+    {
+      "name": "BudgetStorm: budget emits explicit omission marker",
+      "ok": true,
+      "detail": "omissions=[{'marker_type': 'aborted_step_observations_budget', 'scope': 'aborted_branch_substantive_steps', 'omitted_count': 28, 'retained_count': 12, 'budget': 12, 'reason': 'Trace budget reached; the committed branch and every branch summary are preserved, while detailed aborted observations are omitted. Full observations remain in the raw archive and via get_failed_attempt.', 'after_step_id': 'step-041'}]"
+    },
+    {
+      "name": "BudgetStorm: committed winner branch fully retained under budget",
+      "ok": true,
+      "detail": "winner steps=['omega']"
+    },
+    {
+      "name": "BudgetStorm: every short attempt keeps a branch summary",
+      "ok": true,
+      "detail": "branch summaries=41 failed_attempts=40"
+    },
+    {
+      "name": "BudgetStorm: full record keeps all 40 failed substantive observations",
+      "ok": true,
+      "detail": "total tree steps=128"
+    },
+    {
+      "name": "TraceSamples: first-success completes on the first arm",
+      "ok": true,
+      "detail": "outcome=first_success commit=arm0"
+    },
+    {
+      "name": "TraceSamples: fallback arm is never evaluated (skipped)",
+      "ok": true,
+      "detail": "[{'branch_id': 'arm1', 'arm_index': 1, 'outcome': 'skipped', 'evaluated': False, 'tactic': 'exact parity_cert_all n', 'goals_before_count': 0, 'goals_after_count': 0, 'closed': False, 'substantive_step_count': 0, 'fact_names': ['exact', 'parity_cert_all', 'n']}]"
+    },
+    {
+      "name": "TraceSamples: macro expands to two distinct adjacent committed steps",
+      "ok": true,
+      "detail": "macro_steps=[('step-017', 'have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide)', 'synthetic'), ('step-035', 'exact hmod✝', 'synthetic')]"
+    },
+    {
+      "name": "TraceSamples: macro steps share synthetic position but are not merged",
+      "ok": true,
+      "detail": "distinct step ids preserve adjacent macro steps with one shared synthetic range"
+    },
+    {
+      "name": "pair: identical tactic body except the one condition",
+      "ok": true,
+      "detail": "the two `first` blocks are byte-identical (108 chars)"
+    },
+    {
+      "name": "pair: the single differing condition is hcond parity",
+      "ok": true,
+      "detail": "rollback has hcond : n % 2 = 1; first-success has hcond : n % 2 = 0"
+    }
+  ],
+  "all_ok": true
+}

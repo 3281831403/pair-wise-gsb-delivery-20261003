@@ -1,0 +1,387 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "Equivalence",
+  "theorem": "isEven_forward",
+  "source_file": "Equivalence.lean",
+  "outcome": "direct",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": null,
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "tactic": "rcases h with ⟨k, rfl⟩",
+      "tactic_name": "Lean.Parser.Tactic.rcases",
+      "position": {
+        "start": {
+          "line": 45,
+          "column": 2
+        },
+        "finish": {
+          "line": 45,
+          "column": 24
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.IsEven"
+      ],
+      "mentions": [
+        "rcases",
+        "h",
+        "with",
+        "k",
+        "rfl"
+      ]
+    },
+    {
+      "step_id": "step-006",
+      "ordinal": 6,
+      "tactic": "omega",
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "position": {
+        "start": {
+          "line": 46,
+          "column": 2
+        },
+        "finish": {
+          "line": 46,
+          "column": 7
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "HMul.hMul",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "Decidable.byContradiction",
+        "instDecidableEqNat",
+        "OfNat.ofNat",
+        "Eq",
+        "Not",
+        "instHMul"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    }
+  ],
+  "observed_failed_steps": [],
+  "branches": [],
+  "failed_attempts": [],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\Equivalence.raw.json",
+  "steps": [
+    {
+      "step_id": "step-001",
+      "ordinal": 1,
+      "node_path": [
+        7,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Term.byTactic",
+      "syntax_kind": "Lean.Parser.Term.byTactic",
+      "text": "by\n  rcases h with ⟨k, rfl⟩\n  omega",
+      "range": {
+        "start": {
+          "line": 44,
+          "column": 63
+        },
+        "finish": {
+          "line": 46,
+          "column": 7
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : IsEven n\n⊢ n % 2 = 0"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "by",
+        "rcases",
+        "h",
+        "with",
+        "k",
+        "rfl",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-002",
+      "ordinal": 2,
+      "node_path": [
+        7,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "by",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 44,
+          "column": 63
+        },
+        "finish": {
+          "line": 44,
+          "column": 65
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : IsEven n\n⊢ n % 2 = 0"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-003",
+      "ordinal": 3,
+      "node_path": [
+        7,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  rcases h with ⟨k, rfl⟩\n  omega",
+      "range": {
+        "start": {
+          "line": 45,
+          "column": 2
+        },
+        "finish": {
+          "line": 46,
+          "column": 7
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : IsEven n\n⊢ n % 2 = 0"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.IsEven"
+      ],
+      "mentions": [
+        "rcases",
+        "h",
+        "with",
+        "k",
+        "rfl",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-004",
+      "ordinal": 4,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  rcases h with ⟨k, rfl⟩\n  omega",
+      "range": {
+        "start": {
+          "line": 45,
+          "column": 2
+        },
+        "finish": {
+          "line": 46,
+          "column": 7
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : IsEven n\n⊢ n % 2 = 0"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.IsEven"
+      ],
+      "mentions": [
+        "rcases",
+        "h",
+        "with",
+        "k",
+        "rfl",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.rcases",
+      "syntax_kind": "Lean.Parser.Tactic.rcases",
+      "text": "rcases h with ⟨k, rfl⟩",
+      "range": {
+        "start": {
+          "line": 45,
+          "column": 2
+        },
+        "finish": {
+          "line": 45,
+          "column": 24
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : IsEven n\n⊢ n % 2 = 0"
+      ],
+      "goals_after": [
+        "k : Nat\n⊢ 2 * k % 2 = 0"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.IsEven"
+      ],
+      "mentions": [
+        "rcases",
+        "h",
+        "with",
+        "k",
+        "rfl"
+      ]
+    },
+    {
+      "step_id": "step-006",
+      "ordinal": 6,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "syntax_kind": "Lean.Parser.Tactic.omega",
+      "text": "omega",
+      "range": {
+        "start": {
+          "line": 46,
+          "column": 2
+        },
+        "finish": {
+          "line": 46,
+          "column": 7
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "k : Nat\n⊢ 2 * k % 2 = 0"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "HMul.hMul",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "Decidable.byContradiction",
+        "instDecidableEqNat",
+        "OfNat.ofNat",
+        "Eq",
+        "Not",
+        "instHMul"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    }
+  ],
+  "messages": []
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "TraceSamples",
+  "theorem": "gated_mod_cases",
+  "source_file": "TraceSamples.lean",
+  "outcome": "direct",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": null,
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [],
+  "observed_failed_steps": [],
+  "branches": [],
+  "failed_attempts": [],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\TraceSamples.raw.json"
+}

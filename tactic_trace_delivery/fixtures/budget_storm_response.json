@@ -1,0 +1,5373 @@
+{
+ "tactics": [
+  {
+   "usedConstants": [
+    "instOfNatNat",
+    "GT.gt",
+    "instHAdd",
+    "HAdd.hAdd",
+    "Nat",
+    "Decidable.byContradiction",
+    "Nat.decLt",
+    "instAddNat",
+    "instLTNat",
+    "OfNat.ofNat",
+    "Not"
+   ],
+   "tactic": "first\n| fail \"short attempt 00\"\n| fail \"short attempt 01\"\n| fail \"short attempt 02\"\n| fail \"short attempt 03\"\n| fail \"short attempt 04\"\n| fail \"short attempt 05\"\n| fail \"short attempt 06\"\n| fail \"short attempt 07\"\n| fail \"short attempt 08\"\n| fail \"short attempt 09\"\n| fail \"short attempt 10\"\n| fail \"short attempt 11\"\n| fail \"short attempt 12\"\n| fail \"short attempt 13\"\n| fail \"short attempt 14\"\n| fail \"short attempt 15\"\n| fail \"short attempt 16\"\n| fail \"short attempt 17\"\n| fail \"short attempt 18\"\n| fail \"short attempt 19\"\n| fail \"short attempt 20\"\n| fail \"short attempt 21\"\n| fail \"short attempt 22\"\n| fail \"short attempt 23\"\n| fail \"short attempt 24\"\n| fail \"short attempt 25\"\n| fail \"short attempt 26\"\n| fail \"short attempt 27\"\n| fail \"short attempt 28\"\n| fail \"short attempt 29\"\n| fail \"short attempt 30\"\n| fail \"short attempt 31\"\n| fail \"short attempt 32\"\n| fail \"short attempt 33\"\n| fail \"short attempt 34\"\n| fail \"short attempt 35\"\n| fail \"short attempt 36\"\n| fail \"short attempt 37\"\n| fail \"short attempt 38\"\n| fail \"short attempt 39\"\n| omega",
+   "proofState": 22,
+   "pos": {
+    "line": 18,
+    "column": 2
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 59,
+    "column": 9
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 00\"",
+   "proofState": 23,
+   "pos": {
+    "line": 19,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 19,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 01\"",
+   "proofState": 24,
+   "pos": {
+    "line": 20,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 20,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 02\"",
+   "proofState": 25,
+   "pos": {
+    "line": 21,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 21,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 03\"",
+   "proofState": 26,
+   "pos": {
+    "line": 22,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 22,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 04\"",
+   "proofState": 27,
+   "pos": {
+    "line": 23,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 23,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 05\"",
+   "proofState": 28,
+   "pos": {
+    "line": 24,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 24,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 06\"",
+   "proofState": 29,
+   "pos": {
+    "line": 25,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 25,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 07\"",
+   "proofState": 30,
+   "pos": {
+    "line": 26,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 26,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 08\"",
+   "proofState": 31,
+   "pos": {
+    "line": 27,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 27,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 09\"",
+   "proofState": 32,
+   "pos": {
+    "line": 28,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 28,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 10\"",
+   "proofState": 33,
+   "pos": {
+    "line": 29,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 29,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 11\"",
+   "proofState": 34,
+   "pos": {
+    "line": 30,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 30,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 12\"",
+   "proofState": 35,
+   "pos": {
+    "line": 31,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 31,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 13\"",
+   "proofState": 36,
+   "pos": {
+    "line": 32,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 32,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 14\"",
+   "proofState": 37,
+   "pos": {
+    "line": 33,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 33,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 15\"",
+   "proofState": 38,
+   "pos": {
+    "line": 34,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 34,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 16\"",
+   "proofState": 39,
+   "pos": {
+    "line": 35,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 35,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 17\"",
+   "proofState": 40,
+   "pos": {
+    "line": 36,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 36,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 18\"",
+   "proofState": 41,
+   "pos": {
+    "line": 37,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 37,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 19\"",
+   "proofState": 42,
+   "pos": {
+    "line": 38,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 38,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 20\"",
+   "proofState": 43,
+   "pos": {
+    "line": 39,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 39,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 21\"",
+   "proofState": 44,
+   "pos": {
+    "line": 40,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 40,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 22\"",
+   "proofState": 45,
+   "pos": {
+    "line": 41,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 41,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 23\"",
+   "proofState": 46,
+   "pos": {
+    "line": 42,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 42,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 24\"",
+   "proofState": 47,
+   "pos": {
+    "line": 43,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 43,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 25\"",
+   "proofState": 48,
+   "pos": {
+    "line": 44,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 44,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 26\"",
+   "proofState": 49,
+   "pos": {
+    "line": 45,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 45,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 27\"",
+   "proofState": 50,
+   "pos": {
+    "line": 46,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 46,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 28\"",
+   "proofState": 51,
+   "pos": {
+    "line": 47,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 47,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 29\"",
+   "proofState": 52,
+   "pos": {
+    "line": 48,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 48,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 30\"",
+   "proofState": 53,
+   "pos": {
+    "line": 49,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 49,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 31\"",
+   "proofState": 54,
+   "pos": {
+    "line": 50,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 50,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 32\"",
+   "proofState": 55,
+   "pos": {
+    "line": 51,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 51,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 33\"",
+   "proofState": 56,
+   "pos": {
+    "line": 52,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 52,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 34\"",
+   "proofState": 57,
+   "pos": {
+    "line": 53,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 53,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 35\"",
+   "proofState": 58,
+   "pos": {
+    "line": 54,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 54,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 36\"",
+   "proofState": 59,
+   "pos": {
+    "line": 55,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 55,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 37\"",
+   "proofState": 60,
+   "pos": {
+    "line": 56,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 56,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 38\"",
+   "proofState": 61,
+   "pos": {
+    "line": 57,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 57,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [],
+   "tactic": "fail \"short attempt 39\"",
+   "proofState": 62,
+   "pos": {
+    "line": 58,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 58,
+    "column": 27
+   }
+  },
+  {
+   "usedConstants": [
+    "instOfNatNat",
+    "GT.gt",
+    "instHAdd",
+    "HAdd.hAdd",
+    "Nat",
+    "Decidable.byContradiction",
+    "Nat.decLt",
+    "instAddNat",
+    "instLTNat",
+    "OfNat.ofNat",
+    "Not"
+   ],
+   "tactic": "omega",
+   "proofState": 63,
+   "pos": {
+    "line": 59,
+    "column": 4
+   },
+   "goals": "n : Nat\n⊢ n + 1 > 0",
+   "endPos": {
+    "line": 59,
+    "column": 9
+   }
+  }
+ ],
+ "infotree": [
+  {
+   "node": {
+    "stx": {
+     "range": {
+      "synthetic": false,
+      "start": {
+       "line": 15,
+       "column": 0
+      },
+      "finish": {
+       "line": 15,
+       "column": 41
+      }
+     },
+     "pp": "/-\nTactic trace delivery - budget sample (74875).\n\nA single `first` command generates many short attempts (40 `fail` arms) before\nthe winning `omega` arm closes the goal. Every short attempt leaves a tactic\nobservation in the REPL InfoTree, so the Python tracer can exercise its\ntrace budget: the committed branch and per-attempt branch summaries are always\nkept, while excess detailed aborted-step observations are replaced by an\nexplicit omission marker. The complete raw trace is archived separately.\n\nSelf-contained Lean 4 core file:\n    lean BudgetStorm.lean\n-/\nnamespace TacticTraceDelivery.BudgetStorm",
+     "kind": "Lean.Parser.Command.namespace",
+     "argKinds": [
+      "namespace",
+      "ident"
+     ]
+    },
+    "elaborator": "Lean.Elab.Command.elabNamespace"
+   },
+   "kind": "CommandInfo",
+   "children": []
+  },
+  {
+   "node": {
+    "stx": {
+     "range": {
+      "synthetic": false,
+      "start": {
+       "line": 17,
+       "column": 0
+      },
+      "finish": {
+       "line": 59,
+       "column": 9
+      }
+     },
+     "pp": "theorem storm_demo (n : Nat) : n + 1 > 0 := by\n  first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+     "kind": "Lean.Parser.Command.declaration",
+     "argKinds": [
+      "Lean.Parser.Command.declModifiers",
+      "Lean.Parser.Command.theorem"
+     ]
+    },
+    "elaborator": "Lean.Elab.Command.elabDeclaration"
+   },
+   "kind": "CommandInfo",
+   "children": [
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 24
+        },
+        "finish": {
+         "line": 17,
+         "column": 27
+        }
+       },
+       "pp": "Nat",
+       "kind": "ident",
+       "argKinds": []
+      },
+      "isBinder": false,
+      "expr": "Nat",
+      "expectedType": "Type",
+      "elaborator": "Lean.Elab.Term.elabIdent"
+     },
+     "kind": "TermInfo",
+     "children": [
+      {
+       "node": null,
+       "kind": "CompletionInfo",
+       "children": []
+      },
+      {
+       "node": {
+        "stx": {
+         "range": {
+          "synthetic": false,
+          "start": {
+           "line": 17,
+           "column": 24
+          },
+          "finish": {
+           "line": 17,
+           "column": 27
+          }
+         },
+         "pp": "Nat",
+         "kind": "ident",
+         "argKinds": []
+        },
+        "isBinder": false,
+        "expr": "Nat",
+        "expectedType": "Type",
+        "elaborator": null
+       },
+       "kind": "TermInfo",
+       "children": []
+      }
+     ]
+    },
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 20
+        },
+        "finish": {
+         "line": 17,
+         "column": 21
+        }
+       },
+       "pp": "n",
+       "kind": "ident",
+       "argKinds": []
+      },
+      "isBinder": true,
+      "expr": "n",
+      "elaborator": null
+     },
+     "kind": "TermInfo",
+     "children": []
+    },
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 31
+        },
+        "finish": {
+         "line": 17,
+         "column": 40
+        }
+       },
+       "pp": "n + 1 > 0",
+       "kind": "«term_>_»",
+       "argKinds": [
+        "«term_+_»",
+        "«>»",
+        "num"
+       ]
+      },
+      "isBinder": false,
+      "expr": "n + 1 > 0",
+      "expectedType": "Sort ?u.2",
+      "elaborator": "«_aux_Init_Notation___macroRules_term_>__2»"
+     },
+     "kind": "TermInfo",
+     "children": [
+      {
+       "node": null,
+       "kind": "MacroExpansionInfo",
+       "children": [
+        {
+         "node": {
+          "stx": {
+           "range": {
+            "synthetic": true,
+            "start": {
+             "line": 17,
+             "column": 31
+            },
+            "finish": {
+             "line": 17,
+             "column": 40
+            }
+           },
+           "pp": "binrel% GT.gt✝ (n + 1) 0",
+           "kind": "Lean.Parser.Term.binrel",
+           "argKinds": [
+            "«binrel%»",
+            "ident",
+            "«term_+_»",
+            "num"
+           ]
+          },
+          "isBinder": false,
+          "expr": "n + 1 > 0",
+          "expectedType": "Sort ?u.2",
+          "elaborator": "Lean.Elab.Term.Op.elabBinRel"
+         },
+         "kind": "TermInfo",
+         "children": [
+          {
+           "node": {
+            "stx": {
+             "range": {
+              "synthetic": true,
+              "start": {
+               "line": 17,
+               "column": 31
+              },
+              "finish": {
+               "line": 17,
+               "column": 40
+              }
+             },
+             "pp": "binrel% GT.gt✝ (n + 1) 0",
+             "kind": "Lean.Parser.Term.binrel",
+             "argKinds": [
+              "«binrel%»",
+              "ident",
+              "«term_+_»",
+              "num"
+             ]
+            },
+            "isBinder": false,
+            "expr": "n + 1 > 0",
+            "elaborator": null
+           },
+           "kind": "TermInfo",
+           "children": [
+            {
+             "node": {
+              "stx": {
+               "range": {
+                "synthetic": false,
+                "start": {
+                 "line": 17,
+                 "column": 31
+                },
+                "finish": {
+                 "line": 17,
+                 "column": 36
+                }
+               },
+               "pp": "n + 1",
+               "kind": "«term_+_»",
+               "argKinds": [
+                "ident",
+                "«+»",
+                "num"
+               ]
+              },
+              "isBinder": false,
+              "expr": "n + 1",
+              "elaborator": "«_aux_Init_Notation___macroRules_term_+__2»"
+             },
+             "kind": "TermInfo",
+             "children": [
+              {
+               "node": null,
+               "kind": "MacroExpansionInfo",
+               "children": [
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": true,
+                    "start": {
+                     "line": 17,
+                     "column": 31
+                    },
+                    "finish": {
+                     "line": 17,
+                     "column": 36
+                    }
+                   },
+                   "pp": "binop% HAdd.hAdd✝ n 1",
+                   "kind": "Lean.Parser.Term.binop",
+                   "argKinds": [
+                    "«binop%»",
+                    "ident",
+                    "ident",
+                    "num"
+                   ]
+                  },
+                  "isBinder": false,
+                  "expr": "n + 1",
+                  "elaborator": null
+                 },
+                 "kind": "TermInfo",
+                 "children": [
+                  {
+                   "node": null,
+                   "kind": "CompletionInfo",
+                   "children": []
+                  },
+                  {
+                   "node": null,
+                   "kind": "CompletionInfo",
+                   "children": []
+                  },
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 17,
+                       "column": 31
+                      },
+                      "finish": {
+                       "line": 17,
+                       "column": 32
+                      }
+                     },
+                     "pp": "n",
+                     "kind": "ident",
+                     "argKinds": []
+                    },
+                    "isBinder": false,
+                    "expr": "n",
+                    "elaborator": "Lean.Elab.Term.elabIdent"
+                   },
+                   "kind": "TermInfo",
+                   "children": [
+                    {
+                     "node": null,
+                     "kind": "CompletionInfo",
+                     "children": []
+                    },
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 17,
+                         "column": 31
+                        },
+                        "finish": {
+                         "line": 17,
+                         "column": 32
+                        }
+                       },
+                       "pp": "n",
+                       "kind": "ident",
+                       "argKinds": []
+                      },
+                      "isBinder": false,
+                      "expr": "n",
+                      "elaborator": null
+                     },
+                     "kind": "TermInfo",
+                     "children": []
+                    }
+                   ]
+                  },
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 17,
+                       "column": 35
+                      },
+                      "finish": {
+                       "line": 17,
+                       "column": 36
+                      }
+                     },
+                     "pp": "1",
+                     "kind": "num",
+                     "argKinds": [
+                      "«1»"
+                     ]
+                    },
+                    "isBinder": false,
+                    "expr": "1",
+                    "elaborator": "Lean.Elab.Term.elabNumLit"
+                   },
+                   "kind": "TermInfo",
+                   "children": []
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "node": {
+              "stx": {
+               "range": {
+                "synthetic": false,
+                "start": {
+                 "line": 17,
+                 "column": 39
+                },
+                "finish": {
+                 "line": 17,
+                 "column": 40
+                }
+               },
+               "pp": "0",
+               "kind": "num",
+               "argKinds": [
+                "«0»"
+               ]
+              },
+              "isBinder": false,
+              "expr": "0",
+              "elaborator": "Lean.Elab.Term.elabNumLit"
+             },
+             "kind": "TermInfo",
+             "children": []
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 20
+        },
+        "finish": {
+         "line": 17,
+         "column": 21
+        }
+       },
+       "pp": "n",
+       "kind": "ident",
+       "argKinds": []
+      },
+      "isBinder": true,
+      "expr": "n",
+      "elaborator": null
+     },
+     "kind": "TermInfo",
+     "children": []
+    },
+    {
+     "node": null,
+     "kind": "CustomInfo",
+     "children": [
+      {
+       "node": {
+        "stx": {
+         "range": {
+          "synthetic": false,
+          "start": {
+           "line": 17,
+           "column": 44
+          },
+          "finish": {
+           "line": 59,
+           "column": 9
+          }
+         },
+         "pp": "by\n  first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+         "kind": "Lean.Parser.Term.byTactic",
+         "argKinds": [
+          "by",
+          "Lean.Parser.Tactic.tacticSeq"
+         ]
+        },
+        "name": "Lean.Parser.Term.byTactic",
+        "goalsBefore": [
+         "n : Nat\n⊢ n + 1 > 0"
+        ],
+        "goalsAfter": []
+       },
+       "kind": "TacticInfo",
+       "children": [
+        {
+         "node": {
+          "stx": {
+           "range": {
+            "synthetic": false,
+            "start": {
+             "line": 17,
+             "column": 44
+            },
+            "finish": {
+             "line": 17,
+             "column": 46
+            }
+           },
+           "pp": "<failed to pretty print>",
+           "kind": "by",
+           "argKinds": []
+          },
+          "name": null,
+          "goalsBefore": [
+           "n : Nat\n⊢ n + 1 > 0"
+          ],
+          "goalsAfter": []
+         },
+         "kind": "TacticInfo",
+         "children": [
+          {
+           "node": {
+            "stx": {
+             "range": {
+              "synthetic": false,
+              "start": {
+               "line": 18,
+               "column": 2
+              },
+              "finish": {
+               "line": 59,
+               "column": 9
+              }
+             },
+             "pp": "first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+             "kind": "Lean.Parser.Tactic.tacticSeq",
+             "argKinds": [
+              "Lean.Parser.Tactic.tacticSeq1Indented"
+             ]
+            },
+            "name": "Lean.Parser.Tactic.tacticSeq",
+            "goalsBefore": [
+             "n : Nat\n⊢ n + 1 > 0"
+            ],
+            "goalsAfter": []
+           },
+           "kind": "TacticInfo",
+           "children": [
+            {
+             "node": {
+              "stx": {
+               "range": {
+                "synthetic": false,
+                "start": {
+                 "line": 18,
+                 "column": 2
+                },
+                "finish": {
+                 "line": 59,
+                 "column": 9
+                }
+               },
+               "pp": "first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+               "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+               "argKinds": [
+                "null"
+               ]
+              },
+              "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+              "goalsBefore": [
+               "n : Nat\n⊢ n + 1 > 0"
+              ],
+              "goalsAfter": []
+             },
+             "kind": "TacticInfo",
+             "children": [
+              {
+               "node": {
+                "stx": {
+                 "range": {
+                  "synthetic": false,
+                  "start": {
+                   "line": 18,
+                   "column": 2
+                  },
+                  "finish": {
+                   "line": 59,
+                   "column": 9
+                  }
+                 },
+                 "pp": "first\n| fail \"short attempt 00\"\n| fail \"short attempt 01\"\n| fail \"short attempt 02\"\n| fail \"short attempt 03\"\n| fail \"short attempt 04\"\n| fail \"short attempt 05\"\n| fail \"short attempt 06\"\n| fail \"short attempt 07\"\n| fail \"short attempt 08\"\n| fail \"short attempt 09\"\n| fail \"short attempt 10\"\n| fail \"short attempt 11\"\n| fail \"short attempt 12\"\n| fail \"short attempt 13\"\n| fail \"short attempt 14\"\n| fail \"short attempt 15\"\n| fail \"short attempt 16\"\n| fail \"short attempt 17\"\n| fail \"short attempt 18\"\n| fail \"short attempt 19\"\n| fail \"short attempt 20\"\n| fail \"short attempt 21\"\n| fail \"short attempt 22\"\n| fail \"short attempt 23\"\n| fail \"short attempt 24\"\n| fail \"short attempt 25\"\n| fail \"short attempt 26\"\n| fail \"short attempt 27\"\n| fail \"short attempt 28\"\n| fail \"short attempt 29\"\n| fail \"short attempt 30\"\n| fail \"short attempt 31\"\n| fail \"short attempt 32\"\n| fail \"short attempt 33\"\n| fail \"short attempt 34\"\n| fail \"short attempt 35\"\n| fail \"short attempt 36\"\n| fail \"short attempt 37\"\n| fail \"short attempt 38\"\n| fail \"short attempt 39\"\n| omega",
+                 "kind": "Lean.Parser.Tactic.first",
+                 "argKinds": [
+                  "first",
+                  "null"
+                 ]
+                },
+                "name": "Lean.Parser.Tactic.first",
+                "goalsBefore": [
+                 "n : Nat\n⊢ n + 1 > 0"
+                ],
+                "goalsAfter": []
+               },
+               "kind": "TacticInfo",
+               "children": [
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 19,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 19,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 00\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 19,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 19,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 00\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 19,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 19,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 00\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 20,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 20,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 01\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 20,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 20,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 01\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 20,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 20,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 01\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 21,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 21,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 02\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 21,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 21,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 02\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 21,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 21,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 02\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 22,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 22,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 03\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 22,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 22,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 03\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 22,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 22,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 03\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 23,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 23,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 04\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 23,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 23,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 04\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 23,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 23,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 04\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 24,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 24,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 05\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 24,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 24,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 05\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 24,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 24,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 05\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 25,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 25,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 06\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 25,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 25,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 06\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 25,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 25,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 06\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 26,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 26,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 07\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 26,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 26,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 07\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 26,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 26,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 07\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 27,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 27,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 08\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 27,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 27,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 08\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 27,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 27,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 08\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 28,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 28,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 09\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 28,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 28,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 09\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 28,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 28,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 09\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 29,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 29,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 10\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 29,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 29,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 10\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 29,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 29,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 10\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 30,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 30,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 11\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 30,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 30,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 11\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 30,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 30,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 11\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 31,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 31,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 12\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 31,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 31,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 12\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 31,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 31,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 12\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 32,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 32,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 13\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 32,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 32,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 13\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 32,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 32,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 13\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 33,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 33,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 14\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 33,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 33,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 14\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 33,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 33,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 14\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 34,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 34,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 15\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 34,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 34,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 15\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 34,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 34,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 15\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 35,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 35,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 16\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 35,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 35,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 16\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 35,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 35,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 16\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 36,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 36,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 17\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 36,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 36,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 17\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 36,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 36,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 17\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 37,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 37,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 18\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 37,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 37,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 18\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 37,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 37,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 18\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 38,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 38,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 19\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 38,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 38,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 19\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 38,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 38,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 19\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 39,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 39,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 20\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 39,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 39,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 20\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 39,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 39,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 20\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 40,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 40,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 21\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 40,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 40,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 21\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 40,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 40,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 21\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 41,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 41,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 22\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 41,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 41,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 22\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 41,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 41,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 22\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 42,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 42,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 23\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 42,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 42,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 23\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 42,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 42,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 23\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 43,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 43,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 24\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 43,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 43,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 24\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 43,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 43,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 24\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 44,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 44,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 25\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 44,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 44,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 25\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 44,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 44,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 25\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 45,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 45,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 26\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 45,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 45,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 26\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 45,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 45,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 26\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 46,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 46,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 27\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 46,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 46,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 27\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 46,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 46,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 27\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 47,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 47,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 28\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 47,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 47,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 28\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 47,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 47,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 28\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 48,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 48,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 29\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 48,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 48,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 29\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 48,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 48,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 29\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 49,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 49,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 30\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 49,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 49,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 30\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 49,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 49,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 30\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 50,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 50,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 31\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 50,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 50,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 31\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 50,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 50,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 31\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 51,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 51,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 32\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 51,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 51,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 32\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 51,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 51,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 32\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 52,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 52,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 33\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 52,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 52,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 33\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 52,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 52,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 33\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 53,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 53,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 34\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 53,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 53,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 34\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 53,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 53,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 34\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 54,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 54,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 35\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 54,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 54,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 35\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 54,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 54,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 35\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 55,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 55,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 36\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 55,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 55,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 36\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 55,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 55,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 36\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 56,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 56,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 37\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 56,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 56,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 37\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 56,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 56,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 37\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 57,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 57,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 38\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 57,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 57,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 38\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 57,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 57,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 38\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 58,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 58,
+                     "column": 27
+                    }
+                   },
+                   "pp": "fail \"short attempt 39\"",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ]
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 58,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 58,
+                       "column": 27
+                      }
+                     },
+                     "pp": "fail \"short attempt 39\"",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ]
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 58,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 58,
+                         "column": 27
+                        }
+                       },
+                       "pp": "fail \"short attempt 39\"",
+                       "kind": "Lean.Parser.Tactic.fail",
+                       "argKinds": [
+                        "fail",
+                        "null"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.fail",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ]
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "node": {
+                  "stx": {
+                   "range": {
+                    "synthetic": false,
+                    "start": {
+                     "line": 59,
+                     "column": 4
+                    },
+                    "finish": {
+                     "line": 59,
+                     "column": 9
+                    }
+                   },
+                   "pp": "omega",
+                   "kind": "Lean.Parser.Tactic.tacticSeq",
+                   "argKinds": [
+                    "Lean.Parser.Tactic.tacticSeq1Indented"
+                   ]
+                  },
+                  "name": "Lean.Parser.Tactic.tacticSeq",
+                  "goalsBefore": [
+                   "n : Nat\n⊢ n + 1 > 0"
+                  ],
+                  "goalsAfter": []
+                 },
+                 "kind": "TacticInfo",
+                 "children": [
+                  {
+                   "node": {
+                    "stx": {
+                     "range": {
+                      "synthetic": false,
+                      "start": {
+                       "line": 59,
+                       "column": 4
+                      },
+                      "finish": {
+                       "line": 59,
+                       "column": 9
+                      }
+                     },
+                     "pp": "omega",
+                     "kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+                     "argKinds": [
+                      "null"
+                     ]
+                    },
+                    "name": "Lean.Parser.Tactic.tacticSeq1Indented",
+                    "goalsBefore": [
+                     "n : Nat\n⊢ n + 1 > 0"
+                    ],
+                    "goalsAfter": []
+                   },
+                   "kind": "TacticInfo",
+                   "children": [
+                    {
+                     "node": {
+                      "stx": {
+                       "range": {
+                        "synthetic": false,
+                        "start": {
+                         "line": 59,
+                         "column": 4
+                        },
+                        "finish": {
+                         "line": 59,
+                         "column": 9
+                        }
+                       },
+                       "pp": "omega",
+                       "kind": "Lean.Parser.Tactic.omega",
+                       "argKinds": [
+                        "omega",
+                        "Lean.Parser.Tactic.optConfig"
+                       ]
+                      },
+                      "name": "Lean.Parser.Tactic.omega",
+                      "goalsBefore": [
+                       "n : Nat\n⊢ n + 1 > 0"
+                      ],
+                      "goalsAfter": []
+                     },
+                     "kind": "TacticInfo",
+                     "children": []
+                    }
+                   ]
+                  }
+                 ]
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 8
+        },
+        "finish": {
+         "line": 17,
+         "column": 18
+        }
+       },
+       "pp": "storm_demo",
+       "kind": "ident",
+       "argKinds": []
+      },
+      "isBinder": true,
+      "expr": "storm_demo",
+      "elaborator": null
+     },
+     "kind": "TermInfo",
+     "children": []
+    },
+    {
+     "node": {
+      "stx": {
+       "range": {
+        "synthetic": false,
+        "start": {
+         "line": 17,
+         "column": 8
+        },
+        "finish": {
+         "line": 17,
+         "column": 18
+        }
+       },
+       "pp": "storm_demo",
+       "kind": "Lean.Parser.Command.declId",
+       "argKinds": [
+        "ident",
+        "null"
+       ]
+      },
+      "isBinder": true,
+      "expr": "storm_demo",
+      "elaborator": null
+     },
+     "kind": "TermInfo",
+     "children": []
+    }
+   ]
+  },
+  {
+   "node": {
+    "stx": {
+     "range": {
+      "synthetic": false,
+      "start": {
+       "line": 62,
+       "column": 0
+      },
+      "finish": {
+       "line": 62,
+       "column": 35
+      }
+     },
+     "pp": "end TacticTraceDelivery.BudgetStorm",
+     "kind": "Lean.Parser.Command.end",
+     "argKinds": [
+      "end",
+      "null"
+     ]
+    },
+    "elaborator": "Lean.Elab.Command.elabEnd"
+   },
+   "kind": "CommandInfo",
+   "children": [
+    {
+     "node": null,
+     "kind": "CompletionInfo",
+     "children": []
+    }
+   ]
+  },
+  {
+   "node": {
+    "stx": {
+     "range": {
+      "synthetic": false,
+      "start": {
+       "line": 63,
+       "column": 0
+      },
+      "finish": {
+       "line": 63,
+       "column": 0
+      }
+     },
+     "pp": "",
+     "kind": "Lean.Parser.Command.eoi",
+     "argKinds": [
+      "«»"
+     ]
+    },
+    "elaborator": "Lean.Elab.Command.elabEoi"
+   },
+   "kind": "CommandInfo",
+   "children": []
+  }
+ ],
+ "env": 5,
+ "declarations": [
+  {
+   "value": {
+    "range": {
+     "synthetic": false,
+     "start": {
+      "line": 17,
+      "column": 41
+     },
+     "finish": {
+      "line": 59,
+      "column": 9
+     }
+    },
+    "pp": ":= by\n  first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+    "constants": []
+   },
+   "type": {
+    "range": {
+     "synthetic": false,
+     "start": {
+      "line": 17,
+      "column": 31
+     },
+     "finish": {
+      "line": 17,
+      "column": 40
+     }
+    },
+    "pp": "n + 1 > 0",
+    "constants": [
+     "n"
+    ]
+   },
+   "signature": {
+    "range": {
+     "synthetic": false,
+     "start": {
+      "line": 17,
+      "column": 19
+     },
+     "finish": {
+      "line": 17,
+      "column": 40
+     }
+    },
+    "pp": "(n : Nat) : n + 1 > 0",
+    "constants": [
+     "n",
+     "Nat"
+    ]
+   },
+   "scope": {
+    "varDecls": [],
+    "openDecl": [],
+    "omitVars": [],
+    "levelNames": [],
+    "includeVars": [],
+    "currNamespace": "TacticTraceDelivery.BudgetStorm"
+   },
+   "range": {
+    "synthetic": false,
+    "start": {
+     "line": 17,
+     "column": 0
+    },
+    "finish": {
+     "line": 59,
+     "column": 9
+    }
+   },
+   "pp": "theorem storm_demo (n : Nat) : n + 1 > 0 := by\n  first\n  | fail \"short attempt 00\"\n  | fail \"short attempt 01\"\n  | fail \"short attempt 02\"\n  | fail \"short attempt 03\"\n  | fail \"short attempt 04\"\n  | fail \"short attempt 05\"\n  | fail \"short attempt 06\"\n  | fail \"short attempt 07\"\n  | fail \"short attempt 08\"\n  | fail \"short attempt 09\"\n  | fail \"short attempt 10\"\n  | fail \"short attempt 11\"\n  | fail \"short attempt 12\"\n  | fail \"short attempt 13\"\n  | fail \"short attempt 14\"\n  | fail \"short attempt 15\"\n  | fail \"short attempt 16\"\n  | fail \"short attempt 17\"\n  | fail \"short attempt 18\"\n  | fail \"short attempt 19\"\n  | fail \"short attempt 20\"\n  | fail \"short attempt 21\"\n  | fail \"short attempt 22\"\n  | fail \"short attempt 23\"\n  | fail \"short attempt 24\"\n  | fail \"short attempt 25\"\n  | fail \"short attempt 26\"\n  | fail \"short attempt 27\"\n  | fail \"short attempt 28\"\n  | fail \"short attempt 29\"\n  | fail \"short attempt 30\"\n  | fail \"short attempt 31\"\n  | fail \"short attempt 32\"\n  | fail \"short attempt 33\"\n  | fail \"short attempt 34\"\n  | fail \"short attempt 35\"\n  | fail \"short attempt 36\"\n  | fail \"short attempt 37\"\n  | fail \"short attempt 38\"\n  | fail \"short attempt 39\"\n  | omega",
+   "name": "storm_demo",
+   "modifiers": {
+    "visibility": "regular",
+    "recKind": "default",
+    "isUnsafe": false,
+    "isProtected": false,
+    "docString": null,
+    "computeKind": "regular",
+    "attributes": []
+   },
+   "kind": "theorem",
+   "fullName": "TacticTraceDelivery.BudgetStorm.storm_demo",
+   "binders": {
+    "range": {
+     "synthetic": false,
+     "start": {
+      "line": 17,
+      "column": 19
+     },
+     "finish": {
+      "line": 17,
+      "column": 28
+     }
+    },
+    "pp": "(n : Nat)",
+    "map": [
+     {
+      "type": "Nat",
+      "id": "n",
+      "binderInfo": "default"
+     }
+    ],
+    "groups": [
+     "(n : Nat)"
+    ]
+   }
+  }
+ ]
+}

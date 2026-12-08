@@ -1,0 +1,2289 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "BudgetStorm",
+  "theorem": "storm_demo",
+  "source_file": "BudgetStorm.lean",
+  "outcome": "budget_storm",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": "arm40",
+  "trace_budget": 12,
+  "truncated": true,
+  "omissions": [
+    {
+      "marker_type": "aborted_step_observations_budget",
+      "scope": "aborted_branch_substantive_steps",
+      "omitted_count": 28,
+      "retained_count": 12,
+      "budget": 12,
+      "reason": "Trace budget reached; the committed branch and every branch summary are preserved, while detailed aborted observations are omitted. Full observations remain in the raw archive and via get_failed_attempt.",
+      "after_step_id": "step-041"
+    }
+  ],
+  "committed_steps": [
+    {
+      "step_id": "step-128",
+      "ordinal": 128,
+      "tactic": "omega",
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "position": {
+        "start": {
+          "line": 59,
+          "column": 4
+        },
+        "finish": {
+          "line": 59,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm40",
+      "status": "committed",
+      "used_constants": [
+        "instOfNatNat",
+        "GT.gt",
+        "instHAdd",
+        "HAdd.hAdd",
+        "Nat",
+        "Decidable.byContradiction",
+        "Nat.decLt",
+        "instAddNat",
+        "instLTNat",
+        "OfNat.ofNat",
+        "Not"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    }
+  ],
+  "observed_failed_steps": [
+    {
+      "step_id": "step-008",
+      "ordinal": 8,
+      "tactic": "fail \"short attempt 00\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 19,
+          "column": 4
+        },
+        "finish": {
+          "line": 19,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-011",
+      "ordinal": 11,
+      "tactic": "fail \"short attempt 01\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 20,
+          "column": 4
+        },
+        "finish": {
+          "line": 20,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm1",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-014",
+      "ordinal": 14,
+      "tactic": "fail \"short attempt 02\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 21,
+          "column": 4
+        },
+        "finish": {
+          "line": 21,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm2",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-017",
+      "ordinal": 17,
+      "tactic": "fail \"short attempt 03\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 22,
+          "column": 4
+        },
+        "finish": {
+          "line": 22,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm3",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-020",
+      "ordinal": 20,
+      "tactic": "fail \"short attempt 04\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 23,
+          "column": 4
+        },
+        "finish": {
+          "line": 23,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm4",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-023",
+      "ordinal": 23,
+      "tactic": "fail \"short attempt 05\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 24,
+          "column": 4
+        },
+        "finish": {
+          "line": 24,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm5",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-026",
+      "ordinal": 26,
+      "tactic": "fail \"short attempt 06\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 25,
+          "column": 4
+        },
+        "finish": {
+          "line": 25,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm6",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-029",
+      "ordinal": 29,
+      "tactic": "fail \"short attempt 07\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 26,
+          "column": 4
+        },
+        "finish": {
+          "line": 26,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm7",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-032",
+      "ordinal": 32,
+      "tactic": "fail \"short attempt 08\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 27,
+          "column": 4
+        },
+        "finish": {
+          "line": 27,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm8",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-035",
+      "ordinal": 35,
+      "tactic": "fail \"short attempt 09\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 28,
+          "column": 4
+        },
+        "finish": {
+          "line": 28,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm9",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-038",
+      "ordinal": 38,
+      "tactic": "fail \"short attempt 10\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 29,
+          "column": 4
+        },
+        "finish": {
+          "line": 29,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm10",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "step_id": "step-041",
+      "ordinal": 41,
+      "tactic": "fail \"short attempt 11\"",
+      "tactic_name": "Lean.Parser.Tactic.fail",
+      "position": {
+        "start": {
+          "line": 30,
+          "column": 4
+        },
+        "finish": {
+          "line": 30,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm11",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 00\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm1",
+      "arm_index": 1,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 01\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm2",
+      "arm_index": 2,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 02\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm3",
+      "arm_index": 3,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 03\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm4",
+      "arm_index": 4,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 04\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm5",
+      "arm_index": 5,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 05\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm6",
+      "arm_index": 6,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 06\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm7",
+      "arm_index": 7,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 07\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm8",
+      "arm_index": 8,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 08\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm9",
+      "arm_index": 9,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 09\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm10",
+      "arm_index": 10,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 10\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm11",
+      "arm_index": 11,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 11\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm12",
+      "arm_index": 12,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 12\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm13",
+      "arm_index": 13,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 13\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm14",
+      "arm_index": 14,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 14\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm15",
+      "arm_index": 15,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 15\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm16",
+      "arm_index": 16,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 16\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm17",
+      "arm_index": 17,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 17\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm18",
+      "arm_index": 18,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 18\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm19",
+      "arm_index": 19,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 19\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm20",
+      "arm_index": 20,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 20\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm21",
+      "arm_index": 21,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 21\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm22",
+      "arm_index": 22,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 22\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm23",
+      "arm_index": 23,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 23\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm24",
+      "arm_index": 24,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 24\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm25",
+      "arm_index": 25,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 25\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm26",
+      "arm_index": 26,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 26\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm27",
+      "arm_index": 27,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 27\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm28",
+      "arm_index": 28,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 28\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm29",
+      "arm_index": 29,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 29\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm30",
+      "arm_index": 30,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 30\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm31",
+      "arm_index": 31,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 31\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm32",
+      "arm_index": 32,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 32\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm33",
+      "arm_index": 33,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 33\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm34",
+      "arm_index": 34,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 34\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm35",
+      "arm_index": 35,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 35\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm36",
+      "arm_index": 36,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 36\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm37",
+      "arm_index": 37,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 37\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm38",
+      "arm_index": 38,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 38\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm39",
+      "arm_index": 39,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "fail \"short attempt 39\"",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ]
+    },
+    {
+      "branch_id": "arm40",
+      "arm_index": 40,
+      "outcome": "committed",
+      "evaluated": true,
+      "tactic": "omega",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "closed": true,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "omega"
+      ]
+    }
+  ],
+  "failed_attempts": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "tactic": "fail \"short attempt 00\"",
+      "source_range": {
+        "start": {
+          "line": 19,
+          "column": 2
+        },
+        "finish": {
+          "line": 19,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": {
+        "message": "short attempt 00\nn : Nat\n⊢ n + 1 > 0",
+        "pos": {
+          "line": 4,
+          "column": 4
+        },
+        "endPos": {
+          "line": 4,
+          "column": 27
+        }
+      },
+      "replay": {
+        "branch_id": "arm0",
+        "replay_command": "namespace TacticTraceDelivery.BudgetStorm\ntheorem __trace_replay_storm_demo_arm0 (n : Nat) : n + 1 > 0 := by\n  first\n  | fail \"short attempt 00\"\nend TacticTraceDelivery.BudgetStorm\n",
+        "env": 5,
+        "replay_error_count": 1,
+        "failure": {
+          "message": "short attempt 00\nn : Nat\n⊢ n + 1 > 0",
+          "pos": {
+            "line": 4,
+            "column": 4
+          },
+          "endPos": {
+            "line": 4,
+            "column": 27
+          }
+        },
+        "all_messages": [
+          {
+            "severity": "error",
+            "pos": {
+              "line": 4,
+              "column": 4
+            },
+            "endPos": {
+              "line": 4,
+              "column": 27
+            },
+            "data": "short attempt 00\nn : Nat\n⊢ n + 1 > 0"
+          }
+        ],
+        "replay_tactic_count": 0
+      },
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm1",
+      "arm_index": 1,
+      "tactic": "fail \"short attempt 01\"",
+      "source_range": {
+        "start": {
+          "line": 20,
+          "column": 2
+        },
+        "finish": {
+          "line": 20,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm2",
+      "arm_index": 2,
+      "tactic": "fail \"short attempt 02\"",
+      "source_range": {
+        "start": {
+          "line": 21,
+          "column": 2
+        },
+        "finish": {
+          "line": 21,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm3",
+      "arm_index": 3,
+      "tactic": "fail \"short attempt 03\"",
+      "source_range": {
+        "start": {
+          "line": 22,
+          "column": 2
+        },
+        "finish": {
+          "line": 22,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm4",
+      "arm_index": 4,
+      "tactic": "fail \"short attempt 04\"",
+      "source_range": {
+        "start": {
+          "line": 23,
+          "column": 2
+        },
+        "finish": {
+          "line": 23,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm5",
+      "arm_index": 5,
+      "tactic": "fail \"short attempt 05\"",
+      "source_range": {
+        "start": {
+          "line": 24,
+          "column": 2
+        },
+        "finish": {
+          "line": 24,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm6",
+      "arm_index": 6,
+      "tactic": "fail \"short attempt 06\"",
+      "source_range": {
+        "start": {
+          "line": 25,
+          "column": 2
+        },
+        "finish": {
+          "line": 25,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm7",
+      "arm_index": 7,
+      "tactic": "fail \"short attempt 07\"",
+      "source_range": {
+        "start": {
+          "line": 26,
+          "column": 2
+        },
+        "finish": {
+          "line": 26,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm8",
+      "arm_index": 8,
+      "tactic": "fail \"short attempt 08\"",
+      "source_range": {
+        "start": {
+          "line": 27,
+          "column": 2
+        },
+        "finish": {
+          "line": 27,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm9",
+      "arm_index": 9,
+      "tactic": "fail \"short attempt 09\"",
+      "source_range": {
+        "start": {
+          "line": 28,
+          "column": 2
+        },
+        "finish": {
+          "line": 28,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm10",
+      "arm_index": 10,
+      "tactic": "fail \"short attempt 10\"",
+      "source_range": {
+        "start": {
+          "line": 29,
+          "column": 2
+        },
+        "finish": {
+          "line": 29,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm11",
+      "arm_index": 11,
+      "tactic": "fail \"short attempt 11\"",
+      "source_range": {
+        "start": {
+          "line": 30,
+          "column": 2
+        },
+        "finish": {
+          "line": 30,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm12",
+      "arm_index": 12,
+      "tactic": "fail \"short attempt 12\"",
+      "source_range": {
+        "start": {
+          "line": 31,
+          "column": 2
+        },
+        "finish": {
+          "line": 31,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm13",
+      "arm_index": 13,
+      "tactic": "fail \"short attempt 13\"",
+      "source_range": {
+        "start": {
+          "line": 32,
+          "column": 2
+        },
+        "finish": {
+          "line": 32,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm14",
+      "arm_index": 14,
+      "tactic": "fail \"short attempt 14\"",
+      "source_range": {
+        "start": {
+          "line": 33,
+          "column": 2
+        },
+        "finish": {
+          "line": 33,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm15",
+      "arm_index": 15,
+      "tactic": "fail \"short attempt 15\"",
+      "source_range": {
+        "start": {
+          "line": 34,
+          "column": 2
+        },
+        "finish": {
+          "line": 34,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm16",
+      "arm_index": 16,
+      "tactic": "fail \"short attempt 16\"",
+      "source_range": {
+        "start": {
+          "line": 35,
+          "column": 2
+        },
+        "finish": {
+          "line": 35,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm17",
+      "arm_index": 17,
+      "tactic": "fail \"short attempt 17\"",
+      "source_range": {
+        "start": {
+          "line": 36,
+          "column": 2
+        },
+        "finish": {
+          "line": 36,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm18",
+      "arm_index": 18,
+      "tactic": "fail \"short attempt 18\"",
+      "source_range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm19",
+      "arm_index": 19,
+      "tactic": "fail \"short attempt 19\"",
+      "source_range": {
+        "start": {
+          "line": 38,
+          "column": 2
+        },
+        "finish": {
+          "line": 38,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm20",
+      "arm_index": 20,
+      "tactic": "fail \"short attempt 20\"",
+      "source_range": {
+        "start": {
+          "line": 39,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm21",
+      "arm_index": 21,
+      "tactic": "fail \"short attempt 21\"",
+      "source_range": {
+        "start": {
+          "line": 40,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm22",
+      "arm_index": 22,
+      "tactic": "fail \"short attempt 22\"",
+      "source_range": {
+        "start": {
+          "line": 41,
+          "column": 2
+        },
+        "finish": {
+          "line": 41,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm23",
+      "arm_index": 23,
+      "tactic": "fail \"short attempt 23\"",
+      "source_range": {
+        "start": {
+          "line": 42,
+          "column": 2
+        },
+        "finish": {
+          "line": 42,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm24",
+      "arm_index": 24,
+      "tactic": "fail \"short attempt 24\"",
+      "source_range": {
+        "start": {
+          "line": 43,
+          "column": 2
+        },
+        "finish": {
+          "line": 43,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm25",
+      "arm_index": 25,
+      "tactic": "fail \"short attempt 25\"",
+      "source_range": {
+        "start": {
+          "line": 44,
+          "column": 2
+        },
+        "finish": {
+          "line": 44,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm26",
+      "arm_index": 26,
+      "tactic": "fail \"short attempt 26\"",
+      "source_range": {
+        "start": {
+          "line": 45,
+          "column": 2
+        },
+        "finish": {
+          "line": 45,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm27",
+      "arm_index": 27,
+      "tactic": "fail \"short attempt 27\"",
+      "source_range": {
+        "start": {
+          "line": 46,
+          "column": 2
+        },
+        "finish": {
+          "line": 46,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm28",
+      "arm_index": 28,
+      "tactic": "fail \"short attempt 28\"",
+      "source_range": {
+        "start": {
+          "line": 47,
+          "column": 2
+        },
+        "finish": {
+          "line": 47,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm29",
+      "arm_index": 29,
+      "tactic": "fail \"short attempt 29\"",
+      "source_range": {
+        "start": {
+          "line": 48,
+          "column": 2
+        },
+        "finish": {
+          "line": 48,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm30",
+      "arm_index": 30,
+      "tactic": "fail \"short attempt 30\"",
+      "source_range": {
+        "start": {
+          "line": 49,
+          "column": 2
+        },
+        "finish": {
+          "line": 49,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm31",
+      "arm_index": 31,
+      "tactic": "fail \"short attempt 31\"",
+      "source_range": {
+        "start": {
+          "line": 50,
+          "column": 2
+        },
+        "finish": {
+          "line": 50,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm32",
+      "arm_index": 32,
+      "tactic": "fail \"short attempt 32\"",
+      "source_range": {
+        "start": {
+          "line": 51,
+          "column": 2
+        },
+        "finish": {
+          "line": 51,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm33",
+      "arm_index": 33,
+      "tactic": "fail \"short attempt 33\"",
+      "source_range": {
+        "start": {
+          "line": 52,
+          "column": 2
+        },
+        "finish": {
+          "line": 52,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm34",
+      "arm_index": 34,
+      "tactic": "fail \"short attempt 34\"",
+      "source_range": {
+        "start": {
+          "line": 53,
+          "column": 2
+        },
+        "finish": {
+          "line": 53,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm35",
+      "arm_index": 35,
+      "tactic": "fail \"short attempt 35\"",
+      "source_range": {
+        "start": {
+          "line": 54,
+          "column": 2
+        },
+        "finish": {
+          "line": 54,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm36",
+      "arm_index": 36,
+      "tactic": "fail \"short attempt 36\"",
+      "source_range": {
+        "start": {
+          "line": 55,
+          "column": 2
+        },
+        "finish": {
+          "line": 55,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm37",
+      "arm_index": 37,
+      "tactic": "fail \"short attempt 37\"",
+      "source_range": {
+        "start": {
+          "line": 56,
+          "column": 2
+        },
+        "finish": {
+          "line": 56,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm38",
+      "arm_index": 38,
+      "tactic": "fail \"short attempt 38\"",
+      "source_range": {
+        "start": {
+          "line": 57,
+          "column": 2
+        },
+        "finish": {
+          "line": 57,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    },
+    {
+      "branch_id": "arm39",
+      "arm_index": 39,
+      "tactic": "fail \"short attempt 39\"",
+      "source_range": {
+        "start": {
+          "line": 58,
+          "column": 2
+        },
+        "finish": {
+          "line": 58,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [],
+      "substantive_step_count": 1,
+      "fact_names": [
+        "fail",
+        "short",
+        "attempt"
+      ],
+      "failure": null,
+      "replay": null,
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\BudgetStorm.raw.json"
+    }
+  ],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\BudgetStorm.raw.json"
+}

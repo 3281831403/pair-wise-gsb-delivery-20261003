@@ -1,0 +1,10 @@
+{
+  "entry": "goal_only",
+  "valid": true,
+  "allow_sorry": false,
+  "elapsed_s": 1.984,
+  "errors": [],
+  "warnings": [],
+  "env": 0,
+  "trace_options": null
+}

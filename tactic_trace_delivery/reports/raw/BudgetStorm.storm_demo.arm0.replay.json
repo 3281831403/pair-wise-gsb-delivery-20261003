@@ -1,0 +1,32 @@
+{
+  "branch_id": "arm0",
+  "replay_command": "namespace TacticTraceDelivery.BudgetStorm\ntheorem __trace_replay_storm_demo_arm0 (n : Nat) : n + 1 > 0 := by\n  first\n  | fail \"short attempt 00\"\nend TacticTraceDelivery.BudgetStorm\n",
+  "env": 5,
+  "replay_error_count": 1,
+  "failure": {
+    "message": "short attempt 00\nn : Nat\n⊢ n + 1 > 0",
+    "pos": {
+      "line": 4,
+      "column": 4
+    },
+    "endPos": {
+      "line": 4,
+      "column": 27
+    }
+  },
+  "all_messages": [
+    {
+      "severity": "error",
+      "pos": {
+        "line": 4,
+        "column": 4
+      },
+      "endPos": {
+        "line": 4,
+        "column": 27
+      },
+      "data": "short attempt 00\nn : Nat\n⊢ n + 1 > 0"
+    }
+  ],
+  "replay_tactic_count": 0
+}

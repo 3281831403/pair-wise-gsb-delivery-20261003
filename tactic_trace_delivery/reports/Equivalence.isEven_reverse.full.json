@@ -1,0 +1,2393 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "Equivalence",
+  "theorem": "isEven_reverse",
+  "source_file": "Equivalence.lean",
+  "outcome": "rollback",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": "arm1",
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [
+    {
+      "step_id": "step-033",
+      "ordinal": 33,
+      "tactic": "exact parity_bridge n h",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 66,
+          "column": 4
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm1",
+      "status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "exact",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    }
+  ],
+  "observed_failed_steps": [
+    {
+      "step_id": "step-008",
+      "ordinal": 8,
+      "tactic": "refine ⟨?w, ?h⟩",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 62,
+          "column": 4
+        },
+        "finish": {
+          "line": 62,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "split",
+      "goals_before_count": 1,
+      "goals_after_count": 2,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [
+        "HMul.hMul",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "refine",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "tactic": "exact n / 2",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 63,
+          "column": 6
+        },
+        "finish": {
+          "line": 63,
+          "column": 17
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [
+        "instHDiv",
+        "HDiv.hDiv",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "OfNat.ofNat"
+      ],
+      "mentions": [
+        "exact",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-018",
+      "ordinal": 18,
+      "tactic": "have parity_bridge : n % 2 = 0 := h",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [
+        "Nat.instMod",
+        "instHMod",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "OfNat.ofNat",
+        "Eq"
+      ],
+      "mentions": [
+        "have",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-027",
+      "ordinal": 27,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-030",
+      "ordinal": 30,
+      "tactic": "exact parity_bridge",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 65,
+          "column": 6
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "exact",
+        "parity_bridge"
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "refine ⟨?w, ?h⟩",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 5,
+      "fact_names": [
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge",
+        "refine_lift",
+        "_",
+        "focus",
+        "no_implicit_lambda",
+        "rotate_right",
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "branch_id": "arm1",
+      "arm_index": 1,
+      "outcome": "committed",
+      "evaluated": true,
+      "tactic": "exact parity_bridge n h",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "closed": true,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "exact",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    }
+  ],
+  "failed_attempts": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "tactic": "refine ⟨?w, ?h⟩",
+      "source_range": {
+        "start": {
+          "line": 62,
+          "column": 2
+        },
+        "finish": {
+          "line": 65,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [
+        {
+          "step_id": "step-006",
+          "tactic": "  refine ⟨?w, ?h⟩",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-007",
+          "tactic": "  refine ⟨?w, ?h⟩",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-008",
+          "tactic": "refine ⟨?w, ?h⟩",
+          "goals_before": 1,
+          "goals_after": 2,
+          "effect": "split"
+        },
+        {
+          "step_id": "step-009",
+          "tactic": "· exact n / 2",
+          "goals_before": 2,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-010",
+          "tactic": "·",
+          "goals_before": 2,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-011",
+          "tactic": "exact n / 2",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-012",
+          "tactic": "exact n / 2",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-013",
+          "tactic": "exact n / 2",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-014",
+          "tactic": "· have parity_bridge : n % 2 = 0 := h",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-016",
+          "tactic": "  have parity_bridge : n % 2 = 0 := h",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-017",
+          "tactic": "  have parity_bridge : n % 2 = 0 := h",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-018",
+          "tactic": "have parity_bridge : n % 2 = 0 := h",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-019",
+          "tactic": "refine_lift",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-020",
+          "tactic": "focus",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-022",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-023",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-024",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-025",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-026",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-027",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        }
+      ],
+      "substantive_step_count": 5,
+      "fact_names": [
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge",
+        "refine_lift",
+        "_",
+        "focus",
+        "no_implicit_lambda",
+        "rotate_right",
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ],
+      "failure": {
+        "message": "Type mismatch\n  parity_bridge\nhas type\n  n % 2 = 0\nbut is expected to have type\n  n = 2 * (n / 2)",
+        "pos": {
+          "line": 7,
+          "column": 6
+        },
+        "endPos": {
+          "line": 7,
+          "column": 25
+        }
+      },
+      "replay": {
+        "branch_id": "arm0",
+        "replay_command": "namespace TacticTraceDelivery\ntheorem __trace_replay_isEven_reverse_arm0 (n : Nat) (h : n % 2 = 0) : IsEven n := by\n  first\n  | refine ⟨?w, ?h⟩\n    · exact n / 2\n    · have parity_bridge : n % 2 = 0 := h\n      exact parity_bridge\nend TacticTraceDelivery\n",
+        "env": 1,
+        "replay_error_count": 1,
+        "failure": {
+          "message": "Type mismatch\n  parity_bridge\nhas type\n  n % 2 = 0\nbut is expected to have type\n  n = 2 * (n / 2)",
+          "pos": {
+            "line": 7,
+            "column": 6
+          },
+          "endPos": {
+            "line": 7,
+            "column": 25
+          }
+        },
+        "all_messages": [
+          {
+            "severity": "error",
+            "pos": {
+              "line": 7,
+              "column": 6
+            },
+            "endPos": {
+              "line": 7,
+              "column": 25
+            },
+            "data": "Type mismatch\n  parity_bridge\nhas type\n  n % 2 = 0\nbut is expected to have type\n  n = 2 * (n / 2)"
+          }
+        ],
+        "replay_tactic_count": 0
+      },
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\Equivalence.raw.json"
+    }
+  ],
+  "same_name_resolutions": [
+    {
+      "name": "parity_bridge",
+      "selected": {
+        "name": "parity_bridge",
+        "binding_kind": "aux_lemma",
+        "qualified_name": "TacticTraceDelivery.parity_bridge",
+        "branch_id": "arm1",
+        "step_id": null,
+        "source_location": {
+          "line": 34,
+          "column": 0
+        },
+        "participates_in_final_proof": true,
+        "evidence": [
+          "committed step usedConstants references TacticTraceDelivery.parity_bridge",
+          "final proof declaration isEven_reverse value constants include parity_bridge",
+          "shares theorem namespace TacticTraceDelivery",
+          "name appears in a committed-branch step with resolved constants"
+        ]
+      },
+      "candidates": [
+        {
+          "name": "parity_bridge",
+          "binding_kind": "aux_lemma",
+          "qualified_name": "TacticTraceDelivery.parity_bridge",
+          "branch_id": "arm1",
+          "step_id": null,
+          "source_location": {
+            "line": 34,
+            "column": 0
+          },
+          "participates_in_final_proof": true,
+          "evidence": [
+            "committed step usedConstants references TacticTraceDelivery.parity_bridge",
+            "final proof declaration isEven_reverse value constants include parity_bridge",
+            "shares theorem namespace TacticTraceDelivery",
+            "name appears in a committed-branch step with resolved constants"
+          ]
+        },
+        {
+          "name": "parity_bridge",
+          "binding_kind": "local_hypothesis",
+          "qualified_name": "<local:parity_bridge>",
+          "branch_id": "arm0",
+          "step_id": null,
+          "source_location": {
+            "start": {
+              "line": 62,
+              "column": 2
+            },
+            "finish": {
+              "line": 65,
+              "column": 0
+            },
+            "synthetic": false
+          },
+          "participates_in_final_proof": false,
+          "evidence": [
+            "local `have parity_bridge` binding inside arm0 (aborted); rolled-back attempts are discarded by `first`"
+          ]
+        }
+      ],
+      "note": "Name `parity_bridge` resolves to 2 candidate binding(s); the report points to aux_lemma `TacticTraceDelivery.parity_bridge` as the one corroborated by the committed branch and the final proof term."
+    }
+  ],
+  "notes": [],
+  "raw_archive": "reports\\raw\\Equivalence.raw.json",
+  "steps": [
+    {
+      "step_id": "step-001",
+      "ordinal": 1,
+      "node_path": [
+        7,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Term.byTactic",
+      "syntax_kind": "Lean.Parser.Term.byTactic",
+      "text": "by\n  first\n  | refine ⟨?w, ?h⟩\n    · exact n / 2\n    · have parity_bridge : n % 2 = 0 := h\n      exact parity_bridge\n  | exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 60,
+          "column": 63
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "glue",
+      "used_constants": [],
+      "mentions": [
+        "by",
+        "first",
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-002",
+      "ordinal": 2,
+      "node_path": [
+        7,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "by",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 60,
+          "column": 63
+        },
+        "finish": {
+          "line": 60,
+          "column": 65
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "glue",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-003",
+      "ordinal": 3,
+      "node_path": [
+        7,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "first\n  | refine ⟨?w, ?h⟩\n    · exact n / 2\n    · have parity_bridge : n % 2 = 0 := h\n      exact parity_bridge\n  | exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 61,
+          "column": 2
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "glue",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "first",
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-004",
+      "ordinal": 4,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "first\n  | refine ⟨?w, ?h⟩\n    · exact n / 2\n    · have parity_bridge : n % 2 = 0 := h\n      exact parity_bridge\n  | exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 61,
+          "column": 2
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "glue",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "first",
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.first",
+      "syntax_kind": "Lean.Parser.Tactic.first",
+      "text": "first\n| refine ⟨?w, ?h⟩\n  · exact n / 2\n  · have parity_bridge : n % 2 = 0 := h\n    exact parity_bridge\n| exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 61,
+          "column": 2
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": true,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "glue",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "first",
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-006",
+      "ordinal": 6,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  refine ⟨?w, ?h⟩\n  · exact n / 2\n  · have parity_bridge : n % 2 = 0 := h\n    exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 62,
+          "column": 4
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "HMul.hMul",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-007",
+      "ordinal": 7,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  refine ⟨?w, ?h⟩\n  · exact n / 2\n  · have parity_bridge : n % 2 = 0 := h\n    exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 62,
+          "column": 4
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "HMul.hMul",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "refine",
+        "w",
+        "h",
+        "exact",
+        "n",
+        "have",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-008",
+      "ordinal": 8,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "syntax_kind": "Lean.Parser.Tactic.refine",
+      "text": "refine ⟨?w, ?h⟩",
+      "range": {
+        "start": {
+          "line": 62,
+          "column": 4
+        },
+        "finish": {
+          "line": 62,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat",
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * ?w"
+      ],
+      "goal_effect": "split",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "HMul.hMul",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "refine",
+        "w",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-009",
+      "ordinal": 9,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.cdot",
+      "syntax_kind": "Lean.cdot",
+      "text": "· exact n / 2",
+      "range": {
+        "start": {
+          "line": 63,
+          "column": 4
+        },
+        "finish": {
+          "line": 63,
+          "column": 17
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat",
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * ?w"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "exact",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-010",
+      "ordinal": 10,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.cdotTk",
+      "syntax_kind": "Lean.cdotTk",
+      "text": "·",
+      "range": {
+        "start": {
+          "line": 63,
+          "column": 4
+        },
+        "finish": {
+          "line": 63,
+          "column": 5
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat",
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * ?w"
+      ],
+      "goals_after": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": []
+    },
+    {
+      "step_id": "step-011",
+      "ordinal": 11,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "exact n / 2",
+      "range": {
+        "start": {
+          "line": 63,
+          "column": 6
+        },
+        "finish": {
+          "line": 63,
+          "column": 17
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "instHDiv",
+        "HDiv.hDiv",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "OfNat.ofNat"
+      ],
+      "mentions": [
+        "exact",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-012",
+      "ordinal": 12,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "exact n / 2",
+      "range": {
+        "start": {
+          "line": 63,
+          "column": 6
+        },
+        "finish": {
+          "line": 63,
+          "column": 17
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "instHDiv",
+        "HDiv.hDiv",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "OfNat.ofNat"
+      ],
+      "mentions": [
+        "exact",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "syntax_kind": "Lean.Parser.Tactic.exact",
+      "text": "exact n / 2",
+      "range": {
+        "start": {
+          "line": 63,
+          "column": 6
+        },
+        "finish": {
+          "line": 63,
+          "column": 17
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "case w\nn : Nat\nh : n % 2 = 0\n⊢ Nat"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "instHDiv",
+        "HDiv.hDiv",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "OfNat.ofNat"
+      ],
+      "mentions": [
+        "exact",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-014",
+      "ordinal": 14,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2
+      ],
+      "tactic_name": "Lean.cdot",
+      "syntax_kind": "Lean.cdot",
+      "text": "· have parity_bridge : n % 2 = 0 := h\n  exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 4
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-015",
+      "ordinal": 15,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      "tactic_name": "Lean.cdotTk",
+      "syntax_kind": "Lean.cdotTk",
+      "text": "·",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 4
+        },
+        "finish": {
+          "line": 64,
+          "column": 5
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": []
+    },
+    {
+      "step_id": "step-016",
+      "ordinal": 16,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  have parity_bridge : n % 2 = 0 := h\n  exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "Nat.instMod",
+        "instHMod",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "OfNat.ofNat",
+        "Eq"
+      ],
+      "mentions": [
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-017",
+      "ordinal": 17,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  have parity_bridge : n % 2 = 0 := h\n  exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "Nat.instMod",
+        "instHMod",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "OfNat.ofNat",
+        "Eq"
+      ],
+      "mentions": [
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-018",
+      "ordinal": 18,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "syntax_kind": "Lean.Parser.Tactic.tacticHave__",
+      "text": "have parity_bridge : n % 2 = 0 := h",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [
+        "Nat.instMod",
+        "instHMod",
+        "instOfNatNat",
+        "HMod.hMod",
+        "Nat",
+        "OfNat.ofNat",
+        "Eq"
+      ],
+      "mentions": [
+        "have",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-019",
+      "ordinal": 19,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticRefine_lift_",
+      "syntax_kind": "Lean.Parser.Tactic.tacticRefine_lift_",
+      "text": "refine_lift\n  have parity_bridge : n % 2 = 0 := h;\n  ?_",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine_lift",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-020",
+      "ordinal": 20,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.focus",
+      "syntax_kind": "Lean.Parser.Tactic.focus",
+      "text": "focus\n  (refine\n      no_implicit_lambda%\n        (have parity_bridge : n % 2 = 0 := h;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "focus",
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-021",
+      "ordinal": 21,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "focus",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-022",
+      "ordinal": 22,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "(refine\n      no_implicit_lambda%\n        (have parity_bridge : n % 2 = 0 := h;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-023",
+      "ordinal": 23,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "(refine\n      no_implicit_lambda%\n        (have parity_bridge : n % 2 = 0 := h;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-024",
+      "ordinal": 24,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.paren",
+      "syntax_kind": "Lean.Parser.Tactic.paren",
+      "text": "(refine\n    no_implicit_lambda%\n      (have parity_bridge : n % 2 = 0 := h;\n      ?_);\n  rotate_right)",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-025",
+      "ordinal": 25,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "refine\n    no_implicit_lambda%\n      (have parity_bridge : n % 2 = 0 := h;\n      ?_);\n  rotate_right",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-026",
+      "ordinal": 26,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "refine\n    no_implicit_lambda%\n      (have parity_bridge : n % 2 = 0 := h;\n      ?_);\n  rotate_right",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-027",
+      "ordinal": 27,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "syntax_kind": "Lean.Parser.Tactic.refine",
+      "text": "refine\n  no_implicit_lambda%\n    (have parity_bridge : n % 2 = 0 := h;\n    ?_)",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "parity_bridge",
+        "n",
+        "h",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-028",
+      "ordinal": 28,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": null,
+      "syntax_kind": "«;»",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-029",
+      "ordinal": 29,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2
+      ],
+      "tactic_name": "Lean.Parser.Tactic.rotateRight",
+      "syntax_kind": "Lean.Parser.Tactic.rotateRight",
+      "text": "rotate_right",
+      "range": {
+        "start": {
+          "line": 64,
+          "column": 6
+        },
+        "finish": {
+          "line": 64,
+          "column": 41
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-030",
+      "ordinal": 30,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "syntax_kind": "Lean.Parser.Tactic.exact",
+      "text": "exact parity_bridge",
+      "range": {
+        "start": {
+          "line": 65,
+          "column": 6
+        },
+        "finish": {
+          "line": 65,
+          "column": 25
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "case h\nn : Nat\nh parity_bridge : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": "arm0",
+      "delivery_status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "exact",
+        "parity_bridge"
+      ]
+    },
+    {
+      "step_id": "step-031",
+      "ordinal": 31,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 66,
+          "column": 4
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm1",
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "exact",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-032",
+      "ordinal": 32,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 66,
+          "column": 4
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm1",
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "exact",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    },
+    {
+      "step_id": "step-033",
+      "ordinal": 33,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "syntax_kind": "Lean.Parser.Tactic.exact",
+      "text": "exact parity_bridge n h",
+      "range": {
+        "start": {
+          "line": 66,
+          "column": 4
+        },
+        "finish": {
+          "line": 66,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": "arm1",
+      "delivery_status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.parity_bridge"
+      ],
+      "mentions": [
+        "exact",
+        "parity_bridge",
+        "n",
+        "h"
+      ]
+    }
+  ],
+  "messages": []
+}

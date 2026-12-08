@@ -1,0 +1,32 @@
+{
+  "branch_id": "arm0",
+  "replay_command": "namespace TacticTraceDelivery\ntheorem __trace_replay_isEven_reverse_arm0 (n : Nat) (h : n % 2 = 0) : IsEven n := by\n  first\n  | refine ⟨?w, ?h⟩\n    · exact n / 2\n    · have parity_bridge : n % 2 = 0 := h\n      exact parity_bridge\nend TacticTraceDelivery\n",
+  "env": 1,
+  "replay_error_count": 1,
+  "failure": {
+    "message": "Type mismatch\n  parity_bridge\nhas type\n  n % 2 = 0\nbut is expected to have type\n  n = 2 * (n / 2)",
+    "pos": {
+      "line": 7,
+      "column": 6
+    },
+    "endPos": {
+      "line": 7,
+      "column": 25
+    }
+  },
+  "all_messages": [
+    {
+      "severity": "error",
+      "pos": {
+        "line": 7,
+        "column": 6
+      },
+      "endPos": {
+        "line": 7,
+        "column": 25
+      },
+      "data": "Type mismatch\n  parity_bridge\nhas type\n  n % 2 = 0\nbut is expected to have type\n  n = 2 * (n / 2)"
+    }
+  ],
+  "replay_tactic_count": 0
+}

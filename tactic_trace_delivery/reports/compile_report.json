@@ -1,0 +1,29 @@
+[
+  {
+    "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\BudgetStorm.lean",
+    "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe BudgetStorm.lean",
+    "returncode": 0,
+    "ok": true,
+    "duration_s": 1.184,
+    "stdout": "'TacticTraceDelivery.BudgetStorm.storm_demo' depends on axioms: [propext, Quot.sound]\n",
+    "stderr": ""
+  },
+  {
+    "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\Equivalence.lean",
+    "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe Equivalence.lean",
+    "returncode": 0,
+    "ok": true,
+    "duration_s": 0.989,
+    "stdout": "'TacticTraceDelivery.isEven_forward' depends on axioms: [propext, Quot.sound]\n'TacticTraceDelivery.isEven_reverse' depends on axioms: [propext, Quot.sound]\n'TacticTraceDelivery.isEven_iff_mod_two' depends on axioms: [propext, Quot.sound]\n",
+    "stderr": ""
+  },
+  {
+    "file": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74875-codex-attempt-006\\tactic_trace_delivery\\lean\\TraceSamples.lean",
+    "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe TraceSamples.lean",
+    "returncode": 0,
+    "ok": true,
+    "duration_s": 1.104,
+    "stdout": "'TacticTraceDelivery.TraceSamples.sample_rollback' depends on axioms: [propext]\n'TacticTraceDelivery.TraceSamples.sample_first_success' does not depend on any axioms\n",
+    "stderr": ""
+  }
+]

@@ -1,0 +1,2399 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "Equivalence",
+  "theorem": "parity_bridge",
+  "source_file": "Equivalence.lean",
+  "outcome": "direct",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": null,
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "tactic": "have hd : n = 2 * (n / 2) := by",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hd",
+        "n",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-010",
+      "ordinal": 10,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "split",
+      "goals_before_count": 1,
+      "goals_after_count": 2,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-011",
+      "ordinal": 11,
+      "tactic": "<failed to pretty print>",
+      "tactic_name": "null",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "unchanged",
+      "goals_before_count": 2,
+      "goals_after_count": 2,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "tactic": "<failed to pretty print>",
+      "tactic_name": "null",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-021",
+      "ordinal": 21,
+      "tactic": "have hdiv := Nat.div_add_mod n 2",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-030",
+      "ordinal": 30,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-033",
+      "ordinal": 33,
+      "tactic": "omega",
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "position": {
+        "start": {
+          "line": 39,
+          "column": 4
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Decidable.byContradiction",
+        "instDecidableEqNat",
+        "OfNat.ofNat",
+        "Eq",
+        "Not",
+        "instHMul"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-034",
+      "ordinal": 34,
+      "tactic": "exact ⟨n / 2, hd⟩",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 40,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "exact",
+        "n",
+        "hd"
+      ]
+    }
+  ],
+  "observed_failed_steps": [],
+  "branches": [],
+  "failed_attempts": [],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\Equivalence.raw.json",
+  "steps": [
+    {
+      "step_id": "step-001",
+      "ordinal": 1,
+      "node_path": [
+        7,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Term.byTactic",
+      "syntax_kind": "Lean.Parser.Term.byTactic",
+      "text": "by\n  have hd : n = 2 * (n / 2) := by\n    have hdiv := Nat.div_add_mod n 2\n    omega\n  exact ⟨n / 2, hd⟩",
+      "range": {
+        "start": {
+          "line": 36,
+          "column": 62
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "by",
+        "have",
+        "hd",
+        "n",
+        "hdiv",
+        "div_add_mod",
+        "omega",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-002",
+      "ordinal": 2,
+      "node_path": [
+        7,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "by",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 36,
+          "column": 62
+        },
+        "finish": {
+          "line": 36,
+          "column": 64
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-003",
+      "ordinal": 3,
+      "node_path": [
+        7,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  have hd : n = 2 * (n / 2) := by\n    have hdiv := Nat.div_add_mod n 2\n    omega\n  exact ⟨n / 2, hd⟩",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hd",
+        "n",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-004",
+      "ordinal": 4,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  have hd : n = 2 * (n / 2) := by\n    have hdiv := Nat.div_add_mod n 2\n    omega\n  exact ⟨n / 2, hd⟩",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hd",
+        "n",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega",
+        "exact"
+      ]
+    },
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "syntax_kind": "Lean.Parser.Tactic.tacticHave__",
+      "text": "have hd : n = 2 * (n / 2) := by\n  have hdiv := Nat.div_add_mod n 2\n  omega",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hd",
+        "n",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-006",
+      "ordinal": 6,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.focus",
+      "syntax_kind": "Lean.Parser.Tactic.focus",
+      "text": "focus\n  refine\n    no_implicit_lambda%\n      (have hd : n = 2 * (n / 2) := ?body✝;\n      ?_)\n  case body✝ =>\n    with_annotate_state\"by\"\n      ( have hdiv := Nat.div_add_mod n 2\n        omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "focus",
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_",
+        "case",
+        "with_annotate_state",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-007",
+      "ordinal": 7,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "focus",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-008",
+      "ordinal": 8,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  refine\n    no_implicit_lambda%\n      (have hd : n = 2 * (n / 2) := ?body✝;\n      ?_)\n  case body✝ =>\n    with_annotate_state\"by\"\n      ( have hdiv := Nat.div_add_mod n 2\n        omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_",
+        "case",
+        "with_annotate_state",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-009",
+      "ordinal": 9,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  refine\n    no_implicit_lambda%\n      (have hd : n = 2 * (n / 2) := ?body✝;\n      ?_)\n  case body✝ =>\n    with_annotate_state\"by\"\n      ( have hdiv := Nat.div_add_mod n 2\n        omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_",
+        "case",
+        "with_annotate_state",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-010",
+      "ordinal": 10,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "syntax_kind": "Lean.Parser.Tactic.refine",
+      "text": "refine\n  no_implicit_lambda%\n    (have hd : n = 2 * (n / 2) := ?body✝;\n    ?_)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "case body\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)",
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "split",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-011",
+      "ordinal": 11,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1
+      ],
+      "tactic_name": "null",
+      "syntax_kind": "null",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "case body\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)",
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "case body\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)",
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-012",
+      "ordinal": 12,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2
+      ],
+      "tactic_name": "Lean.Parser.Tactic.case",
+      "syntax_kind": "Lean.Parser.Tactic.case",
+      "text": "case body✝ =>\n  with_annotate_state\"by\"\n    ( have hdiv := Nat.div_add_mod n 2\n      omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "case body\nn : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)",
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "case",
+        "body",
+        "with_annotate_state",
+        "by",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0
+      ],
+      "tactic_name": "null",
+      "syntax_kind": "null",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-014",
+      "ordinal": 14,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "with_annotate_state\"by\"\n    ( have hdiv := Nat.div_add_mod n 2\n      omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "with_annotate_state",
+        "by",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-015",
+      "ordinal": 15,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "with_annotate_state\"by\"\n    ( have hdiv := Nat.div_add_mod n 2\n      omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "with_annotate_state",
+        "by",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-016",
+      "ordinal": 16,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.withAnnotateState",
+      "syntax_kind": "Lean.Parser.Tactic.withAnnotateState",
+      "text": "with_annotate_state\"by\"\n  ( have hdiv := Nat.div_add_mod n 2\n    omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "with_annotate_state",
+        "by",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-017",
+      "ordinal": 17,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "by",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-018",
+      "ordinal": 18,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.paren",
+      "syntax_kind": "Lean.Parser.Tactic.paren",
+      "text": "( have hdiv := Nat.div_add_mod n 2\n  omega)",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-019",
+      "ordinal": 19,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "  have hdiv := Nat.div_add_mod n 2\n  omega",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-020",
+      "ordinal": 20,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "  have hdiv := Nat.div_add_mod n 2\n  omega",
+      "range": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-021",
+      "ordinal": 21,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "syntax_kind": "Lean.Parser.Tactic.tacticHave__",
+      "text": "have hdiv := Nat.div_add_mod n 2",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-022",
+      "ordinal": 22,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticRefine_lift_",
+      "syntax_kind": "Lean.Parser.Tactic.tacticRefine_lift_",
+      "text": "refine_lift\n  have hdiv := Nat.div_add_mod n 2;\n  ?_",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine_lift",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-023",
+      "ordinal": 23,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.focus",
+      "syntax_kind": "Lean.Parser.Tactic.focus",
+      "text": "focus\n  (refine\n      no_implicit_lambda%\n        (have hdiv := Nat.div_add_mod n 2;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "focus",
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-024",
+      "ordinal": 24,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": null,
+      "syntax_kind": "focus",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-025",
+      "ordinal": 25,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "(refine\n      no_implicit_lambda%\n        (have hdiv := Nat.div_add_mod n 2;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-026",
+      "ordinal": 26,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "(refine\n      no_implicit_lambda%\n        (have hdiv := Nat.div_add_mod n 2;\n        ?_);\n    rotate_right)",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-027",
+      "ordinal": 27,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.paren",
+      "syntax_kind": "Lean.Parser.Tactic.paren",
+      "text": "(refine\n    no_implicit_lambda%\n      (have hdiv := Nat.div_add_mod n 2;\n      ?_);\n  rotate_right)",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-028",
+      "ordinal": 28,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq",
+      "text": "refine\n    no_implicit_lambda%\n      (have hdiv := Nat.div_add_mod n 2;\n      ?_);\n  rotate_right",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-029",
+      "ordinal": 29,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "syntax_kind": "Lean.Parser.Tactic.tacticSeq1Indented",
+      "text": "refine\n    no_implicit_lambda%\n      (have hdiv := Nat.div_add_mod n 2;\n      ?_);\n  rotate_right",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_",
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-030",
+      "ordinal": 30,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "syntax_kind": "Lean.Parser.Tactic.refine",
+      "text": "refine\n  no_implicit_lambda%\n    (have hdiv := Nat.div_add_mod n 2;\n    ?_)",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "advanced",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-031",
+      "ordinal": 31,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": null,
+      "syntax_kind": "«;»",
+      "text": "<failed to pretty print>",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-032",
+      "ordinal": 32,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2
+      ],
+      "tactic_name": "Lean.Parser.Tactic.rotateRight",
+      "syntax_kind": "Lean.Parser.Tactic.rotateRight",
+      "text": "rotate_right",
+      "range": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "is_structural": true,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goal_effect": "unchanged",
+      "state_advanced": false,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "rotate_right"
+      ]
+    },
+    {
+      "step_id": "step-033",
+      "ordinal": 33,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "syntax_kind": "Lean.Parser.Tactic.omega",
+      "text": "omega",
+      "range": {
+        "start": {
+          "line": 39,
+          "column": 4
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\nhdiv : 2 * (n / 2) + n % 2 = n\n⊢ n = 2 * (n / 2)"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Decidable.byContradiction",
+        "instDecidableEqNat",
+        "OfNat.ofNat",
+        "Eq",
+        "Not",
+        "instHMul"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-034",
+      "ordinal": 34,
+      "node_path": [
+        7,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "syntax_kind": "Lean.Parser.Tactic.exact",
+      "text": "exact ⟨n / 2, hd⟩",
+      "range": {
+        "start": {
+          "line": 40,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "is_structural": false,
+      "is_combinator": false,
+      "goals_before": [
+        "n : Nat\nh : n % 2 = 0\nhd : n = 2 * (n / 2)\n⊢ IsEven n"
+      ],
+      "goals_after": [],
+      "goal_effect": "closed",
+      "state_advanced": true,
+      "branch_id": null,
+      "delivery_status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "exact",
+        "n",
+        "hd"
+      ]
+    }
+  ],
+  "messages": []
+}

@@ -1,0 +1,32 @@
+{
+  "branch_id": "arm0",
+  "replay_command": "namespace TacticTraceDelivery.TraceSamples\ntheorem __trace_replay_sample_rollback_arm0 (n : Nat) (hcond : n % 2 = 1) : ParityCert n := by\n  first\n  | constructor\n    · close_mod_lt n\n    · exact gated_mod_cases n hcond\nend TacticTraceDelivery.TraceSamples\n",
+  "env": 3,
+  "replay_error_count": 1,
+  "failure": {
+    "message": "Application type mismatch: The argument\n  hcond\nhas type\n  n % 2 = 1\nbut is expected to have type\n  n % 2 = 0\nin the application\n  gated_mod_cases n hcond",
+    "pos": {
+      "line": 6,
+      "column": 30
+    },
+    "endPos": {
+      "line": 6,
+      "column": 35
+    }
+  },
+  "all_messages": [
+    {
+      "severity": "error",
+      "pos": {
+        "line": 6,
+        "column": 30
+      },
+      "endPos": {
+        "line": 6,
+        "column": 35
+      },
+      "data": "Application type mismatch: The argument\n  hcond\nhas type\n  n % 2 = 1\nbut is expected to have type\n  n % 2 = 0\nin the application\n  gated_mod_cases n hcond"
+    }
+  ],
+  "replay_tactic_count": 0
+}

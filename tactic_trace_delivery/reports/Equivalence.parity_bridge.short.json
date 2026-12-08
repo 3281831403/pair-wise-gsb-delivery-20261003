@@ -1,0 +1,336 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "Equivalence",
+  "theorem": "parity_bridge",
+  "source_file": "Equivalence.lean",
+  "outcome": "direct",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": null,
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [
+    {
+      "step_id": "step-005",
+      "ordinal": 5,
+      "tactic": "have hd : n = 2 * (n / 2) := by",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hd",
+        "n",
+        "by",
+        "hdiv",
+        "div_add_mod",
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-010",
+      "ordinal": 10,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "split",
+      "goals_before_count": 1,
+      "goals_after_count": 2,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hd",
+        "n",
+        "body",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-011",
+      "ordinal": 11,
+      "tactic": "<failed to pretty print>",
+      "tactic_name": "null",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 2
+        },
+        "finish": {
+          "line": 37,
+          "column": 6
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "unchanged",
+      "goals_before_count": 2,
+      "goals_after_count": 2,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "tactic": "<failed to pretty print>",
+      "tactic_name": "null",
+      "position": {
+        "start": {
+          "line": 37,
+          "column": 31
+        },
+        "finish": {
+          "line": 37,
+          "column": 33
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "step_id": "step-021",
+      "ordinal": 21,
+      "tactic": "have hdiv := Nat.div_add_mod n 2",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "Nat.div_add_mod",
+        "HDiv.hDiv",
+        "Nat.instMod",
+        "instHMod",
+        "instMulNat",
+        "instOfNatNat",
+        "instHAdd",
+        "HMod.hMod",
+        "HAdd.hAdd",
+        "Nat",
+        "Nat.instDiv",
+        "instAddNat",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-030",
+      "ordinal": 30,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 38,
+          "column": 4
+        },
+        "finish": {
+          "line": 38,
+          "column": 36
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hdiv",
+        "div_add_mod",
+        "n",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-033",
+      "ordinal": 33,
+      "tactic": "omega",
+      "tactic_name": "Lean.Parser.Tactic.omega",
+      "position": {
+        "start": {
+          "line": 39,
+          "column": 4
+        },
+        "finish": {
+          "line": 39,
+          "column": 9
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Decidable.byContradiction",
+        "instDecidableEqNat",
+        "OfNat.ofNat",
+        "Eq",
+        "Not",
+        "instHMul"
+      ],
+      "mentions": [
+        "omega"
+      ]
+    },
+    {
+      "step_id": "step-034",
+      "ordinal": 34,
+      "tactic": "exact ⟨n / 2, hd⟩",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 40,
+          "column": 2
+        },
+        "finish": {
+          "line": 40,
+          "column": 19
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": null,
+      "status": "committed",
+      "used_constants": [
+        "instHDiv",
+        "HMul.hMul",
+        "HDiv.hDiv",
+        "instMulNat",
+        "instOfNatNat",
+        "Nat",
+        "Nat.instDiv",
+        "Exists.intro",
+        "OfNat.ofNat",
+        "Eq",
+        "instHMul"
+      ],
+      "mentions": [
+        "exact",
+        "n",
+        "hd"
+      ]
+    }
+  ],
+  "observed_failed_steps": [],
+  "branches": [],
+  "failed_attempts": [],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\Equivalence.raw.json"
+}

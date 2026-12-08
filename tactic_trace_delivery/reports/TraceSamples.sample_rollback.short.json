@@ -1,0 +1,611 @@
+{
+  "schema": "gsb.tactic-trace-short/v1",
+  "sample_id": "TraceSamples",
+  "theorem": "sample_rollback",
+  "source_file": "TraceSamples.lean",
+  "outcome": "rollback",
+  "command_valid": true,
+  "compile_ok": true,
+  "committed_branch_id": "arm1",
+  "trace_budget": null,
+  "truncated": false,
+  "omissions": [],
+  "committed_steps": [
+    {
+      "step_id": "step-043",
+      "ordinal": 43,
+      "tactic": "exact parity_cert_all n",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 57,
+          "column": 4
+        },
+        "finish": {
+          "line": 57,
+          "column": 27
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm1",
+      "status": "committed",
+      "used_constants": [
+        "TacticTraceDelivery.TraceSamples.parity_cert_all"
+      ],
+      "mentions": [
+        "exact",
+        "parity_cert_all",
+        "n"
+      ]
+    }
+  ],
+  "observed_failed_steps": [
+    {
+      "step_id": "step-008",
+      "ordinal": 8,
+      "tactic": "constructor",
+      "tactic_name": "Lean.Parser.Tactic.constructor",
+      "position": {
+        "start": {
+          "line": 54,
+          "column": 4
+        },
+        "finish": {
+          "line": 54,
+          "column": 15
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "split",
+      "goals_before_count": 1,
+      "goals_after_count": 2,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [
+        "TacticTraceDelivery.TraceSamples.ParityCert.mk"
+      ],
+      "mentions": [
+        "constructor"
+      ]
+    },
+    {
+      "step_id": "step-013",
+      "ordinal": 13,
+      "tactic": "close_mod_lt n",
+      "tactic_name": "TacticTraceDelivery.TraceSamples.tacticClose_mod_lt_",
+      "position": {
+        "start": {
+          "line": 55,
+          "column": 6
+        },
+        "finish": {
+          "line": 55,
+          "column": 20
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [
+        "of_decide_eq_true",
+        "id",
+        "Nat.instMod",
+        "instHMod",
+        "instOfNatNat",
+        "Nat.mod_lt",
+        "Bool.true",
+        "HMod.hMod",
+        "Nat",
+        "LT.lt",
+        "Bool",
+        "Nat.decLt",
+        "Eq.refl",
+        "instLTNat",
+        "OfNat.ofNat",
+        "Decidable.decide",
+        "Eq"
+      ],
+      "mentions": [
+        "close_mod_lt",
+        "n"
+      ]
+    },
+    {
+      "step_id": "step-017",
+      "ordinal": 17,
+      "tactic": "have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide)",
+      "tactic_name": "Lean.Parser.Tactic.tacticHave__",
+      "position": {
+        "start": {
+          "line": 55,
+          "column": 6
+        },
+        "finish": {
+          "line": 55,
+          "column": 20
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "have",
+        "hmod",
+        "n",
+        "mod_lt",
+        "by",
+        "decide"
+      ]
+    },
+    {
+      "step_id": "step-026",
+      "ordinal": 26,
+      "tactic": "refine",
+      "tactic_name": "Lean.Parser.Tactic.refine",
+      "position": {
+        "start": {
+          "line": 55,
+          "column": 6
+        },
+        "finish": {
+          "line": 55,
+          "column": 20
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "advanced",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "refine",
+        "no_implicit_lambda",
+        "have",
+        "hmod",
+        "n",
+        "mod_lt",
+        "by",
+        "decide",
+        "_"
+      ]
+    },
+    {
+      "step_id": "step-031",
+      "ordinal": 31,
+      "tactic": "decide",
+      "tactic_name": "Lean.Parser.Tactic.decide",
+      "position": {
+        "start": {
+          "line": 55,
+          "column": 6
+        },
+        "finish": {
+          "line": 55,
+          "column": 20
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "decide"
+      ]
+    },
+    {
+      "step_id": "step-035",
+      "ordinal": 35,
+      "tactic": "exact hmod✝",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 55,
+          "column": 6
+        },
+        "finish": {
+          "line": 55,
+          "column": 20
+        },
+        "synthetic": true
+      },
+      "position_kind": "synthetic",
+      "macro_generated": true,
+      "goal_effect": "closed",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "exact",
+        "hmod"
+      ]
+    },
+    {
+      "step_id": "step-040",
+      "ordinal": 40,
+      "tactic": "exact gated_mod_cases n hcond",
+      "tactic_name": "Lean.Parser.Tactic.exact",
+      "position": {
+        "start": {
+          "line": 56,
+          "column": 6
+        },
+        "finish": {
+          "line": 56,
+          "column": 35
+        },
+        "synthetic": false
+      },
+      "position_kind": "original",
+      "macro_generated": false,
+      "goal_effect": "unchanged",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "branch_id": "arm0",
+      "status": "failed_attempt",
+      "used_constants": [],
+      "mentions": [
+        "exact",
+        "gated_mod_cases",
+        "n",
+        "hcond"
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "outcome": "aborted",
+      "evaluated": true,
+      "tactic": "constructor",
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "closed": false,
+      "substantive_step_count": 7,
+      "fact_names": [
+        "constructor",
+        "close_mod_lt",
+        "n",
+        "exact",
+        "gated_mod_cases",
+        "hcond",
+        "have",
+        "hmod",
+        "mod_lt",
+        "by",
+        "decide",
+        "refine_lift",
+        "_",
+        "focus",
+        "refine",
+        "no_implicit_lambda",
+        "rotate_right",
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ]
+    },
+    {
+      "branch_id": "arm1",
+      "arm_index": 1,
+      "outcome": "committed",
+      "evaluated": true,
+      "tactic": "exact parity_cert_all n",
+      "goals_before_count": 1,
+      "goals_after_count": 0,
+      "closed": true,
+      "substantive_step_count": 1,
+      "fact_names": [
+        "exact",
+        "parity_cert_all",
+        "n"
+      ]
+    }
+  ],
+  "failed_attempts": [
+    {
+      "branch_id": "arm0",
+      "arm_index": 0,
+      "tactic": "constructor",
+      "source_range": {
+        "start": {
+          "line": 54,
+          "column": 2
+        },
+        "finish": {
+          "line": 56,
+          "column": 0
+        },
+        "synthetic": false
+      },
+      "evaluated": true,
+      "goals_before_count": 1,
+      "goals_after_count": 1,
+      "goal_progression": [
+        {
+          "step_id": "step-006",
+          "tactic": "  constructor",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-007",
+          "tactic": "  constructor",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-008",
+          "tactic": "constructor",
+          "goals_before": 1,
+          "goals_after": 2,
+          "effect": "split"
+        },
+        {
+          "step_id": "step-009",
+          "tactic": "· close_mod_lt n",
+          "goals_before": 2,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-010",
+          "tactic": "·",
+          "goals_before": 2,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-011",
+          "tactic": "close_mod_lt n",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-012",
+          "tactic": "close_mod_lt n",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-013",
+          "tactic": "close_mod_lt n",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-014",
+          "tactic": "(have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide); exact hmod✝)",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-015",
+          "tactic": "have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide); exact hmod✝",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-016",
+          "tactic": "have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide); exact hmod✝",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-017",
+          "tactic": "have hmod✝ : n % 2 < 2 := Nat.mod_lt✝ n (by decide)",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-018",
+          "tactic": "refine_lift",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-019",
+          "tactic": "focus",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-021",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-022",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-023",
+          "tactic": "(refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-024",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-025",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-026",
+          "tactic": "refine",
+          "goals_before": 1,
+          "goals_after": 1,
+          "effect": "advanced"
+        },
+        {
+          "step_id": "step-027",
+          "tactic": "by decide",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-028",
+          "tactic": "<failed to pretty print>",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-029",
+          "tactic": "decide",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-030",
+          "tactic": "decide",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-031",
+          "tactic": "decide",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        },
+        {
+          "step_id": "step-035",
+          "tactic": "exact hmod✝",
+          "goals_before": 1,
+          "goals_after": 0,
+          "effect": "closed"
+        }
+      ],
+      "substantive_step_count": 7,
+      "fact_names": [
+        "constructor",
+        "close_mod_lt",
+        "n",
+        "exact",
+        "gated_mod_cases",
+        "hcond",
+        "have",
+        "hmod",
+        "mod_lt",
+        "by",
+        "decide",
+        "refine_lift",
+        "_",
+        "focus",
+        "refine",
+        "no_implicit_lambda",
+        "rotate_right",
+        "failed",
+        "to",
+        "pretty",
+        "print"
+      ],
+      "failure": {
+        "message": "Application type mismatch: The argument\n  hcond\nhas type\n  n % 2 = 1\nbut is expected to have type\n  n % 2 = 0\nin the application\n  gated_mod_cases n hcond",
+        "pos": {
+          "line": 6,
+          "column": 30
+        },
+        "endPos": {
+          "line": 6,
+          "column": 35
+        }
+      },
+      "replay": {
+        "branch_id": "arm0",
+        "replay_command": "namespace TacticTraceDelivery.TraceSamples\ntheorem __trace_replay_sample_rollback_arm0 (n : Nat) (hcond : n % 2 = 1) : ParityCert n := by\n  first\n  | constructor\n    · close_mod_lt n\n    · exact gated_mod_cases n hcond\nend TacticTraceDelivery.TraceSamples\n",
+        "env": 3,
+        "replay_error_count": 1,
+        "failure": {
+          "message": "Application type mismatch: The argument\n  hcond\nhas type\n  n % 2 = 1\nbut is expected to have type\n  n % 2 = 0\nin the application\n  gated_mod_cases n hcond",
+          "pos": {
+            "line": 6,
+            "column": 30
+          },
+          "endPos": {
+            "line": 6,
+            "column": 35
+          }
+        },
+        "all_messages": [
+          {
+            "severity": "error",
+            "pos": {
+              "line": 6,
+              "column": 30
+            },
+            "endPos": {
+              "line": 6,
+              "column": 35
+            },
+            "data": "Application type mismatch: The argument\n  hcond\nhas type\n  n % 2 = 1\nbut is expected to have type\n  n % 2 = 0\nin the application\n  gated_mod_cases n hcond"
+          }
+        ],
+        "replay_tactic_count": 0
+      },
+      "detail": "call TraceReport.get_failed_attempt(branch_id) or inspect raw archive reports\\raw\\TraceSamples.raw.json"
+    }
+  ],
+  "same_name_resolutions": [],
+  "notes": [],
+  "raw_archive": "reports\\raw\\TraceSamples.raw.json"
+}
