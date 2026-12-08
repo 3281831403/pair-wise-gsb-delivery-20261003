@@ -225,6 +225,64 @@ with ProofFile(os.path.join(os.getcwd(), "examples/readme.v")) as proof_file:
             print("Proof attempt not valid.")
 ```
 
+### Proof Closing Contracts and Reduction Inspection
+
+Closing a proof with `Qed` performs a *logical closure*: the declaration is
+opaque afterwards, so its name stays usable at the type level but a
+downstream `Compute` cannot reduce its witness. Closing with `Defined`
+*preserves reducibility*, so downstream proofs can observe a concrete
+computed witness. `ProofFile` exposes this distinction explicitly:
+
+```py
+from coqpyt.coq.contracts import ProofContract
+
+with ProofFile("selector.v") as pf:
+    pf.run()
+    # Logical closure (Qed, default): the witness is sealed.
+    logical = pf.close_proof(name="selector", contract=ProofContract.LOGICAL,
+                              script="simpl.\nreflexivity.")
+    # Reducibility-preserving closure (Defined): the witness computes.
+    reducible = pf.close_proof(name="selector", contract=ProofContract.REDUCIBLE,
+                               script="simpl.\nreflexivity.")
+
+# Append the next short proof / downstream declaration through the usual
+# step flow, then check a contract-marked target against the producer ending.
+check = pf.check_target_contract(
+    "computed_witness", producer="selector",
+    required=ProofContract.REDUCIBLE, expected="6",
+)
+```
+
+A complete, runnable scenario with a computable selector, six completion
+scripts (direct, `Ltac` abbreviation and nested lemma; each `Qed`/`Defined`),
+a computation-dependent downstream target and a type-only control lives in
+`coqpyt/tests/resources/selector_contract/`. The standalone verifier runs
+both the CoqPyt/coq-lsp path and an independent `coqc` check:
+
+```bash
+python examples/selector_contract/verify_contracts.py --backend coqc
+python examples/selector_contract/verify_contracts.py --backend lsp
+```
+
+For a sequence of independent small functions, `ReductionInspector` checks
+the reduction result of each selected declaration through one reused probe
+document; per-query cost is limited to one incremental `Compute` command
+and is independent of other declarations' proof bodies. Budget exhaustion is
+reported as `ReductionStatus.BUDGET_EXCEEDED`:
+
+```py
+from coqpyt.coq.reduction import ReductionInspector
+
+with ReductionInspector("reduction_batch.v") as inspector:
+    report = inspector.compute_many([("small_f3", "42"), "small_f7"])
+    for result in report.results:
+        print(result.name, result.status.value, result.value)
+```
+
+The automated coverage is in `coqpyt/tests/test_selector_contract.py`
+(pure logic tests run everywhere; the coq-lsp end-to-end tests skip when
+`coq-lsp` is not on `PATH`).
+
 ## Tests
 
 To run the core tests for CoqPyt go to the folder ``coqpyt`` and run:

@@ -5,8 +5,9 @@ import tempfile
 import shutil
 import pickle
 import uuid
+import time
 from functools import lru_cache
-from typing import Optional, Tuple, Union, List, Dict
+from typing import Optional, Tuple, Union, List, Dict, Sequence
 
 from coqpyt.lsp.structs import (
     TextDocumentItem,
@@ -23,6 +24,22 @@ from coqpyt.coq.exceptions import *
 from coqpyt.coq.changes import *
 from coqpyt.coq.context import FileContext
 from coqpyt.coq.base_file import CoqFile
+from coqpyt.coq.contracts import (
+    BatchReductionReport,
+    ClosureKind,
+    ProofContract,
+    ProofEndResult,
+    ReductionResult,
+    ReductionStatus,
+    TargetContractCheck,
+    contract_from_closure,
+    contract_matches,
+    closure_kind_from_text,
+    extract_declared_name,
+    parse_contract_markers,
+    split_vernac_commands,
+)
+from coqpyt.coq.reduction import run_compute_query, result_has_concrete_value
 
 
 class _AuxFile(object):
@@ -991,6 +1008,443 @@ class ProofFile(CoqFile):
                 offset += 1
 
         self.change_steps(changes)
+
+    # ------------------------------------------------------------------
+    # Contract-aware proof closing and targeted reduction inspection
+    # ------------------------------------------------------------------
+
+    def _proof_display_name(self, proof: ProofTerm) -> str:
+        declared = extract_declared_name(proof.step.text) or extract_declared_name(
+            proof.text
+        )
+        if declared is None:
+            return (proof.text or "<proof>").strip()[:80]
+        module = ".".join(proof.module or [])
+        return f"{module}.{declared}" if module else declared
+
+    def _proof_matches_name(self, proof: ProofTerm, name: str) -> bool:
+        if not name:
+            return True
+        declared = extract_declared_name(proof.step.text) or extract_declared_name(
+            proof.text
+        )
+        if declared == name:
+            return True
+        module = ".".join(proof.module or [])
+        return bool(module and f"{module}.{declared}" == name)
+
+    def find_proof(
+        self,
+        name: Optional[str] = None,
+        proof: Optional[ProofTerm] = None,
+        *,
+        open_only: bool = False,
+    ) -> ProofTerm:
+        """Locate a proof by object reference or declared name.
+
+        Args:
+            name: Declared name (optionally module-qualified) of the proof.
+            proof: An existing :class:`ProofTerm` (returned as-is).
+            open_only: When True, only currently open proofs are considered.
+                When False, closed proofs are searched as well.
+
+        Returns:
+            The matching :class:`ProofTerm`.
+
+        Raises:
+            ProofClosureError: If no matching proof exists.
+        """
+        if proof is not None:
+            return proof
+        candidates = list(self.open_proofs)
+        if not open_only:
+            candidates.extend(self.proofs)
+        if name is None:
+            if not self.open_proofs:
+                raise ProofClosureError("There is no open proof to close.")
+            return self.open_proofs[-1]
+        for candidate in candidates:
+            if self._proof_matches_name(candidate, name):
+                return candidate
+        raise ProofClosureError(
+            f"No proof named {name!r} in the current state of {self.path}.",
+            name=name,
+        )
+
+    def get_proof_contract(
+        self,
+        proof: Optional[ProofTerm] = None,
+        name: Optional[str] = None,
+    ) -> Optional[ProofContract]:
+        """Return the closing contract of a closed proof.
+
+        ``Qed`` maps to :attr:`ProofContract.LOGICAL` and ``Defined`` maps
+        to :attr:`ProofContract.REDUCIBLE`; ``Admitted``/``Abort``/unknown
+        return ``None``.
+        """
+        target = self.find_proof(name=name, proof=proof, open_only=False)
+        end_text = target.steps[-1].step.text if target.steps else target.text
+        return contract_from_closure(closure_kind_from_text(end_text))
+
+    def append_script(self, text: str) -> List[Step]:
+        """Append a multi-command Coq script at the end of the file and run
+        every command through the original step-by-step execution flow.
+
+        This is the backward-compatible interaction path: each vernac
+        command is added with :meth:`add_step` and executed with
+        :meth:`exec`, so proof tracking, goals and context update exactly
+        as in the default flow.  It is used to consume a closed result
+        with a following short proof or to append downstream declarations.
+
+        Args:
+            text: A script containing one or more Coq commands.
+
+        Returns:
+            The steps executed for the appended commands.
+        """
+        executed: List[Step] = []
+        for command in split_vernac_commands(text):
+            last_index = len(self.steps) - 1
+            self.add_step(last_index, "\n" + command)
+            if self.steps_taken < len(self.steps):
+                executed.extend(self.exec(1))
+        return executed
+
+    def _build_end_result(
+        self,
+        target: ProofTerm,
+        requested: Optional[ProofContract],
+    ) -> ProofEndResult:
+        end_text = target.steps[-1].step.text if target.steps else target.text
+        kind = closure_kind_from_text(end_text)
+        observed = contract_from_closure(kind)
+        if requested is None:
+            requested = observed
+            accepted = observed is not None
+        else:
+            accepted = contract_matches(requested, observed, strict=True)
+        return ProofEndResult(
+            name=self._proof_display_name(target),
+            requested=requested,
+            closure=kind,
+            observed=observed,
+            accepted=accepted,
+            text=(end_text or "").strip(),
+        )
+
+    def close_proof(
+        self,
+        proof: Optional[ProofTerm] = None,
+        name: Optional[str] = None,
+        contract: Union[ProofContract, str] = ProofContract.LOGICAL,
+        *,
+        script: Optional[str] = None,
+        ending: Optional[str] = None,
+        enforce: bool = False,
+    ) -> ProofEndResult:
+        """End the named open proof with an explicit closing contract.
+
+        This is the contract-aware interaction entry: the caller chooses
+        whether the segment is *logically closed* (``Qed``, opaque) or
+        closed while *preserving reducibility* (``Defined``, transparent).
+        The conclusion is attributed to the named declaration's current
+        proof state.
+
+        Args:
+            proof: The open :class:`ProofTerm` to close (optional).
+            name: Declared name of the proof to close when ``proof`` is not
+                given.  Defaults to the last open proof.
+            contract: :class:`ProofContract.LOGICAL` (``Qed``, default) or
+                :class:`ProofContract.REDUCIBLE` (``Defined``); strings such
+                as ``"qed"``/``"defined"`` are accepted.
+            script: Optional tactic script (without a terminator) appended
+                before the closing command.  Multiple commands are split
+                automatically; abbreviations (``Ltac`` calls) and
+                applications of nested helper lemmas are handled by the
+                normal step machinery.
+            ending: Explicit terminator text (for example ``"Defined."``).
+                When given it must agree with ``contract``.
+            enforce: If True, raise :class:`ContractMismatchError` when the
+                observed ending does not satisfy the requested contract.
+
+        Returns:
+            A :class:`ProofEndResult` describing the requested contract, the
+            terminator actually found and whether they agree.
+        """
+        target = self.find_proof(name=name, proof=proof, open_only=True)
+        requested = ProofContract.coerce(contract)
+
+        if ending is not None:
+            terminator = ending.strip()
+            if not terminator.endswith("."):
+                terminator += "."
+            ending_contract = contract_from_closure(closure_kind_from_text(terminator))
+            if ending_contract is not None and ending_contract != requested:
+                raise ContractMismatchError(
+                    requested,
+                    ending_contract,
+                    name=self._proof_display_name(target),
+                    reason=(
+                        f"Explicit ending {terminator!r} implements "
+                        f"{ending_contract.value}, not {requested.value}"
+                    ),
+                )
+            if ending_contract is not None:
+                requested = ending_contract
+        else:
+            terminator = requested.terminator
+
+        completion = ""
+        if script:
+            completion = script.strip() + "\n"
+        completion += terminator
+        self.append_script(completion)
+
+        result = self._build_end_result(target, requested)
+        if enforce and not result.accepted:
+            raise ContractMismatchError(
+                requested,
+                result.observed,
+                name=result.name,
+                reason=(
+                    f"Proof {result.name!r} ended with {result.closure.value} "
+                    f"({result.observed.value if result.observed else 'unknown'}), "
+                    f"but the requested contract was {requested.value}"
+                ),
+            )
+        return result
+
+    def complete_proof_script(
+        self,
+        proof: Optional[ProofTerm] = None,
+        name: Optional[str] = None,
+        script: str = "",
+        *,
+        require_contract: Optional[Union[ProofContract, str]] = None,
+        enforce: bool = True,
+    ) -> ProofEndResult:
+        """Append a *complete* completion script (including its own
+        ``Qed``/``Defined`` terminator) to an open proof and report the
+        closing contract actually used.
+
+        This supports the two candidate completion scripts (direct tactics,
+        ``Ltac`` abbreviations or nested small lemmas) without requiring
+        the caller to choose the terminator beforehand.  When
+        ``require_contract`` is given and ``enforce`` is True (the
+        default), a script ending with the wrong contract raises
+        :class:`ContractMismatchError` after the segment has been checked.
+        """
+        target = self.find_proof(name=name, proof=proof, open_only=True)
+        commands = split_vernac_commands(script)
+        if not commands:
+            raise ProofClosureError(
+                "Cannot complete a proof with an empty script.",
+                name=self._proof_display_name(target),
+            )
+        self.append_script(script)
+
+        required = (
+            ProofContract.coerce(require_contract)
+            if require_contract is not None
+            else None
+        )
+        result = self._build_end_result(target, required)
+        if require_contract is not None and enforce and not result.accepted:
+            raise ContractMismatchError(
+                required,
+                result.observed,
+                name=result.name,
+                reason=(
+                    f"Completion script for {result.name!r} ends with "
+                    f"{result.closure.value} "
+                    f"({result.observed.value if result.observed else 'unknown'}), "
+                    f"but the target requires {required.value}"
+                ),
+            )
+        return result
+
+    def contract_markers(self, text: Optional[str] = None) -> Dict[str, ProofContract]:
+        """Parse ``@coqpyt-contract`` markers from the file (or given text)."""
+        if text is None:
+            with open(self._path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+        return parse_contract_markers(text)
+
+    def _rebuild_aux_file(self) -> None:
+        """Rebuild the shadow query document after a budget/session failure."""
+        try:
+            self.__aux_file.close()
+        except Exception:  # pragma: no cover - cleanup best effort
+            pass
+        aux_file = _AuxFile(
+            self.path,
+            timeout=self.timeout,
+            coq_lsp_options=self.__coq_lsp_options,
+            workspace=self.workspace,
+        )
+        with open(self._path, "r", encoding="utf-8") as handle:
+            aux_file.write(handle.read())
+        aux_file.didOpen()
+        self.__aux_file = aux_file
+
+    def compute(
+        self,
+        term: str,
+        *,
+        budget: Optional[float] = None,
+        expected: Optional[str] = None,
+        stuck_names: Optional[List[str]] = None,
+    ) -> ReductionResult:
+        """Check the reduction result of one declaration/term in the
+        current proof-file state using a targeted ``Compute`` query.
+
+        The query runs against the ProofFile shadow document (which mirrors
+        the executed steps), so it sees proofs just closed through
+        :meth:`close_proof` and downstream declarations appended with
+        :meth:`append_script`.  A Coq/LSP budget exhaustion is returned as
+        :attr:`ReductionStatus.BUDGET_EXCEEDED`; the shadow session is
+        rebuilt afterwards so the ProofFile remains usable.
+        """
+        result = run_compute_query(
+            self.__aux_file,
+            term,
+            budget=budget,
+            expected=expected,
+            stuck_names=stuck_names,
+        )
+        if result.status in (
+            ReductionStatus.BUDGET_EXCEEDED,
+            ReductionStatus.UNAVAILABLE,
+        ):
+            try:
+                self._rebuild_aux_file()
+            except Exception:  # pragma: no cover - recovery best effort
+                pass
+        return result
+
+    def compute_many(
+        self,
+        terms: Sequence[Union[str, Tuple[str, Optional[str]]]],
+        *,
+        budget: Optional[float] = None,
+    ) -> BatchReductionReport:
+        """Check reduction results for several selected declarations in
+        sequence, reusing the same shadow session."""
+        started = time.perf_counter()
+        results: List[ReductionResult] = []
+        for request in terms:
+            if isinstance(request, tuple):
+                term, expected = request
+                results.append(
+                    self.compute(term, budget=budget, expected=expected)
+                )
+            else:
+                results.append(self.compute(request, budget=budget))
+        return BatchReductionReport(
+            results=results, elapsed=time.perf_counter() - started
+        )
+
+    def check_target_contract(
+        self,
+        target: str,
+        producer: Optional[str] = None,
+        *,
+        required: Optional[Union[ProofContract, str]] = None,
+        expected: Optional[str] = None,
+        budget: Optional[float] = None,
+        strict: bool = True,
+        check_reduction: bool = True,
+        stuck_names: Optional[List[str]] = None,
+        raise_on_mismatch: bool = False,
+    ) -> TargetContractCheck:
+        """Verify that a downstream target accepts the producer's ending.
+
+        The required contract is taken from a
+        ``(* @coqpyt-contract: ... *)`` marker above ``target`` unless
+        ``required`` is given explicitly.  When ``producer`` is supplied
+        its observed closing contract is compared with the requirement,
+        and (for reducible targets) the target's reduction is observed to
+        confirm the concrete witness.
+
+        Returns a :class:`TargetContractCheck`; with
+        ``raise_on_mismatch=True`` a rejected target raises
+        :class:`ContractMismatchError`.
+        """
+        markers = self.contract_markers()
+        marker_source = None
+        if required is None:
+            required_contract = markers.get(target)
+            if required_contract is not None:
+                marker_source = "coqpyt-contract marker"
+        else:
+            required_contract = ProofContract.coerce(required)
+        if required_contract is None:
+            raise ProofClosureError(
+                f"Target {target!r} declares no contract marker and no "
+                f"required contract was supplied.",
+                name=target,
+            )
+
+        proof_result: Optional[ProofEndResult] = None
+        observed: Optional[ProofContract] = None
+        if producer is not None:
+            proof = self.find_proof(name=producer, open_only=False)
+            end_text = proof.steps[-1].step.text if proof.steps else proof.text
+            kind = closure_kind_from_text(end_text)
+            observed = contract_from_closure(kind)
+            proof_result = ProofEndResult(
+                name=self._proof_display_name(proof),
+                requested=required_contract,
+                closure=kind,
+                observed=observed,
+                accepted=contract_matches(required_contract, observed, strict=strict),
+            )
+
+        reduction: Optional[ReductionResult] = None
+        reasons: List[str] = []
+        if observed is not None and not contract_matches(
+            required_contract, observed, strict=strict
+        ):
+            reasons.append(
+                f"producer {proof_result.name if proof_result else producer} "
+                f"ended with {observed.value}, required {required_contract.value}"
+            )
+
+        if check_reduction:
+            reduction = self.compute(
+                target,
+                budget=budget,
+                expected=expected,
+                stuck_names=stuck_names or ([producer] if producer else None),
+            )
+            if required_contract is ProofContract.REDUCIBLE:
+                if reduction.status is ReductionStatus.BUDGET_EXCEEDED:
+                    reasons.append("reduction exceeded the Coq budget")
+                elif not result_has_concrete_value(reduction):
+                    reasons.append(
+                        f"target did not compute a concrete witness "
+                        f"(status={reduction.status.value}, value={reduction.value!r})"
+                    )
+
+        accepted = not reasons
+        check = TargetContractCheck(
+            target=target,
+            required=required_contract,
+            accepted=accepted,
+            reason=(
+                "; ".join(reasons)
+                if reasons
+                else "closing contract and reduction observation agree"
+            ),
+            marker_source=marker_source,
+            proof=proof_result,
+            reduction=reduction,
+        )
+        if raise_on_mismatch and not accepted:
+            raise ContractMismatchError(
+                required_contract, observed, name=target, reason=check.reason
+            )
+        return check
 
     def add_step(self, previous_step_index: int, step_text: str):
         # We need to calculate this here because the _add_step
