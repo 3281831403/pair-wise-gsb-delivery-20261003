@@ -4,8 +4,10 @@
 import re
 import logging
 from abc import ABC, abstractmethod
+from collections import deque
+from dataclasses import dataclass
 from enum import Enum
-from typing import Generator, Iterator, List, Tuple, Optional
+from typing import Generator, Iterator, List, Optional, Tuple
 
 from volatility3.framework import (
     class_subclasses,
@@ -19,6 +21,13 @@ from volatility3.framework.objects import utility
 
 vollog = logging.getLogger(__name__)
 
+GAP_SIZE = 0x1000
+
+
+def format_gap(start: int, end: int) -> str:
+    """Formats an unreadable address range in a way that is obvious in output."""
+    return f"<GAP:unreadable 0x{start:x}-0x{end:x}>"
+
 
 class DescStateEnum(Enum):
     desc_miss = -1  # ID mismatch (pseudo state)
@@ -26,6 +35,197 @@ class DescStateEnum(Enum):
     desc_committed = 0x1  # committed by writer, could get reopened
     desc_finalized = 0x2  # committed, no further modification allowed
     desc_reusable = 0x3  # free, not yet used by any writer
+
+
+@dataclass
+class TextResult:
+    """The decoded text and any address ranges that could not be read."""
+
+    text: str
+    complete: bool
+    gaps: Tuple[Tuple[int, int], ...] = ()
+
+
+@dataclass
+class KmsgRecord:
+    """A single kernel log message plus the metadata needed to prove its order."""
+
+    facility: str
+    level: str
+    timestamp: str
+    caller: Optional[str]
+    line: str
+    seq: Optional[int] = None
+    descriptor_id: Optional[int] = None
+    state: str = "confirmed"
+    status: str = "confirmed"
+    gaps: Tuple[Tuple[int, int], ...] = ()
+
+    def as_legacy_tuple(self) -> Tuple[str, str, str, Optional[str], str]:
+        return self.facility, self.level, self.timestamp, self.caller, self.line
+
+
+def decode_state_var(counter: int, bits: int) -> Tuple[int, DescStateEnum]:
+    """Decode an ``atomic_long_t`` descriptor state into its ID and state.
+
+    The low bits hold the descriptor ID, whilst the top two bits hold the
+    descriptor state.  Masking is explicit because Python integers do not wrap
+    at the width of the guest's ``unsigned long``.
+    """
+
+    counter &= (1 << bits) - 1
+    flags_shift = bits - 2
+    state = DescStateEnum((counter >> flags_shift) & 3)
+    id_mask = ((1 << bits) - 1) ^ (3 << flags_shift)
+    return counter & id_mask, state
+
+
+def _read_byte_range(layer, addr: int, length: int) -> TextResult:
+    """Read a range without discarding readable bytes around unreadable pages."""
+
+    if length <= 0:
+        return TextResult("", True, ())
+
+    pieces: List[Tuple[int, bytes]] = []
+    gaps: List[Tuple[int, int]] = []
+    end = addr + length
+
+    def read_valid(start: int, size: int) -> None:
+        try:
+            pieces.append((start, layer.read(start, size)))
+        except exceptions.InvalidAddressException:
+            gaps.append((start, start + size))
+
+    def walk(start: int, size: int) -> None:
+        if size <= 0:
+            return
+
+        try:
+            valid = layer.is_valid(start, size)
+        except exceptions.InvalidAddressException:
+            valid = False
+
+        if valid:
+            read_valid(start, size)
+            return
+
+        if size <= 8:
+            for byte in range(start, start + size):
+                try:
+                    byte_valid = layer.is_valid(byte, 1)
+                except exceptions.InvalidAddressException:
+                    byte_valid = False
+                if byte_valid:
+                    read_valid(byte, 1)
+                else:
+                    gaps.append((byte, byte + 1))
+            return
+
+        # A missing page normally fails all probes.  Avoid recursively splitting it
+        # down to individual bytes just to discover that the entire page is absent.
+        if size >= GAP_SIZE // 4:
+            probes = [start + (size - 1) * index // 8 for index in range(9)]
+            probe_valid = False
+            for probe in probes:
+                try:
+                    if layer.is_valid(probe, 1):
+                        probe_valid = True
+                        break
+                except exceptions.InvalidAddressException:
+                    pass
+            if not probe_valid:
+                gaps.append((start, start + size))
+                return
+
+        midpoint = start + size // 2
+        walk(start, midpoint - start)
+        walk(midpoint, start + size - midpoint)
+
+    walk(addr, length)
+
+    merged_gaps: List[Tuple[int, int]] = []
+    for start, stop in sorted(gaps):
+        if merged_gaps and start <= merged_gaps[-1][1]:
+            merged_gaps[-1] = (merged_gaps[-1][0], max(merged_gaps[-1][1], stop))
+        else:
+            merged_gaps.append((start, stop))
+
+    events: List[Tuple[int, int, Optional[bytes]]] = [
+        (start, start + len(data), data) for start, data in pieces
+    ]
+    events.extend((start, stop, None) for start, stop in merged_gaps)
+    events.sort(key=lambda event: event[0])
+
+    text: List[str] = []
+    cursor = addr
+    for start, stop, data in events:
+        if start > cursor:
+            text.append(format_gap(cursor, start))
+        if data is None:
+            text.append(format_gap(start, stop))
+        else:
+            text.append(data.decode(encoding="utf8", errors="replace"))
+        cursor = max(cursor, stop)
+
+    if cursor < end:
+        text.append(format_gap(cursor, end))
+
+    return TextResult("".join(text), not merged_gaps, tuple(merged_gaps))
+
+
+def read_text_block(
+    layer,
+    data_addr: int,
+    ring_size: int,
+    begin_lpos: int,
+    next_lpos: int,
+    id_size: int,
+    text_len: int,
+) -> TextResult:
+    """Read a printk text data block, including blocks that wrap."""
+
+    if begin_lpos & 1:
+        return TextResult("", True, ())
+
+    if ring_size <= 0 or data_addr <= 0:
+        return TextResult(
+            format_gap(data_addr, data_addr + max(text_len, 0)),
+            False,
+            (),
+        )
+
+    begin_index = begin_lpos % ring_size
+    next_index = next_lpos % ring_size
+
+    if begin_lpos < next_lpos:
+        block_size = next_lpos - begin_lpos
+    elif begin_lpos > next_lpos:
+        block_size = (ring_size - begin_index) + next_index
+    else:
+        return TextResult("", True, ())
+
+    usable = max(block_size - id_size, 0)
+    length = min(max(text_len, 0), usable)
+    if length == 0:
+        return TextResult("", True, ())
+
+    # The block's data follows its leading ID and may wrap at the ring boundary.
+    cursor = (begin_lpos + id_size) % ring_size
+    remaining = length
+    results: List[TextResult] = []
+    while remaining > 0:
+        chunk = min(remaining, ring_size - cursor)
+        results.append(_read_byte_range(layer, data_addr + cursor, chunk))
+        remaining -= chunk
+        cursor = 0
+
+    combined_text = "".join(result.text for result in results)
+    combined_gaps = tuple(gap for result in results for gap in result.gaps)
+    return TextResult(
+        combined_text,
+        all(result.complete for result in results),
+        combined_gaps,
+    )
 
 
 class ABCKmsg(ABC):
@@ -112,6 +312,44 @@ class ABCKmsg(ABC):
                 "Unsupported kernel ring buffer implementation. Please file a bug on our issue tracker with your specific kernel version."
             )
 
+    @classmethod
+    def run_all_records(
+        cls,
+        context: interfaces.context.ContextInterface,
+        config: interfaces.configuration.HierarchicalDict,
+    ) -> Iterator[KmsgRecord]:
+        """Runs the matching implementation and yields records with metadata.
+
+        Unlike :meth:`run_all`, this view keeps the descriptor state, logical
+        sequence number, and any unreadable text ranges attached to each record.
+        """
+
+        vmlinux = context.modules[config["kernel"]]
+
+        kmsg_inst = None  # type: ignore
+        for subclass in class_subclasses(cls):
+            if not subclass.symtab_checks(vmlinux=vmlinux):
+                vollog.log(
+                    constants.LOGLEVEL_VVVV,
+                    "Kmsg implementation '%s' doesn't match this memory dump",
+                    subclass.__name__,
+                )
+                continue
+
+            vollog.log(
+                constants.LOGLEVEL_VVVV,
+                "Kmsg implementation '%s' matches!",
+                subclass.__name__,
+            )
+            kmsg_inst = subclass(context=context, config=config)
+            yield from kmsg_inst.run_records()
+            break
+
+        if kmsg_inst is None:
+            vollog.error(
+                "Unsupported kernel ring buffer implementation. Please file a bug on our issue tracker with your specific kernel version."
+            )
+
     @abstractmethod
     def run(self) -> Iterator[Tuple[str, str, str, Optional[str], str]]:
         """Walks through the specific kernel implementation.
@@ -124,6 +362,12 @@ class ABCKmsg(ABC):
                 caller [str]: The caller ID: CPU(1) or Task(1234). See get_caller()
                 line [str]: The log message.
         """
+
+    def run_records(self) -> Iterator[KmsgRecord]:
+        """Yields implementation records, adding metadata where available."""
+
+        for facility, level, timestamp, caller, line in self.run():
+            yield KmsgRecord(facility, level, timestamp, caller, line)
 
     @classmethod
     @abstractmethod
@@ -146,6 +390,12 @@ class ABCKmsg(ABC):
         txt = layer.read(addr, length)
 
         return txt.decode(encoding="utf8", errors="replace")
+
+    def get_string_with_gaps(self, addr: int, length: int) -> TextResult:
+        """Reads a string and preserves readable portions around bad pages."""
+
+        layer = self._context.layers[self.layer_name]
+        return _read_byte_range(layer, addr, length)
 
     def nsec_to_sec_str(self, nsec: int) -> str:
         # See kernel/printk/printk.c:print_time()
@@ -431,31 +681,41 @@ class Kmsg_5_10_to_(ABCKmsg):
     def symtab_checks(cls, vmlinux) -> bool:
         return vmlinux.has_symbol("prb") and vmlinux.has_type("printk_ringbuffer")
 
-    def get_text_from_data_ring(self, text_data_ring, desc, info) -> Optional[str]:
-        text_data_sz = text_data_ring.size_bits
-        text_data_mask = 1 << text_data_sz
-
-        begin = desc.text_blk_lpos.begin % text_data_mask
-        end = desc.text_blk_lpos.next % text_data_mask
-
-        # This record doesn't contain text
-        if begin & 1:
+    def get_text_result_from_data_ring(
+        self, text_data_ring, desc, info
+    ) -> Optional[TextResult]:
+        try:
+            text_data_sz = int(text_data_ring.size_bits)
+            ring_size = 1 << text_data_sz
+            data_addr = int(text_data_ring.data)
+            begin = int(desc.text_blk_lpos.begin)
+            next_lpos = int(desc.text_blk_lpos.next)
+            text_len = int(info.text_len)
+        except (
+            AttributeError,
+            TypeError,
+            ValueError,
+            exceptions.InvalidAddressException,
+        ):
+            vollog.debug("Unable to read printk text block metadata")
             return None
 
-        # This means a wrap-around to the beginning of the buffer
-        if begin > end:
-            begin = 0
+        layer = self._context.layers[self.layer_name]
+        return read_text_block(
+            layer,
+            data_addr,
+            ring_size,
+            begin,
+            next_lpos,
+            self.long_unsigned_int_size,
+            text_len,
+        )
 
-        # Each element in the ringbuffer is "ID + data".
-        # See prb_data_ring struct
-        desc_id_size = self.long_unsigned_int_size
-        text_start = begin + desc_id_size
-        offset = text_data_ring.data + text_start
-
-        # Safety first ;)
-        text_len = min(info.text_len, end - begin)
-
-        return self.get_string(offset, text_len)
+    def get_text_from_data_ring(self, text_data_ring, desc, info) -> Optional[str]:
+        result = self.get_text_result_from_data_ring(text_data_ring, desc, info)
+        if result is None:
+            return None
+        return result.text
 
     def get_log_lines(self, text_data_ring, desc, info) -> Generator[str, None, None]:
         text = self.get_text_from_data_ring(text_data_ring, desc, info)
@@ -471,13 +731,79 @@ class Kmsg_5_10_to_(ABCKmsg):
         if dict_text:
             yield f" DEVICE={dict_text}"
 
-    def run(self) -> Iterator[Tuple[str, str, str, Optional[str], str]]:
+    def _read_atomic(self, value) -> Optional[int]:
+        try:
+            return int(value.counter)
+        except (
+            AttributeError,
+            TypeError,
+            ValueError,
+            exceptions.InvalidAddressException,
+        ):
+            try:
+                return int(value)
+            except (TypeError, ValueError, exceptions.InvalidAddressException):
+                return None
+
+    def _read_stable_atomic(self, parent, member: str) -> Optional[int]:
+        try:
+            first = self._read_atomic(getattr(parent, member))
+            second = self._read_atomic(getattr(parent, member))
+            if first == second:
+                return second
+            # A writer may have advanced the counter between our two reads.  A
+            # third read gives us a value that is at least internally consistent.
+            return self._read_atomic(getattr(parent, member))
+        except (AttributeError, exceptions.InvalidAddressException):
+            return None
+
+    def _descriptor_state(self, desc) -> Optional[Tuple[int, DescStateEnum]]:
+        try:
+            counter = self._read_atomic(desc.state_var)
+        except (AttributeError, exceptions.InvalidAddressException):
+            return None
+        if counter is None:
+            return None
+        bits = self.long_unsigned_int_size * 8
+        return decode_state_var(counter, bits)
+
+    def _gap_record(
+        self,
+        descriptor_id: Optional[int],
+        state: str,
+        status: str,
+        message: str,
+    ) -> KmsgRecord:
+        return KmsgRecord(
+            "unknown",
+            "unknown",
+            "-",
+            None,
+            message,
+            seq=None,
+            descriptor_id=descriptor_id,
+            state=state,
+            status=status,
+        )
+
+    def run_records(self) -> Iterator[KmsgRecord]:
         # static struct printk_ringbuffer *prb = &printk_rb_static;
-        ringbuffers = self.vmlinux.object_from_symbol("prb").dereference()
+        try:
+            ringbuffers = self.vmlinux.object_from_symbol("prb").dereference()
+        except exceptions.InvalidAddressException:
+            vollog.warning("Unable to read the printk ringbuffer pointer")
+            return
 
         desc_ring = ringbuffers.desc_ring
         text_data_ring = ringbuffers.text_data_ring
-        desc_count = 1 << desc_ring.count_bits
+        try:
+            desc_count = 1 << int(desc_ring.count_bits)
+        except (AttributeError, ValueError, exceptions.InvalidAddressException):
+            vollog.warning("Unable to determine the printk descriptor ring size")
+            return
+
+        if desc_count <= 0:
+            return
 
         array_type = self.vmlinux.symbol_table_name + constants.BANG + "array"
 
@@ -497,43 +823,207 @@ class Kmsg_5_10_to_(ABCKmsg):
             layer_name=self.layer_name,
         )
 
-        # See kernel/printk/printk_ringbuffer.h
-        desc_state_var_bytes_sz = self.long_unsigned_int_size
-        desc_state_var_bits_sz = desc_state_var_bytes_sz * 8
-        desc_flags_shift = desc_state_var_bits_sz - 2
-        desc_flags_mask = 3 << desc_flags_shift
-        desc_id_mask = ~desc_flags_mask
+        head_id = self._read_stable_atomic(desc_ring, "head_id")
+        tail_id = self._read_stable_atomic(desc_ring, "tail_id")
+        if head_id is None or tail_id is None:
+            vollog.warning("Unable to read the printk descriptor ring bounds")
+            return
 
-        cur_id = desc_ring.tail_id.counter
-        end_id = None
-        while cur_id != end_id:
-            end_id = desc_ring.head_id.counter
-            desc = desc_arr[cur_id % desc_count]  # type: ignore
-            info = info_arr[cur_id % desc_count]  # type: ignore
-            desc_state = DescStateEnum((desc.state_var.counter >> desc_flags_shift) & 3)
-            if desc_state in (
+        bits = self.long_unsigned_int_size * 8
+        id_mask = (1 << bits) - 1
+        distance = (head_id - tail_id) & id_mask
+
+        # A tail id older than the ring can still be visible during a concurrent
+        # wrap.  Only the newest desc_count IDs can possibly still be present.
+        if distance > desc_count:
+            tail_id = (head_id - desc_count) & id_mask
+            distance = desc_count
+
+        previous_seq = None
+        for index in range(distance):
+            cur_id = (tail_id + index) & id_mask
+            slot = cur_id % desc_count
+
+            try:
+                desc = desc_arr[slot]  # type: ignore
+                desc_state = self._descriptor_state(desc)
+            except exceptions.InvalidAddressException:
+                desc = None
+                desc_state = None
+
+            if desc_state is None:
+                yield self._gap_record(
+                    cur_id,
+                    "unreadable",
+                    "gap",
+                    f"<GAP:descriptor {cur_id} state unreadable>",
+                )
+                continue
+
+            extra_id, state = desc_state
+            if extra_id != cur_id:
+                yield self._gap_record(
+                    cur_id,
+                    state.name.replace("desc_", ""),
+                    "gap",
+                    f"<GAP:descriptor {cur_id} contains stale slot id {extra_id}>",
+                )
+                continue
+
+            if state not in (
                 DescStateEnum.desc_committed,
                 DescStateEnum.desc_finalized,
             ):
+                yield self._gap_record(
+                    cur_id,
+                    state.name.replace("desc_", ""),
+                    "unconfirmed",
+                    f"<GAP:descriptor {cur_id} is {state.name.replace('desc_', '')} (not committed)>",
+                )
+                continue
+
+            try:
+                info = info_arr[slot]  # type: ignore
+                try:
+                    seq = int(info.seq)
+                except AttributeError:
+                    # Kernels without printk_info.seq still have a logical
+                    # descriptor ID, which preserves ordering even though it is
+                    # not the sequence number exposed by the guest.
+                    seq = cur_id
                 facility, level, timestamp, caller = self.get_prefix(info)
-                level_txt = self.get_level_text(level)
-                facility_txt = self.get_facility_text(facility)
+                text_result = self.get_text_result_from_data_ring(
+                    text_data_ring, desc, info
+                )
+            except (
+                AttributeError,
+                TypeError,
+                ValueError,
+                exceptions.InvalidAddressException,
+            ):
+                yield self._gap_record(
+                    cur_id,
+                    state.name.replace("desc_", ""),
+                    "unreadable",
+                    f"<GAP:descriptor {cur_id} metadata unreadable>",
+                )
+                continue
 
-                for line in self.get_log_lines(text_data_ring, desc, info):
-                    yield facility_txt, level_txt, timestamp, caller, line
+            # Re-check after reading the payload.  If the writer reused the
+            # descriptor while we were sampling it, the text is not confirmable.
+            try:
+                desc_state_after = self._descriptor_state(desc)
+            except exceptions.InvalidAddressException:
+                desc_state_after = None
+
+            if desc_state_after is None:
+                yield self._gap_record(
+                    cur_id,
+                    "unreadable",
+                    "gap",
+                    f"<GAP:descriptor {cur_id} changed while being read>",
+                )
+                continue
+
+            extra_id_after, state_after = desc_state_after
+            if extra_id_after != cur_id or state_after not in (
+                DescStateEnum.desc_committed,
+                DescStateEnum.desc_finalized,
+            ):
+                yield self._gap_record(
+                    cur_id,
+                    state_after.name.replace("desc_", ""),
+                    "unconfirmed",
+                    f"<GAP:descriptor {cur_id} was not confirmed at snapshot time>",
+                )
+                continue
+
+            if previous_seq is not None and seq > previous_seq + 1:
+                yield self._gap_record(
+                    cur_id,
+                    state_after.name.replace("desc_", ""),
+                    "gap",
+                    f"<GAP:missing sequence {previous_seq + 1}-{seq - 1}>",
+                )
+            previous_seq = seq
+
+            level_txt = self.get_level_text(level)
+            facility_txt = self.get_facility_text(facility)
+
+            if text_result is None:
+                status = "unreadable"
+                yield KmsgRecord(
+                    facility_txt,
+                    level_txt,
+                    timestamp,
+                    caller,
+                    f"<GAP:descriptor {cur_id} text block unreadable>",
+                    seq=seq,
+                    descriptor_id=cur_id,
+                    state=state_after.name.replace("desc_", ""),
+                    status=status,
+                )
+            else:
+                status = "confirmed" if text_result.complete else "partial"
+                lines = text_result.text.splitlines()
+
+                for line in lines:
+                    yield KmsgRecord(
+                        facility_txt,
+                        level_txt,
+                        timestamp,
+                        caller,
+                        line,
+                        seq=seq,
+                        descriptor_id=cur_id,
+                        state=state_after.name.replace("desc_", ""),
+                        status=status,
+                        gaps=text_result.gaps,
+                    )
+
+            try:
                 for line in self.get_dict_lines(info):
-                    yield facility_txt, level_txt, timestamp, caller, line
+                    yield KmsgRecord(
+                        facility_txt,
+                        level_txt,
+                        timestamp,
+                        caller,
+                        line,
+                        seq=seq,
+                        descriptor_id=cur_id,
+                        state=state_after.name.replace("desc_", ""),
+                        status=status,
+                        gaps=text_result.gaps if text_result else (),
+                    )
+            except exceptions.InvalidAddressException:
+                yield self._gap_record(
+                    cur_id,
+                    state_after.name.replace("desc_", ""),
+                    "gap",
+                    f"<GAP:descriptor {cur_id} dictionary metadata unreadable>",
+                )
 
-            cur_id += 1
-            cur_id &= desc_id_mask
+    def run(self) -> Iterator[Tuple[str, str, str, Optional[str], str]]:
+        """Legacy view: only records that are confirmed at snapshot time."""
+
+        for record in self.run_records():
+            if record.status in ("gap", "unconfirmed"):
+                continue
+            yield record.as_legacy_tuple()
 
 
 class Kmsg(interfaces.plugins.PluginInterface):
-    """Kernel log buffer reader"""
+    """Kernel log buffer reader.
+
+    On 5.10 and later kernels the printk descriptor ring stores a logical
+    sequence number for each record.  The default view exposes that sequence,
+    the descriptor state, and whether the text was fully readable.  Use
+    ``--legacy`` for the original five-column view.
+    """
 
     _required_framework_version = (2, 6, 0)
 
-    _version = (2, 0, 0)
+    _version = (2, 1, 0)
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
@@ -543,14 +1033,48 @@ class Kmsg(interfaces.plugins.PluginInterface):
                 description="Linux kernel",
                 architectures=["Intel32", "Intel64"],
             ),
+            requirements.IntRequirement(
+                name="tail",
+                description="Only show the last N confirmed records (0 shows all)",
+                default=0,
+                optional=True,
+            ),
+            requirements.IntRequirement(
+                name="limit",
+                description="Alias for --tail",
+                default=0,
+                optional=True,
+            ),
+            requirements.IntRequirement(
+                name="count",
+                description="Alias for --tail",
+                default=0,
+                optional=True,
+            ),
+            requirements.BooleanRequirement(
+                name="legacy",
+                description="Use the original five-column output",
+                default=False,
+                optional=True,
+            ),
         ]
 
-    def _generator(
-        self,
+    def _tail_count(self) -> int:
+        values = []
+        for name in ("tail", "limit", "count"):
+            try:
+                values.append(int(self.config.get(name, 0)))
+            except (TypeError, ValueError):
+                continue
+        return max(values, default=0)
+
+    def _legacy_generator(
+        self, tail: int
     ) -> Iterator[Tuple[int, Tuple[str, str, str, Optional[str], str]]]:
-        for facility, level, timestamp, caller, line in ABCKmsg.run_all(
-            context=self.context, config=self.config
-        ):
+        source = ABCKmsg.run_all(context=self.context, config=self.config)
+        if tail > 0:
+            source = deque(source, maxlen=tail)
+        for facility, level, timestamp, caller, line in source:
             yield (
                 0,
                 (
@@ -562,6 +1086,43 @@ class Kmsg(interfaces.plugins.PluginInterface):
                 ),
             )
 
+    def _generator(
+        self,
+    ) -> Iterator[Tuple[int, Tuple[object, ...]]]:
+        if self.config.get("legacy", False):
+            yield from self._legacy_generator(self._tail_count())
+            return
+
+        source = ABCKmsg.run_all_records(context=self.context, config=self.config)
+        tail = self._tail_count()
+        if tail > 0:
+            confirmed = deque(maxlen=tail)
+            for record in source:
+                if record.status in ("confirmed", "partial", "unreadable"):
+                    confirmed.append(record)
+            source = confirmed
+
+        for record in source:
+            lines = record.line.splitlines()
+            if not lines:
+                lines = [""]
+            for line in lines:
+                yield (
+                    0,
+                    (
+                        record.seq
+                        if record.seq is not None
+                        else renderers.NotAvailableValue(),
+                        record.facility,
+                        record.level,
+                        record.timestamp,
+                        record.caller or renderers.NotAvailableValue(),
+                        record.state,
+                        record.status,
+                        line,
+                    ),
+                )
+
     def run(self):
         if not self.context.symbol_space.verify_table_versions(
             "dwarf2json", lambda version, _: (not version) or version > (0, 4, 1)
@@ -571,12 +1132,27 @@ class Kmsg(interfaces.plugins.PluginInterface):
             )
             return
 
+        if self.config.get("legacy", False):
+            return renderers.TreeGrid(
+                [
+                    ("facility", str),
+                    ("level", str),
+                    ("timestamp", str),
+                    ("caller", str),
+                    ("line", str),
+                ],
+                self._generator(),
+            )  # type: ignore
+
         return renderers.TreeGrid(
             [
+                ("seq", int),
                 ("facility", str),
                 ("level", str),
                 ("timestamp", str),
                 ("caller", str),
+                ("state", str),
+                ("status", str),
                 ("line", str),
             ],
             self._generator(),

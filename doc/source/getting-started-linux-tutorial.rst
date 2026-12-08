@@ -36,6 +36,7 @@ Some representative plugins include:
 - ``linux.bash``: Recovers bash command history from memory.
 - ``linux.lsmod``: Displays loaded kernel modules.
 - ``linux.kmsg``: Reads messages from the kernel log buffer.
+- ``linux.dmesg``: Reads the kernel log with printk sequence and gap metadata.
 - ``linux.elfs``: Lists all memory-mapped ELF files.
 - ``linux.check_creds``: Checks for suspicious credential structures.
 - ``linux.vmayarascan``: Scans process memory using YARA signatures.
