@@ -75,3 +75,21 @@ class ExprError(Exception):
     """
     Indicates an error related to expressions
     """
+
+
+class GoalStateError(ServerError):
+    """
+    Indicates that a goal state can no longer be used by the current server.
+    """
+
+
+class StaleGoalStateError(GoalStateError):
+    """
+    A goal state belongs to an earlier server incarnation (or another server).
+    """
+
+
+class ReleasedGoalStateError(GoalStateError):
+    """
+    The last Python reference to a goal state has already been released.
+    """

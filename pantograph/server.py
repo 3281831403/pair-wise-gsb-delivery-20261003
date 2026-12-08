@@ -10,6 +10,9 @@ from .message import (
     ExprError,
     ParseError,
     ServerError,
+    GoalStateError,
+    StaleGoalStateError,
+    ReleasedGoalStateError,
 )
 from .expr import (
     parse_expr,
@@ -25,6 +28,8 @@ from .expr import (
     TacticMode,
     TacticExpr,
     TacticDraft,
+    GoalStateManager,
+    GoalStateStatus,
 )
 from .utils import (
     to_sync,
@@ -61,7 +66,9 @@ class Server:
             core_options: List[str]=[],
             timeout: int=60,
             buffer_limit: Optional[int]=1000000,
-            _sync_init: bool=True):
+            _sync_init: bool=True,
+            gc_threshold: int=64,
+            max_goal_state_records: int=1024):
         """
         options: Given to Pantograph
         core_options: Given to Lean core
@@ -81,11 +88,16 @@ class Server:
         self.core_options = core_options
         self.args = imports + [f'--{opt}' for opt in core_options]
         self.proc = None
+        if gc_threshold < 1:
+            raise ValueError("gc_threshold must be at least 1")
+        # Queue of goal states whose last Python owner has been released.
+        self.to_remove_goal_states = GoalStateManager(
+            max_pending=gc_threshold,
+            max_tombstones=max_goal_state_records,
+        )
+        self.gc_threshold = gc_threshold
         if _sync_init:
             self.restart()
-
-        # List of goal states that should be garbage collected
-        self.to_remove_goal_states = []
 
     @classmethod
     async def create(
@@ -99,7 +111,9 @@ class Server:
             core_options: List[str]=[],
             timeout: int=120,
             buffer_limit: Optional[int]=1000000,
-            start: bool=True) -> 'Server':
+            start: bool=True,
+            gc_threshold: int=64,
+            max_goal_state_records: int=1024) -> 'Server':
         """
         timeout: Amount of time to wait for execution (in seconds)
         maxread: Maximum number of characters to read (especially important for large proofs and catalogs)
@@ -112,7 +126,9 @@ class Server:
             core_options,
             timeout,
             buffer_limit,
-            _sync_init=False
+            _sync_init=False,
+            gc_threshold=gc_threshold,
+            max_goal_state_records=max_goal_state_records,
         )
         if project_path and not lean_path:
             lean_path = await get_lean_path_async(project_path)
@@ -147,7 +163,7 @@ class Server:
         """
         Restart the server
         """
-        self.to_remove_goal_states = []
+        self.to_remove_goal_states.invalidate()
         self._close()
         env = os.environ
         if self.lean_path:
@@ -176,9 +192,9 @@ class Server:
 
     restart = to_sync(restart_async)
 
-    async def run_async(self, cmd, payload):
+    async def _run_raw_async(self, cmd, payload):
         """
-        Runs a raw JSON command. Preferably use one of the commands below.
+        Runs a raw JSON command without automatic garbage collection.
 
         :meta private:
         """
@@ -205,20 +221,130 @@ class Server:
             self._close()
             raise ServerError(f"Cannot decode Json object from: {line}") from e
 
+    async def run_async(self, cmd, payload):
+        """
+        Runs a raw JSON command. Preferably use one of the commands below.
+
+        :meta private:
+        """
+        if (
+            cmd != 'goal.delete'
+            and self.proc
+            and len(self.to_remove_goal_states) >= self.gc_threshold
+        ):
+            # Amortize kernel deletions over ordinary commands instead of
+            # issuing a blocking request from every goal-state finalizer.
+            await self._flush_pending_async()
+        return await self._run_raw_async(cmd, payload)
+
     run = to_sync(run_async)
+
+    async def _delete_state_ids_async(self, state_ids: List[int]):
+        state_ids = list(dict.fromkeys(state_ids))
+        if not state_ids:
+            return
+        result = await self.run_async('goal.delete', {'stateIds': state_ids})
+        if "error" in result and result.get("error") != "index":
+            raise ServerError(result)
+        for state_id in state_ids:
+            self.to_remove_goal_states.mark_deleted(state_id)
+
+    async def _flush_pending_async(self):
+        if not self.to_remove_goal_states:
+            return
+        state_ids = list(dict.fromkeys(self.to_remove_goal_states))
+        await self._delete_state_ids_async(state_ids)
+        self.to_remove_goal_states.clear()
 
     async def gc_async(self):
         """
         Garbage collect deleted goal states to free up memory.
         """
-        if not self.to_remove_goal_states:
-            return
-        result = await self.run_async('goal.delete', {'stateIds': self.to_remove_goal_states})
-        self.to_remove_goal_states.clear()
-        if "error" in result:
-            raise ServerError(result)
+        await self._flush_pending_async()
 
     gc = to_sync(gc_async)
+
+    def _validate_goal_state(self, state: GoalState, action: str = "use"):
+        manager = self.to_remove_goal_states
+        sentinel = getattr(state, "_sentinel", None)
+        if isinstance(sentinel, GoalStateManager):
+            if sentinel is not manager:
+                raise StaleGoalStateError(
+                    f"Cannot {action} goal state #{state.state_id}: "
+                    "it belongs to a different server incarnation")
+            status = sentinel.status(state)
+            if status == GoalStateStatus.LIVE:
+                return
+            if status == GoalStateStatus.STALE:
+                raise StaleGoalStateError(
+                    f"Cannot {action} goal state #{state.state_id}: "
+                    "it belongs to a previous server incarnation")
+            if status == GoalStateStatus.UNKNOWN:
+                # A manually reconstructed record is still usable when its id
+                # is otherwise known to the current server.
+                lease = sentinel._leases.get(state.state_id)
+                if lease is not None:
+                    return
+            raise ReleasedGoalStateError(
+                f"Cannot {action} goal state #{state.state_id}: "
+                f"its lifecycle status is {status.value}")
+
+    def _raise_goal_server_error(
+            self, result: Dict[str, Any], *states: GoalState):
+        desc = str(result.get("desc", ""))
+        if result.get("error") == "index" and "state index" in desc:
+            state_id = None
+            try:
+                state_id = int(desc.rsplit(" ", 1)[-1])
+            except (TypeError, ValueError):
+                if states:
+                    state_id = states[0].state_id
+            if state_id is not None:
+                self.to_remove_goal_states.mark_deleted(state_id)
+            raise ReleasedGoalStateError(
+                f"Goal state #{state_id} is no longer known to the Lean "
+                "server (lifecycle status: deleted)")
+        raise ServerError(result)
+
+    def goal_status(
+            self,
+            state_or_id: Union[GoalState, int],
+            generation: Optional[int] = None,
+    ) -> str:
+        """
+        Return the lifecycle conclusion for a goal-state record.
+
+        The result is one of ``live``, ``released``, ``deleted``, ``stale`` or
+        ``unknown``. This query never allocates a new Lean goal state.
+        """
+        if isinstance(state_or_id, GoalState):
+            manager = getattr(state_or_id, "_sentinel", None)
+            if isinstance(manager, GoalStateManager) \
+                    and manager is not self.to_remove_goal_states:
+                return GoalStateStatus.STALE.value
+        return self.to_remove_goal_states.status(
+            state_or_id, generation=generation).value
+
+    goal_state_status = goal_status
+    goal_lifecycle_status = goal_status
+
+    def goal_is_alive(self, state: GoalState) -> bool:
+        return self.goal_status(state) == GoalStateStatus.LIVE.value
+
+    goal_state_is_alive = goal_is_alive
+
+    def goal_state_count(self) -> int:
+        """
+        Number of distinct goal-state ids with at least one Python owner.
+        """
+        return self.to_remove_goal_states.live_state_count
+
+    @property
+    def goal_state_storage_size(self) -> int:
+        """
+        Number of client-side records retained for lifecycle bookkeeping.
+        """
+        return self.to_remove_goal_states.storage_size
 
     async def expr_type_async(self, expr: Expr) -> Expr:
         """
@@ -255,10 +381,11 @@ class Server:
         complete with all goals discharged. If the proof has `sorry`, `unsafe`,
         or incomplete goals, it throws `ExprError`.
         """
+        self._validate_goal_state(state, "query the root of")
         args = {"stateId": state.state_id, "rootExpr": True}
         result = await self.run_async('goal.print', args)
         if "error" in result:
-            raise ServerError(result)
+            self._raise_goal_server_error(result, state)
         root = result.get('root')
         if root is None:
             return None
@@ -276,6 +403,7 @@ class Server:
         """
         Execute a tactic on `goal_id` of `state`
         """
+        self._validate_goal_state(state, "apply a tactic to")
         args = {"stateId": state.state_id, **site.serial()}
         match tactic:
             case str():
@@ -299,7 +427,7 @@ class Server:
         result = await self.run_async('goal.tactic', args)
         next_state_id = result.get("nextStateId")
         if "error" in result:
-            raise ServerError(result)
+            self._raise_goal_server_error(result, state)
         if "parseError" in result:
             raise TacticFailure(result)
 
@@ -308,10 +436,10 @@ class Server:
             raise TacticFailure([Message.parse(m) for m in messages])
 
         if result["hasSorry"]:
-            await self.run_async('goal.delete', {'stateIds': [next_state_id]})
+            await self._delete_state_ids_async([next_state_id])
             raise TacticFailure("Tactic generated sorry", messages)
         if result["hasUnsafe"]:
-            await self.run_async('goal.delete', {'stateIds': [next_state_id]})
+            await self._delete_state_ids_async([next_state_id])
             raise TacticFailure("Tactic generated unsafe", messages)
 
         return GoalState.parse(result, messages, self.to_remove_goal_states)
@@ -322,12 +450,14 @@ class Server:
         """
         After finish searching `target`, resume search on `branch`
         """
+        self._validate_goal_state(target, "continue from")
+        self._validate_goal_state(branch, "continue onto")
         result = await self.run_async('goal.continue', {
             "target": target.state_id,
             "branch": branch.state_id,
         })
         if "error" in result:
-            raise ServerError(result)
+            self._raise_goal_server_error(result, target, branch)
         if "tacticErrors" in result:
             raise ServerError(result)
         if "parseError" in result:
@@ -340,12 +470,13 @@ class Server:
         """
         Bring `goals` back into scope
         """
+        self._validate_goal_state(state, "resume goals in")
         result = await self.run_async('goal.continue', {
             "target": state.state_id,
             "goals": [goal.name for goal in goals],
         })
         if "error" in result:
-            raise ServerError(result)
+            self._raise_goal_server_error(result, state)
         if "tacticErrors" in result:
             raise ServerError(result)
         if "parseError" in result:
@@ -368,6 +499,9 @@ class Server:
         subsumption does not lead to a cycle, and the subsumptor if there is any
         subsumption happening.
         """
+        self._validate_goal_state(state, "subsume a goal in")
+        if src_state is not None:
+            self._validate_goal_state(src_state, "subsume from")
         args = {
             "stateId": state.state_id,
             "goal": goal.id,
@@ -377,7 +511,7 @@ class Server:
             args["srcStateId"] = src_state.state_id
         result = await self.run_async('goal.subsume', args)
         if "error" in result:
-            raise ServerError(result)
+            self._raise_goal_server_error(result, state)
         nextState = None
         if state_id := result.get("stateId"):
             nextState = GoalState(
@@ -516,6 +650,7 @@ class Server:
         """
         Save a goal state to a file
         """
+        self._validate_goal_state(goal_state, "save")
         result = await self.run_async('goal.save', {
             "id": goal_state.state_id,
             "path": os.path.abspath(path),
