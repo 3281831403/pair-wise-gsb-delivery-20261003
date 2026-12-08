@@ -2,7 +2,10 @@ project('pyamg', 'cpp',
   # 'python' matches the build Python that meson-python
   # 'python3' is found on PATH, which can be a different Python (on say Windows)
   # see: https://github.com/mesonbuild/meson-python/pull/845
-  version: run_command(find_program('python3', 'python'), '-m', 'versioningit',
+  # Prefer a versioningit computed version when git tags are available; in a
+  # read-only checkout without tags the helper returns a static fallback.
+  version: run_command(find_program('python3', 'python'),
+                       files('pyamg/_version_helper.py')[0],
                        check: true).stdout().strip(),
   license: 'MIT',
   default_options: ['cpp_std=c++11'],
@@ -25,6 +28,7 @@ amg_core_headers = ['air',
                     'graph',
                     'krylov',
                     'linalg',
+                    'multivector',
                     'relaxation',
                     'ruge_stuben',
                     'smoothed_aggregation']

@@ -54,6 +54,16 @@ Krylov Methods
 
     krylov
 
+Batched (Multi Right-Hand-Side) Solves
+---------------------------------------
+
+.. currentmodule:: pyamg
+
+.. autosummary::
+    :toctree: generated/
+
+    multivector
+
 Gallery Problems
 ----------------
 

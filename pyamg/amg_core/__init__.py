@@ -1,7 +1,7 @@
 """amg_core - a C++ implementation of AMG-related routines."""
 
 from . import (evolution_strength, graph, krylov, linalg, relaxation,
-               ruge_stuben, smoothed_aggregation)
+               multivector, ruge_stuben, smoothed_aggregation)
 
 from .evolution_strength import (apply_absolute_distance_filter, apply_distance_filter,
                                  min_blocks, evolution_strength_helper,
@@ -17,6 +17,8 @@ from .graph import (maximal_independent_set_serial, maximal_independent_set_para
 
 from .krylov import (apply_householders, householder_hornerscheme, apply_givens)
 from .linalg import (pinv_array, csc_scale_columns, csc_scale_rows, filter_matrix_rows)
+from .multivector import (block_gauss_seidel, block_residual_norms,
+                          column_norms_2d)
 from .relaxation import (gauss_seidel, sor_gauss_seidel, bsr_gauss_seidel,
                          gauss_seidel_indexed,
                          jacobi, bsr_jacobi,
@@ -77,6 +79,11 @@ __all__ = [
     'apply_householders',
     'householder_hornerscheme',
     'apply_givens',
+    # multivector
+    'multivector',
+    'block_gauss_seidel',
+    'block_residual_norms',
+    'column_norms_2d',
     # linalg
     'pinv_array',
     'csc_scale_columns',

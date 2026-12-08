@@ -2,6 +2,12 @@
 
 A summary of changes for PyAMG.
 
+## [Unreleased]
+- add `pyamg.multivector`, a batched multi-right-hand-side V-cycle driver that
+  reuses one hierarchy, bounds resident vectors per call, and returns a
+  per-column stopping status
+- add native `amg_core.multivector` block Gauss-Seidel and residual-norm kernels
+
 ## [5.4.1]
 - fix Windows source distribution
 

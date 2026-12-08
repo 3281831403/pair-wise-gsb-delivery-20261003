@@ -24,3 +24,8 @@ dist/
 var/
 generated/
 pyamg.egg-info/
+
+# local native build working trees and compiled multivector extension
+.nativebuild/
+.buildtmp/
+pyamg/amg_core/multivector.cp312-win_amd64.pyd
