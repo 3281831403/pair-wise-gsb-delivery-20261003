@@ -78,6 +78,33 @@ keeps the grant of the crossbar, so a master command waits until the timeout exp
 ([Sharing the PHY with the MMAP](#master-sharing)). The timeout is the constant
 `MMAP_DEFAULT_TIMEOUT` of `litespi/common.py`, not a parameter.
 
+### Several flash windows {#mmap-windows}
+
+By default one module fills the MMAP region and the MMAP translates bus addresses linearly. Two
+flashes that share the SPI lines and occupy adjacent bus ranges can instead be described with
+`mmap_windows`, a list of windows in bus byte addresses:
+
+```python
+windows = [
+    {"flash" : flash0, "base" : 0x000000, "size" : flash0.total_size, "cs" : 0b01},
+    {"flash" : flash1, "base" : flash0.total_size,
+                       "size" : flash1.total_size, "cs" : 0b10},
+]
+mmap = LiteSPIMMAP(flash=flash0, windows=windows, cs_width=2)
+```
+
+Adjacent windows may omit `base`, `size` and `cs`: a bare module starts at the end of the
+previous window and uses `1 << index`. The CS masks must be one-hot and different, so one serial
+transfer never selects two devices. The address phase sends the offset inside the selected
+window, not the global bus address.
+
+A read that follows the previous word inside one window continues the burst as usual, with no
+repeated opcode or address. At the end of a window the next bus word belongs to another
+window: the MMAP releases CS, starts a new command with its opcode and address on the CS of the
+new window, and the PHY's CS control provides the protocol gap. An address that matches no window
+ends with a bus error and no SPI transfer; it is never served as a continuation of the previous
+flash. The single-module instantiation keeps its linear, unbounded translation and timing.
+
 ### What a burst costs {#mmap-burst-cost}
 
 The table below counts the SCK cycles of each phase for common read commands: the first word pays

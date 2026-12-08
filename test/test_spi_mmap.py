@@ -655,3 +655,241 @@ class TestSPIMMAP(unittest.TestCase):
             {"data" : addr << 2,             "len" : 24, "width" : 1, "mask" : 0b0001},
             {"data" : 0,                     "len" : 32, "width" : 1, "mask" : 0b0000},
         ])
+
+
+class TestSPIMMAPWindows(unittest.TestCase):
+    class SmallChip(SpiNorFlashModule):
+        manufacturer_id = SpiNorFlashManufacturerIDs.NONJEDEC
+        device_id       = 0x0204
+        name            = "small-window-chip"
+
+        total_size  =    64   # bytes
+        page_size   =    16   # bytes
+        total_pages =     4
+
+        supported_opcodes = [
+            Codes.READ_1_1_1,
+            Codes.PP_1_1_1,
+        ]
+        dummy_bits = 0
+
+    @staticmethod
+    def _simulate_reads(mmap, reads, devices):
+        """Run bus reads against a small per-CS SPI device model.
+
+        ``reads`` is a list of ``(word_address, idle_cycles)``.  The model streams one 32-bit
+        word for each data phase from the memory of the device whose CS is actually asserted.
+        """
+        results    = []
+        events     = []
+        cs_errors  = []
+        cs_at_done = []
+        addr_by_cs = {cs: 0 for cs in devices}
+        zero_gap   = True
+        finished   = [False]
+
+        def wb_gen():
+            for address, idle in reads:
+                yield mmap.bus.adr.eq(address)
+                yield mmap.bus.we.eq(0)
+                yield mmap.bus.cyc.eq(1)
+                yield mmap.bus.stb.eq(1)
+                yield
+                for _ in range(1024):
+                    ack = yield mmap.bus.ack
+                    err = yield mmap.bus.err
+                    if ack or err:
+                        break
+                    yield
+                results.append({
+                    "address" : address,
+                    "data"    : (yield mmap.bus.dat_r),
+                    "ack"     : ack,
+                    "err"     : err,
+                })
+                cs_at_done.append((yield mmap.cs))
+                yield mmap.bus.cyc.eq(0)
+                yield mmap.bus.stb.eq(0)
+                for _ in range(idle):
+                    yield
+            finished[0] = True
+
+        def phy_gen():
+            nonlocal zero_gap
+            yield mmap.source.ready.eq(1)
+            yield mmap.sink.valid.eq(0)
+            while not finished[0]:
+                cs = yield mmap.cs
+                if cs == 0:
+                    zero_gap = True
+                elif cs & (cs - 1):
+                    cs_errors.append(cs)
+                if (yield mmap.source.valid) and (yield mmap.source.ready):
+                    data  = yield mmap.source.data
+                    bits  = yield mmap.source.len
+                    width = yield mmap.source.width
+                    mask  = yield mmap.source.mask
+                    events.append({
+                        "cs"    : cs,
+                        "data"  : data,
+                        "len"   : bits,
+                        "width" : width,
+                        "mask"  : mask,
+                        "gap"   : zero_gap,
+                    })
+                    zero_gap = False
+
+                    response = 0
+                    if mask and bits in (8,):
+                        addr_by_cs[cs] = 0
+                    elif mask and bits in (24, 32):
+                        addr_by_cs[cs] = data
+                    elif not mask and bits == 32:
+                        local = addr_by_cs[cs] // 4
+                        response = devices[cs]["mem"][local] \
+                            if 0 <= local < len(devices[cs]["mem"]) else 0xdeadbeef
+                        addr_by_cs[cs] += 4
+
+                    yield
+                    yield mmap.sink.data.eq(response)
+                    yield mmap.sink.valid.eq(1)
+                    for _ in range(16):
+                        if (yield mmap.sink.ready):
+                            break
+                        yield
+                    yield
+                    yield mmap.sink.valid.eq(0)
+                else:
+                    yield
+
+        run_simulation(mmap, [wb_gen(), phy_gen()])
+        return results, events, cs_errors, cs_at_done
+
+    @staticmethod
+    def _memory(base, count, last=None, first=None):
+        mem = [base + i for i in range(count)]
+        if last is not None:
+            mem[-1] = last
+        if first is not None:
+            mem[0] = first
+        return mem
+
+    def test_spi_mmap_adjacent_windows_boundary_and_continuation(self):
+        chip_a = self.SmallChip(Codes.READ_1_1_1, [])
+        chip_b = self.SmallChip(Codes.READ_1_1_1, [])
+        dut = LiteSPIMMAP(flash=[chip_a, chip_b], with_csr=False, cs_width=2)
+
+        mem_a = self._memory(0xA0000000, 16, last=0xA5A5A5A5)
+        mem_b = self._memory(0xB0000000, 16, first=0x5A5A5A5A)
+        devices = {
+            0b01 : {"mem" : mem_a},
+            0b10 : {"mem" : mem_b},
+        }
+
+        # Start before the last word of A, pause the bus around the boundary, then read into B.
+        results, events, cs_errors, cs_at_done = self._simulate_reads(dut, [
+            (13, 6),  # A: starts the burst.
+            (14, 2),  # A: continues the burst (no opcode/address).
+            (15, 8),  # A: last word, then a pause before the other window.
+            (16, 3),  # B: first word, new opcode/address on the other CS.
+            (17, 0),  # B: continues its own burst.
+        ], devices)
+
+        self.assertEqual([r["err"] for r in results], [0]*5)
+        self.assertEqual([r["ack"] for r in results], [1]*5)
+        self.assertEqual([r["data"] for r in results], [mem_a[13], mem_a[14], mem_a[15], mem_b[0], mem_b[1]])
+        self.assertEqual(cs_errors, [])
+        self.assertEqual(cs_at_done, [0b01, 0b01, 0b01, 0b10, 0b10])
+
+        self.assertEqual([e["cs"] for e in events],
+            [0b01]*5 + [0b10]*4)
+        self.assertEqual([(e["len"], e["mask"]) for e in events], [
+            (8, 0b0001), (24, 0b0001), (32, 0b0000),
+            (32, 0b0000), (32, 0b0000),
+            (8, 0b0001), (24, 0b0001), (32, 0b0000), (32, 0b0000),
+        ])
+        self.assertEqual(events[0]["data"], Codes.READ_1_1_1.code)
+        self.assertEqual(events[1]["data"], 13 << 2)
+        self.assertEqual(events[5]["data"], Codes.READ_1_1_1.code)
+        self.assertEqual(events[6]["data"], 0)
+
+        # Same-window continuations skip opcode/address and keep CS low; the window boundary
+        # releases CS for at least one cycle and starts a complete command on the other flash.
+        self.assertFalse(events[2]["gap"])
+        self.assertFalse(events[3]["gap"])
+        self.assertFalse(events[4]["gap"])
+        self.assertTrue(events[5]["gap"])
+        self.assertFalse(events[7]["gap"])
+        self.assertFalse(events[8]["gap"])
+
+    def test_spi_mmap_unmapped_gap_does_not_continue_previous_flash(self):
+        chip_a = self.SmallChip(Codes.READ_1_1_1, [])
+        chip_b = self.SmallChip(Codes.READ_1_1_1, [])
+        dut = LiteSPIMMAP(with_csr=False, cs_width=2, flash=chip_a, windows=[
+            {"flash" : chip_a, "base" : 0,   "size" : 64, "cs" : 0b01},
+            {"flash" : chip_b, "base" : 128, "size" : 64, "cs" : 0b10},
+        ])
+
+        mem_a = self._memory(0xA0000000, 16, last=0xA5A5A5A5)
+        mem_b = self._memory(0xB0000000, 16, first=0x5A5A5A5A)
+        devices = {
+            0b01 : {"mem" : mem_a},
+            0b10 : {"mem" : mem_b},
+        }
+
+        # Word 15 is the last mapped word of A, words 16..31 are the gap, word 32 is B[0].
+        results, events, cs_errors, cs_at_done = self._simulate_reads(dut, [
+            (15, 0),
+            (16, 0),
+            (31, 0),
+            (32, 0),
+        ], devices)
+
+        self.assertEqual(results[0]["data"], mem_a[15])
+        self.assertEqual((results[1]["ack"], results[1]["err"]), (0, 1))
+        self.assertEqual((results[2]["ack"], results[2]["err"]), (0, 1))
+        self.assertEqual(results[3]["data"], mem_b[0])
+        self.assertEqual(cs_at_done[1], 0)
+        self.assertEqual(cs_at_done[2], 0)
+        self.assertEqual(cs_errors, [])
+
+        # The gap accesses must not turn into data phases of A: only A's read and B's read reach
+        # the serial side, each as an opcode/address/data triplet.
+        self.assertEqual(len(events), 6)
+        self.assertEqual([e["cs"] for e in events], [0b01, 0b01, 0b01, 0b10, 0b10, 0b10])
+        self.assertEqual(events[1]["data"], 15 << 2)
+        self.assertEqual(events[4]["data"], 0)
+        self.assertTrue(events[3]["gap"])
+
+    def test_spi_mmap_leaving_second_window_uses_current_window(self):
+        chip_a = self.SmallChip(Codes.READ_1_1_1, [])
+        chip_b = self.SmallChip(Codes.READ_1_1_1, [])
+        dut = LiteSPIMMAP(flash=[chip_a, chip_b], with_csr=False, cs_width=2)
+
+        mem_a = self._memory(0xA0000000, 16, last=0xA5A5A5A5)
+        mem_b = self._memory(0xB0000000, 16, first=0x5A5A5A5A)
+        devices = {
+            0b01 : {"mem" : mem_a},
+            0b10 : {"mem" : mem_b},
+        }
+
+        # Leave B towards A, then jump back into the middle of B, then to the start of A.  Every
+        # access is non-contiguous, so its CS and local address must follow its own window.
+        results, events, cs_errors, cs_at_done = self._simulate_reads(dut, [
+            (31, 2),
+            (3,  2),
+            (20, 2),
+            (0,  0),
+        ], devices)
+
+        self.assertEqual([r["err"] for r in results], [0]*4)
+        self.assertEqual([r["data"] for r in results], [mem_b[15], mem_a[3], mem_b[4], mem_a[0]])
+        self.assertEqual(cs_at_done, [0b10, 0b01, 0b10, 0b01])
+        self.assertEqual(cs_errors, [])
+
+        self.assertEqual([e["cs"] for e in events],
+            [0b10]*3 + [0b01]*3 + [0b10]*3 + [0b01]*3)
+        self.assertEqual([events[i]["data"] for i in (1, 4, 7, 10)],
+            [15 << 2, 3 << 2, 4 << 2, 0])
+        for i in (3, 6, 9):
+            self.assertTrue(events[i]["gap"])

@@ -50,6 +50,7 @@ front of the core:
 | `with_csr` | `True` | Adds the `mmap_dummy_bits` register; otherwise the dummy phase is fixed |
 | `with_mmap_write` | `False` | `True` enables MMAP writes (SPI RAM); `"csr"` adds `mmap_write_config` to enable them at run time (flash) |
 | `mmap_cs_mask` | `1` | Chip selects driven by the MMAP, one bit per line |
+| `mmap_windows` | `None` | Adjacent or gapped windows of several flashes, with per-window `base`, `size` and one-hot `cs` ([Several flash windows](#mmap-windows)) |
 
 ## PHYs {#opt-phy}
 
@@ -81,7 +82,7 @@ can be wider than one line: each line is a chip select.
 
 | Class | Parameters (defaults) |
 |------------------------------------|---------------------------------------------------------------|
-| `LiteSPIMMAP` | `flash`, `clock_domain="sys"`, `endianness="big"`, `with_csr=True`, `with_write=False`, `cs_width=1`, `cs_mask=1` |
+| `LiteSPIMMAP` | `flash`, `clock_domain="sys"`, `endianness="big"`, `with_csr=True`, `with_write=False`, `cs_width=1`, `cs_mask=1`, `windows=None` |
 | `LiteSPIMaster` | `cs_width=1`, `tx_fifo_depth=1`, `rx_fifo_depth=1`, `with_irq=False` |
 | `LiteSPICSControl` | `pads`, `cs`, `cs_delay=10`, `with_sdr_cs=True` |
 | `LiteSPICrossbar` | `cd`, `cs_width=1` |

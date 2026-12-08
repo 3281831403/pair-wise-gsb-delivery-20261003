@@ -140,7 +140,9 @@ default. The master drives the lines set in its chip select register.
 
 With several lines, CS control skips the delay when the new command selects another line than
 the previous one: only the same chip needs its minimum CS high time. The MMAP reads one chip, the
-one its module describes; the master reaches the others.
+one its module describes; the master reaches the others. When `mmap_windows` describes several
+flashes, the MMAP selects the CS and the local address of the window that holds the bus address
+([Several flash windows](#mmap-windows)).
 
 ## The LiteSPI wrapper {#arch-litespi}
 

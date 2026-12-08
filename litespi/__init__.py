@@ -60,6 +60,11 @@ class LiteSPI(LiteXModule):
         When using "csr" with a flash chip, make sure to erase the corresponding pages of the flash beforehand
         using the LiteSPI master. It is also recommended to disable mmap writing once it is not required anymore.
 
+    mmap_windows : list of dict, optional
+        Address map for several flashes behind the MMAP.  Each entry gives ``flash``, ``base`` and
+        ``size`` in bytes, and ``cs``/``cs_mask`` (one-hot).  Without it the MMAP reads
+        ``phy.flash`` linearly.
+
     Attributes
     ----------
     bus : Interface(), out
@@ -70,7 +75,7 @@ class LiteSPI(LiteXModule):
     def __init__(self, phy, clock_domain="sys",
         with_mmap=True, mmap_endianness="big",
         with_master=True, master_tx_fifo_depth=1, master_rx_fifo_depth=1, master_with_irq=False,
-        with_csr=True, with_mmap_write=False, mmap_cs_mask=1, **kwargs):
+        with_csr=True, with_mmap_write=False, mmap_cs_mask=1, mmap_windows=None, **kwargs):
 
         cs_width=len(phy.cs)
 
@@ -87,7 +92,8 @@ class LiteSPI(LiteXModule):
                                                       with_csr=with_csr,
                                                       with_write=with_mmap_write,
                                                       cs_width=cs_width,
-                                                      cs_mask=mmap_cs_mask)
+                                                      cs_mask=mmap_cs_mask,
+                                                      windows=mmap_windows)
             port_mmap = crossbar.get_port(mmap.cs, mmap.request)
             self.bus = mmap.bus
             self.comb += [
