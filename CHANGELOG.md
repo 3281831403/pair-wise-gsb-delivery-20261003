@@ -2,7 +2,7 @@
 
 ## <0.11.0.1>.dev0
 
-- *Replace this line with new entries*
+- Added `pygdbmi.varsampler`, a per-thread, per-frame variable sampling layer on top of GDB variable objects. It attributes every sample to the actual stop, distinguishes new/changed/unchanged/out-of-scope/no-value objects, keeps read-only snapshots of vanished objects, restores the selected thread/frame after each call, and bounds retained state
 
 ## 0.11.0.0
 

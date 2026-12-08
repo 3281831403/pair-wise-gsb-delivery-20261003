@@ -4,4 +4,5 @@ __all__ = [
     "IoManager",
     "gdbcontroller",
     "gdbmiparser",
+    "varsampler",
 ]
