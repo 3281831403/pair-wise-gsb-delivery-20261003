@@ -172,7 +172,7 @@ class FileContext:
             self.__terms[name].append(term)
 
         modules = self.__segments.modules[:]
-        term = Term(step, term_type, self.__path, modules)
+        term = Term(step, term_type, self.__path, modules, name=name)
         self.__last_terms[-1].append((name, term))
         if term.type == TermType.NOTATION:
             check_and_add_term(name, term)
@@ -186,6 +186,33 @@ class FileContext:
         for module in reversed(self.__module):
             curr_module = module + "." + curr_module
             check_and_add_term(curr_module + name, term)
+
+    def discard_step_terms(self, step: Step) -> List[Tuple[str, int, Term]]:
+        """Hide the terms introduced by ``step`` from the visible context.
+
+        ``Abort`` removes the declaration currently being proved from Coq's
+        environment.  The removed entries are returned so they can be put back
+        when the abort is undone.  Entries belonging to an older declaration
+        with the same name are left untouched.
+        """
+        discarded: List[Tuple[str, int, Term]] = []
+        for name, terms in list(self.__terms.items()):
+            for i in range(len(terms) - 1, -1, -1):
+                term = terms[i]
+                if term.step is step or term.step.ast.range == step.ast.range:
+                    discarded.append((name, i, term))
+                    terms.pop(i)
+            if len(terms) == 0:
+                del self.__terms[name]
+        return discarded
+
+    def restore_step_terms(self, discarded: List[Tuple[str, int, Term]]):
+        """Undo :meth:`discard_step_terms` when an abort is rolled back."""
+        for name, index, term in sorted(discarded, key=lambda item: item[1]):
+            terms = self.__terms.setdefault(name, [])
+            if any(existing is term for existing in terms):
+                continue
+            terms.insert(min(index, len(terms)), term)
 
     def __remove_term(self, name: str, term: Term):
         def remove_term(name):

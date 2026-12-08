@@ -1,10 +1,12 @@
 import os
 import hashlib
 import logging
+import re
 import tempfile
 import shutil
 import pickle
 import uuid
+from collections import OrderedDict
 from functools import lru_cache
 from typing import Optional, Tuple, Union, List, Dict
 
@@ -18,7 +20,16 @@ from coqpyt.lsp.structs import (
 )
 from coqpyt.coq.lsp.structs import Result, Query, Range, GoalAnswer, Position
 from coqpyt.coq.lsp.client import CoqLspClient
-from coqpyt.coq.structs import TermType, Step, Term, ProofStep, ProofTerm
+from coqpyt.coq.structs import (
+    TermType,
+    Step,
+    Term,
+    ProofStep,
+    ProofTerm,
+    ProofStatus,
+    ProofFrame,
+    ProofCheckpoint,
+)
 from coqpyt.coq.exceptions import *
 from coqpyt.coq.changes import *
 from coqpyt.coq.context import FileContext
@@ -397,6 +408,8 @@ class ProofFile(CoqFile):
         self.__open_proofs: List[ProofTerm] = []
         self.__last_end_pos: Optional[Position] = None
         self.__current_goals = None
+        self.__checkpoints: "OrderedDict[object, ProofCheckpoint]" = OrderedDict()
+        self.__max_checkpoints = 8
 
     def __enter__(self):
         return self
@@ -519,6 +532,110 @@ class ProofFile(CoqFile):
         else:
             return False
 
+    @staticmethod
+    def __declaration_name(step: Step) -> Optional[str]:
+        name = getattr(step, "name", None)
+        if name is not None:
+            return name
+        match = re.match(
+            r"\s*(?:Program\s+)?(?:Theorem|Lemma|Fact|Remark|Corollary|"
+            r"Proposition|Property|Definition|Example)\s+([^\s:(]+)",
+            step.short_text,
+        )
+        return None if match is None else match.group(1)
+
+    @staticmethod
+    def __declaration_text_target(step: Step) -> str:
+        text = step.short_text.strip()
+        match = re.match(
+            r"\s*(?:Program\s+)?(?:Theorem|Lemma|Fact|Remark|Corollary|"
+            r"Proposition|Property|Definition|Example)\s+[^\s:(]+(.*)",
+            text,
+            re.DOTALL,
+        )
+        if match is not None:
+            body = match.group(1).strip()
+            if body.startswith(":"):
+                body = body[1:].strip()
+            if body.endswith("."):
+                body = body[:-1].rstrip()
+            if body:
+                return body
+        return text
+
+    def __declaration_target(self, step: Step) -> str:
+        """Return the declaration's own target, not the current inner goal."""
+        try:
+            goals = self.__goals(step.ast.range.end)
+            if (
+                goals is not None
+                and goals.goals is not None
+                and len(goals.goals.goals) > 0
+            ):
+                return goals.goals.goals[0].ty
+        except Exception:
+            # A target must still be reportable when a goal query is unavailable
+            # (for example for a declaration that is being edited).
+            pass
+        return self.__declaration_text_target(step)
+
+    def __end_proof_status(self, step: Step) -> ProofStatus:
+        expr = self.context.expr(step)
+        keyword = expr[0] if len(expr) > 0 else None
+        if keyword == "VernacAbort":
+            return ProofStatus.ABORTED
+        if "Admitted" in step.short_text:
+            return ProofStatus.ADMITTED
+        return ProofStatus.PROVED
+
+    def __insert_open_proof(self, proof: ProofTerm):
+        self.__open_proofs.append(proof)
+        self.__open_proofs.sort(
+            key=lambda p: (p.ast.range.start.line, p.ast.range.start.character)
+        )
+
+    def __insert_closed_proof(self, proof: ProofTerm):
+        def end_key(p: ProofTerm):
+            if len(p.steps) == 0:
+                return (p.ast.range.end.line, p.ast.range.end.character)
+            end = p.steps[-1].ast.range.end
+            return (end.line, end.character)
+
+        self.__proofs.append(proof)
+        self.__proofs.sort(key=end_key)
+
+    def __find_closed_proof_index_for_end(self, step: Step) -> int:
+        for i in range(len(self.__proofs) - 1, -1, -1):
+            proof = self.__proofs[i]
+            if len(proof.steps) == 0:
+                continue
+            end = proof.steps[-1].step
+            if end is step or end.ast.range == step.ast.range:
+                return i
+        raise RuntimeError(
+            "There is no closed proof ending at: " + repr(step.ast.range)
+        )
+
+    def __find_open_proof_for_step(self, step: Step) -> ProofTerm:
+        for proof in reversed(self.__open_proofs):
+            if len(proof.steps) > 0 and (
+                proof.steps[-1].step is step
+                or proof.steps[-1].ast.range == step.ast.range
+            ):
+                return proof
+        if len(self.__open_proofs) > 0:
+            return self.__open_proofs[-1]
+        raise RuntimeError("There is no open proof for step: " + step.short_text)
+
+    def __find_open_proof_index_for_declaration(
+        self, step: Step
+    ) -> Optional[int]:
+        for i in range(len(self.__open_proofs) - 1, -1, -1):
+            proof = self.__open_proofs[i]
+            if proof.step is step or proof.ast.range == step.ast.range:
+                return i
+        return None
+
     def __handle_end_proof(
         self,
         step: Step,
@@ -527,33 +644,82 @@ class ProofFile(CoqFile):
         undo: bool = False,
     ):
         if undo:
-            index = -1 if index is None else index
-            open_index = len(self.__open_proofs) if open_index is None else open_index
-            proof = self.__proofs.pop(index)
+            # Never assume that the most recently closed proof is the one
+            # whose end is being undone.  Other declarations may have been
+            # closed after this proof, and nested proofs share the same
+            # open/closed lists.
+            proof_index = self.__find_closed_proof_index_for_end(step)
+            proof = self.__proofs.pop(proof_index)
             proof.steps.pop()
-            self.__open_proofs.insert(open_index, proof)
+            if proof.discarded_terms is not None:
+                self.context.restore_step_terms(proof.discarded_terms)
+                proof.discarded_terms = None
+            proof.status = ProofStatus.OPEN
+            self.__insert_open_proof(proof)
+            self.__current_goals = None
+            self.__last_end_pos = None
         else:
-            index = len(self.__proofs) if index is None else index
-            open_index = -1 if open_index is None else open_index
-            open_proof = self.__open_proofs.pop(open_index)
+            if len(self.__open_proofs) == 0:
+                raise RuntimeError(
+                    "Cannot close a proof when no proof is open: " + step.short_text
+                )
+            position = len(self.__open_proofs) - 1 if open_index is None else open_index
+            if position < 0:
+                position += len(self.__open_proofs)
+            open_proof = self.__open_proofs.pop(position)
+            proof_stack = list(self.__open_proofs) + [open_proof]
+            status = self.__end_proof_status(step)
+            if status == ProofStatus.ABORTED:
+                open_proof.discarded_terms = self.context.discard_step_terms(
+                    open_proof.step
+                )
+            open_proof.status = status
             # The goals will be loaded if used (Lazy Loading)
-            open_proof.steps.append(ProofStep(step, self.__goals, []))
-            self.__proofs.insert(index, open_proof)
+            open_proof.steps.append(
+                ProofStep(
+                    step,
+                    self.__goals,
+                    [],
+                    proof=open_proof,
+                    proof_stack=proof_stack,
+                )
+            )
+            self.__insert_closed_proof(open_proof)
+            self.__current_goals = None
+            self.__last_end_pos = None
 
     def __handle_proof_step(self, step: Step, undo: bool = False):
         if undo:
-            self.__open_proofs[-1].steps.pop()
+            proof = self.__find_open_proof_for_step(step)
+            proof.steps.pop()
         else:
             context = self.__step_context(step)
+            if len(self.__open_proofs) == 0:
+                return
+            proof = self.__open_proofs[-1]
             # The goals will be loaded if used (Lazy Loading)
-            self.__open_proofs[-1].steps.append(ProofStep(step, self.__goals, context))
+            proof.steps.append(
+                ProofStep(
+                    step,
+                    self.__goals,
+                    context,
+                    proof=proof,
+                    proof_stack=list(self.__open_proofs),
+                )
+            )
 
     def __handle_proof_term(
         self, step: Step, index: Optional[int] = None, undo: bool = False
     ):
         if undo:
-            index = -1 if index is None else index
-            self.__open_proofs.pop(index)
+            position = self.__find_open_proof_index_for_declaration(step)
+            if position is None:
+                position = -1 if index is None else index
+            proof = self.__open_proofs.pop(position)
+            if proof.parent is not None:
+                proof.parent.children = [
+                    child for child in proof.parent.children if child is not proof
+                ]
         else:
             index = len(self.__open_proofs) if index is None else index
             # New proof terms can be either obligations or regular proofs
@@ -562,9 +728,23 @@ class ProofFile(CoqFile):
                 program, statement_context = self.__get_program_context()
             else:
                 statement_context = self.__step_context(step)
-            self.__open_proofs.insert(
-                index, ProofTerm(proof_term, statement_context, [], program)
+            parent = self.__open_proofs[index - 1] if index > 0 else None
+            proposition = self.__declaration_target(step)
+            proof = ProofTerm(
+                proof_term,
+                statement_context,
+                [],
+                program,
+                parent=parent,
+                proposition=proposition,
+                status=ProofStatus.OPEN,
             )
+            self.__open_proofs.insert(
+                index,
+                proof,
+            )
+            if parent is not None:
+                parent.children.append(proof)
 
     def __check_proof_step(self, step: Step, undo: bool = False):
         # Avoids Tactics, Notations, Inductive...
@@ -613,6 +793,27 @@ class ProofFile(CoqFile):
             if step.ast.range == range:
                 return i
         raise RuntimeError("There is no step on range: " + repr(range))
+
+    def __find_proof_end_index(self, proof: ProofTerm) -> int:
+        """Physical index of the last step in a proof's subtree."""
+        ranges = [proof.ast.range]
+        ranges.extend(step.ast.range for step in proof.steps)
+        children = list(proof.children)
+        while len(children) > 0:
+            child = children.pop()
+            ranges.append(child.ast.range)
+            ranges.extend(step.ast.range for step in child.steps)
+            children.extend(child.children)
+
+        indices = []
+        for step_range in ranges:
+            try:
+                indices.append(self.__find_step_index(step_range))
+            except RuntimeError:
+                continue
+        if len(indices) == 0:
+            raise RuntimeError("The proof is not present in the file: " + proof.text)
+        return max(indices)
 
     def __get_step(self, step_index):
         self.__aux_file.write("")
@@ -698,32 +899,33 @@ class ProofFile(CoqFile):
         optional = self.__find_step(self.steps[index - 1].ast.range)
         # Handles case where Qed is added
         if self.context.is_end_proof(step):
-            # This is not outside of the ifs for performance reasons
-            goals = self.__goals(step.ast.range.end)
-            index = self.__find_proof_index(step)
-            open_index = self.__find_open_proof_index(step) - 1
-            self.__handle_end_proof(step, index=index, open_index=open_index)
+            self.__handle_end_proof(step)
         # Check if new obligations were introduced
         elif self.__has_obligations(step):
             self.__handle_obligations(step)
         # Allows to add open proofs
         elif self.context.is_proof_term(step):
-            # This is not outside of the ifs for performance reasons
             goals = self.__goals(step.ast.range.end)
             if self.__in_proof(goals):
-                index = self.__find_open_proof_index(step)
-                self.__handle_proof_term(step, index=index)
+                self.__handle_proof_term(step)
         # Regular proof steps
         elif optional is not None:
-            proof, _, prev = optional
-            proof.steps.insert(prev + 1, self.__get_step(index))
+            proof, _, _ = optional
+            if not any(open_proof is proof for open_proof in self.__open_proofs):
+                proof = self.__open_proofs[-1] if len(self.__open_proofs) > 0 else proof
+            position = len(proof.steps)
+            for i, proof_step in enumerate(proof.steps):
+                if proof_step.ast.range.start > step.ast.range.start:
+                    position = i
+                    break
+            proof.steps.insert(position, self.__get_step(index))
             # We should change the goals of all the steps in the same proof
             # after the one that was changed
             # NOTE: We assume the proofs and steps are in the order they are written
-            for e in range(prev + 2, len(proof.steps)):
+            for e in range(position + 1, len(proof.steps)):
                 # The goals will be loaded if used (Lazy Loading)
                 proof.steps[e].goals = self.__goals
-            if prev + 1 < self.steps_taken:
+            if index < self.steps_taken:
                 # This will force current_goals to refresh if used
                 self.__last_end_pos = None
 
@@ -735,9 +937,7 @@ class ProofFile(CoqFile):
         optional = self.__find_step(step.ast.range)
         # Handles case where Qed is deleted
         if self.context.is_end_proof(step):
-            index = self.__find_proof_index(step) - 1
-            open_index = self.__find_open_proof_index(step)
-            self.__handle_end_proof(step, index=index, open_index=open_index, undo=True)
+            self.__handle_end_proof(step, undo=True)
         # Check if new obligations were introduced
         elif self.__has_obligations(step):
             self.__handle_obligations(step, undo=True)
@@ -746,7 +946,7 @@ class ProofFile(CoqFile):
             proof, proof_index, i = optional
             if i == -1:
                 # The proof was deleted
-                self.__handle_proof_term(step, index=proof_index, undo=True)
+                self.__handle_proof_term(step, undo=True)
             else:
                 proof.steps.pop(i)
                 for e in range(i, len(proof.steps)):
@@ -822,10 +1022,41 @@ class ProofFile(CoqFile):
     def __is_proven(self, proof: ProofTerm) -> bool:
         if len(proof.steps) == 0:
             return False
-        return (
-            self.context.is_end_proof(proof.steps[-1].step)
-            and "Admitted" not in proof.steps[-1].step.short_text
-        )
+        last = proof.steps[-1].step
+        if not self.context.is_end_proof(last):
+            return False
+        if proof.status in (ProofStatus.ADMITTED, ProofStatus.ABORTED):
+            return False
+        expr = self.context.expr(last)
+        if len(expr) > 0 and expr[0] == "VernacAbort":
+            return False
+        return "Admitted" not in last.short_text
+
+    def __annotate_goals(self, goals: Optional[GoalAnswer]):
+        if goals is None:
+            return goals
+        stack = list(self.__open_proofs)
+        current = stack[-1] if len(stack) > 0 else None
+        proposition = None if current is None else current.proposition
+        depth = None if current is None else current.depth
+        frames = [ProofFrame.from_proof(proof) for proof in stack]
+
+        goals.proof = current
+        goals.proposition = proposition
+        goals.target = proposition
+        goals.proof_stack = stack
+        goals.outer_proofs = stack[:-1] if current is not None else []
+        goals.proof_frames = frames
+        goals.depth = depth
+
+        if goals.goals is not None:
+            goals.goals.proof = current
+            goals.goals.proposition = proposition
+            goals.goals.target = proposition
+            goals.goals.proof_stack = stack
+            goals.goals.proof_frames = frames
+            goals.goals.depth = depth
+        return goals
 
     @staticmethod
     def set_library_cache_size(size: Optional[int]):
@@ -862,11 +1093,133 @@ class ProofFile(CoqFile):
         return self.__open_proofs
 
     @property
+    def current_proof(self) -> Optional[ProofTerm]:
+        """The innermost proof currently open, if any."""
+        return None if len(self.__open_proofs) == 0 else self.__open_proofs[-1]
+
+    @property
+    def proof_stack(self) -> List[ProofTerm]:
+        """Open proofs ordered from the outermost to the innermost."""
+        return list(self.__open_proofs)
+
+    @property
+    def active_proofs(self) -> List[ProofTerm]:
+        """Alias for :attr:`proof_stack`."""
+        return self.proof_stack
+
+    @property
+    def current_proofs(self) -> List[ProofTerm]:
+        """Alias for :attr:`proof_stack`."""
+        return self.proof_stack
+
+    @property
+    def outer_proofs(self) -> List[ProofTerm]:
+        """All currently open proofs outside the innermost one."""
+        return self.proof_stack[:-1]
+
+    @property
+    def current_proposition(self) -> Optional[str]:
+        """The proposition that the innermost open proof is proving."""
+        proof = self.current_proof
+        return None if proof is None else proof.proposition
+
+    @property
+    def current_target(self) -> Optional[str]:
+        return self.current_proposition
+
+    @property
+    def current_depth(self) -> Optional[int]:
+        """Zero-based nesting depth of the innermost open proof."""
+        proof = self.current_proof
+        return None if proof is None else proof.depth
+
+    @property
+    def proof_frames(self) -> List[ProofFrame]:
+        """Lightweight metadata for every active proof level."""
+        return [ProofFrame.from_proof(proof) for proof in self.__open_proofs]
+
+    @property
+    def proof_report(self) -> List[ProofFrame]:
+        """Report the active levels without duplicating their goal trees."""
+        return self.proof_frames
+
+    @property
+    def current_proof_frame(self) -> Optional[ProofFrame]:
+        proof = self.current_proof
+        return None if proof is None else ProofFrame.from_proof(proof)
+
+    def create_checkpoint(self, key=None) -> ProofCheckpoint:
+        """Build a lightweight checkpoint for the current cursor."""
+        return ProofCheckpoint(self.steps_taken, self.proof_frames, key)
+
+    def save_checkpoint(
+        self, key=None, max_checkpoints: Optional[int] = None
+    ) -> ProofCheckpoint:
+        """Save a checkpoint in a bounded LRU cache.
+
+        The cache stores only the step cursor and plain frame metadata.  It
+        never captures complete Coq goal trees for every enclosing proof.
+        """
+        if max_checkpoints is not None:
+            if max_checkpoints < 1:
+                raise ValueError("max_checkpoints must be at least 1")
+            self.__max_checkpoints = max_checkpoints
+        if key is None:
+            key = self.steps_taken
+        checkpoint = self.create_checkpoint(key)
+        if key in self.__checkpoints:
+            del self.__checkpoints[key]
+        self.__checkpoints[key] = checkpoint
+        while len(self.__checkpoints) > self.__max_checkpoints:
+            self.__checkpoints.popitem(last=False)
+        return checkpoint
+
+    def checkpoint(self, key=None, max_checkpoints: Optional[int] = None):
+        """Alias for :meth:`save_checkpoint`."""
+        return self.save_checkpoint(key=key, max_checkpoints=max_checkpoints)
+
+    def get_checkpoint(self, key) -> Optional[ProofCheckpoint]:
+        return self.__checkpoints.get(key)
+
+    def restore_checkpoint(self, checkpoint: Union[ProofCheckpoint, object]):
+        """Move the file cursor back to a saved checkpoint.
+
+        Replaying/rewinding uses the normal CoqPyt step machinery, so the
+        restored proof state is the real Coq-LSP state rather than a copied
+        goal snapshot.
+        """
+        if not isinstance(checkpoint, ProofCheckpoint):
+            checkpoint = self.__checkpoints.get(checkpoint)
+            if checkpoint is None:
+                raise KeyError("Unknown checkpoint")
+        delta = checkpoint.steps_taken - self.steps_taken
+        if delta != 0:
+            self.exec(delta)
+        if self.steps_taken != checkpoint.steps_taken:
+            raise RuntimeError("Could not restore the requested checkpoint")
+        return checkpoint
+
+    def clear_checkpoints(self):
+        self.__checkpoints.clear()
+
+    def set_checkpoint_size(self, size: int):
+        if size < 1:
+            raise ValueError("size must be at least 1")
+        self.__max_checkpoints = size
+        while len(self.__checkpoints) > size:
+            self.__checkpoints.popitem(last=False)
+
+    @property
+    def checkpoints(self) -> Dict[object, ProofCheckpoint]:
+        """The bounded selection of saved checkpoints."""
+        return self.__checkpoints
+
+    @property
     def unproven_proofs(self) -> List[ProofTerm]:
-        """Gets all the the open proofs and admitted proofs.
+        """Gets all the open proofs and closed-but-unproven proofs.
 
         Returns:
-            List[ProofTerm]: All the unproven proofs
+            List[ProofTerm]: Admitted/aborted declarations plus open proofs.
         """
         unproven = []
 
@@ -892,7 +1245,7 @@ class ProofFile(CoqFile):
             self.__current_goals = self.__goals(end_pos)
             self.__last_end_pos = end_pos
 
-        return self.__current_goals
+        return self.__annotate_goals(self.__current_goals)
 
     @property
     def in_proof(self) -> bool:
@@ -947,9 +1300,12 @@ class ProofFile(CoqFile):
             InvalidFileException: If the file being changed is not valid.
             InvalidAddException: If the file is invalid after adding the step.
         """
-        step_index = self.__find_step_index(proof.ast.range)
-        self.add_step(step_index + len(proof.steps), step_text)
-        if self.steps_taken == step_index + len(proof.steps) + 1:
+        if len(proof.children) > 0:
+            step_index = self.__find_proof_end_index(proof)
+        else:
+            step_index = self.__find_step_index(proof.ast.range) + len(proof.steps)
+        self.add_step(step_index, step_text)
+        if self.steps_taken == step_index + 1:
             self.exec(1)
 
     def pop_step(self, proof: ProofTerm):
@@ -963,8 +1319,10 @@ class ProofFile(CoqFile):
             InvalidFileException: If the file being changed is not valid.
             InvalidDeleteException: If the file is invalid after removing the step.
         """
-        step_index = self.__find_step_index(proof.ast.range)
-        self.delete_step(step_index + len(proof.steps))
+        if len(proof.steps) == 0:
+            raise InvalidDeleteException("")
+        step_index = self.__find_step_index(proof.steps[-1].ast.range)
+        self.delete_step(step_index)
 
     def change_proof(self, proof: ProofTerm, proof_changes: List[ProofChange]):
         """Changes the steps of a proof transactionally.
@@ -980,17 +1338,36 @@ class ProofFile(CoqFile):
         """
         step_index = self.__find_step_index(proof.ast.range)
         changes: List[CoqChange] = []
-        offset = len(proof.steps)
 
-        for change in proof_changes:
-            if isinstance(change, ProofPop):
-                changes.append(CoqDelete(step_index + offset))
-                offset -= 1
-            elif isinstance(change, ProofAppend):
-                changes.append(CoqAdd(change.step_text, step_index + offset))
-                offset += 1
+        if len(proof.children) == 0:
+            offset = len(proof.steps)
+            for change in proof_changes:
+                if isinstance(change, ProofPop):
+                    changes.append(CoqDelete(step_index + offset))
+                    offset -= 1
+                elif isinstance(change, ProofAppend):
+                    changes.append(CoqAdd(change.step_text, step_index + offset))
+                    offset += 1
+        else:
+            # Nested proof steps live between this proof's declaration and its
+            # end.  Append after the whole subtree instead of assuming that
+            # only ``proof.steps`` occupy the contiguous tail.
+            anchor = self.__find_proof_end_index(proof)
+            last_steps = list(proof.steps)
+            for change in proof_changes:
+                if isinstance(change, ProofPop):
+                    if len(last_steps) == 0:
+                        raise InvalidDeleteException("")
+                    deleted = last_steps.pop()
+                    changes.append(
+                        CoqDelete(self.__find_step_index(deleted.ast.range))
+                    )
+                elif isinstance(change, ProofAppend):
+                    changes.append(CoqAdd(change.step_text, anchor))
+                    anchor += 1
 
-        self.change_steps(changes)
+        if len(changes) > 0:
+            self.change_steps(changes)
 
     def add_step(self, previous_step_index: int, step_text: str):
         # We need to calculate this here because the _add_step

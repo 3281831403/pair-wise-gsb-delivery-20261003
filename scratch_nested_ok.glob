@@ -1,0 +1,30 @@
+DIGEST 0cd5a07ea22add973156b5c9363bd9b4
+Fscratch_nested_ok
+prf 34:43 <> pre_closed
+R47:50 Coq.Init.Logic <> True ind
+R68:68 Coq.Init.Logic <> I constr
+R68:68 Coq.Init.Logic <> I constr
+prf 85:94 <> outer_main
+R109:111 Coq.Init.Datatypes <> nat ind
+binder 105:105 <> n:1
+R123:125 Coq.Init.Logic <> ::type_scope:x_'='_x not
+R119:121 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R115:117 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R114:114 scratch_nested_ok <> n:1 var
+R126:126 scratch_nested_ok <> n:1 var
+prf 159:167 <> inner_aux
+R182:184 Coq.Init.Datatypes <> nat ind
+binder 178:178 <> n:2
+R192:194 Coq.Init.Logic <> ::type_scope:x_'='_x not
+R188:190 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R187:187 scratch_nested_ok <> n:2 var
+R195:195 scratch_nested_ok <> n:2 var
+R326:334 scratch_nested_ok <> inner_aux thm
+R338:340 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R326:334 scratch_nested_ok <> inner_aux thm
+R338:340 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R326:334 scratch_nested_ok <> inner_aux thm
+R338:340 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R357:365 scratch_nested_ok <> inner_aux thm
+R357:365 scratch_nested_ok <> inner_aux thm
+R357:365 scratch_nested_ok <> inner_aux thm

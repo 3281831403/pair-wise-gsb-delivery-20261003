@@ -1,0 +1,20 @@
+DIGEST 179768dff137462ebb2a14d369f19085
+Ftest_nested_proof_abort
+prf 34:43 <> pre_closed
+R47:50 Coq.Init.Logic <> True ind
+R68:68 Coq.Init.Logic <> I constr
+R68:68 Coq.Init.Logic <> I constr
+prf 85:95 <> outer_abort
+R110:112 Coq.Init.Datatypes <> nat ind
+binder 106:106 <> n:1
+R120:122 Coq.Init.Logic <> ::type_scope:x_'='_x not
+R116:118 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R115:115 test_nested_proof_abort <> n:1 var
+R123:123 test_nested_proof_abort <> n:1 var
+prf 156:169 <> aborted_helper
+R184:186 Coq.Init.Datatypes <> nat ind
+binder 180:180 <> n:2
+R194:196 Coq.Init.Logic <> ::type_scope:x_'='_x not
+R190:192 Coq.Init.Peano <> ::nat_scope:x_'+'_x not
+R189:189 test_nested_proof_abort <> n:2 var
+R197:197 test_nested_proof_abort <> n:2 var

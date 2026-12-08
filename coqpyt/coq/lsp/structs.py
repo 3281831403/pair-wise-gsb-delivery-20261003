@@ -53,6 +53,14 @@ class GoalConfig(object):
         self.shelf = shelf
         self.given_up = given_up
         self.bullet = bullet
+        # Filled by ProofFile when goals are requested.  These attributes are
+        # optional metadata: the original goal API keeps returning the same
+        # GoalAnswer/GoalConfig objects and fields.
+        self.proof = None
+        self.proposition = None
+        self.target = None
+        self.proof_stack = []
+        self.depth = None
 
     def __repr__(self) -> str:
         bold = lambda text: "\033[1m\033[93m" + text + "\033[0m"
@@ -118,6 +126,15 @@ class GoalAnswer(object):
         self.error = error
         self.program = program
         self.range = range
+        # See GoalConfig above.  ``current_goals`` remains the same API, but it
+        # now also carries enough metadata to attribute a goal to the correct
+        # level of a nested proof.
+        self.proof = None
+        self.proposition = None
+        self.target = None
+        self.proof_stack = []
+        self.outer_proofs = []
+        self.depth = None
 
     def __repr__(self):
         res = "\n"
