@@ -41,7 +41,7 @@ Which registers a build has depends on its configuration:
 | `mmap_clk_divisor` | MMAP present (`with_mmap=True` and a module given) |
 | `mmap_dummy_bits` | MMAP present and `with_csr=True` (default) |
 | `mmap_write_config` | MMAP present and `with_mmap_write="csr"` |
-| `master_cs` to `master_clk_divisor` | `with_master=True` (default) |
+| `master_cs` to `master_clk_divisor` (including `master_rx_overrun`) | `with_master=True` (default) |
 | `master_ev_status`, `_pending`, `_enable` | `with_master=True` and `master_with_irq=True` (set by `add_spi_flash` when the CPU has an interrupt named after the core) |
 
 The table below gives the offsets of the `sdr` configuration. The 1:2 PHY of the `ddr`
@@ -55,8 +55,9 @@ changes its outputs on the falling edge of SCK and samples on the rising edge.
 `master_rxtx` is a LiteX `CSR`, a register with separate write and read data: the
 Access column shows `wo` for its type, but software also reads it to pop the RX FIFO.
 
-The `master_ev_` registers hold one event, `rx_ready` (bit 0): its pending bit is set
-when the RX FIFO goes from empty to holding a word.
+The `master_ev_` registers hold two events: `rx_ready` (bit 0), whose pending bit is set
+when the RX FIFO goes from empty to holding a word, and `rx_overrun` (bit 1), a pulse event
+set once when a response reaches a full RX FIFO (the stop-and-wait capacity boundary).
 
 Bank `spiflash`.
 
@@ -70,11 +71,12 @@ Bank `spiflash`.
 | `master_cs` | `0x0014` | 1 | rw | Chip select of the master, one bit per CS line: 1 selects the chip (CS low) and holds the PHY through the crossbar, 0 ends the command. Reset `0x0`. |
 | `master_` `phyconfig` | `0x0018` | 24 | rw | SPI PHY settings. Reset `0x0`. |
 | `master_rxtx` | `0x001c` | 32 | wo | Write: push one transfer of `phyconfig.len` bits, right aligned, to the TX FIFO. Read: pop the 32-bit word shifted in during one transfer from the RX FIFO. |
-| `master_status` | `0x0020` | 2 | ro | See the fields below. |
+| `master_status` | `0x0020` | 4 | ro | See the fields below. |
 | `master_clk_` `divisor` | `0x0024` | 10 | rw | Divisor of the master transfers, sent with each transfer. 0: use `phy_clk_divisor`. Reset `0x0`. |
-| `master_ev_` `status` | `0x0028` | 1 | ro | This register contains the current raw level of the event trigger. Writes to this register have no effect. |
-| `master_ev_` `pending` | `0x002c` | 1 | rw | When an event occurs, the corresponding bit will be set in this register. To clear the Event, set the corresponding bit in this register. |
-| `master_ev_` `enable` | `0x0030` | 1 | rw | This register enables the corresponding events. Write a ``0`` to this register to disable individual events. Reset `0x0`. |
+| `master_rx_` `overrun` | `0x0028` | 1 | wo | RX overrun clear. Write 1 to clear the sticky `rx_overrun` status bit. Reads back 0; the bit is 0 after reset. |
+| `master_ev_` `status` | `0x002c` | 2 | ro | This register contains the current raw level of the event trigger. Writes to this register have no effect. |
+| `master_ev_` `pending` | `0x0030` | 2 | rw | When an event occurs, the corresponding bit will be set in this register. To clear the Event, set the corresponding bit in this register. |
+| `master_ev_` `enable` | `0x0034` | 2 | rw | This register enables the corresponding events. Write a ``0`` to this register to disable individual events. Reset `0x0`. |
 
 Fields of `master_phyconfig`:
 
@@ -90,3 +92,5 @@ Fields of `master_status`:
 |------------------------|---------|------------------------------------------------------|
 | `tx_ready` | 0 | TX FIFO is not full. Write rxtx only when set: a write to a full TX FIFO is dropped. |
 | `rx_ready` | 1 | RX FIFO is not empty. |
+| `rx_full` | 2 | RX FIFO holds `rx_fifo_depth` words. The receive path stops (backpressure/stop-and-wait): the PHY keeps the next completed response instead of silently overwriting the held word, and only completes once software pops a word by reading rxtx. |
+| `rx_overrun` | 3 | Sticky capacity-boundary flag. Set once when a response is presented to a full RX FIFO (a producer is forced to stop-and-wait). No held word is overwritten. Clear it by writing 1 to `master_rx_overrun`; it reads 0 after reset. |

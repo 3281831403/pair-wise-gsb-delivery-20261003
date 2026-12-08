@@ -22,10 +22,20 @@ class LiteSPIMaster(LiteXModule):
 
     It supports multiple access modes with help of ``width`` and ``mask`` registers which can be used to configure the PHY into any supported SDR mode (single/dual/quad/octal).
 
+    Software can queue several short transfers and read the responses later. When the RX FIFO is
+    full, the receive path applies backpressure (stop-and-wait): the PHY holds the next completed
+    response instead of silently overwriting the word already held, and only completes once a word
+    is popped. ``rx_full`` reports the stall and the sticky ``rx_overrun`` status bit records that
+    the capacity boundary was reached (cleared through the ``rx_overrun`` CSR). A single read or
+    write still behaves as an ordinary register access when no backpressure is involved.
+
     Parameters
     ----------
-    fifo_depth : int
-        Depth of the internal TX/RX FIFO.
+    tx_fifo_depth : int
+        Depth of the internal TX FIFO.
+
+    rx_fifo_depth : int
+        Depth of the internal RX FIFO.
 
     cs_width : int
         Number of CS lines to support.
@@ -56,9 +66,15 @@ class LiteSPIMaster(LiteXModule):
         ], description="SPI PHY settings.")
         self._rxtx = CSR(self.source.data.nbits)
         self._status = CSRStatus(fields=[
-            CSRField("tx_ready", size=1, offset=0, description="TX FIFO is not full. Write rxtx only when set: a write to a full TX FIFO is dropped."),
-            CSRField("rx_ready", size=1, offset=1, description="RX FIFO is not empty."),
+            CSRField("tx_ready",   size=1, offset=0, description="TX FIFO is not full. Write rxtx only when set: a write to a full TX FIFO is dropped."),
+            CSRField("rx_ready",   size=1, offset=1, description="RX FIFO is not empty: a received word is available to pop by reading rxtx."),
+            CSRField("rx_full",    size=1, offset=2, description="RX FIFO holds rx_fifo_depth words. The receive path applies backpressure (stop-and-wait): the PHY keeps the next completed response instead of silently overwriting the held word."),
+            CSRField("rx_overrun", size=1, offset=3, description="Sticky capacity-boundary flag, mirror of rx_overrun CSR. Set if a response was presented while the RX FIFO could not accept it. No held word is overwritten. Clear it by writing 1 to the rx_overrun CSR; it reads 0 after reset."),
         ])
+        # Sticky RX overrun clear: write 1 to this register to clear the latch. The live
+        # (read-only) overrun level is exposed as rx_overrun in the status register. The CSR is a
+        # write-only strobe and reads 0; it is 0 after reset.
+        self._rx_overrun = CSR(1)
 
         # Clock Divider.
         self._clk_divisor = CSRStorage(len(self.source.clk_div))
@@ -71,14 +87,42 @@ class LiteSPIMaster(LiteXModule):
         self.comb += self.sink.connect(rx_fifo.sink)
         self.comb += tx_fifo.source.connect(self.source)
 
+        # RX capacity boundary (stop-and-wait): rx_full is asserted once the RX FIFO holds
+        # rx_fifo_depth words. The FIFO then deasserts sink.ready, so the upstream PHY keeps its
+        # completed response (it waits on source.ready) instead of dropping or overwriting the
+        # word already held. The next transfer only completes once software pops a word.
+        rx_full = Signal()
+        self.comb += rx_full.eq(rx_fifo.source.valid & ~rx_fifo.sink.ready)
+
+        # Sticky capacity-boundary event: a response is presented at the RX FIFO while it is
+        # already full, i.e. the producer must stop-and-wait. The backpressure guarantees no held
+        # word is ever overwritten; this latch records that the boundary was reached. It is set on
+        # the rising edge of the "response waiting at a full FIFO" condition, so a single stalled
+        # transaction is reported once rather than every stalled cycle, and is 0 after reset.
+        rx_overrun      = Signal()
+        rx_overrun_set  = Signal()
+        rx_waiting_full = Signal()
+        self.comb += rx_waiting_full.eq(rx_fifo.sink.valid & rx_full)
+        rx_waiting_full_d = Signal()
+        self.sync += rx_waiting_full_d.eq(rx_waiting_full)
+        self.comb += rx_overrun_set.eq(rx_waiting_full & ~rx_waiting_full_d)
+        rx_overrun_clear = self._rx_overrun.re
+        self.sync += [
+            If(rx_overrun_clear,
+                rx_overrun.eq(0)
+            ).Elif(rx_overrun_set,
+                rx_overrun.eq(1)),
+        ]
+        self.comb += self._rx_overrun.w.eq(0)
+
         # SPI CS.
         self.comb += self.cs.eq(self._cs.storage)
 
         # SPI TX (MOSI).
         self.comb += [
-            tx_fifo.sink.valid.eq(self._rxtx.wr_stb),
+            tx_fifo.sink.valid.eq(self._rxtx.re),
             self._status.fields.tx_ready.eq(tx_fifo.sink.ready),
-            tx_fifo.sink.data.eq(self._rxtx.wr_data),
+            tx_fifo.sink.data.eq(self._rxtx.r),
             tx_fifo.sink.len.eq(self._phyconfig.fields.len),
             tx_fifo.sink.width.eq(self._phyconfig.fields.width),
             tx_fifo.sink.mask.eq(self._phyconfig.fields.mask),
@@ -87,16 +131,20 @@ class LiteSPIMaster(LiteXModule):
 
         # SPI RX (MISO).
         self.comb += [
-            rx_fifo.source.ready.eq(self._rxtx.rd_stb),
+            rx_fifo.source.ready.eq(self._rxtx.we),
             self._status.fields.rx_ready.eq(rx_fifo.source.valid),
-            self._rxtx.rd_data.eq(rx_fifo.source.data),
+            self._status.fields.rx_full.eq(rx_full),
+            self._status.fields.rx_overrun.eq(rx_overrun),
+            self._rxtx.w.eq(rx_fifo.source.data),
         ]
 
         if with_irq:
             self.ev            = EventManager()
             self.ev.rx_ready   = EventSourceProcess(edge="rising")
+            self.ev.rx_overrun = EventSourcePulse()
             self.ev.finalize()
 
             self.comb += [
                 self.ev.rx_ready.trigger.eq(rx_fifo.source.valid),
+                self.ev.rx_overrun.trigger.eq(rx_overrun_set),
             ]
