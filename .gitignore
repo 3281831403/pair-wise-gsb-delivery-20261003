@@ -2,6 +2,9 @@
 *.pyc
 *.bak
 *.so
+*.pyd
+*.dll
+*.dll.a
 *.swp
 *.dSYM
 *.whl

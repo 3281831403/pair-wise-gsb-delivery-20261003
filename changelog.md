@@ -2,6 +2,13 @@
 
 A summary of changes for PyAMG.
 
+## [Unreleased]
+- add `pyamg.thinlayer`: high-accuracy anisotropic diffusion through thin,
+  high-contrast layers with conforming cut-element meshing, side-aware
+  two-sided normal flux recovery, an analytic straight-layer case and a
+  curved-layer reference case, plus a native C++ IC(0)-preconditioned CG
+  solver and an AddressSanitizer harness
+
 ## [5.4.1]
 - fix Windows source distribution
 

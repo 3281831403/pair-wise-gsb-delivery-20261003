@@ -48,6 +48,13 @@ py.extension_module('bind_examples',
     dependencies : [pybind11_dep],
 )
 
+py.extension_module('thinlayer',
+    'pyamg/amg_core/thinlayer_bind.cpp',
+    install: true,
+    subdir: 'pyamg/amg_core',
+    dependencies : [pybind11_dep],
+)
+
 install_subdir('pyamg',
   exclude_directories: 'amg_core',   # subdirectory of pyamg
   install_dir: py.get_install_dir(),
