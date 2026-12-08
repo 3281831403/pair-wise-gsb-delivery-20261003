@@ -1,5 +1,10 @@
-/_opam
-/deps/.venv.*
-/dist/
 __pycache__/
-alectryon.egg-info/*
+*.pyc
+.stepwatch_tmp/
+reports/*.json
+samples/**/*.vo
+samples/**/*.glob
+samples/**/*.vos
+samples/**/*.vok
+samples/**/*.aux
+scratch/
