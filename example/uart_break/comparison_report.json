@@ -1,0 +1,400 @@
+{
+  "myhdl_check": {
+    "errors": [],
+    "timeline": {
+      "frames": [
+        [
+          230,
+          181
+        ],
+        [
+          430,
+          74
+        ],
+        [
+          790,
+          90
+        ],
+        [
+          1350,
+          195
+        ],
+        [
+          1550,
+          156
+        ]
+      ],
+      "breaks": [
+        [
+          1010,
+          1330,
+          320
+        ]
+      ],
+      "frame_start": [
+        [
+          230,
+          250
+        ],
+        [
+          430,
+          450
+        ],
+        [
+          790,
+          810
+        ],
+        [
+          1350,
+          1370
+        ],
+        [
+          1550,
+          1570
+        ]
+      ],
+      "break_req": [
+        [
+          880,
+          900
+        ],
+        [
+          1120,
+          1140
+        ]
+      ],
+      "break_accepted": [
+        [
+          890,
+          910
+        ]
+      ],
+      "break_rejected": [
+        [
+          1130,
+          1150
+        ]
+      ],
+      "break_done": [
+        [
+          1330,
+          1350
+        ]
+      ],
+      "reject_count_final": 1,
+      "break_accept_cycle": 38
+    }
+  },
+  "verilog_check": {
+    "errors": [],
+    "timeline": {
+      "frames": [
+        [
+          230,
+          181
+        ],
+        [
+          430,
+          74
+        ],
+        [
+          790,
+          90
+        ],
+        [
+          1350,
+          195
+        ],
+        [
+          1550,
+          156
+        ]
+      ],
+      "breaks": [
+        [
+          1010,
+          1330,
+          320
+        ]
+      ],
+      "frame_start": [
+        [
+          230,
+          250
+        ],
+        [
+          430,
+          450
+        ],
+        [
+          790,
+          810
+        ],
+        [
+          1350,
+          1370
+        ],
+        [
+          1550,
+          1570
+        ]
+      ],
+      "break_req": [
+        [
+          880,
+          900
+        ],
+        [
+          1120,
+          1140
+        ]
+      ],
+      "break_accepted": [
+        [
+          890,
+          910
+        ]
+      ],
+      "break_rejected": [
+        [
+          1130,
+          1150
+        ]
+      ],
+      "break_done": [
+        [
+          1330,
+          1350
+        ]
+      ],
+      "reject_count_final": 1,
+      "break_accept_cycle": 38
+    }
+  },
+  "myhdl_timeline": {
+    "frames": [
+      [
+        230,
+        181
+      ],
+      [
+        430,
+        74
+      ],
+      [
+        790,
+        90
+      ],
+      [
+        1350,
+        195
+      ],
+      [
+        1550,
+        156
+      ]
+    ],
+    "breaks": [
+      [
+        1010,
+        1330,
+        320
+      ]
+    ],
+    "frame_start": [
+      [
+        230,
+        250
+      ],
+      [
+        430,
+        450
+      ],
+      [
+        790,
+        810
+      ],
+      [
+        1350,
+        1370
+      ],
+      [
+        1550,
+        1570
+      ]
+    ],
+    "break_req": [
+      [
+        880,
+        900
+      ],
+      [
+        1120,
+        1140
+      ]
+    ],
+    "break_accepted": [
+      [
+        890,
+        910
+      ]
+    ],
+    "break_rejected": [
+      [
+        1130,
+        1150
+      ]
+    ],
+    "break_done": [
+      [
+        1330,
+        1350
+      ]
+    ],
+    "reject_count_final": 1,
+    "break_accept_cycle": 38
+  },
+  "verilog_timeline": {
+    "frames": [
+      [
+        230,
+        181
+      ],
+      [
+        430,
+        74
+      ],
+      [
+        790,
+        90
+      ],
+      [
+        1350,
+        195
+      ],
+      [
+        1550,
+        156
+      ]
+    ],
+    "breaks": [
+      [
+        1010,
+        1330,
+        320
+      ]
+    ],
+    "frame_start": [
+      [
+        230,
+        250
+      ],
+      [
+        430,
+        450
+      ],
+      [
+        790,
+        810
+      ],
+      [
+        1350,
+        1370
+      ],
+      [
+        1550,
+        1570
+      ]
+    ],
+    "break_req": [
+      [
+        880,
+        900
+      ],
+      [
+        1120,
+        1140
+      ]
+    ],
+    "break_accepted": [
+      [
+        890,
+        910
+      ]
+    ],
+    "break_rejected": [
+      [
+        1130,
+        1150
+      ]
+    ],
+    "break_done": [
+      [
+        1330,
+        1350
+      ]
+    ],
+    "reject_count_final": 1,
+    "break_accept_cycle": 38
+  },
+  "timeline_comparison": {
+    "mismatches": []
+  },
+  "synthesis": {
+    "returncode": 0,
+    "yosys_log": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\synthesis.log",
+    "synth_netlist": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\uart_break_synth.v",
+    "flip_flop_cells": 133,
+    "latch_cells_in_stat": 0,
+    "latch_cell_in_netlist": false,
+    "check_zero_problems": true,
+    "no_unexpected_latches": true
+  },
+  "resources": {
+    "forbidden_queue_or_memory_tokens": [],
+    "eight_bit_byte_register_declarations": 2,
+    "at_most_one_pending_byte_register": true,
+    "no_byte_string_storage": true
+  },
+  "throughput": {
+    "errors": [],
+    "new_first_bytes": [
+      [
+        230,
+        181
+      ],
+      [
+        430,
+        74
+      ]
+    ],
+    "new_back_to_back_start_gap": 200,
+    "expected_frame_time": 200,
+    "original_clock_period_samples": 82,
+    "original_clock_period": 20,
+    "original_frame_starts": [
+      330,
+      670,
+      1010,
+      1350
+    ],
+    "original_pin_falling_times": [
+      330,
+      670,
+      1010,
+      1070,
+      1110,
+      1150,
+      1350,
+      1390
+    ],
+    "timing_model": "one clock cycle per UART bit; ten cycles per 8N1 frame",
+    "matches_existing_timing": true
+  },
+  "artifacts": {
+    "myhdl_vcd": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\myhdl_uart_break.vcd",
+    "verilog_vcd": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\verilog_uart_break.vcd",
+    "svg": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\waveform_comparison.svg",
+    "verilog_rtl": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74895-codex-attempt-004\\example\\uart_break\\build\\uart_break_tx.v"
+  }
+}

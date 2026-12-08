@@ -1,0 +1,14 @@
+byte_accepted t=210 ns byte=b5 cycle=5
+frame_start t=230 ns byte=b5 cycle=6
+byte_accepted t=250 ns byte=4a cycle=7
+frame_start t=430 ns byte=4a cycle=16
+byte_accepted t=770 ns byte=5a cycle=33
+frame_start t=790 ns byte=5a cycle=34
+byte_accepted t=810 ns byte=c3 cycle=35
+break_accepted t=890 ns cycle=38 length_cycles=16
+break_rejected t=1130 ns reject_count=1
+break_done t=1330 ns
+byte_accepted t=1350 ns byte=9c cycle=62
+frame_start t=1350 ns byte=c3 cycle=62
+frame_start t=1550 ns byte=9c cycle=72
+scenario_done t=1860 ns
