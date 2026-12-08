@@ -11,6 +11,7 @@ parts:
   chapters:
   - file: api-message
   - file: api-server
+  - file: api-reuse
   - file: api-expr
   - file: api-data
   - file: api-search

@@ -10,6 +10,7 @@ Features:
 - Whole file specification conformity check (`check_track`)
 - Extraction of tactic invocation data
 - Inspection of Lean constants
+- Directed, budgeted proof reuse with explicit extra-premise reporting
 
 ## Installation
 

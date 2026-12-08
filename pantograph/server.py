@@ -38,6 +38,13 @@ from .data import (
     CompilationUnit,
     SearchTarget,
 )
+from .reuse import (
+    ComparisonBudget,
+    DirectionalReuseReport,
+    GoalReuseAnalyzer,
+    ReuseCandidate,
+    ReuseResult,
+)
 
 import json, os, asyncio, tempfile
 from typing import Union, List, Optional, Dict, List, Any, Tuple
@@ -272,6 +279,36 @@ class Server:
 
     goal_root = to_sync(goal_root_async)
 
+    async def goal_print_async(
+            self,
+            state: GoalState,
+            goals: bool = False,
+            root_expr: bool = False,
+            extra_mvars: Optional[list[str]] = None,
+            parent_exprs: bool = False) -> Dict[str, Any]:
+        """
+        Raw `goal.print` payload.
+
+        `extra_mvars` is useful for recovering the proof term assigned to a
+        specific historical goal; `root_expr` includes the partially assembled
+        root and the `rootHasMVar` / `rootHasSorry` flags.
+        """
+        args: Dict[str, Any] = {"stateId": state.state_id}
+        if goals:
+            args["goals"] = True
+        if root_expr:
+            args["rootExpr"] = True
+        if parent_exprs:
+            args["parentExprs"] = True
+        if extra_mvars:
+            args["extraMVars"] = extra_mvars
+        result = await self.run_async('goal.print', args)
+        if "error" in result:
+            raise ServerError(result)
+        return result
+
+    goal_print = to_sync(goal_print_async)
+
     async def goal_tactic_async(self, state: GoalState, tactic: Tactic, site: Site = Site()) -> GoalState:
         """
         Execute a tactic on `goal_id` of `state`
@@ -396,6 +433,90 @@ class Server:
         return (sub, nextState, subsumptor)
 
     goal_subsume = to_sync(goal_subsume_async)
+
+    async def goal_reuse_async(
+            self,
+            candidate: ReuseCandidate,
+            target: ReuseCandidate,
+            budget: Optional[ComparisonBudget] = None) -> ReuseResult:
+        """
+        Test directed proof reuse: can the candidate's checked proof close the
+        target goal?
+
+        The originals are not mutated.  On a closed result the returned
+        `closed_state` is a new state owned by the caller.  Temporary states
+        made while trying tactics are deleted by the analyzer.
+        """
+        analyzer = GoalReuseAnalyzer(self)
+        return await analyzer.reuse_async(candidate, target, budget=budget)
+
+    goal_reuse = to_sync(goal_reuse_async)
+
+    async def goal_compare_async(
+            self,
+            left: ReuseCandidate,
+            right: ReuseCandidate,
+            budget: Optional[ComparisonBudget] = None) -> DirectionalReuseReport:
+        """
+        Compare both directions between two goals.
+
+        `forward` means `left -> right`, `reverse` means `right -> left`.  The
+        two directions share one budget, but each query is independent and both
+        original target branches are left untouched.
+        """
+        analyzer = GoalReuseAnalyzer(self)
+        return await analyzer.compare_async(left, right, budget=budget)
+
+    goal_compare = to_sync(goal_compare_async)
+
+    async def goal_reuse_goals_async(
+            self,
+            candidate_state: GoalState,
+            candidate_goal: Goal,
+            target_state: GoalState,
+            target_goal: Goal,
+            candidate_proof: Optional[Tactic] = None,
+            budget: Optional[ComparisonBudget] = None) -> ReuseResult:
+        """Convenience form taking states and goals separately."""
+        analyzer = GoalReuseAnalyzer(self)
+        return await analyzer.reuse_goals_async(
+            candidate_state,
+            candidate_goal,
+            target_state,
+            target_goal,
+            candidate_proof=candidate_proof,
+            budget=budget,
+        )
+
+    goal_reuse_goals = to_sync(goal_reuse_goals_async)
+
+    async def goal_compare_goals_async(
+            self,
+            left_state: GoalState,
+            left_goal: Goal,
+            right_state: GoalState,
+            right_goal: Goal,
+            left_proof: Optional[Tactic] = None,
+            right_proof: Optional[Tactic] = None,
+            budget: Optional[ComparisonBudget] = None) -> DirectionalReuseReport:
+        """Convenience form for two goals, each with its own short proof."""
+        analyzer = GoalReuseAnalyzer(self)
+        return await analyzer.compare_goals_async(
+            left_state,
+            left_goal,
+            right_state,
+            right_goal,
+            left_proof=left_proof,
+            right_proof=right_proof,
+            budget=budget,
+        )
+
+    goal_compare_goals = to_sync(goal_compare_goals_async)
+
+    # Descriptive aliases for callers that prefer "directed subsumption".
+    goal_reuse_directed = goal_reuse
+    goal_compare_directed = goal_compare
+    goal_subsume_directed = goal_reuse
 
     async def env_add_async(
             self, name: str, levels: list[str],

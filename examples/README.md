@@ -21,4 +21,5 @@ with the version in `src/`!
 
 * `aesop.py`: Example of how to use the `aesop` tactic
 * `sketch.py`: Example of loading a sketch
+* `goal-reuse.py`: Directed reuse between two goals with an extra local premise
 

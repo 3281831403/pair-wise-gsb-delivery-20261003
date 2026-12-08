@@ -1,1 +1,37 @@
 from pantograph.server import Server
+from pantograph.reuse import (
+    ComparisonBudget,
+    DirectionalReuseReport,
+    GoalReuseAnalyzer,
+    ReuseCandidate,
+    ReuseDirection,
+    ReusePremise,
+    ReuseResult,
+    ReuseStatus,
+    compare,
+    compare_async,
+    compare_goals,
+    compare_goals_async,
+    reuse_async,
+    reuse_goals,
+    reuse_goals_async,
+)
+
+__all__ = [
+    "Server",
+    "ComparisonBudget",
+    "DirectionalReuseReport",
+    "GoalReuseAnalyzer",
+    "ReuseCandidate",
+    "ReuseDirection",
+    "ReusePremise",
+    "ReuseResult",
+    "ReuseStatus",
+    "compare",
+    "compare_async",
+    "compare_goals",
+    "compare_goals_async",
+    "reuse_async",
+    "reuse_goals",
+    "reuse_goals_async",
+]
