@@ -9,6 +9,7 @@ cache
 # Python
 .venv
 __pycache__
+.test_tmp
 
 sandbox*
 .vscode

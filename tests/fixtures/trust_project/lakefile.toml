@@ -1,0 +1,9 @@
+name = "trust_project"
+version = "0.1.0"
+defaultTargets = ["TrustProject"]
+
+[[lean_lib]]
+name = "TrustProject"
+
+[[lean_lib]]
+name = "Vendor"

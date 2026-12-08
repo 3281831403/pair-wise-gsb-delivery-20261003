@@ -18,6 +18,13 @@ from lean_interact.project import (
 )
 from lean_interact.server import AutoLeanServer, LeanServer
 from lean_interact.sessioncache import PickleSessionCache, ReplaySessionCache
+from lean_interact.trust import (
+    DeclarationTrustAudit,
+    TerminalReason,
+    TrustPath,
+    TrustResult,
+    TrustStatus,
+)
 
 __all__ = [
     "LeanREPLConfig",
@@ -38,4 +45,9 @@ __all__ = [
     "PickleProofState",
     "UnpickleEnvironment",
     "UnpickleProofState",
+    "DeclarationTrustAudit",
+    "TrustStatus",
+    "TrustResult",
+    "TrustPath",
+    "TerminalReason",
 ]
