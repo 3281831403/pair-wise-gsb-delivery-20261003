@@ -16,6 +16,22 @@ mpirun -np 2  xterm -e "gdb -ex "run" ./a.out"
 
 meshOptMWE.cpp  : minimum working example of mesh optimization (contribution by Ketan Mittel)
 
+amr_diffusion_reference.cpp
+  Self-contained (no MFEM dependency) bilinear-quad Poisson reference for the
+  adaptive diffusion sampling case.  Uses the same 2x2 Gauss rule, circular
+  concentrated source and Dirichlet conditions as the Python driver, so node
+  counts and the source load integral can be cross-checked on identical meshes.
+  Build: g++ -std=c++17 -O2 amr_diffusion_reference.cpp -o amr_ref
+  Run:   ./amr_ref [rounds]
+
+amr_sampling_asan.cpp
+  AddressSanitizer + UBSan lifecycle test for the snapshot ownership protocol:
+  save before refinement, read after refinement, and read after release.  A
+  clean run prints ASAN_LIFECYCLE_OK.
+  Build: g++ -std=c++17 -O1 -g -fsanitize=address,undefined \
+               -fno-omit-frame-pointer amr_sampling_asan.cpp -o amr_sampling_asan
+  Run:   ./amr_sampling_asan
+
 
 
 
