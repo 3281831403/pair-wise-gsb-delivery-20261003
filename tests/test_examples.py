@@ -20,6 +20,7 @@ class ExamplesTestCase(FHDLTestCase):
     test_cdc        = example_test("basic/cdc.py")
     test_ctr        = example_test("basic/ctr.py")
     test_ctr_en     = example_test("basic/ctr_en.py")
+    test_dynamic_divider = example_test("basic/dynamic_divider.py")
     test_fsm        = example_test("basic/fsm.py")
     test_inst       = example_test("basic/inst.py")
     test_mem        = example_test("basic/mem.py")
