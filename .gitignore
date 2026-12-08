@@ -11,3 +11,7 @@ MANIFEST
 temp
 mypy.junit.xml
 mypy/
+# Sandbox-created temp directories that may not be removable in place.
+tmp*/
+test/_ifunc_tmp/
+test/tmp*/
