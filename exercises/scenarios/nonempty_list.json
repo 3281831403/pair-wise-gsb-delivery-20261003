@@ -1,0 +1,62 @@
+{
+  "name": "nonempty-list-ladder",
+  "description": "非空列表短引理教学：先有一条被 Coq 接受却无效果的 simpl 陷阱；再跑一个内部含临时局部辅助引理的预期失败检查并事务回滚；最后用 destruct 成功引入真正的辅助证据并完成证明。",
+  "source_v": "../nonempty_list.v",
+  "prelude": [
+    "Require Import List.",
+    "Import ListNotations.",
+    "Require Import Lia."
+  ],
+  "setup": [
+    "Lemma nonempty_length_pos : forall (A : Type) (l : list A), l <> [] -> 0 < length l.",
+    "Proof.",
+    "intros A l H."
+  ],
+  "steps": [
+    {
+      "id": "noop_simpl_trap",
+      "title": "被 Coq 接受但没有适用对象的 simpl（进度统计陷阱）",
+      "command": "simpl.",
+      "expect": "auto",
+      "expect_changed": false,
+      "note": "变量 l 没有已知构造子，simpl 无可化简的 redex；Coq 返回成功但前后目标完全相同。只统计成功命令数或目标打印次数的 Python 进度口径会把它误记为推进；本工具按前后目标快照判定为“只是检查/无推进”。"
+    },
+    {
+      "id": "bad_check_with_temp_aux",
+      "title": "失败检查内部临时尝试局部辅助引理 temp_nonempty_decomp",
+      "command": "assert (temp_nonempty_decomp : forall (X : Type) (xs : list X), xs <> [] -> exists (h : X) (t : list X), xs = h :: t) by (intros X xs Hx; destruct xs as [| h t]; [ contradiction | exists h, t; reflexivity ]).\napply temp_nonempty_decomp.",
+      "expect": "fail",
+      "transactional": true,
+      "forbid_hypotheses": ["temp_nonempty_decomp"],
+      "note": "先在同一条检查组里用 assert (... ) by (...) 临时引入并证明一个非空分解用的局部辅助引理 temp_nonempty_decomp，再用它去统一长度目标；其结论是 exists (h,t), xs = h::t，与 0 < length l 无法统一，Coq 报 Error。工具把整组检查作为事务回滚（一次 Undo 撤掉该 assert），之后可见上下文不得残留 temp_nonempty_decomp。"
+    },
+    {
+      "id": "introduce_real_evidence",
+      "title": "正确的一步：destruct 引入真正的辅助证据 h 与 t",
+      "command": "destruct l as [| h t].",
+      "expect": "ok",
+      "expect_changed": true,
+      "note": "destruct 把 l 的非空假设落到 nil 与 h::t 两个分支；cons 分支中出现 h : A、t : list A 以及 h :: t 形状，这才是真正改变可用前提的一步。"
+    },
+    {
+      "id": "close_nil_branch",
+      "title": "nil 分支由 contradiction 关闭",
+      "command": "- contradiction.",
+      "expect": "ok",
+      "expect_changed": true,
+      "note": "nil 分支中 H : [] <> [] 是自相矛盾的假设，contradiction 关闭该目标；焦点转到 cons 分支，Show 的上下文里可以看到 h : A 与 t : list A。"
+    },
+    {
+      "id": "simpl_cons_goal",
+      "title": "cons 分支化简长度",
+      "command": "- simpl.",
+      "expect": "ok",
+      "expect_changed": true,
+      "note": "length (h :: t) 化简为 S (length t)，目标从 0 < length (h :: t) 变为 0 < S (length t)。"
+    }
+  ],
+  "conclude": [
+    "lia.",
+    "Qed."
+  ]
+}

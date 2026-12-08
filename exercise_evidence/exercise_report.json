@@ -1,0 +1,876 @@
+{
+  "root": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74880-codex-attempt-004",
+  "evidence_dir": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74880-codex-attempt-004\\exercise_evidence",
+  "generated_at": "2026-12-09T03:54:08+08:00",
+  "python": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74880-codex-attempt-004\\.venv\\Scripts\\python.exe",
+  "toolchain": {
+    "coqtop": "E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqtop.EXE",
+    "coqc": "E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqc.EXE"
+  },
+  "coqtop_version": "The Coq Proof Assistant, version 8.20.1",
+  "coqc_version": "The Coq Proof Assistant, version 8.20.1",
+  "compile": [
+    {
+      "file": "nonempty_list.v",
+      "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqc.EXE nonempty_list.v",
+      "exit_code": 0,
+      "ok": true,
+      "stdout": "",
+      "stderr": "",
+      "vo": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74880-codex-attempt-004\\exercises\\nonempty_list.vo"
+    },
+    {
+      "file": "surprise_check.v",
+      "command": "E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqc.EXE surprise_check.v",
+      "exit_code": 0,
+      "ok": true,
+      "stdout": "",
+      "stderr": "",
+      "vo": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74880-codex-attempt-004\\exercises\\surprise_check.vo"
+    }
+  ],
+  "lexer": [
+    {
+      "file": "nonempty_list.v",
+      "executable_sentences": 18,
+      "mention_count": 14,
+      "mentions": [
+        {
+          "line": 18,
+          "kind": "string",
+          "text": "apply temp_nonempty_decomp."
+        },
+        {
+          "line": 32,
+          "kind": "comment",
+          "text": "Lemma nonempty_length_pos {A : Type} (l : list A) (H : l <> []) :"
+        },
+        {
+          "line": 33,
+          "kind": "comment",
+          "text": "0 < length l."
+        },
+        {
+          "line": 34,
+          "kind": "comment",
+          "text": "Proof."
+        },
+        {
+          "line": 35,
+          "kind": "comment",
+          "text": "intros A l H0."
+        },
+        {
+          "line": 36,
+          "kind": "comment",
+          "text": "simpl."
+        },
+        {
+          "line": 37,
+          "kind": "comment",
+          "text": "Coq 接受 simpl：变量 l 没有已知构造子，目标其实不变，"
+        },
+        {
+          "line": 39,
+          "kind": "comment",
+          "text": "assert (temp_nonempty_decomp :"
+        },
+        {
+          "line": 41,
+          "kind": "comment",
+          "text": "exists (h : X) (t : list X), xs = h :: t)"
+        },
+        {
+          "line": 42,
+          "kind": "comment",
+          "text": "by (intros X xs Hx; destruct xs as [| h t];"
+        },
+        {
+          "line": 43,
+          "kind": "comment",
+          "text": "[ contradiction | exists h, t; reflexivity ])."
+        },
+        {
+          "line": 44,
+          "kind": "comment",
+          "text": "apply temp_nonempty_decomp."
+        },
+        {
+          "line": 45,
+          "kind": "comment",
+          "text": "不成立的推理：辅助引理的结论是 exists ... = ...，"
+        },
+        {
+          "line": 54,
+          "kind": "comment",
+          "text": "正确的那一步：destruct 真正引入辅助证据 h : A 与 t : list A。"
+        }
+      ],
+      "needle_checks": [
+        {
+          "needle": "apply temp_nonempty_decomp.",
+          "occurrences": [
+            {
+              "line": 18,
+              "kind": "string"
+            },
+            {
+              "line": 44,
+              "kind": "comment"
+            }
+          ]
+        },
+        {
+          "needle": "temp_nonempty_decomp",
+          "occurrences": [
+            {
+              "line": 18,
+              "kind": "string"
+            },
+            {
+              "line": 39,
+              "kind": "comment"
+            },
+            {
+              "line": 44,
+              "kind": "comment"
+            },
+            {
+              "line": 47,
+              "kind": "comment"
+            }
+          ]
+        },
+        {
+          "needle": "simpl.",
+          "occurrences": [
+            {
+              "line": 36,
+              "kind": "comment"
+            },
+            {
+              "line": 57,
+              "kind": "code"
+            }
+          ]
+        }
+      ],
+      "distinction_ok": true
+    },
+    {
+      "file": "surprise_check.v",
+      "executable_sentences": 14,
+      "mention_count": 5,
+      "mentions": [
+        {
+          "line": 5,
+          "kind": "comment",
+          "text": "把下面这条检查标注为 expect = \"fail\"（教学上的负面检查），但在真实 Coq 8.20"
+        },
+        {
+          "line": 7,
+          "kind": "comment",
+          "text": "判定为 unexpected_success，清楚地拒绝整条检查命令，用 Undo 回滚，"
+        },
+        {
+          "line": 19,
+          "kind": "string",
+          "text": "expected-to-fail probe: apply cons_length_pos."
+        },
+        {
+          "line": 31,
+          "kind": "comment",
+          "text": "apply cons_length_pos."
+        },
+        {
+          "line": 33,
+          "kind": "comment",
+          "text": "作者原以为目标仍是变量列表 l : list nat，apply 无法统一；"
+        }
+      ],
+      "needle_checks": [
+        {
+          "needle": "apply cons_length_pos.",
+          "occurrences": [
+            {
+              "line": 19,
+              "kind": "string"
+            },
+            {
+              "line": 31,
+              "kind": "comment"
+            },
+            {
+              "line": 42,
+              "kind": "code"
+            }
+          ]
+        }
+      ],
+      "distinction_ok": true
+    }
+  ],
+  "file_session": [
+    {
+      "file": "nonempty_list.v",
+      "ok": true,
+      "elapsed_ms": 360,
+      "error_lines": [],
+      "excerpt": "Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < \nCoq < \nCoq < \nCoq < \nCoq < Coq < \nCoq < Coq < Coq < \nnonempty_decomp < \nnonempty_decomp < \nnonempty_decomp < \n\nnonempty_decomp < \n\nnonempty_decomp < \nCoq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < \nnonempty_length_pos < \nnonempty_length_pos < nonempty_length_pos < \nnonempty_length_pos < \n\nnonempty_length_pos < \n\nnonempty_length_pos < \nnonempty_length_pos < \nCoq < "
+    },
+    {
+      "file": "surprise_check.v",
+      "ok": true,
+      "elapsed_ms": 313,
+      "error_lines": [],
+      "excerpt": "Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < \nCoq < \nCoq < \nCoq < \nCoq < Coq < \nCoq < Coq < Coq < \ncons_length_pos < \ncons_length_pos < \ncons_length_pos < \ncons_length_pos < \nCoq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < Coq < \nsurprise_cons_length < \nsurprise_cons_length < surprise_cons_length < \nsurprise_cons_length < \nCoq < "
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "nonempty-list-ladder",
+      "description": "非空列表短引理教学：先有一条被 Coq 接受却无效果的 simpl 陷阱；再跑一个内部含临时局部辅助引理的预期失败检查并事务回滚；最后用 destruct 成功引入真正的辅助证据并完成证明。",
+      "pid": 7876,
+      "session_restarts": 0,
+      "query_count": 22,
+      "elapsed_ms": 2968,
+      "prelude_ok": true,
+      "setup_ok": true,
+      "passed": true,
+      "checks": [
+        {
+          "name": "prelude_loaded",
+          "ok": true,
+          "detail": "prelude commands accepted by Coq"
+        },
+        {
+          "name": "setup_ready",
+          "ok": true,
+          "detail": "setup proof state reached"
+        },
+        {
+          "name": "proof_concludes",
+          "ok": true,
+          "detail": "all concluding commands accepted (Qed)"
+        },
+        {
+          "name": "step::noop_simpl_trap::no_state_change",
+          "ok": true,
+          "detail": "accepted command left the goal state identical"
+        },
+        {
+          "name": "step::noop_simpl_trap::expect_changed_False",
+          "ok": true,
+          "detail": "observed changed=False"
+        },
+        {
+          "name": "step::bad_check_with_temp_aux::expected_failure_observed",
+          "ok": true,
+          "detail": "Coq reported 1 Error line(s)"
+        },
+        {
+          "name": "step::bad_check_with_temp_aux::rollback_restored_goal",
+          "ok": true,
+          "detail": "Undo x1; goal state matches before check"
+        },
+        {
+          "name": "step::bad_check_with_temp_aux::no_trial_hypothesis::temp_nonempty_decomp",
+          "ok": true,
+          "detail": "'temp_nonempty_decomp' present immediately after the failed group: True; absent from visible context after rollback: True"
+        },
+        {
+          "name": "step::introduce_real_evidence::real_progress",
+          "ok": true,
+          "detail": "goal/context snapshot changed"
+        },
+        {
+          "name": "step::introduce_real_evidence::expect_changed_True",
+          "ok": true,
+          "detail": "observed changed=True"
+        },
+        {
+          "name": "step::introduce_real_evidence::expect_ok",
+          "ok": true,
+          "detail": "command accepted by Coq"
+        },
+        {
+          "name": "step::close_nil_branch::real_progress",
+          "ok": true,
+          "detail": "goal/context snapshot changed"
+        },
+        {
+          "name": "step::close_nil_branch::expect_changed_True",
+          "ok": true,
+          "detail": "observed changed=True"
+        },
+        {
+          "name": "step::close_nil_branch::expect_ok",
+          "ok": true,
+          "detail": "command accepted by Coq"
+        },
+        {
+          "name": "step::simpl_cons_goal::real_progress",
+          "ok": true,
+          "detail": "goal/context snapshot changed"
+        },
+        {
+          "name": "step::simpl_cons_goal::expect_changed_True",
+          "ok": true,
+          "detail": "observed changed=True"
+        },
+        {
+          "name": "step::simpl_cons_goal::expect_ok",
+          "ok": true,
+          "detail": "command accepted by Coq"
+        }
+      ],
+      "naive_accepted_count": 4,
+      "real_progress_count": 3,
+      "rejected_count": 0,
+      "steps": [
+        {
+          "id": "noop_simpl_trap",
+          "title": "被 Coq 接受但没有适用对象的 simpl（进度统计陷阱）",
+          "command": "simpl.",
+          "expectation": "auto",
+          "label": "check",
+          "label_zh": "只是检查",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": false,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [],
+          "elapsed_ms": 125,
+          "total_step_ms": 250,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "nonempty_length_pos < \nnonempty_length_pos < ",
+          "note": "变量 l 没有已知构造子，simpl 无可化简的 redex；Coq 返回成功但前后目标完全相同。只统计成功命令数或目标打印次数的 Python 进度口径会把它误记为推进；本工具按前后目标快照判定为“只是检查/无推进”。",
+          "expectation_met": true,
+          "expect_changed": false
+        },
+        {
+          "id": "bad_check_with_temp_aux",
+          "title": "失败检查内部临时尝试局部辅助引理 temp_nonempty_decomp",
+          "command": "assert (temp_nonempty_decomp : forall (X : Type) (xs : list X), xs <> [] -> exists (h : X) (t : list X), xs = h :: t) by (intros X xs Hx; destruct xs as [| h t]; [ contradiction | exists h, t; reflexivity ]).\napply temp_nonempty_decomp.",
+          "expectation": "fail",
+          "label": "expected_failure",
+          "label_zh": "预期失败",
+          "coq_accepted": false,
+          "timed_out": false,
+          "state_changed": true,
+          "rejected": false,
+          "rollback_undone": 1,
+          "rollback_verified": true,
+          "hypothesis_checks": [
+            {
+              "name": "temp_nonempty_decomp",
+              "present_immediately_after": true,
+              "absent_after_rollback": true
+            }
+          ],
+          "new_hypotheses": [
+            "temp_nonempty_decomp"
+          ],
+          "removed_hypotheses": [],
+          "elapsed_ms": 125,
+          "total_step_ms": 625,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  temp_nonempty_decomp :\n    forall (X : Type) (xs : list X),\n    xs <> [] -> exists (h : X) (t : list X), xs = h :: t\n  ============================\n  0 < Datatypes.length l"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "error_lines": [
+            "Error:"
+          ],
+          "diagnostics_excerpt": "nonempty_length_pos < \nnonempty_length_pos < Toplevel input, characters 6-26:\n> apply temp_nonempty_decomp.\n>       ^^^^^^^^^^^^^^^^^^^^\nError:\nIn environment\nA : Type\nl : list A\nH : l <> []\ntemp_nonempty_decomp :\n  forall (X : Type) (xs : list X),\n  xs <> [] -> exists (h : X) (t : list X), xs = h :: t\nUnable to unify \"exists (h : ?M1371) (t : list ?M1371), ?M1372 = h :: t\" with\n \"1 <= Datatypes.length l\".\n\nnonempty_length_pos < ",
+          "note": "先在同一条检查组里用 assert (... ) by (...) 临时引入并证明一个非空分解用的局部辅助引理 temp_nonempty_decomp，再用它去统一长度目标；其结论是 exists (h,t), xs = h::t，与 0 < length l 无法统一，Coq 报 Error。工具把整组检查作为事务回滚（一次 Undo 撤掉该 assert），之后可见上下文不得残留 temp_nonempty_decomp。",
+          "expectation_met": true,
+          "expect_changed": null
+        },
+        {
+          "id": "introduce_real_evidence",
+          "title": "正确的一步：destruct 引入真正的辅助证据 h 与 t",
+          "command": "destruct l as [| h t].",
+          "expectation": "ok",
+          "label": "progress",
+          "label_zh": "实际推进",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": true,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [
+            "l"
+          ],
+          "elapsed_ms": 157,
+          "total_step_ms": 297,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  l : list A\n  H : l <> []\n  ============================\n  0 < Datatypes.length l"
+          },
+          "goals_after_raw": {
+            "goal_count": 2,
+            "raw": "2 goals\n  \n  A : Type\n  H : [] <> []\n  ============================\n  0 < Datatypes.length []\n\ngoal 2 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "goals_after": {
+            "goal_count": 2,
+            "raw": "2 goals\n  \n  A : Type\n  H : [] <> []\n  ============================\n  0 < Datatypes.length []\n\ngoal 2 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "nonempty_length_pos < \nnonempty_length_pos < ",
+          "note": "destruct 把 l 的非空假设落到 nil 与 h::t 两个分支；cons 分支中出现 h : A、t : list A 以及 h :: t 形状，这才是真正改变可用前提的一步。",
+          "expectation_met": true,
+          "expect_changed": true
+        },
+        {
+          "id": "close_nil_branch",
+          "title": "nil 分支由 contradiction 关闭",
+          "command": "- contradiction.",
+          "expectation": "ok",
+          "label": "progress",
+          "label_zh": "实际推进",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": true,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [
+            "A",
+            "H"
+          ],
+          "elapsed_ms": 125,
+          "total_step_ms": 250,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 2,
+            "raw": "2 goals\n  \n  A : Type\n  H : [] <> []\n  ============================\n  0 < Datatypes.length []\n\ngoal 2 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "This subproof is complete, but there are some unfocused goals.\nFocus next goal with bullet -.\n\n1 goal\n\ngoal 1 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "This subproof is complete, but there are some unfocused goals.\nFocus next goal with bullet -.\n\n1 goal\n\ngoal 1 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "nonempty_length_pos < \n\nnonempty_length_pos < ",
+          "note": "nil 分支中 H : [] <> [] 是自相矛盾的假设，contradiction 关闭该目标；焦点转到 cons 分支，Show 的上下文里可以看到 h : A 与 t : list A。",
+          "expectation_met": true,
+          "expect_changed": true
+        },
+        {
+          "id": "simpl_cons_goal",
+          "title": "cons 分支化简长度",
+          "command": "- simpl.",
+          "expectation": "ok",
+          "label": "progress",
+          "label_zh": "实际推进",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": true,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [
+            "A",
+            "H",
+            "h",
+            "t"
+          ],
+          "removed_hypotheses": [],
+          "elapsed_ms": 125,
+          "total_step_ms": 250,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "This subproof is complete, but there are some unfocused goals.\nFocus next goal with bullet -.\n\n1 goal\n\ngoal 1 is:\n 0 < Datatypes.length (h :: t)"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  h : A\n  t : list A\n  H : h :: t <> []\n  ============================\n  0 < S (Datatypes.length t)"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  A : Type\n  h : A\n  t : list A\n  H : h :: t <> []\n  ============================\n  0 < S (Datatypes.length t)"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "nonempty_length_pos < \n\nnonempty_length_pos < ",
+          "note": "length (h :: t) 化简为 S (length t)，目标从 0 < length (h :: t) 变为 0 < S (length t)。",
+          "expectation_met": true,
+          "expect_changed": true
+        }
+      ],
+      "conclude": [
+        {
+          "command": "lia.",
+          "ok": true,
+          "elapsed_ms": 125,
+          "error_lines": [],
+          "excerpt": "nonempty_length_pos < \nnonempty_length_pos < "
+        },
+        {
+          "command": "Qed.",
+          "ok": true,
+          "elapsed_ms": 125,
+          "error_lines": [],
+          "excerpt": "nonempty_length_pos < \nCoq < "
+        }
+      ]
+    },
+    {
+      "name": "surprise-expected-failure-rejected",
+      "description": "另一份练习：清单把 apply cons_length_pos 标注为 expect=fail（旧目标是变量列表），但真实 Coq 8.20 中目标已固定为 cons 形状，命令忽然成功并关闭目标。工具必须把整条检查判定为 unexpected_success 并清楚拒绝，Undo 回滚后原目标与检查前一致。",
+      "pid": 7876,
+      "session_restarts": 0,
+      "query_count": 10,
+      "elapsed_ms": 1343,
+      "prelude_ok": true,
+      "setup_ok": true,
+      "passed": true,
+      "checks": [
+        {
+          "name": "prelude_loaded",
+          "ok": true,
+          "detail": "prelude commands accepted by Coq"
+        },
+        {
+          "name": "setup_ready",
+          "ok": true,
+          "detail": "setup proof state reached"
+        },
+        {
+          "name": "proof_concludes",
+          "ok": true,
+          "detail": "all concluding commands accepted (Qed)"
+        },
+        {
+          "name": "step::surprise_apply_cons_length::surprise_success_rejected",
+          "ok": true,
+          "detail": "expected-fail check succeeded in real Coq; tool rejected it and restored the original goal"
+        }
+      ],
+      "naive_accepted_count": 1,
+      "real_progress_count": 0,
+      "rejected_count": 1,
+      "steps": [
+        {
+          "id": "surprise_apply_cons_length",
+          "title": "原本期望失败的检查在 cons 形状目标上忽然成功",
+          "command": "apply cons_length_pos.",
+          "expectation": "fail",
+          "label": "unexpected_success",
+          "label_zh": "期望失败却成功（已拒绝）",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": true,
+          "rejected": true,
+          "rollback_undone": 1,
+          "rollback_verified": true,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [
+            "a",
+            "rest"
+          ],
+          "elapsed_ms": 140,
+          "total_step_ms": 686,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  a : nat\n  rest : list nat\n  ============================\n  0 < Datatypes.length (a :: rest)"
+          },
+          "goals_after_raw": {
+            "goal_count": 0,
+            "raw": "No more goals."
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  a : nat\n  rest : list nat\n  ============================\n  0 < Datatypes.length (a :: rest)"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "surprise_cons_length < \nsurprise_cons_length < ",
+          "note": "教学清单按“目标仍是变量列表 l”的旧前提把该检查标为预期失败；当前真实目标是 0 < length (a :: rest)，apply 直接统一 x:=a、t:=rest 并关闭目标。工具不得把这次成功计入推进：判定 unexpected_success，拒绝整条检查并回滚，原目标恢复。",
+          "expectation_met": false,
+          "expect_changed": null
+        }
+      ],
+      "conclude": [
+        {
+          "command": "apply cons_length_pos.",
+          "ok": true,
+          "elapsed_ms": 141,
+          "error_lines": [],
+          "excerpt": "surprise_cons_length < \nsurprise_cons_length < "
+        },
+        {
+          "command": "Qed.",
+          "ok": true,
+          "elapsed_ms": 125,
+          "error_lines": [],
+          "excerpt": "surprise_cons_length < \nCoq < "
+        }
+      ]
+    },
+    {
+      "name": "ordinary-failure-and-check-labels",
+      "description": "最小标签演示：证明中一条只读 Check 被记为“只是检查”（状态不变）；一条未标注预期的错误 apply 被 Coq 拒绝，记为“正常失败”；随后用 reflexivity 正常关闭引理。",
+      "pid": 7876,
+      "session_restarts": 0,
+      "query_count": 10,
+      "elapsed_ms": 1342,
+      "prelude_ok": true,
+      "setup_ok": true,
+      "passed": true,
+      "checks": [
+        {
+          "name": "prelude_loaded",
+          "ok": true,
+          "detail": "prelude commands accepted by Coq"
+        },
+        {
+          "name": "setup_ready",
+          "ok": true,
+          "detail": "setup proof state reached"
+        },
+        {
+          "name": "proof_concludes",
+          "ok": true,
+          "detail": "all concluding commands accepted (Qed)"
+        },
+        {
+          "name": "step::read_only_check::no_state_change",
+          "ok": true,
+          "detail": "accepted command left the goal state identical"
+        },
+        {
+          "name": "step::read_only_check::expect_changed_False",
+          "ok": true,
+          "detail": "observed changed=False"
+        },
+        {
+          "name": "step::unmarked_bad_apply::ordinary_failure_recorded",
+          "ok": true,
+          "detail": "unmarked command failed as a normal failure"
+        }
+      ],
+      "naive_accepted_count": 1,
+      "real_progress_count": 0,
+      "rejected_count": 0,
+      "steps": [
+        {
+          "id": "read_only_check",
+          "title": "只读 Check n 是“只是检查”，不改变目标",
+          "command": "Check n.",
+          "expectation": "auto",
+          "label": "check",
+          "label_zh": "只是检查",
+          "coq_accepted": true,
+          "timed_out": false,
+          "state_changed": false,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [],
+          "elapsed_ms": 140,
+          "total_step_ms": 265,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "error_lines": [],
+          "diagnostics_excerpt": "ordinary_failure_demo < \nordinary_failure_demo < ",
+          "note": "Check 只打印假设 n 的类型，前后目标快照相同，归类为只是检查。",
+          "expectation_met": true,
+          "expect_changed": false
+        },
+        {
+          "id": "unmarked_bad_apply",
+          "title": "未标注预期的错误 apply 记为“正常失败”",
+          "command": "apply no_such_lemma_xyz.",
+          "expectation": "auto",
+          "label": "failure",
+          "label_zh": "正常失败",
+          "coq_accepted": false,
+          "timed_out": false,
+          "state_changed": false,
+          "rejected": false,
+          "rollback_undone": 0,
+          "rollback_verified": null,
+          "hypothesis_checks": [],
+          "new_hypotheses": [],
+          "removed_hypotheses": [],
+          "elapsed_ms": 125,
+          "total_step_ms": 266,
+          "pid": 7876,
+          "goals_before": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "goals_after_raw": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "goals_after": {
+            "goal_count": 1,
+            "raw": "1 goal\n  \n  n : nat\n  ============================\n  n = n"
+          },
+          "error_lines": [
+            "Error: The variable no_such_lemma_xyz was not found in the current"
+          ],
+          "diagnostics_excerpt": "ordinary_failure_demo < Toplevel input, characters 6-23:\n> apply no_such_lemma_xyz.\n>       ^^^^^^^^^^^^^^^^^\nError: The variable no_such_lemma_xyz was not found in the current\nenvironment.\n\nordinary_failure_demo < ",
+          "note": "引用不存在的引理，Coq 报 Error；该步骤没有预期失败标注，因此归类为正常失败而非预期失败。失败的 apply 是原子的，目标保持 n = n。",
+          "expectation_met": false,
+          "expect_changed": null
+        }
+      ],
+      "conclude": [
+        {
+          "command": "reflexivity.",
+          "ok": true,
+          "elapsed_ms": 125,
+          "error_lines": [],
+          "excerpt": "ordinary_failure_demo < \nordinary_failure_demo < "
+        },
+        {
+          "command": "Qed.",
+          "ok": true,
+          "elapsed_ms": 139,
+          "error_lines": [],
+          "excerpt": "ordinary_failure_demo < \nCoq < "
+        }
+      ]
+    }
+  ],
+  "latency": {
+    "queries": 16,
+    "pid": 7876,
+    "same_pid": true,
+    "min_ms": 108,
+    "median_ms": 141,
+    "p95_ms": 156,
+    "max_ms": 186,
+    "total_ms": 2294,
+    "timings_ms": [
+      141,
+      156,
+      141,
+      141,
+      156,
+      125,
+      186,
+      141,
+      141,
+      156,
+      139,
+      108,
+      141,
+      141,
+      140,
+      141
+    ],
+    "session_restarts": 0
+  },
+  "checks": [
+    {
+      "name": "coqc_compiles::nonempty_list.v",
+      "ok": true,
+      "detail": "exit=0; E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqc.EXE nonempty_list.v"
+    },
+    {
+      "name": "coqc_compiles::surprise_check.v",
+      "ok": true,
+      "detail": "exit=0; E:\\GSB\\lowlevel-formal-20261209\\tools\\rocq\\bin\\coqc.EXE surprise_check.v"
+    },
+    {
+      "name": "lexer_distinction::nonempty_list.v",
+      "ok": true,
+      "detail": "18 executable sentences, 14 comment/string mentions"
+    },
+    {
+      "name": "lexer_distinction::surprise_check.v",
+      "ok": true,
+      "detail": "14 executable sentences, 5 comment/string mentions"
+    },
+    {
+      "name": "coqtop_executes_file::nonempty_list.v",
+      "ok": true,
+      "detail": "360 ms; 0 error lines"
+    },
+    {
+      "name": "coqtop_executes_file::surprise_check.v",
+      "ok": true,
+      "detail": "313 ms; 0 error lines"
+    },
+    {
+      "name": "scenario_passed::nonempty-list-ladder",
+      "ok": true,
+      "detail": "pid=7876, queries=22, steps=5, conclude_ok=True"
+    },
+    {
+      "name": "scenario_passed::surprise-expected-failure-rejected",
+      "ok": true,
+      "detail": "pid=7876, queries=10, steps=1, conclude_ok=True"
+    },
+    {
+      "name": "scenario_passed::ordinary-failure-and-check-labels",
+      "ok": true,
+      "detail": "pid=7876, queries=10, steps=2, conclude_ok=True"
+    },
+    {
+      "name": "latency_reuses_single_session",
+      "ok": true,
+      "detail": "16 queries on pid=7876; median=141ms p95=156ms max=186ms total=2294ms"
+    },
+    {
+      "name": "scenarios_share_one_persistent_session",
+      "ok": true,
+      "detail": "all scenario reports reference pid=7876; total session queries=59"
+    }
+  ],
+  "passed": true
+}

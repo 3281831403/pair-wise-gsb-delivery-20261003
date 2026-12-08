@@ -1,0 +1,33 @@
+{
+  "name": "surprise-expected-failure-rejected",
+  "description": "另一份练习：清单把 apply cons_length_pos 标注为 expect=fail（旧目标是变量列表），但真实 Coq 8.20 中目标已固定为 cons 形状，命令忽然成功并关闭目标。工具必须把整条检查判定为 unexpected_success 并清楚拒绝，Undo 回滚后原目标与检查前一致。",
+  "source_v": "../surprise_check.v",
+  "prelude": [
+    "Require Import List.",
+    "Import ListNotations.",
+    "Require Import Lia."
+  ],
+  "setup": [
+    "Lemma cons_length_pos (x : nat) (t : list nat) : 0 < length (x :: t).",
+    "Proof.",
+    "simpl.",
+    "lia.",
+    "Qed.",
+    "Lemma surprise_cons_length (a : nat) (rest : list nat) : 0 < length (a :: rest).",
+    "Proof."
+  ],
+  "steps": [
+    {
+      "id": "surprise_apply_cons_length",
+      "title": "原本期望失败的检查在 cons 形状目标上忽然成功",
+      "command": "apply cons_length_pos.",
+      "expect": "fail",
+      "transactional": true,
+      "note": "教学清单按“目标仍是变量列表 l”的旧前提把该检查标为预期失败；当前真实目标是 0 < length (a :: rest)，apply 直接统一 x:=a、t:=rest 并关闭目标。工具不得把这次成功计入推进：判定 unexpected_success，拒绝整条检查并回滚，原目标恢复。"
+    }
+  ],
+  "conclude": [
+    "apply cons_length_pos.",
+    "Qed."
+  ]
+}

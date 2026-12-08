@@ -255,3 +255,20 @@ Special thanks to the developers of the [pylspclient](https://github.com/yeger00
 ## License
 
 [MIT](https://choosealicense.com/licenses/mit/)
+
+## Coq Exercise Lab
+
+This checkout additionally ships `coqexercise`, a teaching-exercise classifier
+built on a persistent real `coqtop` session (with independent `coqc`
+compilation as acceptance). It marks each command as **实际推进 / 只是检查 /
+预期失败 / 正常失败**, and rejects-and-rolls-back a negative check that
+unexpectedly succeeds; commands inside comments or strings are distinguished
+from executed sentences.
+
+- Guide and requirement mapping: [`coqexercise/README.md`](coqexercise/README.md)
+- Teaching Coq files: [`exercises/nonempty_list.v`](exercises/nonempty_list.v),
+  [`exercises/surprise_check.v`](exercises/surprise_check.v)
+- Scenarios: [`exercises/scenarios/`](exercises/scenarios)
+- Generated evidence: `exercise_evidence/EXERCISE_EVIDENCE.md`
+- Run the acceptance: `python verify_exercises.py` (or `python -m coqexercise verify`)
+- Run the new tests: `python -m pytest tests/ -q -p no:cacheprovider`

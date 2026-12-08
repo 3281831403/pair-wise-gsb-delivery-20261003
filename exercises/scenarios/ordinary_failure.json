@@ -1,0 +1,34 @@
+{
+  "name": "ordinary-failure-and-check-labels",
+  "description": "最小标签演示：证明中一条只读 Check 被记为“只是检查”（状态不变）；一条未标注预期的错误 apply 被 Coq 拒绝，记为“正常失败”；随后用 reflexivity 正常关闭引理。",
+  "source_v": null,
+  "prelude": [
+    "Require Import List."
+  ],
+  "setup": [
+    "Lemma ordinary_failure_demo : forall (n : nat), n = n.",
+    "Proof.",
+    "intros n."
+  ],
+  "steps": [
+    {
+      "id": "read_only_check",
+      "title": "只读 Check n 是“只是检查”，不改变目标",
+      "command": "Check n.",
+      "expect": "auto",
+      "expect_changed": false,
+      "note": "Check 只打印假设 n 的类型，前后目标快照相同，归类为只是检查。"
+    },
+    {
+      "id": "unmarked_bad_apply",
+      "title": "未标注预期的错误 apply 记为“正常失败”",
+      "command": "apply no_such_lemma_xyz.",
+      "expect": "auto",
+      "note": "引用不存在的引理，Coq 报 Error；该步骤没有预期失败标注，因此归类为正常失败而非预期失败。失败的 apply 是原子的，目标保持 n = n。"
+    }
+  ],
+  "conclude": [
+    "reflexivity.",
+    "Qed."
+  ]
+}
