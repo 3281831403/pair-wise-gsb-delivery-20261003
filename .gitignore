@@ -42,3 +42,10 @@ myhdl/**/*.vhd
 *.hex
 *.vhd
 *.v
+!example/cookbook/stopwatch/waves/tens_ones_carry.vcd
+!example/cookbook/stopwatch/waves/ones_only.vcd
+!example/cookbook/stopwatch/seg7_mux.v
+!example/cookbook/stopwatch/stopwatch_mux.v
+# Local verification scratch directories
+seg7-verilog-*/
+pytest-cache-files-*/
