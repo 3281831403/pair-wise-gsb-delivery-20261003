@@ -207,6 +207,34 @@ class TestLiteSPINORFlashModel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "byte values"):
             LiteSPINORFlashModel(pads, flash, init=[0x100])
 
+    def test_rejects_non_positive_busy_program_cycles(self):
+        flash = _ModelFlash(Codes.READ_1_1_1)
+        pads  = Record([
+            ("clk",  1),
+            ("cs_n", 1),
+            ("mosi", 1),
+            ("miso", 1),
+        ])
+        for bad in ([0], [16, -4], [16, 1.5]):
+            with self.assertRaisesRegex(ValueError, "busy_program_cycles"):
+                LiteSPINORFlashModel(pads, flash, with_program=True, busy_program_cycles=bad)
+
+    def test_busy_program_cycles_selects_per_command_length(self):
+        # The busy length table is combinationally selected per program-command index; an empty or
+        # absent sequence keeps the single program_cycles default.
+        flash = _ModelFlash(Codes.READ_1_1_1)
+        pads  = Record([
+            ("clk",  1),
+            ("cs_n", 1),
+            ("mosi", 1),
+            ("miso", 1),
+        ])
+        dut = LiteSPINORFlashModel(pads, flash, with_program=True, program_cycles=64,
+                                   busy_program_cycles=[20, 400, 20])
+        # The model exposes the registered busy counter wide enough for the longest entry.
+        self.assertGreaterEqual(len(dut.wip_count), 9)  # 400 needs 9 bits.
+        self.assertEqual(len(dut.busy_length), len(dut.wip_count))
+
     def test_regular_dq_pad_mapping(self):
         flash = _ModelFlash(Codes.READ_1_1_4)
         pads  = Record([

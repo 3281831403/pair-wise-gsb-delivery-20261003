@@ -9,12 +9,45 @@ import unittest
 from migen import *
 from migen.sim import run_simulation
 
+from litex.build.io import SDROutput, SDRInput
+
 from litespi import LiteSPI
 from litespi.flash_model import LiteSPINORFlashModel
 from litespi.ids import SpiNorFlashManufacturerIDs
 from litespi.opcodes import SpiNorFlashOpCodes as Codes
 from litespi.phy.generic import LiteSPIPHY
 from litespi.spi_nor_flash_module import SpiNorFlashModule
+
+
+# Simulation special overrides ---------------------------------------------------------------------
+#
+# The pure-Python migen simulator does not schedule the independent ``sdrio`` clock domain that
+# ``SDROutput``/``SDRInput`` are lowered into (LiteX ``InferedSDRIO``), so the SPI pads would never
+# move. Lower them to registers in the ``sys`` domain instead, preserving their direction:
+# ``SDROutput(i=internal, o=pad)`` drives the pad, ``SDRInput(i=pad, o=internal)`` captures it.
+class _SimSDROutputImpl(Module):
+    def __init__(self, dr):
+        self.sync += dr.o.eq(dr.i)
+
+
+class _SimSDROutput:
+    @staticmethod
+    def lower(dr):
+        return _SimSDROutputImpl(dr)
+
+
+class _SimSDRInputImpl(Module):
+    def __init__(self, dr):
+        self.sync += dr.o.eq(dr.i)
+
+
+class _SimSDRInput:
+    @staticmethod
+    def lower(dr):
+        return _SimSDRInputImpl(dr)
+
+
+SIM_SDR_OVERRIDES = {SDROutput: _SimSDROutput, SDRInput: _SimSDRInput}
 
 
 class _ProgramFlash(SpiNorFlashModule):
@@ -37,7 +70,7 @@ class _ProgramFlash(SpiNorFlashModule):
 
 class _MMAPFlashWriteDUT(Module):
     """MMAP flash writes (with_write="csr") through the real SDR PHY to the programming flash model."""
-    def __init__(self):
+    def __init__(self, program_cycles=200, busy_program_cycles=None):
         self.flash = flash = _ProgramFlash(Codes.READ_1_1_1, program_cmd=Codes.PP_1_1_1)
         self.pads  = pads  = Record([
             ("clk",  1),
@@ -63,7 +96,8 @@ class _MMAPFlashWriteDUT(Module):
             flash          = flash,
             init           = [],
             with_program   = True,
-            program_cycles = 200,
+            program_cycles = program_cycles,
+            busy_program_cycles = busy_program_cycles,
         )
 
 
@@ -87,6 +121,10 @@ class TestMMAPFlashWrite(unittest.TestCase):
             yield
             for address, data in writes:
                 yield from mmap.bus.write(address, data)
+            # The writes are back to back (one burst per page). Wait for the last page program and
+            # the controller WIP polling to finish before issuing the read-backs.
+            for _ in range(900):
+                yield
             yield mmap.write_config.fields.write_enable.eq(0)
             yield
             for address, _ in writes:
@@ -106,7 +144,7 @@ class TestMMAPFlashWrite(unittest.TestCase):
                     new_command = True
                 yield
 
-        run_simulation(dut, [generator(), opcode_monitor()])
+        run_simulation(dut, [generator(), opcode_monitor()], special_overrides=SIM_SDR_OVERRIDES)
 
         self.assertEqual([hex(r) for r in results], [hex(d) for _, d in writes] + ["0xffffffff"])
         # Each program command: WREN, then PP, then RDSR polling before the next command.

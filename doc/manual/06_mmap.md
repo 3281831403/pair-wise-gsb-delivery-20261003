@@ -18,7 +18,7 @@ Its commands are explained in [SPI memories in a nutshell](#spi-primer).
 | Prefetch, cache | None inside the MMAP: the next word is clocked only when the bus asks for it |
 | Byte order | `mmap_endianness`, set to the CPU endianness by `add_spi_flash` |
 | Writes | `with_mmap_write`: `False` (default), `True` (SPI RAM), `"csr"` (flash, under software control) |
-| Registers | `mmap_clk_divisor`, `mmap_dummy_bits`, `mmap_write_config` |
+| Registers | `mmap_clk_divisor`, `mmap_dummy_bits`, `mmap_write_config`, and with bounded confirmation `mmap_write_poll_limit`, `mmap_write_confirm`, `mmap_write_status`, `mmap_write_pending_address`, `mmap_write_pending_data` |
 | Status | Reads and XIP validated, writes in development: see [status](#intro-status) |
 
 ## From a bus read to a SPI command {#mmap-read}
@@ -221,6 +221,29 @@ The polling runs before the next MMAP command, read or write, and when a write b
 timeout, so the master finds the flash idle. With `True`, the MMAP sends the program commands
 alone, since a SPI RAM needs neither. The MMAP never erases: software erases through the master
 first. This sequence is checked in simulation against the flash model, not yet on hardware.
+
+### Bounded write confirmation {#mmap-write-confirm}
+
+A Wishbone write is acknowledged as soon as its page program has been accepted on the bus; the
+device may still be programming. With `"csr"`, the MMAP can additionally bound how long it waits
+for the device and report whether a write is only *bus accepted* or *confirmed readable*, so a
+time-bounded request never has to claim a result it did not observe:
+
+- `mmap_write_poll_limit` (reset 0): maximum number of RDSR rounds waited for one page program.
+  `0` keeps the legacy unbounded polling. A non-zero value stops polling at the limit.
+- `mmap_write_status.state`: `0` idle, `1` bus-accepted (polling in progress), `2` confirmed
+  readable (WIP cleared and the word read back matches the written data), `3` read-back mismatch,
+  `4` undetermined (the poll limit was reached while WIP was still set).
+- `mmap_write_status.pending`, `mmap_write_pending_address`, `mmap_write_pending_data`: a
+  fixed-size single-word context of the write that has not reached a final confirmed result.
+- `mmap_write_confirm.recheck`: re-poll WIP and read the held word back for an explicit later
+  confirmation. It never sends WREN or a program command, so an undetermined write is not
+  reprogrammed automatically and the distinction is not erased.
+
+On the undetermined outcome the controller releases chip select and keeps the outstanding
+context; the device may finish the program later, and the result can then be re-confirmed against
+the same page through `mmap_write_confirm`. The confirmation state and the in-flight context hold
+a single word, so they do not grow with the page size.
 
 ## Caches in front of the MMAP {#mmap-cache}
 

@@ -41,6 +41,7 @@ Which registers a build has depends on its configuration:
 | `mmap_clk_divisor` | MMAP present (`with_mmap=True` and a module given) |
 | `mmap_dummy_bits` | MMAP present and `with_csr=True` (default) |
 | `mmap_write_config` | MMAP present and `with_mmap_write="csr"` |
+| `mmap_write_poll_limit`, `mmap_write_confirm`, `mmap_write_status`, `mmap_write_pending_address`, `mmap_write_pending_data` | MMAP present and `with_mmap_write="csr"` (bounded write confirmation) |
 | `master_cs` to `master_clk_divisor` | `with_master=True` (default) |
 | `master_ev_status`, `_pending`, `_enable` | `with_master=True` and `master_with_irq=True` (set by `add_spi_flash` when the CPU has an interrupt named after the core) |
 

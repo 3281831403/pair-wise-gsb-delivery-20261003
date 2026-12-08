@@ -39,17 +39,23 @@ class LiteSPINORFlashModel(LiteXModule):
     a NOR flash: WREN (``0x06``) and WRDI (``0x04``) set and clear the write enable latch (WEL) at
     the CS release, the program command of ``flash.program_opcode`` is ignored unless WEL is set
     and programs its bytes (a NOR program clears bits only, the address wraps inside the page),
-    and its CS release starts a busy period of ``program_cycles`` model cycles. While busy, the
-    write in progress bit (WIP) is set and every command but RDSR (``0x05``) is ignored; WIP and
-    WEL clear at the end. RDSR returns the status register (WIP bit 0, WEL bit 1) on DQ1 for as
-    long as CS stays low. The memory then covers the whole flash (``total_size`` up to 64 KiB).
+    and its CS release starts a busy period. Its length is ``program_cycles`` model cycles by
+    default; ``busy_program_cycles`` optionally gives a sequence of busy lengths, one per page
+    program command in order. Once every entry has been used, further programs fall back to
+    ``program_cycles``. This lets a test place a short program, a program that stays busy past the
+    controller's deadline, and a recovered one back to back.
+    While busy, the write in progress bit (WIP) is set and every command but RDSR (``0x05``) is
+    ignored; WIP and WEL clear at the end. RDSR returns the status register (WIP bit 0, WEL bit 1)
+    on DQ1 for as long as CS stays low. The memory then covers the whole flash (``total_size`` up
+    to 64 KiB).
 
     The model accepts regular LiteSPI pads (``clk``, ``cs_n`` and either ``mosi``/``miso`` or
     ``dq``). Simulations can instead provide split ``dq_i``, ``dq_o`` and ``dq_oe`` signals to
     avoid resolving bidirectional signals in the simulator.
     """
 
-    def __init__(self, pads, flash, init=None, with_program=False, program_cycles=64):
+    def __init__(self, pads, flash, init=None, with_program=False, program_cycles=64,
+                 busy_program_cycles=None):
         if flash.ddr:
             raise ValueError("LiteSPINORFlashModel only supports SDR read commands")
         if len(pads.cs_n) != 1:
@@ -76,6 +82,10 @@ class LiteSPINORFlashModel(LiteXModule):
                 raise ValueError("SPI NOR model programming only supports flashes up to 64 KiB")
             if pp_data_width not in [1, 2, 4, 8] or pp_addr_bits % pp_addr_width:
                 raise ValueError("SPI NOR model program phase widths must be 1, 2, 4, or 8")
+            # Optional per-command busy lengths; an empty sequence keeps a single program_cycles.
+            busy_program_cycles = [] if busy_program_cycles is None else list(busy_program_cycles)
+            if any(not isinstance(value, int) or value < 1 for value in busy_program_cycles):
+                raise ValueError("SPI NOR model busy_program_cycles must be positive cycle counts")
 
         if any(width not in [1, 2, 4, 8] for width in [cmd_width, addr_width, data_width]):
             raise ValueError("SPI NOR model phase widths must be 1, 2, 4, or 8")
@@ -204,16 +214,45 @@ class LiteSPINORFlashModel(LiteXModule):
             cs_n_d       = Signal(reset=1)
             wel          = Signal()
             wip          = Signal()
-            wip_count    = Signal(max=max(program_cycles, 1) + 1)
+            # Widen enough for the longest scheduled busy window, not only the default length.
+            max_busy     = max(program_cycles, max(busy_program_cycles, default=1))
+            wip_count    = Signal(max=max_busy + 1)
             cmd_wren     = Signal()
             cmd_wrdi     = Signal()
             programmed   = Signal()
+            program_index = Signal(16)
             pp_address   = Signal(max=flash.total_size)
             pp_shift     = Signal(8)
             pp_count     = Signal(max=8 + 1)
             status       = Signal(8)
             self.wel     = wel
             self.wip     = wip
+            self.programmed   = programmed
+            self.cs_n_d       = cs_n_d
+            self.program_index = program_index
+            self.wip_count    = wip_count
+            # Busy length selected for the current/last page program command.
+            busy_length = Signal(max=max(program_cycles, max(busy_program_cycles, default=1)) + 1)
+            self.busy_length = busy_length
+            if busy_program_cycles:
+                # Index the per-command busy table. The index is wider than the table so that,
+                # once every entry has been used, the Case default falls back to program_cycles.
+                # The active length is combinationally selected from the not-yet-incremented index,
+                # so the very CS release that starts the busy period loads the length of its own
+                # position in the sequence (registering it first would add a one-cycle delay and
+                # load the previous entry into wip_count).
+                table_index   = Signal(max=len(busy_program_cycles) + 1)
+                selected_busy = Signal(max=max(program_cycles, max(busy_program_cycles)) + 1)
+                busy_cases = {index: selected_busy.eq(cycles)
+                              for index, cycles in enumerate(busy_program_cycles)}
+                busy_cases["default"] = selected_busy.eq(program_cycles)
+                self.comb += Case(table_index, busy_cases)
+                self.comb += busy_length.eq(selected_busy)
+                self.sync += If(pads.cs_n & ~cs_n_d & programmed,
+                    table_index.eq(table_index + 1),
+                )
+            else:
+                self.comb += busy_length.eq(program_cycles)
             self.comb += status.eq(Cat(wip, wel))
             self.sync += [
                 cs_n_d.eq(pads.cs_n),
@@ -223,7 +262,8 @@ class LiteSPINORFlashModel(LiteXModule):
                     If(cmd_wrdi, wel.eq(0)),
                     If(programmed,
                         wip.eq(1),
-                        wip_count.eq(program_cycles),
+                        wip_count.eq(busy_length),
+                        program_index.eq(program_index + 1),
                     ),
                     cmd_wren.eq(0),
                     cmd_wrdi.eq(0),

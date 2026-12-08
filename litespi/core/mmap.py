@@ -162,9 +162,90 @@ class LiteSPIMMAP(LiteXModule):
 
         # Flash writes: WREN before each program command, WIP polling after it.
         flash_write = (with_write == "csr")
+        # Bounded write confirmation state encoding (used by the "csr" flash write path).
+        WRITE_STATE_IDLE         = 0
+        WRITE_STATE_BUS_ACCEPT   = 1  # Page program accepted on the bus, polling in progress.
+        WRITE_STATE_CONFIRMED    = 2  # Device ready and the read-back word matches the data.
+        WRITE_STATE_MISMATCH     = 3  # Device ready but the read-back word differs.
+        WRITE_STATE_UNDETERMINED = 4  # Polling limit reached while WIP was still set.
         if flash_write:
             wip_poll        = Signal() # A program command was sent: poll WIP before the next command.
             wip_poll_return = Signal() # Continue with a program command after the poll.
+            self.wip_poll        = wip_poll
+            self.wip_poll_return = wip_poll_return
+
+            # Bounded write confirmation.
+            #
+            # A Wishbone write is acknowledged when its page program has been accepted on the bus.
+            # The controller then polls WIP and, once the device is ready, reads the programmed
+            # word back so software can distinguish "bus accepted" from "confirmed readable".
+            # ``write_poll_limit`` bounds the number of RDSR rounds per program command: zero keeps
+            # the legacy unbounded polling, a non-zero value stops polling at the limit. A write
+            # whose device never becomes ready in time is recorded as an undetermined outcome and
+            # is never reprogrammed automatically; software re-checks it explicitly through
+            # ``write_confirm``. The latched context holds a single word (not the whole page), so
+            # the control state does not grow with the page size.
+            self.write_poll_limit = CSRStorage(16, reset=0, description=
+                "Maximum RDSR rounds waited for one page program before the write is reported "
+                "undetermined. 0 waits without a limit (legacy behavior).")
+            self.write_confirm = CSRStorage(fields=[
+                CSRField("recheck", size=1, reset=0, pulse=True, description=
+                    "Re-poll WIP and read back the word of the last undetermined write. "
+                    "No new program command is sent."),
+            ])
+            write_state        = Signal(3, reset=WRITE_STATE_IDLE)
+            poll_count         = Signal(16, reset_less=True)
+            # Single-word outstanding context (fixed size, independent of the page length).
+            pending_valid      = Signal()
+            pending_address    = Signal(len(bus.adr), reset_less=True)
+            pending_data       = Signal(data_bits, reset_less=True)
+            recheck_request    = Signal()
+            recheck_mode       = Signal(reset_less=True)
+            verify_address     = Signal(len(bus.adr), reset_less=True)
+            verify_readback    = Signal(data_bits, reset_less=True)
+            self.write_state_signal     = write_state
+            self.poll_count             = poll_count
+            self.pending_valid          = pending_valid
+            self.pending_address_signal = pending_address
+            self.pending_data_signal    = pending_data
+            self.recheck_mode           = recheck_mode
+            self.verify_readback        = verify_readback
+            self.write_status = CSRStatus(fields=[
+                CSRField("state", size=3, offset=0, description=
+                    "0 idle, 1 bus-accepted (polling), 2 confirmed readable, 3 read-back mismatch, "
+                    "4 undetermined (busy at the poll limit)."),
+                CSRField("pending", size=1, offset=3, description=
+                    "A write has not reached a final confirmed result (still polling or "
+                    "undetermined); its word is held in the pending address/data registers."),
+            ])
+            self.write_pending_address = CSRStatus(len(bus.adr), description=
+                "Wishbone word address of the write whose result is pending or undetermined.")
+            self.write_pending_data    = CSRStatus(data_bits, description=
+                "Data written to the pending word, used as the read-back reference.")
+            self.comb += [
+                self.write_status.fields.state.eq(write_state),
+                self.write_status.fields.pending.eq(pending_valid),
+                self.write_pending_address.status.eq(pending_address),
+                self.write_pending_data.status.eq(pending_data),
+            ]
+            # Edge-detect the recheck CSR pulse (the CSR storage may cross a clock domain).
+            recheck_pulse_d = Signal()
+            self.sync += [
+                recheck_pulse_d.eq(self.write_confirm.fields.recheck),
+                recheck_request.eq(self.write_confirm.fields.recheck & ~recheck_pulse_d),
+            ]
+        else:
+            # Dummy placeholders keep the shared write FSM references defined for the RAM ("True")
+            # and read-only configurations, where the bounded-confirmation logic is never reached.
+            write_state        = Constant(0)
+            poll_count         = Constant(0)
+            pending_valid      = Constant(0)
+            pending_address    = Constant(0)
+            pending_data       = Constant(0)
+            recheck_request    = Constant(0)
+            recheck_mode       = Constant(0)
+            verify_address     = Constant(0)
+            verify_readback    = Constant(0)
 
         self.byte_count = byte_count = Signal(2, reset_less=True)
 
@@ -199,7 +280,15 @@ class LiteSPIMMAP(LiteXModule):
             # Poll WIP once the write burst ends (timeout) or before a read; a write that starts a
             # new program command polls from PRE-BURST-CMD-WRITE.
             fsm.act("IDLE",
-                If(wip_poll & (~burst_cs | (bus.cyc & bus.stb & ~bus.we)),
+                # Software re-check of the last undetermined write: poll WIP then read the held
+                # word back. No WREN/program command is ever sent from this path.
+                If(recheck_request & pending_valid & ~wip_poll,
+                    cs.eq(0),
+                    NextValue(wip_poll_return, 0),
+                    NextValue(recheck_mode, 1),
+                    NextValue(verify_address, pending_address),
+                    NextState("WIP-CMD"),
+                ).Elif(wip_poll & (~burst_cs | (bus.cyc & bus.stb & ~bus.we)),
                     cs.eq(0),
                     NextValue(wip_poll_return, 0),
                     NextState("WIP-CMD"),
@@ -235,6 +324,17 @@ class LiteSPIMMAP(LiteXModule):
                         # Otherwise initialize a new Burst.
                         ).Else(
                             cs.eq(0),
+                            # Flash ("csr") writes: latch the single-word context of the new page
+                            # program command. The reference keeps the original Wishbone data and
+                            # byte enables so a later read-back can be compared; only one word is
+                            # stored, whatever the page length.
+                            If(flash_write,
+                                NextValue(pending_address, bus.adr),
+                                NextValue(pending_data, bus.dat_w),
+                                NextValue(pending_valid, 1),
+                                NextValue(write_state, WRITE_STATE_BUS_ACCEPT),
+                                NextValue(poll_count, 0),
+                            ),
                             NextState("PRE-BURST-CMD-WRITE"),
                         ),
                         NextValue(write, 1)
@@ -428,6 +528,7 @@ class LiteSPIMMAP(LiteXModule):
                 fsm.act("WIP-CMD",
                     cs.eq(1),
                     NextValue(burst_cs, 0),
+                    NextValue(poll_count, 0),
                     source.valid.eq(1),
                     source.data.eq(SpiNorFlashOpCodes.RDSR.code),
                     source.len.eq(cmd_bits),
@@ -446,6 +547,7 @@ class LiteSPIMMAP(LiteXModule):
                 )
                 fsm.act("WIP-REQ",
                     cs.eq(1),
+                    NextValue(poll_count, poll_count + 1),
                     source.valid.eq(1),
                     source.len.eq(8),
                     source.width.eq(program_cmd_width),
@@ -459,18 +561,146 @@ class LiteSPIMMAP(LiteXModule):
                     sink.ready.eq(1),
                     If(sink.valid,
                         If(sink.data[0],
-                            NextState("WIP-REQ"),
+                            # Still busy: stop at the configured limit (if any) and report the
+                            # write as undetermined instead of waiting forever or reprogramming.
+                            If((self.write_poll_limit.storage != 0) &
+                               (poll_count >= self.write_poll_limit.storage),
+                                cs.eq(0),
+                                NextValue(wip_poll, 0),
+                                NextValue(write_state, WRITE_STATE_UNDETERMINED),
+                                NextState("WRITE-TIMEOUT"),
+                            ).Else(
+                                NextState("WIP-REQ"),
+                            )
                         ).Else(
                             NextValue(wip_poll, 0),
-                            NextState("WIP-END"),
+                            # Device ready: a re-check reads the held word back; a bounded run
+                            # after a normal program verifies the word before confirming it.
+                            If(recheck_mode | (self.write_poll_limit.storage != 0),
+                                NextValue(verify_address, pending_address),
+                                # Release CS first so the device leaves its RDSR status stream and
+                                # treats the next command byte as a fresh read command.
+                                NextState("VERIFY-CS"),
+                            ).Else(
+                                NextState("WIP-END"),
+                            )
                         )
                     )
+                )
+                # One-cycle CS release between RDSR and the verification read command.
+                fsm.act("VERIFY-CS",
+                    cs.eq(0),
+                    NextValue(burst_cs, 0),
+                    NextState("VERIFY-CMD"),
+                )
+                # Read back the programmed (or re-checked) word and compare it to the reference.
+                fsm.act("VERIFY-CMD",
+                    cs.eq(1),
+                    source.valid.eq(1),
+                    source.data.eq(flash.read_opcode.code),
+                    source.len.eq(cmd_bits),
+                    source.width.eq(flash.cmd_width),
+                    source.mask.eq(cmd_oe_mask[flash.cmd_width]),
+                    If(source.ready,
+                        NextState("VERIFY-CMD-RET"),
+                    )
+                )
+                fsm.act("VERIFY-CMD-RET",
+                    cs.eq(1),
+                    sink.ready.eq(1),
+                    If(sink.valid,
+                        NextState("VERIFY-ADDR"),
+                    )
+                )
+                fsm.act("VERIFY-ADDR",
+                    cs.eq(1),
+                    source.valid.eq(1),
+                    source.width.eq(flash.addr_width),
+                    source.mask.eq(addr_oe_mask[flash.addr_width]),
+                    # Word address to byte address: shift by two (the word starts at its byte base).
+                    source.data.eq(verify_address << 2),
+                    source.len.eq(flash.addr_bits),
+                    If(source.ready,
+                        NextState("VERIFY-ADDR-RET"),
+                    )
+                )
+                fsm.act("VERIFY-ADDR-RET",
+                    cs.eq(1),
+                    sink.ready.eq(1),
+                    If(sink.valid,
+                        If(spi_dummy_bits == 0,
+                            NextState("VERIFY-REQ"),
+                        ).Else(
+                            NextState("VERIFY-DUMMY"),
+                        )
+                    )
+                )
+                fsm.act("VERIFY-DUMMY",
+                    cs.eq(1),
+                    source.valid.eq(1),
+                    source.width.eq(flash.addr_width),
+                    source.mask.eq(0),
+                    source.data.eq(dummy),
+                    source.len.eq(spi_dummy_len),
+                    If(source.ready,
+                        NextState("VERIFY-DUMMY-RET"),
+                    )
+                )
+                fsm.act("VERIFY-DUMMY-RET",
+                    cs.eq(1),
+                    sink.ready.eq(1),
+                    If(sink.valid,
+                        NextState("VERIFY-REQ"),
+                    )
+                )
+                fsm.act("VERIFY-REQ",
+                    cs.eq(1),
+                    source.valid.eq(1),
+                    source.width.eq(flash.bus_width),
+                    source.len.eq(data_bits),
+                    source.mask.eq(0),
+                    If(source.ready,
+                        NextState("VERIFY-DAT"),
+                    )
+                )
+                fsm.act("VERIFY-DAT",
+                    cs.eq(1),
+                    sink.ready.eq(1),
+                    If(sink.valid,
+                        NextValue(verify_readback,
+                            {"big": sink.data, "little": reverse_bytes(sink.data)}[endianness]),
+                        NextState("VERIFY-CHECK"),
+                    )
+                )
+                fsm.act("VERIFY-CHECK",
+                    cs.eq(0),
+                    If(verify_readback == pending_data,
+                        NextValue(write_state, WRITE_STATE_CONFIRMED),
+                        NextValue(pending_valid, 0),
+                        NextValue(recheck_mode, 0),
+                        NextState("IDLE"),
+                    ).Else(
+                        NextValue(write_state, WRITE_STATE_MISMATCH),
+                        NextValue(recheck_mode, 0),
+                        NextState("IDLE"),
+                    )
+                )
+                # Polling limit reached while WIP was set: release CS and keep the outstanding
+                # context so software can read the diagnostics and re-check the same page later.
+                fsm.act("WRITE-TIMEOUT",
+                    cs.eq(0),
+                    NextValue(recheck_mode, 0),
+                    NextState("IDLE"),
                 )
                 fsm.act("WIP-END",
                     cs.eq(0),
                     If(wip_poll_return,
                         NextState("WREN"),
                     ).Else(
+                        # Unbounded (legacy) polling that reached WIP=0 ends the program here: the
+                        # device accepted the write and no read-back confirmation is requested.
+                        NextValue(write_state, WRITE_STATE_IDLE),
+                        NextValue(pending_valid, 0),
                         NextState("IDLE"),
                     )
                 )
