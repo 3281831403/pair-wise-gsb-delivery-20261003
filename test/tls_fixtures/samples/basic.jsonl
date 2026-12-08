@@ -1,0 +1,16 @@
+{"architecture": "x86_64", "endian": "little", "id": "rec-000001", "run_id": "run-basic", "type": "run"}
+{"id": "rec-000002", "load_address": 0, "module_id": "libalpha", "path": "test/tls_fixtures/build/libalpha.so", "run_id": "run-basic", "type": "image"}
+{"id": "rec-000003", "reason": "breakpoint alpha_before_access", "run_id": "run-basic", "stop_id": "basic-stop-1", "type": "stop"}
+{"id": "rec-000004", "registers": {"fs_base": 28672, "rbp": 27648, "rip": 4198401, "rsp": 26624}, "run_id": "run-basic", "stop_id": "basic-stop-1", "thread_id": 1, "type": "thread"}
+{"id": "rec-000005", "registers": {"fs_base": 28928, "rbp": 27904, "rip": 4198402, "rsp": 26880}, "run_id": "run-basic", "stop_id": "basic-stop-1", "thread_id": 2, "type": "thread"}
+{"id": "rec-000006", "module_id": "libalpha", "run_id": "run-basic", "state": "absent", "stop_id": "basic-stop-1", "thread_id": 1, "type": "tls_observation"}
+{"id": "rec-000007", "module_id": "libalpha", "run_id": "run-basic", "state": "absent", "stop_id": "basic-stop-1", "thread_id": 2, "type": "tls_observation"}
+{"id": "rec-000008", "reason": "breakpoint alpha_after_access", "run_id": "run-basic", "stop_id": "basic-stop-2", "type": "stop"}
+{"id": "rec-000009", "registers": {"fs_base": 28672, "rbp": 27648, "rip": 4198401, "rsp": 26624}, "run_id": "run-basic", "stop_id": "basic-stop-2", "thread_id": 1, "type": "thread"}
+{"id": "rec-000010", "registers": {"fs_base": 28928, "rbp": 27904, "rip": 4198402, "rsp": 26880}, "run_id": "run-basic", "stop_id": "basic-stop-2", "thread_id": 2, "type": "thread"}
+{"id": "rec-000011", "module_id": "libalpha", "run_id": "run-basic", "state": "present", "stop_id": "basic-stop-2", "thread_id": 1, "type": "tls_observation"}
+{"address": 0, "endian": "little", "id": "rec-000012", "module_id": "libalpha", "run_id": "run-basic", "size": 4, "stop_id": "basic-stop-2", "thread_id": 1, "type": "tls_memory", "value_hex": "6f000000", "variable": "shared_tls"}
+{"address": 0, "endian": "little", "id": "rec-000013", "module_id": "libalpha", "run_id": "run-basic", "size": 4, "stop_id": "basic-stop-2", "thread_id": 1, "type": "tls_memory", "value_hex": "57040000", "variable": "alpha_only"}
+{"id": "rec-000014", "module_id": "libalpha", "run_id": "run-basic", "state": "present", "stop_id": "basic-stop-2", "thread_id": 2, "type": "tls_observation"}
+{"address": 0, "endian": "little", "id": "rec-000015", "module_id": "libalpha", "run_id": "run-basic", "size": 4, "stop_id": "basic-stop-2", "thread_id": 2, "type": "tls_memory", "value_hex": "de000000", "variable": "shared_tls"}
+{"address": 0, "endian": "little", "id": "rec-000016", "module_id": "libalpha", "run_id": "run-basic", "size": 4, "stop_id": "basic-stop-2", "thread_id": 2, "type": "tls_memory", "value_hex": "c6040000", "variable": "alpha_only"}

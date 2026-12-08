@@ -1,0 +1,15 @@
+{"architecture": "x86_64", "endian": "little", "id": "rec-000001", "run_id": "run-reuse", "type": "run"}
+{"id": "rec-000002", "load_address": 0, "module_id": "libalpha", "path": "test/tls_fixtures/build/libalpha.so", "run_id": "run-reuse", "type": "image"}
+{"id": "rec-000003", "reason": "breakpoint before_exit", "run_id": "run-reuse", "stop_id": "reuse-1", "type": "stop"}
+{"id": "rec-000004", "registers": {"fs_base": 40960, "rbp": 39936, "rip": 4198401, "rsp": 38912}, "run_id": "run-reuse", "stop_id": "reuse-1", "thread_id": 1, "type": "thread"}
+{"id": "rec-000005", "registers": {"fs_base": 41216, "rbp": 40192, "rip": 4198402, "rsp": 39168}, "run_id": "run-reuse", "stop_id": "reuse-1", "thread_id": 2, "type": "thread"}
+{"id": "rec-000006", "module_id": "libalpha", "run_id": "run-reuse", "state": "present", "stop_id": "reuse-1", "thread_id": 1, "type": "tls_observation"}
+{"id": "rec-000007", "module_id": "libalpha", "run_id": "run-reuse", "state": "present", "stop_id": "reuse-1", "thread_id": 2, "type": "tls_observation"}
+{"address": 0, "endian": "little", "id": "rec-000008", "module_id": "libalpha", "run_id": "run-reuse", "size": 4, "stop_id": "reuse-1", "thread_id": 1, "type": "tls_memory", "value_hex": "09030000", "variable": "shared_tls"}
+{"address": 0, "endian": "little", "id": "rec-000009", "module_id": "libalpha", "run_id": "run-reuse", "size": 4, "stop_id": "reuse-1", "thread_id": 2, "type": "tls_memory", "value_hex": "78030000", "variable": "shared_tls"}
+{"id": "rec-000010", "reason": "breakpoint new_worker_before_access", "run_id": "run-reuse", "stop_id": "reuse-2", "type": "stop"}
+{"id": "rec-000011", "registers": {"fs_base": 45056, "rbp": 44032, "rip": 4198401, "rsp": 43008}, "run_id": "run-reuse", "stop_id": "reuse-2", "thread_id": 1, "type": "thread"}
+{"id": "rec-000012", "registers": {"fs_base": 41216, "rbp": 40192, "rip": 4198402, "rsp": 39168}, "run_id": "run-reuse", "stop_id": "reuse-2", "thread_id": 2, "type": "thread"}
+{"id": "rec-000013", "module_id": "libalpha", "run_id": "run-reuse", "state": "absent", "stop_id": "reuse-2", "thread_id": 1, "type": "tls_observation"}
+{"id": "rec-000014", "module_id": "libalpha", "run_id": "run-reuse", "state": "present", "stop_id": "reuse-2", "thread_id": 2, "type": "tls_observation"}
+{"address": 0, "endian": "little", "id": "rec-000015", "module_id": "libalpha", "run_id": "run-reuse", "size": 4, "stop_id": "reuse-2", "thread_id": 2, "type": "tls_memory", "value_hex": "78030000", "variable": "shared_tls"}

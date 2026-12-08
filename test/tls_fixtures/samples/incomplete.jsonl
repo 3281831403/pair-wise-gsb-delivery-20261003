@@ -1,0 +1,8 @@
+{"architecture": "x86_64", "endian": "little", "id": "rec-000001", "run_id": "run-incomplete", "type": "run"}
+{"id": "rec-000002", "load_address": 0, "module_id": "libalpha", "path": "test/tls_fixtures/build/libalpha.so", "run_id": "run-incomplete", "type": "image"}
+{"id": "rec-000003", "reason": "breakpoint partial_snapshot", "run_id": "run-incomplete", "stop_id": "inc-stop", "type": "stop"}
+{"id": "rec-000004", "registers": {"fs_base": 36864, "rbp": 35840, "rip": 4198401, "rsp": 34816}, "run_id": "run-incomplete", "stop_id": "inc-stop", "thread_id": 1, "type": "thread"}
+{"id": "rec-000005", "registers": {"fs_base": 37120, "rbp": 36096, "rip": 4198402, "rsp": 35072}, "run_id": "run-incomplete", "stop_id": "inc-stop", "thread_id": 2, "type": "thread"}
+{"id": "rec-000006", "module_id": "libalpha", "run_id": "run-incomplete", "state": "present", "stop_id": "inc-stop", "thread_id": 1, "type": "tls_observation"}
+{"id": "rec-000007", "module_id": "libalpha", "run_id": "run-incomplete", "state": "present", "stop_id": "inc-stop", "thread_id": 2, "type": "tls_observation"}
+{"address": 0, "endian": "little", "id": "rec-000008", "module_id": "libalpha", "run_id": "run-incomplete", "size": 4, "stop_id": "inc-stop", "thread_id": 1, "type": "tls_memory", "value_hex": "4d010000", "variable": "shared_tls"}
