@@ -1,0 +1,10 @@
+$ E:\GSB\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\iverilog.EXE -g2012 -o E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\fifo_exchange_artifacts\pytest\tb_full_exchange_d1.vvp E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\fifo_exchange_artifacts\pytest\tb_full_exchange_d1.v E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\fifo_exchange_artifacts\pytest\full_exchange_fifo_d1.v
+compile exit=0
+
+
+$ E:\GSB\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\vvp.EXE tb_full_exchange_d1.vvp
+run exit=0
+VCD info: dumpfile wave_verilog_d1.vcd opened for output.
+VERILOG_PASS depth=1 cycles=28
+E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\fifo_exchange_artifacts\pytest\tb_full_exchange_d1.v:496: $finish called at 277000 (1ps)
+

@@ -1,0 +1,19 @@
+[verify] depth=1: building scenario
+[verify] depth=1: generated full_exchange_fifo_d1.v (FullExchangeSyncFIFO_d1)
+[verify] depth=1: Amaranth 28 cycles, 9 reads, 0 errors
+[verify] depth=1: Icarus compile=0 run=0 errors=0
+[verify] depth=1: Yosys synth=0 memory=0 latch_cells=0 storage=1
+[verify] depth=3: building scenario
+[verify] depth=3: generated full_exchange_fifo_d3.v (FullExchangeSyncFIFO_d3)
+[verify] depth=3: Amaranth 42 cycles, 17 reads, 0 errors
+[verify] depth=3: Icarus compile=0 run=0 errors=0
+[verify] depth=3: Yosys synth=0 memory=0 latch_cells=0 storage=1
+[verify] depth=5: building scenario
+[verify] depth=5: generated full_exchange_fifo_d5.v (FullExchangeSyncFIFO_d5)
+[verify] depth=5: Amaranth 56 cycles, 25 reads, 0 errors
+[verify] depth=5: Icarus compile=0 run=0 errors=0
+[verify] depth=5: Yosys synth=0 memory=0 latch_cells=0 storage=1
+
+ALL VERIFICATION CHECKS PASSED
+Report: E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\VERIFICATION_REPORT.md
+Summary: E:\GSB\lowlevel-formal-20261209\workspaces\retries\74890-codex-attempt-004\fifo_exchange_artifacts\verification_summary.json

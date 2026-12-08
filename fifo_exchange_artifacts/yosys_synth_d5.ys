@@ -1,0 +1,5 @@
+read_verilog -sv full_exchange_fifo_d5.v
+synth -top FullExchangeSyncFIFO_d5
+check
+stat
+write_json yosys_synth_d5.json

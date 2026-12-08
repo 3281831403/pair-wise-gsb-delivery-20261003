@@ -1,0 +1,6 @@
+read_verilog -sv full_exchange_fifo_d1.v
+hierarchy -top FullExchangeSyncFIFO_d1
+proc
+opt
+memory
+stat

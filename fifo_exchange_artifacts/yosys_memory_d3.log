@@ -1,0 +1,317 @@
+$ E:\GSB\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\yosys.EXE -s yosys_memory_d3.ys
+exit=0
+
+ /----------------------------------------------------------------------------\
+ |  yosys -- Yosys Open SYnthesis Suite                                       |
+ |  Copyright (C) 2012 - 2026  Claire Xenia Wolf <claire@yosyshq.com>         |
+ |  Distributed under an ISC-like license, type "license" to see terms        |
+ \----------------------------------------------------------------------------/
+ Yosys 0.71+211 (git sha1 bc7e35f27, Release, GNU /usr/bin/x86_64-w64-mingw32-g++ 15.2.1)
+<suppressed ~1 debug messages>
+
+-- Executing script file `yosys_memory_d3.ys' --
+
+1. Executing Verilog-2005 frontend: full_exchange_fifo_d3.v
+Parsing SystemVerilog input from `full_exchange_fifo_d3.v' to AST representation.
+Generating RTLIL representation for module `\FullExchangeSyncFIFO_d3'.
+Successfully finished Verilog frontend.
+
+2. Executing HIERARCHY pass (managing design hierarchy).
+
+2.1. Analyzing design hierarchy..
+Top module:  \FullExchangeSyncFIFO_d3
+
+2.2. Analyzing design hierarchy..
+Top module:  \FullExchangeSyncFIFO_d3
+Removed 0 unused modules.
+
+3. Executing PROC pass (convert processes to netlists).
+
+3.1. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Found and cleaned up 1 empty switch in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:174$proc$57'.
+Found and cleaned up 1 empty switch in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:164$proc$53'.
+Found and cleaned up 1 empty switch in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:154$proc$49'.
+Cleaned up 3 empty switches.
+
+3.2. Executing PROC_RMDEAD pass (remove dead branches from decision trees).
+Marked 3 switch rules as full_case in process $full_exchange_fifo_d3.v:174$proc$57 in module FullExchangeSyncFIFO_d3.
+Marked 2 switch rules as full_case in process $full_exchange_fifo_d3.v:164$proc$53 in module FullExchangeSyncFIFO_d3.
+Marked 2 switch rules as full_case in process $full_exchange_fifo_d3.v:154$proc$49 in module FullExchangeSyncFIFO_d3.
+Marked 1 switch rules as full_case in process $full_exchange_fifo_d3.v:107$proc$5 in module FullExchangeSyncFIFO_d3.
+Removed a total of 0 dead cases.
+
+3.3. Executing PROC_PRUNE pass (remove redundant assignments in processes).
+Removed 0 redundant assignments.
+Promoted 16 assignments to connections.
+
+3.4. Executing PROC_INIT pass (extract init attributes).
+Found init rule in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:95$proc$69'.
+  Set init value: \write_port__addr = 2'00
+Found init rule in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:91$proc$68'.
+  Set init value: \read_port__addr = 2'00
+Found init rule in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:25$proc$67'.
+  Set init value: \w_level = 2'00
+
+3.5. Executing PROC_ARST pass (detect async resets in processes).
+
+3.6. Executing PROC_ROM pass (convert switches to ROMs).
+Converted 0 switches.
+<suppressed ~8 debug messages>
+
+3.7. Executing PROC_MUX pass (convert decision trees to multiplexers).
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:102$proc$70'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:95$proc$69'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:91$proc$68'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:25$proc$67'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:7$proc$65'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:174$proc$57'.
+     1/3: $3\$29[1:0]$61
+     2/3: $2\$29[1:0]$60
+     3/3: $1\$29[1:0]$59
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:164$proc$53'.
+     1/2: $2\$28[1:0]$56
+     2/2: $1\$28[1:0]$55
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:154$proc$49'.
+     1/2: $2\$27[1:0]$52
+     2/2: $1\$27[1:0]$51
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:152$proc$48'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:149$proc$47'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:146$proc$46'.
+Creating decoders for process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+     1/3: $1$memwr$\storage$full_exchange_fifo_d3.v:109$4_EN[7:0]$11
+     2/3: $1$memwr$\storage$full_exchange_fifo_d3.v:109$4_DATA[7:0]$10
+     3/3: $1$memwr$\storage$full_exchange_fifo_d3.v:109$4_ADDR[1:0]$9
+
+3.8. Executing PROC_DLATCH pass (convert process syncs to latches).
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:103$1_EN' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:102$proc$70'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:104$2_EN' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:102$proc$70'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:105$3_EN' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:102$proc$70'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.\$auto$verilog_backend.cc:2542:dump_module$1' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:7$proc$65'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.\$29' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:174$proc$57'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.\$28' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:164$proc$53'.
+No latch inferred for signal `\FullExchangeSyncFIFO_d3.\$27' from process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:154$proc$49'.
+
+3.9. Executing PROC_DFF pass (convert process syncs to FFs).
+Creating register for signal `\FullExchangeSyncFIFO_d3.\w_level' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:152$proc$48'.
+  created $dff cell `$procdff$107' with positive edge clock.
+Creating register for signal `\FullExchangeSyncFIFO_d3.\read_port__addr' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:149$proc$47'.
+  created $dff cell `$procdff$108' with positive edge clock.
+Creating register for signal `\FullExchangeSyncFIFO_d3.\write_port__addr' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:146$proc$46'.
+  created $dff cell `$procdff$109' with positive edge clock.
+Creating register for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:109$4_ADDR' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+  created $dff cell `$procdff$110' with positive edge clock.
+Creating register for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:109$4_DATA' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+  created $dff cell `$procdff$111' with positive edge clock.
+Creating register for signal `\FullExchangeSyncFIFO_d3.$memwr$\storage$full_exchange_fifo_d3.v:109$4_EN' using process `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+  created $dff cell `$procdff$112' with positive edge clock.
+
+3.10. Executing PROC_MEMWR pass (convert process memory writes to cells).
+
+3.11. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:102$proc$70'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:95$proc$69'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:91$proc$68'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:25$proc$67'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:7$proc$65'.
+Found and cleaned up 3 empty switches in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:174$proc$57'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:174$proc$57'.
+Found and cleaned up 2 empty switches in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:164$proc$53'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:164$proc$53'.
+Found and cleaned up 2 empty switches in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:154$proc$49'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:154$proc$49'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:152$proc$48'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:149$proc$47'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:146$proc$46'.
+Found and cleaned up 1 empty switch in `\FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+Removing empty process `FullExchangeSyncFIFO_d3.$full_exchange_fifo_d3.v:107$proc$5'.
+Cleaned up 8 empty switches.
+
+3.12. Executing OPT_EXPR pass (perform const folding).
+Optimizing module FullExchangeSyncFIFO_d3.
+
+4. Executing OPT pass (performing simple optimizations).
+
+4.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module FullExchangeSyncFIFO_d3.
+
+4.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 55 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 46 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 42 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+<suppressed ~39 debug messages>
+Removed a total of 13 cells.
+
+4.3. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \FullExchangeSyncFIFO_d3..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+    dead port 1/2 on $mux $procmux$81.
+Removed 1 multiplexer ports.
+<suppressed ~19 debug messages>
+
+4.4. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \FullExchangeSyncFIFO_d3.
+    Consolidated identical input bits for $mux cell $procmux$99:
+      Old ports: A=8'00000000, B=8'11111111, Y=$procmux$99_Y
+      New ports: A=1'0, B=1'1, Y=$procmux$99_Y [0]
+      New connections: $procmux$99_Y [7:1] = { $procmux$99_Y [0] $procmux$99_Y [0] $procmux$99_Y [0] $procmux$99_Y [0] $procmux$99_Y [0] $procmux$99_Y [0] $procmux$99_Y [0] }
+  Optimizing cells in module \FullExchangeSyncFIFO_d3.
+Performed a total of 1 changes.
+
+4.5. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 41 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+Removed a total of 0 cells.
+
+4.6. Executing OPT_DFF pass (perform DFF optimizations).
+Adding SRST signal on $procdff$107 ($dff) from module FullExchangeSyncFIFO_d3 (D = $1\$29[1:0]$59, Q = \w_level, rval = 2'00).
+Adding SRST signal on $procdff$108 ($dff) from module FullExchangeSyncFIFO_d3 (D = $1\$28[1:0]$55, Q = \read_port__addr, rval = 2'00).
+Adding SRST signal on $procdff$109 ($dff) from module FullExchangeSyncFIFO_d3 (D = $1\$27[1:0]$51, Q = \write_port__addr, rval = 2'00).
+
+4.7. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \FullExchangeSyncFIFO_d3..
+Removed 6 unused cells and 84 unused wires.
+<suppressed ~10 debug messages>
+
+4.8. Executing OPT_EXPR pass (perform const folding).
+Optimizing module FullExchangeSyncFIFO_d3.
+
+4.9. Rerunning OPT passes. (Maybe there is more to do..)
+
+4.10. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \FullExchangeSyncFIFO_d3..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~15 debug messages>
+
+4.11. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \FullExchangeSyncFIFO_d3.
+Performed a total of 0 changes.
+
+4.12. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 35 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+Removed a total of 0 cells.
+
+4.13. Executing OPT_DFF pass (perform DFF optimizations).
+Adding EN signal on $auto$ff.cc:337:slice$114 ($sdff) from module FullExchangeSyncFIFO_d3 (D = $1\$29[1:0]$59, Q = \w_level).
+Adding EN signal on $auto$ff.cc:337:slice$115 ($sdff) from module FullExchangeSyncFIFO_d3 (D = \$14 [1:0], Q = \read_port__addr).
+Adding EN signal on $auto$ff.cc:337:slice$116 ($sdff) from module FullExchangeSyncFIFO_d3 (D = \$9 [1:0], Q = \write_port__addr).
+
+4.14. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \FullExchangeSyncFIFO_d3..
+Removed 2 unused cells and 2 unused wires.
+<suppressed ~3 debug messages>
+
+4.15. Executing OPT_EXPR pass (perform const folding).
+Optimizing module FullExchangeSyncFIFO_d3.
+<suppressed ~1 debug messages>
+
+4.16. Rerunning OPT passes. (Maybe there is more to do..)
+
+4.17. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \FullExchangeSyncFIFO_d3..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~13 debug messages>
+
+4.18. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \FullExchangeSyncFIFO_d3.
+Performed a total of 0 changes.
+
+4.19. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\FullExchangeSyncFIFO_d3'.
+Computing hashes of 34 cells of `\FullExchangeSyncFIFO_d3'.
+Finding duplicate cells in `\FullExchangeSyncFIFO_d3'.
+Removed a total of 0 cells.
+
+4.20. Executing OPT_DFF pass (perform DFF optimizations).
+
+4.21. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \FullExchangeSyncFIFO_d3..
+
+4.22. Executing OPT_EXPR pass (perform const folding).
+Optimizing module FullExchangeSyncFIFO_d3.
+
+4.23. Finished fast OPT passes. (There is nothing left to do.)
+
+5. Executing MEMORY pass.
+
+5.1. Executing OPT_MEM pass (optimize memories).
+Performed a total of 0 transformations.
+
+5.2. Executing OPT_MEM_PRIORITY pass (removing unnecessary memory write priority relations).
+Performed a total of 0 transformations.
+
+5.3. Executing OPT_MEM_FEEDBACK pass (finding memory read-to-write feedback paths).
+  Analyzing FullExchangeSyncFIFO_d3.storage write port 0.
+
+5.4. Executing MEMORY_BMUX2ROM pass (converting muxes to ROMs).
+
+5.5. Executing MEMORY_DFF pass (merging $dff cells to $memrd).
+Checking read port `\storage'[0] in module `\FullExchangeSyncFIFO_d3':
+    no output FF found.
+Checking read port address `\storage'[0] in module `\FullExchangeSyncFIFO_d3':
+    address FF has fully-defined init value, not supported.
+
+5.6. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \FullExchangeSyncFIFO_d3..
+
+5.7. Executing MEMORY_SHARE pass (consolidating $memrd/$memwr cells).
+
+5.8. Executing OPT_MEM_WIDEN pass (optimize memories where all ports are wide).
+Performed a total of 0 transformations.
+
+5.9. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \FullExchangeSyncFIFO_d3..
+
+5.10. Executing MEMORY_COLLECT pass (generating $mem cells).
+
+5.11. Executing MEMORY_MAP pass (converting memories to logic and flip-flops).
+Mapping memory \storage in module \FullExchangeSyncFIFO_d3:
+  created 3 $dff cells and 0 static cells of width 8.
+  read interface: 0 $dff and 3 $mux cells.
+  write interface: 3 write mux blocks.
+
+6. Printing statistics.
+
+=== FullExchangeSyncFIFO_d3 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       80 wires
+      249 wire bits
+       52 public wires
+      120 public wire bits
+       15 ports
+       32 port bits
+       48 cells
+        3   $add
+       11   $and
+        3   $dff
+        7   $eq
+        1   $logic_not
+       13   $mux
+        1   $ne
+        2   $not
+        1   $or
+        1   $reduce_bool
+        1   $reduce_or
+        3   $sdffe
+        1   $sub
+
+End of script. Logfile hash: ce4ad45cd6
+Yosys 0.71+211 (git sha1 bc7e35f27, Release, GNU /usr/bin/x86_64-w64-mingw32-g++ 15.2.1)
+Time spent: 3% 5x opt_expr (0 sec), 3% 5x opt_clean (0 sec), ...
+

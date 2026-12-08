@@ -1,0 +1,15 @@
+stock amaranth.lib.fifo.SyncFIFO depth=1
+  before edge: {'level': 1, 'w_rdy': 0, 'r_rdy': 1, 'r_data': 16, 'write_accept': 0, 'read_accept': 1}
+  after edge: level=0, r_data=0x10
+
+FullExchangeSyncFIFO depth=1
+  before edge: {'level': 1, 'w_rdy': 1, 'r_rdy': 1, 'r_data': 16, 'write_accept': 1, 'read_accept': 1}
+  after edge: level=1, r_data=0x40
+
+stock amaranth.lib.fifo.SyncFIFO depth=5
+  before edge: {'level': 5, 'w_rdy': 0, 'r_rdy': 1, 'r_data': 16, 'write_accept': 0, 'read_accept': 1}
+  after edge: level=4, r_data=0x11
+
+FullExchangeSyncFIFO depth=5
+  before edge: {'level': 5, 'w_rdy': 1, 'r_rdy': 1, 'r_data': 16, 'write_accept': 1, 'read_accept': 1}
+  after edge: level=5, r_data=0x11
