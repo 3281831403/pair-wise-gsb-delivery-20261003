@@ -60,6 +60,50 @@ class EdgeString(X.Entity):
       XOUT = 0
 
 
+class DirectReset(X.Entity):
+
+  PORTS = (
+    X.Port('CLK', X.Port.IN),
+    X.Port('RESET', X.Port.IN),
+    X.Port('DIN', X.Port.IN),
+    X.Port('XOUT', X.Port.OUT),
+  )
+
+  @X.hdl_process(
+    sens=dict(
+      CLK=X.Sens(X.POSEDGE),
+      RESET=X.Sens(),
+    ),
+  )
+  def run():
+    if RESET:
+      XOUT = 0
+    else:
+      XOUT = DIN
+
+
+class ActiveLowReset(X.Entity):
+
+  PORTS = (
+    X.Port('CLK', X.Port.IN),
+    X.Port('RESET_N', X.Port.IN),
+    X.Port('DIN', X.Port.IN),
+    X.Port('XOUT', X.Port.OUT),
+  )
+
+  @X.hdl_process(
+    sens=dict(
+      CLK=X.Sens(X.NEGEDGE),
+      RESET_N=X.Sens(),
+    ),
+  )
+  def run():
+    if RESET_N != 1:
+      XOUT = 0
+    else:
+      XOUT = DIN
+
+
 class TestSensitivity(unittest.TestCase):
 
   def test_posedge(self):
@@ -88,4 +132,24 @@ class TestSensitivity(unittest.TestCase):
     )
 
     tu.run(self, tu.test_name(self, pyu.fname()), EdgeString, inputs)
+
+  def test_direct_reset(self):
+    inputs = dict(
+      CLK=X.mkwire(X.BIT),
+      RESET=X.mkwire(X.BIT),
+      DIN=X.mkwire(X.UINT8),
+      XOUT=X.mkreg(X.UINT8),
+    )
+
+    tu.run(self, tu.test_name(self, pyu.fname()), DirectReset, inputs)
+
+  def test_active_low_reset(self):
+    inputs = dict(
+      CLK=X.mkwire(X.BIT),
+      RESET_N=X.mkwire(X.BIT),
+      DIN=X.mkwire(X.UINT8),
+      XOUT=X.mkreg(X.UINT8),
+    )
+
+    tu.run(self, tu.test_name(self, pyu.fname()), ActiveLowReset, inputs)
 

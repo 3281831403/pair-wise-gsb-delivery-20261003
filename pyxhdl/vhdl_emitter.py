@@ -628,11 +628,16 @@ class VHDL_Emitter(Emitter):
     self._emit_line(f'begin')
     if self._proc.sens:
       tests = []
+      has_edge = any(sens.trigger in (POSEDGE, NEGEDGE)
+                     for sens in self._proc.sens.values())
       for name, sens in self._proc.sens.items():
         if sens.trigger == POSEDGE:
           tests.append(f'rising_edge({name})')
         elif sens.trigger == NEGEDGE:
           tests.append(f'falling_edge({name})')
+        elif has_edge:
+          level = "'0'" if level_trigger_low(name) else "'1'"
+          tests.append(f'{name} = {level}')
 
       if tests:
         self._proc_indent += 1

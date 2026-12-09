@@ -273,7 +273,7 @@ architecture behavior of PosEdge is
 begin
   run : process (CLK, RESET)
   begin
-    if rising_edge(CLK) then
+    if rising_edge(CLK) or RESET = '1' then
       if RESET /= '0' then
         XOUT <= to_unsigned(0, 8);
       end if;

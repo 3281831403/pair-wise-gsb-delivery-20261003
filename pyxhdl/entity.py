@@ -1,5 +1,6 @@
 import collections
 import inspect
+import re
 
 import py_misc_utils.inspect_utils as pyiu
 import py_misc_utils.utils as pyu
@@ -18,6 +19,28 @@ NEGEDGE = 'NEGEDGE'
 LEVEL = 'LEVEL'
 
 Sens = collections.namedtuple('Sens', 'trigger', defaults=[LEVEL])
+
+
+_ASYNC_LEVEL_RX = re.compile(
+  r'^(?P<prefix>[asn]*)(?P<kind>rst|reset|clr|clear)(?P<suffix>_n|_l|_b|n|l|b)?$',
+  re.IGNORECASE)
+
+
+def level_trigger_low(name):
+  """Whether a level-sensitive async control is active low.
+
+  LEVEL sensitivities inside an edge-triggered process act as asynchronous
+  controls (ie. resets). Their assertion must start the process, while their
+  release must not be interpreted as a data acceptance event. Common active-low
+  naming conventions are used to select the asserting edge; otherwise the
+  control is considered active high.
+  """
+  m = _ASYNC_LEVEL_RX.match(name)
+  if m is None:
+    return False
+
+  return (m.group('suffix') is not None or
+          m.group('prefix').lower().startswith('n'))
 
 
 class _CoreEntity:

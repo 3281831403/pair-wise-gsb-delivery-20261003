@@ -273,7 +273,7 @@ architecture behavior of NegEdge is
 begin
   run : process (CLK, RESET)
   begin
-    if falling_edge(CLK) then
+    if falling_edge(CLK) or RESET = '1' then
       if RESET /= '0' then
         XOUT <= to_unsigned(0, 8);
       end if;

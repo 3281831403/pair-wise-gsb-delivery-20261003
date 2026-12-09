@@ -44,7 +44,7 @@ module NegEdge(CLK, RESET, XOUT);
   input logic CLK;
   input logic RESET;
   output logic [7: 0] XOUT;
-  always @(negedge CLK or RESET)
+  always_ff @(negedge CLK or posedge RESET)
   run : begin
     if (RESET != 1'(0)) begin
       XOUT = 8'd0;

@@ -634,6 +634,8 @@ class Verilog_Emitter(Emitter):
       self._emit_line('initial')
     elif self._proc.sens:
       conds = []
+      has_edge = any(sens.trigger in (POSEDGE, NEGEDGE)
+                     for sens in self._proc.sens.values())
       for sname, sens in self._proc.sens.items():
         if sens.trigger == POSEDGE:
           conds.append(f'posedge {paren(sname)}')
@@ -641,6 +643,14 @@ class Verilog_Emitter(Emitter):
         elif sens.trigger == NEGEDGE:
           conds.append(f'negedge {paren(sname)}')
           self._edge_inputs.append((sname, sens))
+        elif has_edge:
+          # In an edge-triggered process, a level-sensitive control is an
+          # asynchronous assertion. Only its asserting transition runs the
+          # process: releasing it must not look like a data sampling event.
+          edge = 'negedge' if level_trigger_low(sname) else 'posedge'
+          conds.append(f'{edge} {paren(sname)}')
+          self._edge_inputs.append((sname, sens))
+          self._async_level_inputs.add(sname)
         else:
           conds.append(paren(sname))
 
@@ -669,6 +679,7 @@ class Verilog_Emitter(Emitter):
   def _process_reset(self):
     super()._process_reset()
     self._edge_inputs = []
+    self._async_level_inputs = set()
 
   def emit_process_end(self):
     self._emit_line(f'end')
@@ -679,12 +690,22 @@ class Verilog_Emitter(Emitter):
       self._emit_line(f'// {ln}')
 
   def emit_If(self, test):
-    xtest = self._cast(test, BOOL)
+    xtest = self._test_value(test)
     self._emit_line(f'if {paren(xtest)} begin')
 
   def emit_Elif(self, test):
-    xtest = self._cast(test, BOOL)
+    xtest = self._test_value(test)
     self._emit_line(f'end else if {paren(xtest)} begin')
+
+  def _test_value(self, test):
+    # Do not reduce a direct async control bit to "&SIGNAL": synthesis tools
+    # match the asynchronous reset condition against the signal in the event
+    # list, which must remain the plain signal reference.
+    if (isinstance(test, Value) and test.dtype.nbits == 1 and
+        isinstance(test.value, str) and test.value in self._async_level_inputs):
+      return f'({self.svalue(test)})'
+
+    return self._cast(test, BOOL)
 
   def emit_Else(self):
     self._emit_line(f'end else begin')

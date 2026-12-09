@@ -625,6 +625,12 @@ The **+** sign in front of an HDL variable name means positive edge (0->1, *POSE
 while a **-** means negative edge (1->0, *NEGEDGE*). The default is *LEVEL* edge, which
 triggers at every change of the variable value.
 
+When a *LEVEL* sensitivity is combined with an explicit edge trigger, it is treated as
+an asynchronous control (typically a reset). The generated process starts on the
+asserting transition only: rising for active-high controls, or falling for names such
+as *RST_N* / *RESET_N*. Releasing such a control does not run the process, so a reset
+deassertion cannot be mistaken for a clock-edge data capture.
+
 The above could have also been written using the fully expanded *X.Sens(...)* object.
 
 ```Python
