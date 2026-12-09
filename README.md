@@ -115,6 +115,59 @@ See the [documentation](https://leanclient.readthedocs.io) for more information 
 - Module hierarchy: Get module info, imports, and reverse dependencies.
 - Interactive diagnostics and widgets (experimental).
 
+### Observation-Scoped Trial Comparison
+
+`leanclient.aio.ScratchPool` can observe several proof-state positions in one
+trial and compare two candidates without conflating the three possible
+conclusions:
+
+- **terminal**: only the final observation agrees;
+- **full**: every observation in the trace agrees;
+- **scoped**: the explicitly selected observations agree.
+
+```python
+from leanclient.aio import ObservationScope, ScratchPool
+
+points = [(0, 0), (1, 0), (2, 0)]  # body-relative (line, column)
+report = await pool.compare_texts(
+    left_body,
+    right_body,
+    want_goals_at=points,
+    scope=ObservationScope.final(),
+    request_budget=8,  # two candidates × (one barrier + three observations)
+)
+print(report.status)          # "terminal", "full", "scoped", or "different"
+print(report.equivalent)      # equality in the requested scope
+print(report.certificate.lean)     # kernel-checkable equality certificate
+print(report.counterexample.lean)  # first full-trace difference, if any
+```
+
+`TrialResult.observations` preserves every requested goal state in order;
+`TrialResult.goal` keeps the historical single-position behaviour.  A
+comparison never upgrades a scoped or terminal result into full-trace
+equivalence.  The generated `example ... := by decide` certificates can be
+replayed with `await pool.check_certificate(report.certificate)`.
+
+The trace-level version is available without a Lean server:
+
+```python
+from leanclient.aio import ObservationScope, compare_traces
+
+left = ["s0", "after-set-a", "final"]
+right = ["s0", "after-set-b", "final"]
+
+final = compare_traces(left, right, ObservationScope.final())
+assert final.status == "terminal" and final.equivalent
+assert final.counterexample is not None  # full trace still differs
+
+full = compare_traces(left, right, ObservationScope.full())
+assert not full.equivalent
+```
+
+See `tests/data/observation_equivalence.lean` for the same two-update
+exercise proved as closed kernel terms, including stutter and
+initial/final-scope counterexamples.
+
 ### Missing LSP Interactions
 
 - "Call hierarchy" is currently not reliable.

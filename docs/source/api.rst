@@ -47,3 +47,12 @@ info_tree
 
 .. automodule:: leanclient.info_tree
    :members:
+
+
+equivalence (asyncio)
+---------------------
+
+.. automodule:: leanclient.aio.equivalence
+   :members:
+   :undoc-members:
+   :show-inheritance:
