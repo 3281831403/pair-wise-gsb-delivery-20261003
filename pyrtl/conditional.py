@@ -3,6 +3,17 @@
 
 from pyrtl.pyrtlexceptions import PyrtlError, PyrtlInternalError
 from pyrtl.wire import Const, Register, WireVector
+from pyrtl.write_conflicts import (
+    STATUS_CONFLICT,
+    ConflictFinding,
+    SourceLocation,
+    SymbolicConditionEvaluator,
+    WriteCandidate,
+    WriteConflictError,
+    WriteConflictReport,
+    analyze_predicate_pair,
+    capture_source_location,
+)
 
 # -----------------------------------------------------------------------
 #    __   __        __    ___    __                  __
@@ -55,12 +66,50 @@ class _Otherwise:
         _pop_condition()
 
 
+class _WriteRecord:
+    """One delayed conditional write and the evidence needed to analyze it."""
+
+    __slots__ = (
+        "lhs",
+        "predicate",
+        "pred_set",
+        "rhs",
+        "location",
+        "sequence",
+        "extra_conditions",
+    )
+
+    def __init__(
+        self,
+        lhs,
+        predicate: WireVector,
+        pred_set: set,
+        rhs,
+        location: SourceLocation,
+        sequence: int,
+        extra_conditions: list[WireVector],
+    ):
+        self.lhs = lhs
+        self.predicate = predicate
+        self.pred_set = pred_set
+        self.rhs = rhs
+        self.location = location
+        self.sequence = sequence
+        self.extra_conditions = extra_conditions
+
+    def analysis_conditions(self) -> list[WireVector]:
+        return [self.predicate, *self.extra_conditions]
+
+
 def _reset_conditional_state():
     """Set or reset all the module state required for conditionals."""
     global _conditions_list_stack
     global _conflicts_map
     global _predicate_map
     global _depth
+    global _write_records
+    global _condition_evaluator
+    global _write_sequence
     _depth = 0
     _conditions_list_stack = [[]]  # stack of lists of current conditions
     # _predicate_map: map wirevector or mem -> [(final_pred, rhs), ...]
@@ -73,6 +122,11 @@ def _reset_conditional_state():
     #   negated term with the value we are now trying to write. Otherwise it is an
     #   error.
     _conflicts_map = {}
+    # _conflicts_map now stores _WriteRecord objects; pred_set remains the fast
+    # syntactic priority check, while predicate cones support semantic analysis.
+    _write_records = {}
+    _condition_evaluator = SymbolicConditionEvaluator()
+    _write_sequence = 0
 
 
 _reset_conditional_state()
@@ -105,8 +159,26 @@ def _build(lhs, rhs):
     """Stores the wire assignment details until finalize is called."""
     _check_under_condition()
     final_predicate, pred_set = _current_select()
-    _check_and_add_pred_set(lhs, pred_set)
+    global _write_sequence
+    _write_sequence += 1
+    location = capture_source_location()
+    extra_conditions: list[WireVector] = []
+    if isinstance(rhs, tuple) and len(rhs) == 3:
+        # Memory writes carry (address, data, explicit enable). The conditional
+        # predicate is combined with that enable when the write port is built.
+        extra_conditions.append(rhs[2])
+    record = _WriteRecord(
+        lhs=lhs,
+        predicate=final_predicate,
+        pred_set=pred_set,
+        rhs=rhs,
+        location=location,
+        sequence=_write_sequence,
+        extra_conditions=extra_conditions,
+    )
+    _check_and_add_pred_set(record)
     _predicate_map.setdefault(lhs, []).append((final_predicate, rhs))
+    _write_records.setdefault(lhs, []).append(record)
 
 
 def _build_read_port(mem, addr):
@@ -126,12 +198,90 @@ def _check_under_condition():
         raise PyrtlError(msg)
 
 
-def _check_and_add_pred_set(lhs, pred_set):
-    for test_set in _conflicts_map.setdefault(lhs, []):
-        if _pred_sets_are_in_conflict(pred_set, test_set):
-            msg = f"conflicting conditions for {lhs}"
+def _check_and_add_pred_set(record: _WriteRecord):
+    records = _conflicts_map.setdefault(record.lhs, [])
+    for prior in records:
+        if not _pred_sets_are_in_conflict(record.pred_set, prior.pred_set):
+            # The lexical predicate structure already proves ordered disjointness.
+            continue
+
+        finding = _semantic_pair_conflict(record, prior)
+        if finding is None:
+            # Semantic analysis proved that differently expressed conditions are
+            # mutually exclusive (for example disjoint mode/index ranges).
+            continue
+        if finding == "unknown":
+            msg = (
+                f"conflicting conditions for {record.lhs}: the predicate intersection "
+                "could not be proved mutually exclusive"
+            )
             raise PyrtlError(msg)
-    _conflicts_map[lhs].append(pred_set)
+
+        candidates = [
+            WriteCandidate(
+                condition=record.analysis_conditions(),
+                target=record.lhs,
+                name=getattr(record.lhs, "name", ""),
+                location=record.location,
+            ),
+            WriteCandidate(
+                condition=prior.analysis_conditions(),
+                target=prior.lhs,
+                name=getattr(prior.lhs, "name", ""),
+                location=prior.location,
+            ),
+        ]
+        report = WriteConflictReport(
+            candidates=candidates,
+            findings=[finding],
+            status=STATUS_CONFLICT,
+            engine="bdd",
+        )
+        finding.candidates = candidates
+        finding.target = record.lhs
+        message = _format_conflict_message(record.lhs, finding)
+        raise WriteConflictError(message, report=report, finding=finding)
+
+    records.append(record)
+
+
+def _semantic_pair_conflict(
+    new_record: _WriteRecord, prior_record: _WriteRecord
+) -> ConflictFinding | None | str:
+    global _condition_evaluator
+    if _condition_evaluator is None:
+        _condition_evaluator = SymbolicConditionEvaluator()
+    return analyze_predicate_pair(
+        new_record.analysis_conditions(),
+        prior_record.analysis_conditions(),
+        first_location=new_record.location,
+        second_location=prior_record.location,
+        first_name=getattr(new_record.lhs, "name", ""),
+        second_name=getattr(prior_record.lhs, "name", ""),
+        evaluator=_condition_evaluator,
+    )
+
+
+def _format_conflict_message(lhs, finding: ConflictFinding) -> str:
+    locations = ", ".join(str(location) for location in finding.locations)
+    witness = finding.counterexample
+    inputs = ", ".join(f"{name}={value}" for name, value in witness.inputs.items())
+    registers = ", ".join(
+        f"{name}={value}" for name, value in witness.registers.items()
+    )
+    message = f"conflicting conditions for {lhs} at {locations}"
+    evidence = []
+    if inputs:
+        evidence.append(f"inputs {{{inputs}}}")
+    if registers:
+        evidence.append(f"initial registers {{{registers}}}")
+    if evidence:
+        message += "; overlapping write exists for " + " and ".join(evidence)
+    message += (
+        ". WriteConflictError.report contains the replayable counterexample and "
+        "source locations."
+    )
+    return message
 
 
 def _pred_sets_are_in_conflict(pred_set_a, pred_set_b):

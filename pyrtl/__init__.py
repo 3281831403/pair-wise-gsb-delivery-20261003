@@ -91,6 +91,21 @@ from .memory import MemBlock, RomBlock
 # conditional updates
 from .conditional import conditional_assignment, otherwise, currently_under_condition
 
+# semantic write-conflict analysis
+from .write_conflicts import (
+    ConflictFinding,
+    Counterexample,
+    SourceLocation,
+    WriteCandidate,
+    WriteConflictError,
+    WriteConflictReport,
+    WriteConflictAnalyzer,
+    analyze_memory_write_conflicts,
+    analyze_predicate_pair,
+    analyze_write_conflicts,
+    check_write_conflicts,
+)
+
 # block simulation support
 from .simulation import Simulation, FastSimulation, SimulationTrace, enum_name
 from .compilesim import CompiledSimulation
@@ -232,6 +247,18 @@ __all__ = [
     "conditional_assignment",
     "otherwise",
     "currently_under_condition",
+    # write-conflict analysis
+    "ConflictFinding",
+    "Counterexample",
+    "SourceLocation",
+    "WriteCandidate",
+    "WriteConflictError",
+    "WriteConflictReport",
+    "WriteConflictAnalyzer",
+    "analyze_memory_write_conflicts",
+    "analyze_predicate_pair",
+    "analyze_write_conflicts",
+    "check_write_conflicts",
     # simulation
     "Simulation",
     "FastSimulation",

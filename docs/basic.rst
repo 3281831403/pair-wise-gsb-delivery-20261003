@@ -267,3 +267,57 @@ In this example the ``<<=`` in ``make_adder`` should be unconditional, even thou
 assignment to ``w`` is already conditional. Making the lower-level assignment to
 ``output`` conditional would not make sense, especially if ``output`` is used elsewhere
 in the circuit.
+
+Semantic Write-Conflict Analysis
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The conflict check for assignments to the same wire, register, or memory used to rely
+on the syntactic structure of the predicate stack.  Ordinary ordered ``with`` branches
+still use their existing priority behavior and are recognized by the complementary
+predicate inserted by :data:`.conditional_assignment`.
+
+For independently declared writes whose conditions are written as different Boolean
+expressions--for example a sampling controller handling low marker numbers and a
+self-test handling high marker numbers under a shared mode--PyRTL also evaluates the
+complete predicate cones.  Conditions that are provably disjoint (including disjoint
+unsigned index ranges or mutually exclusive mode encodings) can be combined into the
+generated circuit.  If a concrete input makes two or more writes active at once,
+construction raises :class:`~pyrtl.WriteConflictError`.  The exception's
+:attr:`~pyrtl.WriteConflictError.report` contains the candidate indices, source
+locations, and a verified :class:`~pyrtl.Counterexample` with replayable input values.
+
+The standalone analyzer can be used before generating a module::
+
+    report = pyrtl.analyze_write_conflicts([
+        pyrtl.WriteCandidate(sample_condition, name="sampling",
+                             location=pyrtl.SourceLocation("sampling.py", 12)),
+        pyrtl.WriteCandidate(self_test_condition, name="self_test",
+                             location=pyrtl.SourceLocation("self_test.py", 34)),
+    ])
+    if report.has_conflict:
+        witness = report.findings[0].counterexample
+        simulation = witness.replay()
+
+For independent memory writers that may have separate ports, pass
+``consider_addresses=True`` (or use
+:func:`~pyrtl.analyze_memory_write_conflicts`) so a conflict requires both
+active write enables and equal addresses.  The conditional-assignment generator
+continues to conservatively check writes combined into one PyRTL memory port by
+their full enable conditions.
+
+A report can have ``"exclusive"``, ``"conflict"``, or ``"unknown"`` status.  An
+unreachable condition is listed in ``unreachable_indices``; analyses that exceed the
+internal BDD limit or use an unsupported predicate operation are reported as
+``"unknown"`` rather than producing an unverified overlap claim.
+
+.. autofunction:: pyrtl.analyze_write_conflicts
+.. autofunction:: pyrtl.check_write_conflicts
+.. autofunction:: pyrtl.analyze_memory_write_conflicts
+.. autoclass:: pyrtl.WriteConflictReport
+   :members:
+.. autoclass:: pyrtl.ConflictFinding
+   :members:
+.. autoclass:: pyrtl.Counterexample
+   :members:
+.. autoclass:: pyrtl.WriteConflictError
+   :members:
