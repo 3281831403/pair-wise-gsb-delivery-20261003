@@ -1,0 +1,62 @@
+# Transaction timeline extracted from system_depth1.vcd
+# 59 read-response/event/memory-write rows
+
+READ  t=65ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=75ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+MEMWR t=85ns source=0 addr=0xC code=0x195B
+READ  t=95ns addr=0xC data=0x9A raw=0x9A status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=105ns addr=1 data=0xA5 raw=0x25 status=1 repair_mask=0x80 pos=0xB collision=0 write_mask=0 queue=1
+EVENT t=115ns addr=1 kind=0x2 data=0xA0 write_mask=0xF queue=0
+MEMWR t=115ns source=0 addr=1 code=0xA0A
+READ  t=125ns addr=1 data=0xA0 raw=0xA0 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=135ns addr=0x2 data=0x5A raw=0x5A status=1 repair_mask=0 pos=0x7 collision=0 write_mask=0 queue=1
+EVENT t=145ns addr=0x2 kind=1 data=0x3C write_mask=0xFF queue=0
+MEMWR t=145ns source=0 addr=0x2 code=0x1362
+READ  t=155ns addr=0x2 data=0x3C raw=0x3C status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=165ns addr=0x3 data=0x16 raw=0x16 status=0x2 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+MEMWR t=195ns source=0 addr=0x3 code=0x1EBD
+READ  t=205ns addr=0x3 data=0xE7 raw=0xE7 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+MEMWR t=215ns source=0 addr=0x5 code=0x186
+READ  t=215ns addr=0x5 data=0x11 raw=0x11 status=0 repair_mask=0 pos=0 collision=1 write_mask=0xFF queue=0
+READ  t=225ns addr=0x5 data=0x11 raw=0x11 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=235ns addr=0x6 data=0xB4 raw=0xB6 status=1 repair_mask=0x2 pos=0x4 collision=0 write_mask=0 queue=1
+EVENT t=245ns addr=0x6 kind=0x2 data=0xBA write_mask=0xF queue=0
+MEMWR t=245ns source=0 addr=0x6 code=0xBD9
+READ  t=245ns addr=0x6 data=0xBA raw=0xBA status=0 repair_mask=0 pos=0 collision=1 write_mask=0xF queue=0
+READ  t=255ns addr=0x6 data=0xBA raw=0xBA status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=265ns addr=0x7 data=0x69 raw=0x61 status=1 repair_mask=0x8 pos=0x6 collision=0 write_mask=0 queue=1
+EVENT t=275ns addr=0x7 kind=1 data=0xE1 write_mask=0xFF queue=0
+MEMWR t=275ns source=0 addr=0x7 code=0x1E8E
+READ  t=285ns addr=0x9 data=0xB4 raw=0x94 status=1 repair_mask=0x20 pos=0x9 collision=0 write_mask=0 queue=1
+EVENT t=295ns addr=0x9 kind=0 data=0xB4 write_mask=0 queue=0
+MEMWR t=295ns source=1 addr=0x9 code=0xBA1
+READ  t=305ns addr=0x7 data=0xE1 raw=0xE1 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=315ns addr=0x9 data=0xB4 raw=0xB4 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+MEMWR t=325ns source=0 addr=0 code=0x550
+READ  t=325ns addr=0x8 data=0x40 raw=0x41 status=1 repair_mask=1 pos=0x2 collision=0 write_mask=0 queue=1
+MEMWR t=335ns source=0 addr=0 code=0x550
+MEMWR t=345ns source=0 addr=0 code=0x550
+MEMWR t=355ns source=0 addr=0 code=0x550
+EVENT t=365ns addr=0x8 kind=0 data=0x40 write_mask=0 queue=0
+MEMWR t=365ns source=1 addr=0x8 code=0x483
+READ  t=375ns addr=0x9 data=0x7E raw=0x7F status=1 repair_mask=1 pos=0x2 collision=0 write_mask=0 queue=1
+EVENT t=385ns addr=0x9 kind=0 data=0x7E write_mask=0 queue=0
+MEMWR t=385ns source=1 addr=0x9 code=0x7F8
+READ  t=395ns addr=0x9 data=0x7E raw=0x7E status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=405ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=415ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=425ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=435ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=445ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=455ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=465ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+READ  t=475ns addr=0x4 data=0xC3 raw=0xC3 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0
+MEMWR t=485ns source=0 addr=0xD code=0x1181
+MEMWR t=495ns source=0 addr=0xD code=0x186
+MEMWR t=505ns source=0 addr=0xD code=0x198
+MEMWR t=515ns source=0 addr=0xD code=0x119F
+MEMWR t=525ns source=0 addr=0xD code=0x1AB
+MEMWR t=535ns source=0 addr=0xD code=0x11AC
+MEMWR t=545ns source=0 addr=0xD code=0x11B2
+MEMWR t=555ns source=0 addr=0xD code=0x1B5
+READ  t=565ns addr=0xD data=0x17 raw=0x17 status=0 repair_mask=0 pos=0 collision=0 write_mask=0 queue=0

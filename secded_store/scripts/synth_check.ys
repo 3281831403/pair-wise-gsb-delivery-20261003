@@ -1,0 +1,5 @@
+read_verilog -Irtl rtl/secded_encoder.v rtl/secded_decoder.v rtl/secded_writeback_queue.v rtl/secded_store.v
+synth -top secded_store
+check
+stat
+write_verilog -noattr build/secded_store_synth.v

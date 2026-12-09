@@ -1,0 +1,205 @@
+{
+  "generated_utc": "2026-12-09T08:10:47.425822+00:00",
+  "root": "E:\\GSB\\lowlevel-formal-20261209\\workspaces\\retries\\74902-codex-attempt-004\\secded_store",
+  "tools": {
+    "iverilog": "E:\\GSB\\lowlevel-formal-20261209\\tools\\cad\\oss-cad-suite\\bin\\iverilog.EXE",
+    "vvp": "E:\\GSB\\lowlevel-formal-20261209\\tools\\cad\\oss-cad-suite\\bin\\vvp.EXE",
+    "yosys": "E:\\GSB\\lowlevel-formal-20261209\\tools\\cad\\oss-cad-suite\\bin\\yosys.EXE"
+  },
+  "overall_passed": true,
+  "steps": [
+    {
+      "name": "single_codeword_storage_audit",
+      "passed": true,
+      "code_word_arrays": [
+        "storage_mem"
+      ],
+      "data_width_arrays": [],
+      "bounded_queue_arrays": [
+        "q_data",
+        "q_mask"
+      ],
+      "note": "one codeword array per location; no data-width shadow array"
+    },
+    {
+      "name": "codec_exhaustive",
+      "passed": true,
+      "exit_code": 0,
+      "log": "results\\codec.log",
+      "metrics": {
+        "codec_patterns": 256,
+        "codec_code_width": 13,
+        "codec_checks": 23552
+      },
+      "summary_line": "CODEC PASS checks=23552 data_width=8 code_width=13"
+    },
+    {
+      "name": "system_depth1",
+      "depth": 1,
+      "passed": true,
+      "exit_code": 0,
+      "log": "results\\system_depth1.log",
+      "metrics": {
+        "wq_depth_parameter": 1,
+        "wq_max_count_observed": 1,
+        "regular_access_latency_min_cycles": 1,
+        "regular_access_latency_max_cycles": 1,
+        "regular_access_latency_average_cycles": 1,
+        "checks": 517,
+        "perf_reads": 30,
+        "perf_writes": 19,
+        "perf_corrected": 7,
+        "perf_uncorrectable": 1,
+        "perf_collisions": 2,
+        "perf_repairs_queued": 7,
+        "perf_wb_applied": 3,
+        "perf_wb_skipped": 2,
+        "perf_wb_merged": 2,
+        "perf_rd_stalls": 3
+      },
+      "vcd": {
+        "path": "waveforms\\system_depth1.vcd",
+        "size_bytes": 92743,
+        "key_signals_found": [
+          "rd_rsp_valid_o",
+          "rd_rsp_status_o",
+          "rd_rsp_data_o",
+          "rd_rsp_raw_data_o",
+          "rd_rsp_repair_mask_o",
+          "rd_rsp_collision_o",
+          "rd_rsp_write_mask_o",
+          "wb_evt_valid_o",
+          "wb_evt_kind_o",
+          "wb_evt_write_mask_o",
+          "wq_count_o",
+          "wq_high_water_o",
+          "wq_full_o",
+          "dbg_mem_wr_valid_o",
+          "dbg_mem_wr_source_o"
+        ],
+        "missing_signals": []
+      },
+      "timeline": "results\\waveform_timeline_depth1.txt",
+      "timeline_rows": 59,
+      "summary_line": "SYSTEM PASS depth=1 checks=517"
+    },
+    {
+      "name": "system_depth2",
+      "depth": 2,
+      "passed": true,
+      "exit_code": 0,
+      "log": "results\\system_depth2.log",
+      "metrics": {
+        "wq_depth_parameter": 2,
+        "wq_max_count_observed": 2,
+        "regular_access_latency_min_cycles": 1,
+        "regular_access_latency_max_cycles": 1,
+        "regular_access_latency_average_cycles": 1,
+        "checks": 635,
+        "perf_reads": 35,
+        "perf_writes": 25,
+        "perf_corrected": 10,
+        "perf_uncorrectable": 1,
+        "perf_collisions": 2,
+        "perf_repairs_queued": 10,
+        "perf_wb_applied": 4,
+        "perf_wb_skipped": 4,
+        "perf_wb_merged": 2,
+        "perf_rd_stalls": 3
+      },
+      "vcd": {
+        "path": "waveforms\\system_depth2.vcd",
+        "size_bytes": 111040,
+        "key_signals_found": [
+          "rd_rsp_valid_o",
+          "rd_rsp_status_o",
+          "rd_rsp_data_o",
+          "rd_rsp_raw_data_o",
+          "rd_rsp_repair_mask_o",
+          "rd_rsp_collision_o",
+          "rd_rsp_write_mask_o",
+          "wb_evt_valid_o",
+          "wb_evt_kind_o",
+          "wb_evt_write_mask_o",
+          "wq_count_o",
+          "wq_high_water_o",
+          "wq_full_o",
+          "dbg_mem_wr_valid_o",
+          "dbg_mem_wr_source_o"
+        ],
+        "missing_signals": []
+      },
+      "timeline": "results\\waveform_timeline_depth2.txt",
+      "timeline_rows": 74,
+      "summary_line": "SYSTEM PASS depth=2 checks=635"
+    },
+    {
+      "name": "system_depth4",
+      "depth": 4,
+      "passed": true,
+      "exit_code": 0,
+      "log": "results\\system_depth4.log",
+      "metrics": {
+        "wq_depth_parameter": 4,
+        "wq_max_count_observed": 4,
+        "regular_access_latency_min_cycles": 1,
+        "regular_access_latency_max_cycles": 1,
+        "regular_access_latency_average_cycles": 1,
+        "checks": 685,
+        "perf_reads": 37,
+        "perf_writes": 27,
+        "perf_corrected": 12,
+        "perf_uncorrectable": 1,
+        "perf_collisions": 2,
+        "perf_repairs_queued": 12,
+        "perf_wb_applied": 6,
+        "perf_wb_skipped": 4,
+        "perf_wb_merged": 2,
+        "perf_rd_stalls": 3
+      },
+      "vcd": {
+        "path": "waveforms\\system_depth4.vcd",
+        "size_bytes": 116500,
+        "key_signals_found": [
+          "rd_rsp_valid_o",
+          "rd_rsp_status_o",
+          "rd_rsp_data_o",
+          "rd_rsp_raw_data_o",
+          "rd_rsp_repair_mask_o",
+          "rd_rsp_collision_o",
+          "rd_rsp_write_mask_o",
+          "wb_evt_valid_o",
+          "wb_evt_kind_o",
+          "wb_evt_write_mask_o",
+          "wq_count_o",
+          "wq_high_water_o",
+          "wq_full_o",
+          "dbg_mem_wr_valid_o",
+          "dbg_mem_wr_source_o"
+        ],
+        "missing_signals": []
+      },
+      "timeline": "results\\waveform_timeline_depth4.txt",
+      "timeline_rows": 82,
+      "summary_line": "SYSTEM PASS depth=4 checks=685"
+    },
+    {
+      "name": "yosys_synthesis",
+      "passed": true,
+      "exit_code": 0,
+      "log": "results\\synthesis_yosys.log",
+      "latch_lines": [],
+      "check_problem_reports": 3,
+      "has_storage_mem": true
+    },
+    {
+      "name": "verilator_lint",
+      "passed": true,
+      "exit_code": 0,
+      "warning_count": 0,
+      "error_count": 0,
+      "log": "results\\verilator_lint.log",
+      "tail": "- V e r i l a t i o n   R e p o r t: Verilator 5.055 devel rev v5.054-475-g098158e4a (mod)\n- Verilator: Built from 0.159 MB sources in 6 modules, into 0.232 MB in 3 C++ files needing 0.000 MB\n- Verilator: Walltime 0.047 s (elab=0.005, cvt=0.027, bld=0.000); cpu 0.000 s on 1 threads; allocated 19.766 MB"
+    }
+  ]
+}
