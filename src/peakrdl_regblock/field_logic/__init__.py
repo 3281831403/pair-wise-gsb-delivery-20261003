@@ -351,6 +351,14 @@ class FieldLogic:
             # accounts for it
             bslice = self.get_wbus_bitslice(field)
             wbuf_prefix = self.exp.write_buffering.get_wbuf_prefix(field)
+            if self.exp.write_buffering.is_subword_group(field.parent):
+                width = field.width
+                return (
+                    f"((({wbuf_prefix}.pending && {wbuf_prefix}.trigger_q) ? "
+                    f"{wbuf_prefix}.biten{bslice} : {width}'b0)"
+                    f" | (({wbuf_prefix}.partial_pending && {wbuf_prefix}.partial_trigger_q) ? "
+                    f"{wbuf_prefix}.partial_biten{bslice} : {width}'b0))"
+                )
             return wbuf_prefix + ".biten" + bslice
         else:
             # Regular non-buffered register
@@ -373,6 +381,14 @@ class FieldLogic:
             # accounts for it
             bslice = self.get_wbus_bitslice(field)
             wbuf_prefix = self.exp.write_buffering.get_wbuf_prefix(field)
+            if self.exp.write_buffering.is_subword_group(field.parent):
+                width = field.width
+                return (
+                    f"((({wbuf_prefix}.pending && {wbuf_prefix}.trigger_q) ? "
+                    f"{wbuf_prefix}.data{bslice} : {width}'b0)"
+                    f" | (({wbuf_prefix}.partial_pending && {wbuf_prefix}.partial_trigger_q) ? "
+                    f"{wbuf_prefix}.partial_data{bslice} : {width}'b0))"
+                )
             return wbuf_prefix + ".data" + bslice
         else:
             # Regular non-buffered register

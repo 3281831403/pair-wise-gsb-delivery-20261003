@@ -259,6 +259,25 @@
     cpuif.assert_read('h6, 'hAF02);
     assert(cb.hwif_out.reg1.f1.value == 'hAF02_A07D_0278_A230);
 
+    // Out-of-order subword group: the first (high) subword must not commit alone
+    cpuif.write('h6, 'h4444);
+    cpuif.assert_read('h6, 'hAF02);
+    assert(cb.hwif_out.reg1.f1.value == 'hAF02_A07D_0278_A230);
+    cpuif.write('h2, 'h2222);
+    cpuif.write('h4, 'h3333);
+    cpuif.write('h0, 'h1111);
+    @cb; @cb;
+    cpuif.assert_read('h0, 'h1111);
+    cpuif.assert_read('h2, 'h2222);
+    cpuif.assert_read('h4, 'h3333);
+    cpuif.assert_read('h6, 'h4444);
+    assert(cb.hwif_out.reg1.f1.value == 'h4444_3333_2222_1111);
+
+    // An intentional partial-subword update commits independently
+    cpuif.write('h6, 'h55AA, 'h00FF);
+    @cb; @cb;
+    cpuif.assert_read('h6, 'h44AA);
+
     // reg1_msb0
     // reset field to known state
     cpuif.write('h8, 'h0000);

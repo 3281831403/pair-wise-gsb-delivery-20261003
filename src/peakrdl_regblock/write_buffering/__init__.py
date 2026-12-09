@@ -39,7 +39,38 @@ class WriteBuffering:
         wbuf_prefix = "wbuf_storage." + get_indexed_path(self.top_node, node)
         return wbuf_prefix
 
+    def is_subword_group(self, node: 'RegNode') -> bool:
+        """
+        Returns True if this register's self-triggered write buffer uses the
+        multi-subword commit group.
+
+        A self-triggered wide register cannot know from a single bus transaction
+        whether the uppermost subword is the end of a complete software write or
+        just the first subword to arrive. Full-subword writes are therefore
+        admitted to a group that commits once every subword is present.
+        Transactions that select only part of a subword are independent narrow
+        writes and are committed on their own.
+        """
+        trigger = node.get_property('wbuffer_trigger')
+        return (
+            node.get_property('regwidth') > node.get_property('accesswidth')
+            and isinstance(trigger, RegNode)
+            and trigger == node
+        )
+
     def get_write_strobe(self, node: Union[RegNode, FieldNode]) -> str:
+        if isinstance(node, FieldNode):
+            reg = node.parent
+        else:
+            reg = node
+
+        if self.is_subword_group(reg):
+            prefix = self.get_wbuf_prefix(reg)
+            return (
+                f"({prefix}.pending && {prefix}.trigger_q)"
+                f" || ({prefix}.partial_pending && {prefix}.partial_trigger_q)"
+            )
+
         prefix = self.get_wbuf_prefix(node)
         return f"{prefix}.pending && {self.get_trigger(node)}"
 

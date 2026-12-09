@@ -47,6 +47,12 @@ enabled by compiling the following file along with your design:
         to do so.
     *   Unless specified otherwise, the buffer trigger occurs when the highest
         address of the buffered register is written.
+    *   A self-triggered wide register treats writes that cover an entire bus
+        subword as members of a multi-subword group. The group is committed only
+        after every subword containing writable fields has been written, so
+        subword order does not matter.
+        A write whose byte enables cover only part of a subword is an independent
+        partial update and is committed without waiting for the other subwords.
 
 .. describe:: wbuffer_trigger
 
@@ -80,6 +86,9 @@ Other Rules
     buffer is evicted by the trigger. This influences the behavior of properties
     like ``swmod`` and ``swacc`` - they are not asserted until the register's
     fields are actually written by the buffer.
+*   For a self-triggered wide register, partial-subword writes are independent
+    commits. They only update the bytes selected by their write strobes and do
+    not expose bytes that are pending in an incomplete multi-subword group.
 
 
 
@@ -97,6 +106,13 @@ the register's storage element is not updated until both sub-words are written.
 Upon writing the 2nd sub-word (the higher byte address), the write data for both
 write cycles are committed to the register's storage element together on the
 same clock cycle. The register is updated atomically.
+
+The subword writes may also arrive out of order. A write to the higher subword
+does not commit by itself while the register is self-triggered; the group is
+held until the lower subword arrives. Once all subwords have been written,
+software observes the complete new value on the following clock cycle. A later
+write that selects only some bytes within one subword remains an independent
+partial update and preserves the unselected bytes.
 
 .. code-block:: systemrdl
     :emphasize-lines: 4

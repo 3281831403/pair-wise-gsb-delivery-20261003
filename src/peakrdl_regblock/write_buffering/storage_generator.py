@@ -36,3 +36,12 @@ class WBufStorageStructGenerator(RDLStructGenerator):
         trigger = node.get_property('wbuffer_trigger')
         if isinstance(trigger, RegNode) and trigger == node:
             self.add_member("trigger_q")
+
+            if self.wbuf.is_subword_group(node):
+                accesswidth = node.get_property('accesswidth')
+                n_subwords = regwidth // accesswidth
+                self.add_member("subwords", n_subwords)
+                self.add_member("partial_data", regwidth)
+                self.add_member("partial_biten", regwidth)
+                self.add_member("partial_pending")
+                self.add_member("partial_trigger_q")
