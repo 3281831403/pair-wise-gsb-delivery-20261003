@@ -1,0 +1,11 @@
+# Coq build artifacts produced when checking the exercises by hand
+*.vo
+*.vos
+*.vok
+*.glob
+.*.aux
+# Local driver log
+_ground_truth.log
+# Temporary file used by the coqc re-export compilation check
+_reexported_check.v
+_notation_fix_check.v
