@@ -192,6 +192,19 @@ video_data_layout = [
 _dvi_c2d = {"b": 0, "g": 1, "r": 2}
 
 class VideoTimingGenerator(LiteXModule):
+    """Frame-atomic video timing generator.
+
+    The control plane (slow CSR writes) programs a *pending* bank of timing
+    parameters.  A write to ``_apply`` validates and snapshots that bank; it is
+    then copied to the *active* bank only at a frame boundary (the last beat of
+    a frame).  Every parameter, including sync polarity, therefore takes effect
+    on the first pixel of a new frame: a frame always runs a single coherent
+    mode and the previous frame always completes untouched.
+
+    Invalid parameter sets are rejected: an ``error`` status is latched and the
+    active timings keep running.  The active mode, the current frame number and
+    the frame at which the last update took effect can be read back.
+    """
     def __init__(self, default_video_timings="800x600@60Hz"):
         # Check / Get Video Timings (can be str or dict)
         if isinstance(default_video_timings, str):
@@ -226,6 +239,22 @@ class VideoTimingGenerator(LiteXModule):
         self._vscan       = CSRStorage(vbits, vt["v_active"] + vt["v_blanking"] - 1,
             description="Vertical scan period.")
 
+        # Sync polarities (0: active-high, 1: active-low).  Part of the committed mode so that a
+        # polarity-only change is still applied atomically at the frame boundary.
+        self._hsync_polarity = CSRStorage(1, vt.get("hsync_polarity", 0),
+            description="Horizontal sync polarity (0: active-high, 1: active-low).")
+        self._vsync_polarity = CSRStorage(1, vt.get("vsync_polarity", 0),
+            description="Vertical sync polarity (0: active-high, 1: active-low).")
+
+        # Commit trigger: any write validates the pending bank and arms a frame-boundary swap.
+        self._apply = CSRStorage(1, description="Write to apply pending timings at the next frame boundary.")
+
+        # Read-only status.
+        self._status = CSRStatus(fields=[
+            CSRField("error",          description="Sticky: last apply was rejected; cleared by a valid apply."),
+            CSRField("update_pending", description="A validated timing set is waiting for the next frame boundary."),
+        ])
+
         # Video Timing Source
         self.source = source = stream.Endpoint(video_timing_layout)
 
@@ -255,9 +284,134 @@ class VideoTimingGenerator(LiteXModule):
         self.specials += MultiReg(self._vsync_end.storage,   vsync_end)
         self.specials += MultiReg(self._vscan.storage,       vscan)
 
+        # Resynchronize Sync Polarities to Video clock domain.
+        hsync_polarity = Signal()
+        vsync_polarity = Signal()
+        self.specials += MultiReg(self._hsync_polarity.storage, hsync_polarity)
+        self.specials += MultiReg(self._vsync_polarity.storage, vsync_polarity)
+
+        # Timing banks.
+        # ------------
+        # `active_*` is the mode driving the current frame and is only ever updated at a frame
+        # boundary.  `next_*` is the snapshot taken by a valid apply, waiting for that boundary.
+        h_default = dict(
+            hres        = vt["h_active"],
+            hsync_start = vt["h_active"] + vt["h_sync_offset"],
+            hsync_end   = vt["h_active"] + vt["h_sync_offset"] + vt["h_sync_width"],
+            hscan       = vt["h_active"] + vt["h_blanking"] - 1,
+        )
+        v_default = dict(
+            vres        = vt["v_active"],
+            vsync_start = vt["v_active"] + vt["v_sync_offset"],
+            vsync_end   = vt["v_active"] + vt["v_sync_offset"] + vt["v_sync_width"],
+            vscan       = vt["v_active"] + vt["v_blanking"] - 1,
+        )
+        active_hres        = Signal(hbits, reset=h_default["hres"])
+        active_hsync_start = Signal(hbits, reset=h_default["hsync_start"])
+        active_hsync_end   = Signal(hbits, reset=h_default["hsync_end"])
+        active_hscan       = Signal(hbits, reset=h_default["hscan"])
+        active_vres        = Signal(vbits, reset=v_default["vres"])
+        active_vsync_start = Signal(vbits, reset=v_default["vsync_start"])
+        active_vsync_end   = Signal(vbits, reset=v_default["vsync_end"])
+        active_vscan       = Signal(vbits, reset=v_default["vscan"])
+        active_hsync_pol   = Signal(1,     reset=vt.get("hsync_polarity", 0))
+        active_vsync_pol   = Signal(1,     reset=vt.get("vsync_polarity", 0))
+        self.active_timings = [
+            active_hres, active_hsync_start, active_hsync_end, active_hscan,
+            active_vres, active_vsync_start, active_vsync_end, active_vscan,
+            active_hsync_pol, active_vsync_pol,
+        ]
+
+        next_hres        = Signal(hbits)
+        next_hsync_start = Signal(hbits)
+        next_hsync_end   = Signal(hbits)
+        next_hscan       = Signal(hbits)
+        next_vres        = Signal(vbits)
+        next_vsync_start = Signal(vbits)
+        next_vsync_end   = Signal(vbits)
+        next_vscan       = Signal(vbits)
+        next_hsync_pol   = Signal(1)
+        next_vsync_pol   = Signal(1)
+        next_timings = [
+            next_hres, next_hsync_start, next_hsync_end, next_hscan,
+            next_vres, next_vsync_start, next_vsync_end, next_vscan,
+            next_hsync_pol, next_vsync_pol,
+        ]
+        pending_timings = [
+            hres, hsync_start, hsync_end, hscan,
+            vres, vsync_start, vsync_end, vscan,
+            hsync_polarity, vsync_polarity,
+        ]
+
+        # Validate the pending bank.  A legal raster orders every horizontal/vertical event and
+        # keeps a non-empty active region: res > 0, res < sync_start < sync_end <= scan.
+        timings_valid = Signal()
+        self.comb += timings_valid.eq(
+            (hres        != 0) & (hres        <  hsync_start) &
+            (hsync_start <  hsync_end) & (hsync_end <= hscan) &
+            (vres        != 0) & (vres        <  vsync_start) &
+            (vsync_start <  vsync_end) & (vsync_end <= vscan)
+        )
+
+        # Apply: snapshot a valid pending bank into `next_*` (armed for the next frame boundary);
+        # an invalid bank is refused and latches `error` without touching the running timings.
+        update_pending = Signal()
+        error          = Signal()
+        self.sync += If(self._apply.wr_stb,
+            If(timings_valid,
+                [next_sig.eq(pending_sig) for next_sig, pending_sig in zip(next_timings, pending_timings)],
+                update_pending.eq(1),
+                error.eq(0),
+            ).Else(
+                error.eq(1),
+            )
+        )
+
+        # Frame bookkeeping: free-running frame counter plus the frame number of the last swap.
+        frame_counter = Signal(16)
+        update_frame  = Signal(16)
+        mode_updated  = Signal() # 1-cycle pulse emitted when a new mode starts a frame.
+        self.mode_updated = mode_updated
+
+        # Active mode / status readback (driven from registers already in the video domain).
+        self._active_hres          = CSRStatus(hbits, description="Active horizontal active resolution.")
+        self._active_hsync_start   = CSRStatus(hbits, description="Active horizontal sync start.")
+        self._active_hsync_end     = CSRStatus(hbits, description="Active horizontal sync end.")
+        self._active_hscan         = CSRStatus(hbits, description="Active horizontal scan period.")
+        self._active_vres          = CSRStatus(vbits, description="Active vertical active resolution.")
+        self._active_vsync_start   = CSRStatus(vbits, description="Active vertical sync start.")
+        self._active_vsync_end     = CSRStatus(vbits, description="Active vertical sync end.")
+        self._active_vscan         = CSRStatus(vbits, description="Active vertical scan period.")
+        self._active_hsync_polarity = CSRStatus(1, description="Active horizontal sync polarity.")
+        self._active_vsync_polarity = CSRStatus(1, description="Active vertical sync polarity.")
+        self._frame        = CSRStatus(16, description="Current frame number.")
+        self._update_frame = CSRStatus(16, description="Frame number at which the last timing update took effect.")
+        self.comb += [
+            self._status.fields.error.eq(error),
+            self._status.fields.update_pending.eq(update_pending),
+            self._active_hres.status.eq(active_hres),
+            self._active_hsync_start.status.eq(active_hsync_start),
+            self._active_hsync_end.status.eq(active_hsync_end),
+            self._active_hscan.status.eq(active_hscan),
+            self._active_vres.status.eq(active_vres),
+            self._active_vsync_start.status.eq(active_vsync_start),
+            self._active_vsync_end.status.eq(active_vsync_end),
+            self._active_vscan.status.eq(active_vscan),
+            self._active_hsync_polarity.status.eq(active_hsync_pol),
+            self._active_vsync_polarity.status.eq(active_vsync_pol),
+            self._frame.status.eq(frame_counter),
+            self._update_frame.status.eq(update_frame),
+        ]
+
         # Generate timings.
         hactive = Signal()
         vactive = Signal()
+        hsync_pulse = Signal()
+        vsync_pulse = Signal()
+        # Set on the frame's last beat; consumed at the next line's hsync slot to wrap VCount.
+        # Lets the raster restart at VCount=0 even when a frame-boundary swap shrinks VScan so
+        # much that the running VCount is already past the new active VScan value.
+        frame_wrap = Signal()
         fsm = FSM(reset_state="IDLE")
         fsm = ResetInserter()(fsm)
         self.fsm = fsm
@@ -265,39 +419,76 @@ class VideoTimingGenerator(LiteXModule):
         fsm.act("IDLE",
             NextValue(hactive, 0),
             NextValue(vactive, 0),
-            NextValue(source.hres, hres),
-            NextValue(source.vres, vres),
             NextValue(source.hcount,  0),
             NextValue(source.vcount,  0),
             NextState("RUN")
         )
         self.comb += source.de.eq(hactive & vactive) # DE when both HActive and VActive.
-        self.sync += source.first.eq((source.hcount ==     0) & (source.vcount ==     0)),
-        self.sync += source.last.eq( (source.hcount == hscan) & (source.vcount == vscan)),
+        # Metadata follows the active bank so it changes atomically with the mode.
+        self.comb += [
+            source.hres.eq(active_hres),
+            source.vres.eq(active_vres),
+            # Polarity is applied on the raw sync pulses and swaps together with the bank.
+            source.hsync.eq(hsync_pulse ^ active_hsync_pol),
+            source.vsync.eq(vsync_pulse ^ active_vsync_pol),
+        ]
+        self.sync += source.first.eq((source.hcount ==     0) & (source.vcount ==     0))
+        self.sync += source.last.eq( (source.hcount == active_hscan) & (source.vcount == active_vscan))
+
+        # Frame boundary: last beat produced with the current mode.
+        frame_boundary = (source.valid & source.ready &
+            (source.hcount == active_hscan) & (source.vcount == active_vscan))
+
         fsm.act("RUN",
             source.valid.eq(1),
             If(source.ready,
                 # Increment HCount.
                 NextValue(source.hcount, source.hcount + 1),
                 # Generate HActive / HSync.
-                If(source.hcount == 0,           NextValue(hactive,       1)), # Start of HActive.
-                If(source.hcount == hres,        NextValue(hactive,       0)), # End of HActive.
-                If(source.hcount == hsync_start, NextValue(source.hsync,  1)),
-                If(source.hcount == hsync_end,   NextValue(source.hsync,  0)), # End of HSync.
-                If(source.hcount == hscan,       NextValue(source.hcount, 0)), # End of HScan.
+                If(source.hcount == 0,                  NextValue(hactive,       1)),
+                If(source.hcount == active_hres,        NextValue(hactive,       0)),
+                If(source.hcount == active_hsync_start, NextValue(hsync_pulse,   1)),
+                If(source.hcount == active_hsync_end,   NextValue(hsync_pulse,   0)),
+                If(source.hcount == active_hscan,       NextValue(source.hcount, 0)),
 
-                If(source.hcount == hsync_start,
-                    # Increment VCount.
-                    NextValue(source.vcount, source.vcount + 1),
+                If(source.hcount == active_hsync_start,
                     # Generate VActive / VSync.
-                    If(source.vcount == 0,           NextValue(vactive,       1)), # Start of VActive.
-                    If(source.vcount == vres,        NextValue(vactive,       0)), # End of VActive.
-                    If(source.vcount == vsync_start, NextValue(source.vsync,  1)),
-                    If(source.vcount == vsync_end,   NextValue(source.vsync,  0)), # End of VSync.
-                    If(source.vcount == vscan,       NextValue(source.vcount, 0))  # End of VScan.
+                    If(source.vcount == 0,                  NextValue(vactive,       1)),
+                    If(source.vcount == active_vres,        NextValue(vactive,       0)),
+                    If(source.vcount == active_vsync_start, NextValue(vsync_pulse,   1)),
+                    If(source.vcount == active_vsync_end,   NextValue(vsync_pulse,   0)),
+                    # VCount steps each line and wraps at the last line.  The frame_wrap flag
+                    # (latched at the previous frame boundary) guarantees the wrap even after a
+                    # mode shrink leaves VCount beyond the new active VScan.
+                    If((source.vcount == active_vscan) | frame_wrap,
+                        NextValue(source.vcount, 0),
+                        # Restart the vertical timing state cleanly: the new frame begins in
+                        # vertical blanking regardless of the previous (possibly out-of-range) VCount.
+                        If(frame_wrap,
+                            NextValue(vsync_pulse, 0),
+                            NextValue(vactive,     0),
+                        )
+                    ).Else(
+                        NextValue(source.vcount, source.vcount + 1)
+                    ),
+                    NextValue(frame_wrap, 0),
                 )
             )
         )
+
+        # Frame bookkeeping + atomic bank swap, driven on the frame's last beat.  The counters
+        # above already schedule their own reset to 0 on this same edge, so the next frame starts
+        # at (0,0) running the freshly installed active bank.
+        self.sync += If(frame_boundary,
+            frame_counter.eq(frame_counter + 1),
+            frame_wrap.eq(1),
+            If(update_pending,
+                [active_sig.eq(next_sig) for active_sig, next_sig in zip(self.active_timings, next_timings)],
+                update_pending.eq(0),
+                update_frame.eq(frame_counter + 1),
+            )
+        )
+        self.sync += mode_updated.eq(frame_boundary & update_pending)
 
 # Video Patterns -----------------------------------------------------------------------------------
 
