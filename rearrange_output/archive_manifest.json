@@ -1,0 +1,46 @@
+{
+  "archive": "evidence.zip",
+  "format": "zip-deflated",
+  "limit_bytes": 16777216,
+  "members": [
+    {
+      "name": "verified_relations.json",
+      "bytes": 665445
+    },
+    {
+      "name": "batch_results.jsonl",
+      "bytes": 433885
+    },
+    {
+      "name": "batch_summary.json",
+      "bytes": 2145
+    },
+    {
+      "name": "set_only_diagnostics.json",
+      "bytes": 65166
+    },
+    {
+      "name": "GeneratedBatch.lean",
+      "bytes": 247456
+    },
+    {
+      "name": "RearrangeGuarantee.lean",
+      "bytes": 7628
+    },
+    {
+      "name": "environment.json",
+      "bytes": 879
+    },
+    {
+      "name": "deep_verification.json",
+      "bytes": 631
+    },
+    {
+      "name": "consumer_checks.json",
+      "bytes": 135926
+    }
+  ],
+  "archive_bytes": 71288,
+  "within_limit": true,
+  "archive_bytes_with_manifest": 71750
+}

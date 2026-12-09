@@ -1,0 +1,74 @@
+{
+  "schema": "rearrange-lab/batch-summary/1",
+  "created_at": "2026-12-09T23:37:52Z",
+  "output_dir": "rearrange_output\\fault_demo",
+  "batch_size": 24,
+  "counts": {
+    "normal": 11,
+    "rejected": 12,
+    "verified_relations": 23,
+    "failures": 1,
+    "set_only_queries": 9,
+    "set_only_incomplete": 8
+  },
+  "timing_s": {
+    "dataset_render_s": 0.9667,
+    "repl_startup_s": 1.408,
+    "pantograph_verification_s": 0.1533,
+    "total_s": 2.6053,
+    "archive_s": 0.0711
+  },
+  "time_limit_s": 12.0,
+  "within_time_limit": true,
+  "evidence_limit_bytes": 16777216,
+  "archive": {
+    "archive": "evidence.zip",
+    "format": "zip-deflated",
+    "limit_bytes": 16777216,
+    "members": [
+      {
+        "name": "verified_relations.json",
+        "bytes": 75954
+      },
+      {
+        "name": "batch_results.jsonl",
+        "bytes": 49172
+      },
+      {
+        "name": "batch_summary.json",
+        "bytes": 1039
+      },
+      {
+        "name": "set_only_diagnostics.json",
+        "bytes": 10442
+      },
+      {
+        "name": "GeneratedBatch.lean",
+        "bytes": 28874
+      },
+      {
+        "name": "RearrangeGuarantee.lean",
+        "bytes": 7628
+      },
+      {
+        "name": "environment.json",
+        "bytes": 879
+      }
+    ],
+    "archive_bytes": 15441,
+    "within_limit": true,
+    "archive_bytes_with_manifest": 15870
+  },
+  "frontend_check": null,
+  "lean_cli_check": null,
+  "registry": "rearrange_output\\fault_demo\\verified_relations.json",
+  "outputs": {
+    "registry": "verified_relations.json",
+    "jsonl": "batch_results.jsonl",
+    "summary": "batch_summary.json",
+    "lean_source": "GeneratedBatch.lean",
+    "guarantee": "RearrangeGuarantee.lean",
+    "set_only_diagnostics": "set_only_diagnostics.json",
+    "archive": "evidence.zip"
+  }
+}

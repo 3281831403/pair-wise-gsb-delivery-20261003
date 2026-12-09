@@ -1,0 +1,3623 @@
+{
+  "schema": "rearrange-lab/consumer-checks/1",
+  "registry": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76744\\rearrange_output\\verified_relations.json",
+  "registry_counts": {
+    "relations": 200,
+    "normal": 100,
+    "rejected": 100,
+    "failures": 0
+  },
+  "targets": [
+    2,
+    5,
+    7,
+    99
+  ],
+  "group_filter": null,
+  "check_total": 400,
+  "check_verified": 400,
+  "check_failed": 0,
+  "all_verified": true,
+  "checks": [
+    {
+      "group_id": "G0002",
+      "family": "demo_two_five_balanced",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 5, 2] = List.count 2 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0003",
+      "family": "demo_two_five_four_copies",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 5, 2, 5] = List.count 2 [5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0005",
+      "family": "name_collision_alpha",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 5, 2] = List.count 2 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0006",
+      "family": "target_missing_everywhere",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 17, 13] = List.count 2 [17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0009",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 7, 11, 7, 5, 11, 7, 7] = List.count 2 [11, 7, 7, 11, 5, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0012",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 11, 13, 11, 11, 13] = List.count 2 [11, 13, 13, 11, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0013",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 5, 2, 13, 2, 11, 2, 7] = List.count 2 [2, 2, 13, 5, 5, 2, 11, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0016",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 17, 17, 17, 17, 17] = List.count 2 [17, 17, 17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0017",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 2, 13, 11, 7, 11, 11, 11] = List.count 2 [13, 11, 11, 2, 7, 11, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0020",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 17, 11, 11, 11, 13] = List.count 2 [13, 11, 11, 11, 13, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0021",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 11, 2, 2, 5, 13, 5] = List.count 2 [11, 5, 13, 5, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0024",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 17, 17] = List.count 2 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0025",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 5, 11, 5, 5] = List.count 2 [5, 5, 11, 11, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0028",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 13, 13] = List.count 2 [13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0029",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 13, 2, 7, 2, 11, 7, 11, 13] = List.count 2 [7, 2, 13, 7, 2, 11, 7, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0032",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 11, 13, 13, 13, 11, 11] = List.count 2 [13, 13, 13, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0033",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 11, 2, 5, 7, 5, 7, 7] = List.count 2 [2, 5, 5, 11, 5, 7, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0036",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 17, 17, 17, 17, 11] = List.count 2 [11, 11, 17, 17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0037",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 7, 2, 5, 2, 5, 2, 7] = List.count 2 [5, 2, 5, 2, 7, 2, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0040",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 11, 11, 11, 13, 17] = List.count 2 [13, 11, 17, 17, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0041",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 7, 11, 7] = List.count 2 [11, 11, 7, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0044",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 11, 13, 17, 13, 17, 13] = List.count 2 [13, 13, 13, 17, 11, 17, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0045",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 2, 11, 11, 2, 7, 11, 2, 11] = List.count 2 [7, 11, 11, 2, 2, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0048",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 17, 17, 11, 11, 11] = List.count 2 [11, 11, 11, 11, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0049",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 11, 2, 11, 13] = List.count 2 [13, 2, 11, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0052",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 11, 11] = List.count 2 [13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0053",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 2, 2, 2, 2, 7, 2, 11] = List.count 2 [7, 2, 7, 2, 11, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0056",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 11, 13, 17, 13, 17, 13] = List.count 2 [13, 13, 11, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0057",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 5, 7, 7] = List.count 2 [7, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0060",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 11, 13, 13, 17] = List.count 2 [13, 13, 17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0061",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 7, 7, 5, 13, 13] = List.count 2 [13, 7, 7, 5, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0064",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 13, 13, 17, 13, 17, 17] = List.count 2 [17, 13, 13, 13, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0065",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 7, 11, 11, 11, 2] = List.count 2 [11, 7, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0068",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 13, 11, 11] = List.count 2 [11, 13, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0069",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 7, 11, 2, 13] = List.count 2 [5, 7, 13, 11, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0072",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 17, 17] = List.count 2 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0073",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 2, 2, 2, 5, 11, 11, 2] = List.count 2 [2, 11, 2, 5, 2, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0076",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 17, 11, 17, 17] = List.count 2 [17, 13, 17, 17, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0077",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 5, 7, 5, 13, 7, 5, 11] = List.count 2 [5, 11, 7, 5, 5, 7, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0080",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 13, 13, 13] = List.count 2 [13, 13, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0081",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 7, 2, 2, 7, 7, 5, 11] = List.count 2 [7, 7, 2, 2, 7, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0084",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 11, 13, 13] = List.count 2 [13, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0085",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 5, 11, 7, 5, 7] = List.count 2 [11, 5, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0088",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 13, 13, 11, 13, 17, 13] = List.count 2 [11, 13, 11, 13, 13, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0089",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 13, 7, 13, 11, 5, 2] = List.count 2 [11, 5, 7, 13, 5, 13, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0092",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 17, 13, 11, 17, 11] = List.count 2 [11, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0093",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 2, 2] = List.count 2 [5, 13, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0096",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 13, 17, 13, 13] = List.count 2 [17, 13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0097",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 11, 5, 2, 7, 13, 5] = List.count 2 [2, 5, 5, 13, 7, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0100",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 11, 11, 13, 13, 11, 13] = List.count 2 [11, 13, 13, 11, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0101",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 11, 11, 2, 13] = List.count 2 [13, 2, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0104",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 11, 17, 11] = List.count 2 [13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0105",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 7, 5, 2] = List.count 2 [7, 5, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0108",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 13, 11, 11, 11, 13, 13] = List.count 2 [11, 13, 17, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0109",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 5, 2, 11, 5, 5, 5, 2] = List.count 2 [5, 13, 2, 5, 2, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0112",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 13, 13, 13] = List.count 2 [13, 13, 17, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0113",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 2, 11, 5, 11] = List.count 2 [11, 13, 11, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0116",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 11, 17, 11, 11, 17, 13] = List.count 2 [13, 11, 17, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0117",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 13, 13] = List.count 2 [13, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0120",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 11, 17, 13, 11] = List.count 2 [11, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0121",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 5, 13, 5, 13, 11, 7, 11, 11] = List.count 2 [5, 11, 13, 5, 11, 7, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0124",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 17, 11, 17, 13, 17, 13] = List.count 2 [13, 17, 17, 11, 17, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0125",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [2, 7, 13, 13, 2] = List.count 2 [2, 13, 2, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0128",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 11, 13, 17] = List.count 2 [13, 11, 11, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0129",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 2, 11, 7, 11, 5, 11, 11, 7] = List.count 2 [7, 5, 11, 11, 11, 7, 7, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0132",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 13, 17, 13, 13, 13, 13, 11] = List.count 2 [13, 11, 17, 17, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0133",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 11, 5, 2] = List.count 2 [5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0136",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 17, 13, 11, 11, 11, 17] = List.count 2 [11, 11, 17, 11, 13, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0137",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 2, 11, 11] = List.count 2 [2, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0140",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 13, 13, 13] = List.count 2 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0141",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 13, 5, 5] = List.count 2 [5, 13, 5, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0144",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 13, 11, 13, 13, 13] = List.count 2 [11, 13, 13, 13, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0145",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 2, 2, 13, 11, 13, 13, 11] = List.count 2 [13, 13, 13, 11, 11, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0148",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 11, 11, 11, 11] = List.count 2 [11, 11, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0149",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 2, 2, 13] = List.count 2 [13, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0152",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 17, 11] = List.count 2 [17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0153",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 5, 2, 7, 13, 11, 2, 7] = List.count 2 [2, 2, 7, 7, 5, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0156",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 11, 17, 17, 11] = List.count 2 [17, 11, 17, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0157",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 5, 5, 5, 13, 5] = List.count 2 [5, 5, 13, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0160",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 11, 11, 11, 17] = List.count 2 [11, 11, 11, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0161",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 2, 7, 2, 7, 11, 5] = List.count 2 [7, 11, 7, 5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0164",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 13, 13, 13] = List.count 2 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0165",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 11, 11, 11, 13, 11] = List.count 2 [11, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0168",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 17, 11, 17] = List.count 2 [17, 17, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0169",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 7, 2, 7, 5, 7, 2, 7] = List.count 2 [7, 7, 2, 2, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0172",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 11, 13, 17, 11] = List.count 2 [17, 17, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0173",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 2, 2, 2, 2, 13, 2] = List.count 2 [2, 2, 2, 13, 2, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0176",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 13, 17] = List.count 2 [13, 13, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0177",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 13, 13, 11] = List.count 2 [13, 7, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0180",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 17, 11, 13] = List.count 2 [13, 17, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0181",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [5, 7, 7, 13, 11, 13, 11, 7] = List.count 2 [13, 7, 7, 7, 13, 5, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0184",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 13, 11] = List.count 2 [11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0185",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 13, 5, 13, 13, 13, 5, 7] = List.count 2 [7, 13, 13, 13, 5, 5, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0188",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 17, 13, 17, 17] = List.count 2 [17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0189",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [7, 11, 2, 11, 2] = List.count 2 [2, 7, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0192",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 11, 13, 17, 13, 11] = List.count 2 [13, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0193",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [11, 13, 13, 11] = List.count 2 [13, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0196",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [17, 13, 13, 17, 11, 13, 17] = List.count 2 [13, 11, 13, 13, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0197",
+      "family": "perm_duplicates",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 5, 5, 11, 5, 2, 11, 11] = List.count 2 [5, 11, 11, 13, 5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0200",
+      "family": "target_absent",
+      "target": 2,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 2 [13, 17, 13, 13, 13, 17, 17] = List.count 2 [13, 13, 17, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0002",
+      "family": "demo_two_five_balanced",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 5, 2] = List.count 5 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0003",
+      "family": "demo_two_five_four_copies",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 5, 2, 5] = List.count 5 [5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0005",
+      "family": "name_collision_alpha",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 5, 2] = List.count 5 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0006",
+      "family": "target_missing_everywhere",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 17, 13] = List.count 5 [17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0009",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 7, 11, 7, 5, 11, 7, 7] = List.count 5 [11, 7, 7, 11, 5, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0012",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 11, 13, 11, 11, 13] = List.count 5 [11, 13, 13, 11, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0013",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 5, 2, 13, 2, 11, 2, 7] = List.count 5 [2, 2, 13, 5, 5, 2, 11, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0016",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 17, 17, 17, 17, 17] = List.count 5 [17, 17, 17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0017",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 2, 13, 11, 7, 11, 11, 11] = List.count 5 [13, 11, 11, 2, 7, 11, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0020",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 17, 11, 11, 11, 13] = List.count 5 [13, 11, 11, 11, 13, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0021",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 11, 2, 2, 5, 13, 5] = List.count 5 [11, 5, 13, 5, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0024",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 17, 17] = List.count 5 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0025",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 5, 11, 5, 5] = List.count 5 [5, 5, 11, 11, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0028",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 13, 13] = List.count 5 [13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0029",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 13, 2, 7, 2, 11, 7, 11, 13] = List.count 5 [7, 2, 13, 7, 2, 11, 7, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0032",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 11, 13, 13, 13, 11, 11] = List.count 5 [13, 13, 13, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0033",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 11, 2, 5, 7, 5, 7, 7] = List.count 5 [2, 5, 5, 11, 5, 7, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0036",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 17, 17, 17, 17, 11] = List.count 5 [11, 11, 17, 17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0037",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 7, 2, 5, 2, 5, 2, 7] = List.count 5 [5, 2, 5, 2, 7, 2, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0040",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 11, 11, 11, 13, 17] = List.count 5 [13, 11, 17, 17, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0041",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 7, 11, 7] = List.count 5 [11, 11, 7, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0044",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 11, 13, 17, 13, 17, 13] = List.count 5 [13, 13, 13, 17, 11, 17, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0045",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 2, 11, 11, 2, 7, 11, 2, 11] = List.count 5 [7, 11, 11, 2, 2, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0048",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 17, 17, 11, 11, 11] = List.count 5 [11, 11, 11, 11, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0049",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 11, 2, 11, 13] = List.count 5 [13, 2, 11, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0052",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 11, 11] = List.count 5 [13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0053",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 2, 2, 2, 2, 7, 2, 11] = List.count 5 [7, 2, 7, 2, 11, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0056",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 11, 13, 17, 13, 17, 13] = List.count 5 [13, 13, 11, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0057",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 5, 7, 7] = List.count 5 [7, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0060",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 11, 13, 13, 17] = List.count 5 [13, 13, 17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0061",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 7, 7, 5, 13, 13] = List.count 5 [13, 7, 7, 5, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0064",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 13, 13, 17, 13, 17, 17] = List.count 5 [17, 13, 13, 13, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0065",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 7, 11, 11, 11, 2] = List.count 5 [11, 7, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0068",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 13, 11, 11] = List.count 5 [11, 13, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0069",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 7, 11, 2, 13] = List.count 5 [5, 7, 13, 11, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0072",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 17, 17] = List.count 5 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0073",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 2, 2, 2, 5, 11, 11, 2] = List.count 5 [2, 11, 2, 5, 2, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0076",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 17, 11, 17, 17] = List.count 5 [17, 13, 17, 17, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0077",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 5, 7, 5, 13, 7, 5, 11] = List.count 5 [5, 11, 7, 5, 5, 7, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0080",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 13, 13, 13] = List.count 5 [13, 13, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0081",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 7, 2, 2, 7, 7, 5, 11] = List.count 5 [7, 7, 2, 2, 7, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0084",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 11, 13, 13] = List.count 5 [13, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0085",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 5, 11, 7, 5, 7] = List.count 5 [11, 5, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0088",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 13, 13, 11, 13, 17, 13] = List.count 5 [11, 13, 11, 13, 13, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0089",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 13, 7, 13, 11, 5, 2] = List.count 5 [11, 5, 7, 13, 5, 13, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0092",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 17, 13, 11, 17, 11] = List.count 5 [11, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0093",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 2, 2] = List.count 5 [5, 13, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0096",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 13, 17, 13, 13] = List.count 5 [17, 13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0097",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 11, 5, 2, 7, 13, 5] = List.count 5 [2, 5, 5, 13, 7, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0100",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 11, 11, 13, 13, 11, 13] = List.count 5 [11, 13, 13, 11, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0101",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 11, 11, 2, 13] = List.count 5 [13, 2, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0104",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 11, 17, 11] = List.count 5 [13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0105",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 7, 5, 2] = List.count 5 [7, 5, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0108",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 13, 11, 11, 11, 13, 13] = List.count 5 [11, 13, 17, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0109",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 5, 2, 11, 5, 5, 5, 2] = List.count 5 [5, 13, 2, 5, 2, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0112",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 13, 13, 13] = List.count 5 [13, 13, 17, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0113",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 2, 11, 5, 11] = List.count 5 [11, 13, 11, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0116",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 11, 17, 11, 11, 17, 13] = List.count 5 [13, 11, 17, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0117",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 13, 13] = List.count 5 [13, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0120",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 11, 17, 13, 11] = List.count 5 [11, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0121",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 5, 13, 5, 13, 11, 7, 11, 11] = List.count 5 [5, 11, 13, 5, 11, 7, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0124",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 17, 11, 17, 13, 17, 13] = List.count 5 [13, 17, 17, 11, 17, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0125",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [2, 7, 13, 13, 2] = List.count 5 [2, 13, 2, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0128",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 11, 13, 17] = List.count 5 [13, 11, 11, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0129",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 2, 11, 7, 11, 5, 11, 11, 7] = List.count 5 [7, 5, 11, 11, 11, 7, 7, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0132",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 13, 17, 13, 13, 13, 13, 11] = List.count 5 [13, 11, 17, 17, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0133",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 11, 5, 2] = List.count 5 [5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0136",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 17, 13, 11, 11, 11, 17] = List.count 5 [11, 11, 17, 11, 13, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0137",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 2, 11, 11] = List.count 5 [2, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0140",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 13, 13, 13] = List.count 5 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0141",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 13, 5, 5] = List.count 5 [5, 13, 5, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0144",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 13, 11, 13, 13, 13] = List.count 5 [11, 13, 13, 13, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0145",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 2, 2, 13, 11, 13, 13, 11] = List.count 5 [13, 13, 13, 11, 11, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0148",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 11, 11, 11, 11] = List.count 5 [11, 11, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0149",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 2, 2, 13] = List.count 5 [13, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0152",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 17, 11] = List.count 5 [17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0153",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 5, 2, 7, 13, 11, 2, 7] = List.count 5 [2, 2, 7, 7, 5, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0156",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 11, 17, 17, 11] = List.count 5 [17, 11, 17, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0157",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 5, 5, 5, 13, 5] = List.count 5 [5, 5, 13, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0160",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 11, 11, 11, 17] = List.count 5 [11, 11, 11, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0161",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 2, 7, 2, 7, 11, 5] = List.count 5 [7, 11, 7, 5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0164",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 13, 13, 13] = List.count 5 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0165",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 11, 11, 11, 13, 11] = List.count 5 [11, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0168",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 17, 11, 17] = List.count 5 [17, 17, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0169",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 7, 2, 7, 5, 7, 2, 7] = List.count 5 [7, 7, 2, 2, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0172",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 11, 13, 17, 11] = List.count 5 [17, 17, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0173",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 2, 2, 2, 2, 13, 2] = List.count 5 [2, 2, 2, 13, 2, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0176",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 13, 17] = List.count 5 [13, 13, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0177",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 13, 13, 11] = List.count 5 [13, 7, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0180",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 17, 11, 13] = List.count 5 [13, 17, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0181",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [5, 7, 7, 13, 11, 13, 11, 7] = List.count 5 [13, 7, 7, 7, 13, 5, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0184",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 13, 11] = List.count 5 [11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0185",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 13, 5, 13, 13, 13, 5, 7] = List.count 5 [7, 13, 13, 13, 5, 5, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0188",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 17, 13, 17, 17] = List.count 5 [17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0189",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [7, 11, 2, 11, 2] = List.count 5 [2, 7, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0192",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 11, 13, 17, 13, 11] = List.count 5 [13, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0193",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [11, 13, 13, 11] = List.count 5 [13, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0196",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [17, 13, 13, 17, 11, 13, 17] = List.count 5 [13, 11, 13, 13, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0197",
+      "family": "perm_duplicates",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 5, 5, 11, 5, 2, 11, 11] = List.count 5 [5, 11, 11, 13, 5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0200",
+      "family": "target_absent",
+      "target": 5,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 5 [13, 17, 13, 13, 13, 17, 17] = List.count 5 [13, 13, 17, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0002",
+      "family": "demo_two_five_balanced",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 5, 2] = List.count 7 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0003",
+      "family": "demo_two_five_four_copies",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 5, 2, 5] = List.count 7 [5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0005",
+      "family": "name_collision_alpha",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 5, 2] = List.count 7 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0006",
+      "family": "target_missing_everywhere",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 17, 13] = List.count 7 [17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0009",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 7, 11, 7, 5, 11, 7, 7] = List.count 7 [11, 7, 7, 11, 5, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0012",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 11, 13, 11, 11, 13] = List.count 7 [11, 13, 13, 11, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0013",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 5, 2, 13, 2, 11, 2, 7] = List.count 7 [2, 2, 13, 5, 5, 2, 11, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0016",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 17, 17, 17, 17, 17] = List.count 7 [17, 17, 17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0017",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 2, 13, 11, 7, 11, 11, 11] = List.count 7 [13, 11, 11, 2, 7, 11, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0020",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 17, 11, 11, 11, 13] = List.count 7 [13, 11, 11, 11, 13, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0021",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 11, 2, 2, 5, 13, 5] = List.count 7 [11, 5, 13, 5, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0024",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 17, 17] = List.count 7 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0025",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 5, 11, 5, 5] = List.count 7 [5, 5, 11, 11, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0028",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 13, 13] = List.count 7 [13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0029",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 13, 2, 7, 2, 11, 7, 11, 13] = List.count 7 [7, 2, 13, 7, 2, 11, 7, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0032",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 11, 13, 13, 13, 11, 11] = List.count 7 [13, 13, 13, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0033",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 11, 2, 5, 7, 5, 7, 7] = List.count 7 [2, 5, 5, 11, 5, 7, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0036",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 17, 17, 17, 17, 11] = List.count 7 [11, 11, 17, 17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0037",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 7, 2, 5, 2, 5, 2, 7] = List.count 7 [5, 2, 5, 2, 7, 2, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0040",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 11, 11, 11, 13, 17] = List.count 7 [13, 11, 17, 17, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0041",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 7, 11, 7] = List.count 7 [11, 11, 7, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0044",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 11, 13, 17, 13, 17, 13] = List.count 7 [13, 13, 13, 17, 11, 17, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0045",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 2, 11, 11, 2, 7, 11, 2, 11] = List.count 7 [7, 11, 11, 2, 2, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0048",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 17, 17, 11, 11, 11] = List.count 7 [11, 11, 11, 11, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0049",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 11, 2, 11, 13] = List.count 7 [13, 2, 11, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0052",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 11, 11] = List.count 7 [13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0053",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 2, 2, 2, 2, 7, 2, 11] = List.count 7 [7, 2, 7, 2, 11, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0056",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 11, 13, 17, 13, 17, 13] = List.count 7 [13, 13, 11, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0057",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 5, 7, 7] = List.count 7 [7, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0060",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 11, 13, 13, 17] = List.count 7 [13, 13, 17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0061",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 7, 7, 5, 13, 13] = List.count 7 [13, 7, 7, 5, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0064",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 13, 13, 17, 13, 17, 17] = List.count 7 [17, 13, 13, 13, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0065",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 7, 11, 11, 11, 2] = List.count 7 [11, 7, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0068",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 13, 11, 11] = List.count 7 [11, 13, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0069",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 7, 11, 2, 13] = List.count 7 [5, 7, 13, 11, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0072",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 17, 17] = List.count 7 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0073",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 2, 2, 2, 5, 11, 11, 2] = List.count 7 [2, 11, 2, 5, 2, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0076",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 17, 11, 17, 17] = List.count 7 [17, 13, 17, 17, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0077",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 5, 7, 5, 13, 7, 5, 11] = List.count 7 [5, 11, 7, 5, 5, 7, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0080",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 13, 13, 13] = List.count 7 [13, 13, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0081",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 7, 2, 2, 7, 7, 5, 11] = List.count 7 [7, 7, 2, 2, 7, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0084",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 11, 13, 13] = List.count 7 [13, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0085",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 5, 11, 7, 5, 7] = List.count 7 [11, 5, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0088",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 13, 13, 11, 13, 17, 13] = List.count 7 [11, 13, 11, 13, 13, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0089",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 13, 7, 13, 11, 5, 2] = List.count 7 [11, 5, 7, 13, 5, 13, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0092",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 17, 13, 11, 17, 11] = List.count 7 [11, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0093",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 2, 2] = List.count 7 [5, 13, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0096",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 13, 17, 13, 13] = List.count 7 [17, 13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0097",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 11, 5, 2, 7, 13, 5] = List.count 7 [2, 5, 5, 13, 7, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0100",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 11, 11, 13, 13, 11, 13] = List.count 7 [11, 13, 13, 11, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0101",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 11, 11, 2, 13] = List.count 7 [13, 2, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0104",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 11, 17, 11] = List.count 7 [13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0105",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 7, 5, 2] = List.count 7 [7, 5, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0108",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 13, 11, 11, 11, 13, 13] = List.count 7 [11, 13, 17, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0109",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 5, 2, 11, 5, 5, 5, 2] = List.count 7 [5, 13, 2, 5, 2, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0112",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 13, 13, 13] = List.count 7 [13, 13, 17, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0113",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 2, 11, 5, 11] = List.count 7 [11, 13, 11, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0116",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 11, 17, 11, 11, 17, 13] = List.count 7 [13, 11, 17, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0117",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 13, 13] = List.count 7 [13, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0120",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 11, 17, 13, 11] = List.count 7 [11, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0121",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 5, 13, 5, 13, 11, 7, 11, 11] = List.count 7 [5, 11, 13, 5, 11, 7, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0124",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 17, 11, 17, 13, 17, 13] = List.count 7 [13, 17, 17, 11, 17, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0125",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [2, 7, 13, 13, 2] = List.count 7 [2, 13, 2, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0128",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 11, 13, 17] = List.count 7 [13, 11, 11, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0129",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 2, 11, 7, 11, 5, 11, 11, 7] = List.count 7 [7, 5, 11, 11, 11, 7, 7, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0132",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 13, 17, 13, 13, 13, 13, 11] = List.count 7 [13, 11, 17, 17, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0133",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 11, 5, 2] = List.count 7 [5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0136",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 17, 13, 11, 11, 11, 17] = List.count 7 [11, 11, 17, 11, 13, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0137",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 2, 11, 11] = List.count 7 [2, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0140",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 13, 13, 13] = List.count 7 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0141",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 13, 5, 5] = List.count 7 [5, 13, 5, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0144",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 13, 11, 13, 13, 13] = List.count 7 [11, 13, 13, 13, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0145",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 2, 2, 13, 11, 13, 13, 11] = List.count 7 [13, 13, 13, 11, 11, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0148",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 11, 11, 11, 11] = List.count 7 [11, 11, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0149",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 2, 2, 13] = List.count 7 [13, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0152",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 17, 11] = List.count 7 [17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0153",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 5, 2, 7, 13, 11, 2, 7] = List.count 7 [2, 2, 7, 7, 5, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0156",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 11, 17, 17, 11] = List.count 7 [17, 11, 17, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0157",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 5, 5, 5, 13, 5] = List.count 7 [5, 5, 13, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0160",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 11, 11, 11, 17] = List.count 7 [11, 11, 11, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0161",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 2, 7, 2, 7, 11, 5] = List.count 7 [7, 11, 7, 5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0164",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 13, 13, 13] = List.count 7 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0165",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 11, 11, 11, 13, 11] = List.count 7 [11, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0168",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 17, 11, 17] = List.count 7 [17, 17, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0169",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 7, 2, 7, 5, 7, 2, 7] = List.count 7 [7, 7, 2, 2, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0172",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 11, 13, 17, 11] = List.count 7 [17, 17, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0173",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 2, 2, 2, 2, 13, 2] = List.count 7 [2, 2, 2, 13, 2, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0176",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 13, 17] = List.count 7 [13, 13, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0177",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 13, 13, 11] = List.count 7 [13, 7, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0180",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 17, 11, 13] = List.count 7 [13, 17, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0181",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [5, 7, 7, 13, 11, 13, 11, 7] = List.count 7 [13, 7, 7, 7, 13, 5, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0184",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 13, 11] = List.count 7 [11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0185",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 13, 5, 13, 13, 13, 5, 7] = List.count 7 [7, 13, 13, 13, 5, 5, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0188",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 17, 13, 17, 17] = List.count 7 [17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0189",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [7, 11, 2, 11, 2] = List.count 7 [2, 7, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0192",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 11, 13, 17, 13, 11] = List.count 7 [13, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0193",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [11, 13, 13, 11] = List.count 7 [13, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0196",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [17, 13, 13, 17, 11, 13, 17] = List.count 7 [13, 11, 13, 13, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0197",
+      "family": "perm_duplicates",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 5, 5, 11, 5, 2, 11, 11] = List.count 7 [5, 11, 11, 13, 5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0200",
+      "family": "target_absent",
+      "target": 7,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 7 [13, 17, 13, 13, 13, 17, 17] = List.count 7 [13, 13, 17, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0002",
+      "family": "demo_two_five_balanced",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 5, 2] = List.count 99 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0003",
+      "family": "demo_two_five_four_copies",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 5, 2, 5] = List.count 99 [5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0005",
+      "family": "name_collision_alpha",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 5, 2] = List.count 99 [2, 2, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0006",
+      "family": "target_missing_everywhere",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 17, 13] = List.count 99 [17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0009",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 7, 11, 7, 5, 11, 7, 7] = List.count 99 [11, 7, 7, 11, 5, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0012",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 11, 13, 11, 11, 13] = List.count 99 [11, 13, 13, 11, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0013",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 5, 2, 13, 2, 11, 2, 7] = List.count 99 [2, 2, 13, 5, 5, 2, 11, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0016",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 17, 17, 17, 17, 17] = List.count 99 [17, 17, 17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0017",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 2, 13, 11, 7, 11, 11, 11] = List.count 99 [13, 11, 11, 2, 7, 11, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0020",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 17, 11, 11, 11, 13] = List.count 99 [13, 11, 11, 11, 13, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0021",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 11, 2, 2, 5, 13, 5] = List.count 99 [11, 5, 13, 5, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0024",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 17, 17] = List.count 99 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0025",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 5, 11, 5, 5] = List.count 99 [5, 5, 11, 11, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0028",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 13, 13] = List.count 99 [13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0029",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 13, 2, 7, 2, 11, 7, 11, 13] = List.count 99 [7, 2, 13, 7, 2, 11, 7, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0032",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 11, 13, 13, 13, 11, 11] = List.count 99 [13, 13, 13, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0033",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 11, 2, 5, 7, 5, 7, 7] = List.count 99 [2, 5, 5, 11, 5, 7, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0036",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 17, 17, 17, 17, 11] = List.count 99 [11, 11, 17, 17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0037",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 7, 2, 5, 2, 5, 2, 7] = List.count 99 [5, 2, 5, 2, 7, 2, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0040",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 11, 11, 11, 13, 17] = List.count 99 [13, 11, 17, 17, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0041",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 7, 11, 7] = List.count 99 [11, 11, 7, 13, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0044",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 11, 13, 17, 13, 17, 13] = List.count 99 [13, 13, 13, 17, 11, 17, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0045",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 2, 11, 11, 2, 7, 11, 2, 11] = List.count 99 [7, 11, 11, 2, 2, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0048",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 17, 17, 11, 11, 11] = List.count 99 [11, 11, 11, 11, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0049",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 11, 2, 11, 13] = List.count 99 [13, 2, 11, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0052",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 11, 11] = List.count 99 [13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0053",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 2, 2, 2, 2, 7, 2, 11] = List.count 99 [7, 2, 7, 2, 11, 2, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0056",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 11, 13, 17, 13, 17, 13] = List.count 99 [13, 13, 11, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0057",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 5, 7, 7] = List.count 99 [7, 7, 5, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0060",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 11, 13, 13, 17] = List.count 99 [13, 13, 17, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0061",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 7, 7, 5, 13, 13] = List.count 99 [13, 7, 7, 5, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0064",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 13, 13, 17, 13, 17, 17] = List.count 99 [17, 13, 13, 13, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0065",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 7, 11, 11, 11, 2] = List.count 99 [11, 7, 11, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0068",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 13, 11, 11] = List.count 99 [11, 13, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0069",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 7, 11, 2, 13] = List.count 99 [5, 7, 13, 11, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0072",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 17, 17] = List.count 99 [17, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0073",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 2, 2, 2, 5, 11, 11, 2] = List.count 99 [2, 11, 2, 5, 2, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0076",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 17, 11, 17, 17] = List.count 99 [17, 13, 17, 17, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0077",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 5, 7, 5, 13, 7, 5, 11] = List.count 99 [5, 11, 7, 5, 5, 7, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0080",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 13, 13, 13] = List.count 99 [13, 13, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0081",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 7, 2, 2, 7, 7, 5, 11] = List.count 99 [7, 7, 2, 2, 7, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0084",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 11, 13, 13] = List.count 99 [13, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0085",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 5, 11, 7, 5, 7] = List.count 99 [11, 5, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0088",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 13, 13, 11, 13, 17, 13] = List.count 99 [11, 13, 11, 13, 13, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0089",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 13, 7, 13, 11, 5, 2] = List.count 99 [11, 5, 7, 13, 5, 13, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0092",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 17, 13, 11, 17, 11] = List.count 99 [11, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0093",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 2, 2] = List.count 99 [5, 13, 2, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0096",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 13, 17, 13, 13] = List.count 99 [17, 13, 13, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0097",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 11, 5, 2, 7, 13, 5] = List.count 99 [2, 5, 5, 13, 7, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0100",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 11, 11, 13, 13, 11, 13] = List.count 99 [11, 13, 13, 11, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0101",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 11, 11, 2, 13] = List.count 99 [13, 2, 13, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0104",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 11, 17, 11] = List.count 99 [13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0105",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 7, 5, 2] = List.count 99 [7, 5, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0108",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 13, 11, 11, 11, 13, 13] = List.count 99 [11, 13, 17, 11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0109",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 5, 2, 11, 5, 5, 5, 2] = List.count 99 [5, 13, 2, 5, 2, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0112",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 13, 13, 13] = List.count 99 [13, 13, 17, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0113",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 2, 11, 5, 11] = List.count 99 [11, 13, 11, 5, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0116",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 11, 17, 11, 11, 17, 13] = List.count 99 [13, 11, 17, 17, 11, 11, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0117",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 13, 13] = List.count 99 [13, 13, 5, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0120",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 11, 17, 13, 11] = List.count 99 [11, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0121",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 5, 13, 5, 13, 11, 7, 11, 11] = List.count 99 [5, 11, 13, 5, 11, 7, 11, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0124",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 17, 11, 17, 13, 17, 13] = List.count 99 [13, 17, 17, 11, 17, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0125",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [2, 7, 13, 13, 2] = List.count 99 [2, 13, 2, 7, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0128",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 11, 13, 17] = List.count 99 [13, 11, 11, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0129",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 2, 11, 7, 11, 5, 11, 11, 7] = List.count 99 [7, 5, 11, 11, 11, 7, 7, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0132",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 13, 17, 13, 13, 13, 13, 11] = List.count 99 [13, 11, 17, 17, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0133",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 11, 5, 2] = List.count 99 [5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0136",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 17, 13, 11, 11, 11, 17] = List.count 99 [11, 11, 17, 11, 13, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0137",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 2, 11, 11] = List.count 99 [2, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0140",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 13, 13, 13] = List.count 99 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0141",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 13, 5, 5] = List.count 99 [5, 13, 5, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0144",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 13, 11, 13, 13, 13] = List.count 99 [11, 13, 13, 13, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0145",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 2, 2, 13, 11, 13, 13, 11] = List.count 99 [13, 13, 13, 11, 11, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0148",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 11, 11, 11, 11] = List.count 99 [11, 11, 13, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0149",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 2, 2, 13] = List.count 99 [13, 2, 2, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0152",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 17, 11] = List.count 99 [17, 17, 11, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0153",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 5, 2, 7, 13, 11, 2, 7] = List.count 99 [2, 2, 7, 7, 5, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0156",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 11, 17, 17, 11] = List.count 99 [17, 11, 17, 11, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0157",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 5, 5, 5, 13, 5] = List.count 99 [5, 5, 13, 5, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0160",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 11, 11, 11, 17] = List.count 99 [11, 11, 11, 11, 17, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0161",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 2, 7, 2, 7, 11, 5] = List.count 99 [7, 11, 7, 5, 2, 5, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0164",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 13, 13, 13] = List.count 99 [13, 13, 13, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0165",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 11, 11, 11, 13, 11] = List.count 99 [11, 11, 11, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0168",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 17, 11, 17] = List.count 99 [17, 17, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0169",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 7, 2, 7, 5, 7, 2, 7] = List.count 99 [7, 7, 2, 2, 7, 5, 7, 7]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0172",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 11, 13, 17, 11] = List.count 99 [17, 17, 13, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0173",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 2, 2, 2, 2, 13, 2] = List.count 99 [2, 2, 2, 13, 2, 11, 2]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0176",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 13, 17] = List.count 99 [13, 13, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0177",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 13, 13, 11] = List.count 99 [13, 7, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0180",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 17, 11, 13] = List.count 99 [13, 17, 11, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0181",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [5, 7, 7, 13, 11, 13, 11, 7] = List.count 99 [13, 7, 7, 7, 13, 5, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0184",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 13, 11] = List.count 99 [11, 13, 11, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0185",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 13, 5, 13, 13, 13, 5, 7] = List.count 99 [7, 13, 13, 13, 5, 5, 13, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0188",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 17, 13, 17, 17] = List.count 99 [17, 17, 17, 17, 13]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0189",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [7, 11, 2, 11, 2] = List.count 99 [2, 7, 2, 11, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0192",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 11, 13, 17, 13, 11] = List.count 99 [13, 13, 11, 11, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0193",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [11, 13, 13, 11] = List.count 99 [13, 11, 13, 11]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0196",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [17, 13, 13, 17, 11, 13, 17] = List.count 99 [13, 11, 13, 13, 17, 17, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0197",
+      "family": "perm_duplicates",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 5, 5, 11, 5, 2, 11, 11] = List.count 99 [5, 11, 11, 13, 5, 2, 11, 5]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    },
+    {
+      "group_id": "G0200",
+      "family": "target_absent",
+      "target": 99,
+      "mode": "independent_arbitrary_target_count",
+      "proposition": "List.count 99 [13, 17, 13, 13, 13, 17, 17] = List.count 99 [13, 13, 17, 17, 13, 13, 17]",
+      "verified": true,
+      "root_proof": "of_decide_eq_true (id (Eq.refl true))"
+    }
+  ]
+}

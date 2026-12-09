@@ -1,0 +1,23 @@
+{
+  "schema": "rearrange-lab/deep-verification/1",
+  "created_at": "2026-12-09T23:36:32Z",
+  "lean_cli": {
+    "guarantee": {
+      "path": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76744\\lean\\RearrangeGuarantee.lean",
+      "ok": true,
+      "output_tail": ""
+    },
+    "generated_batch": {
+      "path": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76744\\rearrange_output\\GeneratedBatch.lean",
+      "ok": true,
+      "output_tail": ""
+    }
+  },
+  "pantograph_frontend": {
+    "unit_count": 2924,
+    "error_count": 0,
+    "errors": []
+  },
+  "ok": true,
+  "elapsed_s": 19.253
+}

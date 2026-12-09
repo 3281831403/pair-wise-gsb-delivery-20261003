@@ -1,0 +1,440 @@
+{
+  "generated_at": "2026-12-09T23:37:49Z",
+  "queries": [
+    {
+      "query_id": "SET-DEMO-EQUAL-2-5",
+      "source_group_id": null,
+      "input_set_a": [
+        2,
+        5
+      ],
+      "input_set_b": [
+        2,
+        5
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          5
+        ],
+        "set_b": [
+          2,
+          5
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-DEMO-DIFFER-2-5-3",
+      "source_group_id": null,
+      "input_set_a": [
+        2,
+        5
+      ],
+      "input_set_b": [
+        2,
+        3
+      ],
+      "diagnosis": {
+        "status": "rejected",
+        "code": "SET_MISMATCH_SUFFICIENT",
+        "conclusion": "The value sets differ. Every positional rearrangement preserves membership, so the lists cannot be rearrangements.",
+        "set_a": [
+          2,
+          5
+        ],
+        "set_b": [
+          2,
+          3
+        ],
+        "witness": null,
+        "required_information": []
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0001",
+      "source_group_id": "G0001",
+      "input_set_a": [
+        2,
+        5
+      ],
+      "input_set_b": [
+        2,
+        5
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          5
+        ],
+        "set_b": [
+          2,
+          5
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0004",
+      "source_group_id": "G0004",
+      "input_set_a": [
+        2,
+        5
+      ],
+      "input_set_b": [
+        2,
+        5
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          5
+        ],
+        "set_b": [
+          2,
+          5
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0008",
+      "source_group_id": "G0008",
+      "input_set_a": [
+        2,
+        5,
+        7
+      ],
+      "input_set_b": [
+        2,
+        5,
+        7
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          5,
+          7
+        ],
+        "set_b": [
+          2,
+          5,
+          7
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0010",
+      "source_group_id": "G0010",
+      "input_set_a": [
+        5,
+        7
+      ],
+      "input_set_b": [
+        5,
+        7
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          5,
+          7
+        ],
+        "set_b": [
+          5,
+          7
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0014",
+      "source_group_id": "G0014",
+      "input_set_a": [
+        2,
+        5,
+        11
+      ],
+      "input_set_b": [
+        2,
+        5,
+        11
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          5,
+          11
+        ],
+        "set_b": [
+          2,
+          5,
+          11
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0018",
+      "source_group_id": "G0018",
+      "input_set_a": [
+        5,
+        7,
+        11
+      ],
+      "input_set_b": [
+        5,
+        7,
+        11
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          5,
+          7,
+          11
+        ],
+        "set_b": [
+          5,
+          7,
+          11
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    },
+    {
+      "query_id": "SET-ONLY-G0022",
+      "source_group_id": "G0022",
+      "input_set_a": [
+        2,
+        7,
+        11
+      ],
+      "input_set_b": [
+        2,
+        7,
+        11
+      ],
+      "diagnosis": {
+        "status": "incomplete",
+        "code": "SET_ONLY_EQUAL_INSUFFICIENT",
+        "conclusion": "The value sets are equal, but value-set information does not determine duplicate multiplicities. The rearrangement step cannot be decided from this input alone.",
+        "set_a": [
+          2,
+          7,
+          11
+        ],
+        "set_b": [
+          2,
+          7,
+          11
+        ],
+        "witness": {
+          "value_set": [
+            2,
+            5
+          ],
+          "list_a": [
+            2,
+            5
+          ],
+          "list_b": [
+            2,
+            5,
+            5
+          ],
+          "multiplicity_at_5": {
+            "list_a": 1,
+            "list_b": 2
+          },
+          "result": "not a rearrangement"
+        },
+        "required_information": [
+          "the full lists (order irrelevant to the check)",
+          "or a per-value multiplicity/count map for both lists"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+Rearrange pure-check batch report
+created_at: 2026-12-09T23:37:52Z
+batch_size: 24
+counts: normal=11 rejected=12 failures=1 set_only_incomplete=8
+total_seconds: 2.6053 (limit 12.0, within=True)
+archive_bytes: 15870
+
+group_id  class     kind                              detail
+------------------------------------------------------------------------------
+G0001  rejected multiplicity_mismatch_same_set    [2,5] vs [2,5,5]: same value set {2,5}, 
+G0002  ERROR     -                                 injected inability to complete instance 
+G0003  normal   permutation                       four copies of 2 and 5 in both lists, di
+G0004  rejected multiplicity_mismatch_same_set    Reuses local names left/right and values
+G0005  normal   permutation                       Reuses local names left/right and values
+G0006  normal   permutation                       Lists use 11/13/17 with a duplicated 13;
+G0007  rejected value_set_mismatch                Value sets {2,5} and {2,3} differ; B als
+G0008  rejected multiplicity_mismatch_same_set    Same set {2,5,7}; count of 5 changes fro
+G0009  normal   permutation                       Right list is a position permutation pre
+G0010  rejected multiplicity_mismatch_same_set    Same value set; one duplicate occurrence
+G0011  rejected value_set_mismatch                The two value sets differ, so rearrangem
+G0012  normal   permutation                       Lists use 11/13/17; probe targets 2, 5, 
+G0013  normal   permutation                       Right list is a position permutation pre
+G0014  rejected multiplicity_mismatch_same_set    Same value set; one duplicate occurrence
+G0015  rejected value_set_mismatch                The two value sets differ, so rearrangem
+G0016  normal   permutation                       Lists use 11/13/17; probe targets 2, 5, 
+G0017  normal   permutation                       Right list is a position permutation pre
+G0018  rejected multiplicity_mismatch_same_set    Same value set; one duplicate occurrence
+G0019  rejected value_set_mismatch                The two value sets differ, so rearrangem
+G0020  normal   permutation                       Lists use 11/13/17; probe targets 2, 5, 
+G0021  normal   permutation                       Right list is a position permutation pre
+G0022  rejected multiplicity_mismatch_same_set    Same value set; one duplicate occurrence
+G0023  rejected value_set_mismatch                The two value sets differ, so rearrangem
+G0024  normal   permutation                       Lists use 11/13/17; probe targets 2, 5, 

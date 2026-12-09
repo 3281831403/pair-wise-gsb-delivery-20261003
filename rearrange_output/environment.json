@@ -1,0 +1,15 @@
+{
+  "python": "3.12.14",
+  "python_executable": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76744\\.venv\\Scripts\\python.exe",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "lean": "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.EXE",
+  "gsb_environment": {
+    "python": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76744\\.venv\\Scripts\\python.exe",
+    "toolchain_root": "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools",
+    "repo_package": "pantograph",
+    "compiled_pantograph_repl": "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\pantograph-source\\.lake\\build\\bin\\repl.exe",
+    "lean_toolchain_version": "4.33.1"
+  },
+  "lean_version": "Lean (version 4.33.1, x86_64-w64-windows-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)",
+  "pantograph_repl_version": "0.3.19"
+}
