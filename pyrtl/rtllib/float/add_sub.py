@@ -1,4 +1,9 @@
 import pyrtl
+from pyrtl.rtllib.float.fma import (
+    _float_base_class,
+    _fma_from_product,
+    add_is_fma_shape,
+)
 from pyrtl.rtllib.float.types import FloatType, RoundingMode
 from pyrtl.rtllib.float.utils import (
     _RawResult,
@@ -88,7 +93,16 @@ def add(
     if rounding_mode is None:
         rounding_mode = get_default_rounding_mode()
 
-    if type(operand_a) is not type(operand_b):
+    product, addend = add_is_fma_shape(operand_a, operand_b)
+    if product is not None:
+        return _fma_from_product(
+            product,
+            addend,
+            result_type=_float_base_class(addend),
+            rounding_mode=rounding_mode,
+        )
+
+    if _float_base_class(operand_a) is not _float_base_class(operand_b):
         msg = (
             f"Different operand types ({type(operand_a)}, {type(operand_b)}) are not "
             "supported."

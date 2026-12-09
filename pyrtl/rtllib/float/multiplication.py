@@ -7,6 +7,11 @@
 # This module currently needs to be named to run its `doctest`s.
 
 import pyrtl
+from pyrtl.rtllib.float.fma import (
+    _ProductTag,
+    _float_base_class,
+    fma,
+)
 from pyrtl.rtllib.float.types import FloatType, RoundingMode
 from pyrtl.rtllib.float.utils import (
     _RawResult,
@@ -21,12 +26,17 @@ from pyrtl.rtllib.float.utils import (
 
 
 def mult(
-    operand_a: FloatType, operand_b: FloatType, rounding_mode: RoundingMode = None
+    operand_a: FloatType,
+    operand_b: FloatType,
+    operand_c: FloatType = None,
+    rounding_mode: RoundingMode = None,
+    result_type=None,
+    **kwargs,
 ) -> FloatType:
     """Performs floating point multiplication.
 
-    The two operands must share the same ``Float`` type. Multiplying different floating
-    point types is not supported.
+    On the ordinary product path, the two operands must share the same ``Float`` type.
+    Mixed formats are supported by the fused path described below.
 
     Denormalized numbers are not supported. Denormalized numbers will be flushed to
     zero.
@@ -80,10 +90,70 @@ def mult(
     :param rounding_mode: Rounding mode, defaults to :attr:`~.RoundingMode.RNE`. The
         default can be changed with :func:`.set_default_rounding_mode`.
 
-    :return: The product, as an instance of the operand ``Float`` type.
+    If ``operand_c`` (or ``addend=``) is supplied, this performs the fused multiply-add
+    ``operand_a * operand_b + operand_c`` and returns that result.  Mixed operand
+    formats are supported on the fused path, and ``result_type`` selects its output
+    format.
+
+    :return: The product or fused multiply-add result.
     """
+    addend = kwargs.pop("addend", None)
+    if kwargs:
+        unexpected = next(iter(kwargs))
+        msg = f"mult() got an unexpected keyword argument {unexpected!r}"
+        raise pyrtl.PyrtlError(msg)
+    if addend is not None:
+        if operand_c is not None:
+            msg = "mult() received both operand_c and addend="
+            raise pyrtl.PyrtlError(msg)
+        operand_c = addend
+    # The historical third positional argument was the rounding mode.
+    if isinstance(operand_c, (RoundingMode, pyrtl.WireVector)):
+        if isinstance(operand_c, pyrtl.WireVector) and operand_c.bitwidth != 1:
+            operand_c = None
+        else:
+            if rounding_mode is not None:
+                msg = "mult() received more than one rounding mode"
+                raise pyrtl.PyrtlError(msg)
+            rounding_mode = operand_c
+            operand_c = None
+
     if rounding_mode is None:
         rounding_mode = get_default_rounding_mode()
+
+    if operand_c is not None:
+        selected_type = (
+            result_type
+            if result_type is not None
+            else _float_base_class(operand_c)
+        )
+        return fma(
+            operand_a,
+            operand_b,
+            operand_c,
+            result_type=selected_type,
+            rounding_mode=rounding_mode,
+        )
+
+    same_type = _float_base_class(operand_a) is _float_base_class(operand_b)
+    dynamic_rounding = isinstance(rounding_mode, pyrtl.WireVector)
+    if result_type is not None or dynamic_rounding:
+        selected_type = (
+            result_type
+            if result_type is not None
+            else _float_base_class(operand_a)
+        )
+        if isinstance(selected_type, type):
+            zero = selected_type(sign=0, exponent=0, mantissa=0)
+        else:
+            zero = type(selected_type)(sign=0, exponent=0, mantissa=0)
+        return fma(
+            operand_a,
+            operand_b,
+            zero,
+            result_type=selected_type,
+            rounding_mode=rounding_mode,
+        )
 
     if type(operand_a) is not type(operand_b):
         msg = (
@@ -97,8 +167,28 @@ def mult(
 
     result_sign = operands[0].sign ^ operands[1].sign
 
-    # Compute the product exponent and mantissa.
-    operand_exponent_sums, product_exponent, product_mantissa = _multiply(operands)
+    raw_product_mantissa = _raw_product_mantissa(operand_a, operand_b)
+    max_exponent_field = (1 << operand_a.exponent.bitwidth) - 1
+    non_normal_operand = (
+        (operand_a.exponent == 0)
+        | (operand_b.exponent == 0)
+        | (operand_a.exponent == max_exponent_field)
+        | (operand_b.exponent == max_exponent_field)
+    )
+    product_mantissa = pyrtl.select(
+        non_normal_operand,
+        pyrtl.Const(
+            1 << (raw_product_mantissa.bitwidth - 2),
+            bitwidth=raw_product_mantissa.bitwidth,
+        ),
+        raw_product_mantissa,
+    )
+
+    # Compute the product exponent and mantissa.  The exact significand product
+    # is shared by the legacy product path and any subsequent fused add.
+    operand_exponent_sums, product_exponent, product_mantissa = _multiply(
+        operands, product_mantissa
+    )
 
     # Normalize the product and perform rounding.
     raw_result, need_to_normalize, exponent_incremented = _normalize_and_round(
@@ -110,7 +200,7 @@ def mult(
     )
     del product_mantissa, product_exponent
 
-    return _handle_special_cases(
+    result = _handle_special_cases(
         operands,
         result_sign,
         raw_result,
@@ -119,10 +209,36 @@ def mult(
         exponent_incremented,
         rounding_mode,
     )
+    result._pyrtl_fma_product = _ProductTag(
+        operand_a=operand_a,
+        operand_b=operand_b,
+        significand=raw_product_mantissa,
+    )
+    return result
+
+
+def _raw_product_mantissa(
+    operand_a: FloatType, operand_b: FloatType
+) -> pyrtl.WireVector:
+    """Return the exact product of the operand significands."""
+    significands = tuple(
+        pyrtl.concat(
+            pyrtl.select(
+                operand.exponent == 0,
+                pyrtl.Const(0, bitwidth=1),
+                pyrtl.Const(1, bitwidth=1),
+            ),
+            operand.mantissa,
+        )
+        for operand in (operand_a, operand_b)
+    )
+    width = len(significands[0]) + len(significands[1])
+    return (significands[0] * significands[1])[:width]
 
 
 def _multiply(
     operands: tuple,
+    product_mantissa: pyrtl.WireVector = None,
 ) -> tuple[pyrtl.WireVector, pyrtl.WireVector, pyrtl.WireVector]:
     """Computes the sum of operand exponents, the product exponent, and the raw product
     mantissa.
@@ -141,11 +257,13 @@ def _multiply(
     exponent_bias = 2 ** (operands[0].exponent.bitwidth - 1) - 1
     product_exponent = operand_exponent_sums - pyrtl.Const(exponent_bias)
 
-    # Extract the mantissa of both operands and add the implicit leading 1.
-    mantissas = tuple(
-        pyrtl.concat(pyrtl.Const(1), operand.mantissa) for operand in operands
-    )
-    product_mantissa = mantissas[0] * mantissas[1]
+    if product_mantissa is None:
+        # Extract the mantissa of both operands and add the implicit leading 1.
+        mantissas = tuple(
+            pyrtl.concat(pyrtl.Const(1), operand.mantissa)
+            for operand in operands
+        )
+        product_mantissa = mantissas[0] * mantissas[1]
 
     return operand_exponent_sums, product_exponent, product_mantissa
 
