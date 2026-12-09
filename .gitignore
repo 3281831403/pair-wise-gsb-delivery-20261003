@@ -1,6 +1,7 @@
 .venv/
 /workspace/
 /test/workspace
+/test/workspace_rule_resolver
 __pycache__/
 .mypy_cache/
 tmp/
