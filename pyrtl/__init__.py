@@ -88,6 +88,19 @@ from .corecircuits import (
 # memory blocks
 from .memory import MemBlock, RomBlock
 
+# sparse versioned read-only tables
+from .rtllib.sparse_rom import (
+    SparseCell,
+    SparseEntry,
+    SparseLayer,
+    SparseRange,
+    SparseReadout,
+    SparseRom,
+    SparseVersionedRom,
+    output_readout,
+    sparse_versioned_rom,
+)
+
 # conditional updates
 from .conditional import conditional_assignment, otherwise, currently_under_condition
 
@@ -228,6 +241,15 @@ __all__ = [
     # memory
     "MemBlock",
     "RomBlock",
+    "SparseCell",
+    "SparseEntry",
+    "SparseLayer",
+    "SparseRange",
+    "SparseReadout",
+    "SparseRom",
+    "SparseVersionedRom",
+    "sparse_versioned_rom",
+    "output_readout",
     # conditional
     "conditional_assignment",
     "otherwise",

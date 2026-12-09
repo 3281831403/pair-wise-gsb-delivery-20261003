@@ -51,6 +51,13 @@ Pseudo-Random Numbers
 .. automodule:: pyrtl.rtllib.prngs
    :members:
 
+Sparse Versioned ROM
+--------------------
+
+.. automodule:: pyrtl.rtllib.sparse_rom
+   :members:
+   :special-members: __init__
+
 AES-128
 -------
 
