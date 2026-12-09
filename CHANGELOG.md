@@ -2,7 +2,21 @@
 
 ## <0.11.0.1>.dev0
 
-- *Replace this line with new entries*
+- Added `pygdbmi.managed_gdb.ManagedGdb`, a thread-safe GDB session with a
+  background event pump. It routes MI commands by token, caches every
+  `*stopped` notification as an immutable `pygdbmi.stop.StopPoint` (so a stop
+  is never reported twice), and supports interruptible waits that attribute
+  each stop to a natural event, a confirmed interrupt, or an unresolvable race
+- Added `ManagedGdb.wait_for_stop`, `interrupt_and_wait` and
+  `resume_and_wait`, returning a `pygdbmi.stop.WaitOutcome` that distinguishes
+  a natural stop from an interrupt and reports `UNCERTAIN` when GDB's stream
+  alone cannot attribute the stop
+- Added `ManagedGdb.get_stop` and `current_state` to read the real stop
+  location (file, line, function, thread) and the cached target state without
+  talking to GDB, so a status query still works immediately after a timed-out
+  wait or while the target is running
+- The reader blocks on the GDB pipe when idle instead of polling, so an idle
+  session does not consume a CPU core
 
 ## 0.11.0.0
 
