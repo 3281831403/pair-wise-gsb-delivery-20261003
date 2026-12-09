@@ -138,9 +138,11 @@ The width of the CS pad (`cs_n`) sets the number of chip selects; the crossbar, 
 CS control take that width. The MMAP drives the lines set in `mmap_cs_mask`, the first one by
 default. The master drives the lines set in its chip select register.
 
-With several lines, CS control skips the delay when the new command selects another line than
-the previous one: only the same chip needs its minimum CS high time. The MMAP reads one chip, the
-one its module describes; the master reaches the others.
+With several lines, CS control tracks the minimum CS high time of each line independently. A
+line that was not selected is ready immediately, so a command that only selects unused lines
+does not inherit the delay of the previous chip. A command that selects several lines starts
+them together, once every selected line has observed its own delay. The MMAP reads one chip,
+the one its module describes; the master reaches the others.
 
 ## The LiteSPI wrapper {#arch-litespi}
 
