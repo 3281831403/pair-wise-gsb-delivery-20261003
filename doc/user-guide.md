@@ -65,6 +65,64 @@ serves at least these purposes:
     `elftools` to produce such output.
 3.  It\'s being used in the testing of `elftools`.
 
+### Call-trace run reports
+
+`elftools.trace_report` and `scripts/trace_report.py` provide an offline,
+evidence-preserving report for repeated QEMU/ELF replay records.  They do not
+replace `readelf.py` or the address-decoding example; the existing static ELF
+and DWARF query APIs remain available.
+
+A diagnostic round is one JSON Lines file.  The first line is a run header and
+each later call is a separate event:
+
+```json
+{"type":"run","schema":"elf-call-trace","schema_version":1,"run_id":"replay-alpha","image":"measurement.elf","record_limit_bytes":1048576}
+{"type":"call","run_id":"replay-alpha","sequence":1,"callee_address":32768,"return_address":32871,"return_value":42,"source_id":"upstream_a"}
+```
+
+`TraceRecorder` writes this format with buffered I/O and no ELF parsing on the
+observation path.  Each run has a hard `1 MiB` diagnostic budget; once the
+budget is exhausted, the recorder writes a limit marker and drops later events
+instead of growing the file without bound.  Distinct events with the same
+callee address and return value remain distinct occurrences because identity
+is the run id plus file/sequence order, not a deduplicated payload key.
+
+Build a text or JSON report from one or more rounds:
+
+``` text
+python scripts/trace_report.py report replay-alpha.jsonl replay-beta.jsonl \
+    --elf measurement.elf --candidates candidates.json --format text
+python scripts/trace_report.py report replay-*.jsonl --elf measurement.elf \
+    --format json --output run-report.json
+python scripts/trace_report.py query 0x80002008 --elf measurement.elf
+python scripts/trace_report.py check replay-alpha.jsonl replay-beta.jsonl
+```
+
+A candidate file contains statically known upstream call sites, for example:
+
+```json
+{"candidates":[
+  {"candidate_id":"upstream_a","source_file":"measurement.c","source_line":42,"return_address":"0x80002008"},
+  {"candidate_id":"upstream_b","source_file":"measurement.c","source_line":57,"return_address":"0x80002044"}
+]}
+```
+
+The report preserves each `run_id` and its own capture order.  A call is marked
+confirmed only when a runtime source id or an exact resolved image location
+uniquely matches a candidate.  If one address matches several candidates, the
+result is ambiguous; if the records only show that two candidates exist in a
+file, neither candidate is reported as having occurred.  Exact return addresses
+and symbol offsets caused by optimization are retained.  When DWARF line data is
+missing, the location is explicitly reported at `symbol` or `address`
+precision instead of being presented as a source line.
+
+The observation path records only shared-routine boundaries and performs compact
+serialization plus buffered writes; it does not parse ELF or DWARF while the
+replay is running.  Image resolution and report rendering happen offline.  For
+the two-times runtime budget, compare matched QEMU replays with and without the
+recorder around the same workload; the one MiB per-run cap also prevents
+diagnostic output from becoming unbounded.
+
 ## Detailed usage
 
 ### Basic concepts
