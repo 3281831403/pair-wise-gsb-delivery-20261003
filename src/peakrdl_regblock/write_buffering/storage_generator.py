@@ -36,3 +36,6 @@ class WBufStorageStructGenerator(RDLStructGenerator):
         trigger = node.get_property('wbuffer_trigger')
         if isinstance(trigger, RegNode) and trigger == node:
             self.add_member("trigger_q")
+            n_subwords = node.get_property('regwidth') // node.get_property('accesswidth')
+            if n_subwords > 1:
+                self.add_member("group_segments", n_subwords)

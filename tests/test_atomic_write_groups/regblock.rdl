@@ -1,0 +1,56 @@
+addrmap top {
+    default regwidth = 16;
+    default accesswidth = 16;
+    default sw = rw;
+    default hw = r;
+
+    reg {
+        regwidth = 64;
+        accesswidth = 16;
+        buffer_writes = true;
+
+        field {} cfg[63:0] = 64'hA5A5_5A5A_C3C3_3C3C;
+    } cfg64;
+
+    reg {
+        regwidth = 64;
+        accesswidth = 16;
+        buffer_writes = true;
+
+        field {} lo[31:0] = 32'h1111_2222;
+        field {} hi[63:32] = 32'h3333_4444;
+    } fields64;
+
+    reg {
+        regwidth = 64;
+        accesswidth = 16;
+        buffer_writes = true;
+
+        field {} value[63:0] = 64'h0101_0101_0202_0202;
+    } group_a;
+
+    reg {
+        regwidth = 64;
+        accesswidth = 16;
+        buffer_writes = true;
+
+        field {} value[63:0] = 64'h0303_0303_0404_0404;
+    } group_b;
+
+    reg {
+        regwidth = 16;
+
+        field {
+            sw = r;
+            hw = na;
+            counter;
+        } commit_count[7:0] = 0;
+
+        field {
+            sw = rw;
+            hw = r;
+        } reserved[15:8] = 0;
+    } event_reg;
+
+    event_reg.commit_count->incr = cfg64.cfg->swmod;
+};

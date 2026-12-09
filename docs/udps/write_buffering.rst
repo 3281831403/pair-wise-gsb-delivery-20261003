@@ -45,8 +45,10 @@ enabled by compiling the following file along with your design:
         storage element unique to the register.
     *   The software write operation is committed to the register once triggered
         to do so.
-    *   Unless specified otherwise, the buffer trigger occurs when the highest
-        address of the buffered register is written.
+    *   Unless another trigger is specified, a wide register's default group
+        completes after every software-addressable subword has received a
+        write. Subword writes may arrive in any order and repeated writes merge
+        according to their write strobes.
 
 .. describe:: wbuffer_trigger
 
@@ -97,6 +99,23 @@ the register's storage element is not updated until both sub-words are written.
 Upon writing the 2nd sub-word (the higher byte address), the write data for both
 write cycles are committed to the register's storage element together on the
 same clock cycle. The register is updated atomically.
+
+Out-of-Order Segments
+^^^^^^^^^^^^^^^^^^^^^
+
+The default self-triggered group does not require the highest-address subword
+to arrive last. The generated logic records which subword positions have been
+staged and commits the merged group when all positions are present. Each
+transaction's write strobes determine which bits are valid: repeated writes
+replace selected bits, unselected bits retain the previously staged value, and
+field storage changes only when the group commits.
+
+A narrow write to the highest-address subword that enables only part of that
+subword is treated as an intentional local update when no other segment of the
+same group is pending. It commits with the normal buffered-register latency and
+merges its selected bytes into the current register value while preserving all
+other bytes. Full-width subword writes remain in the multi-segment group until
+all required subword positions have arrived.
 
 .. code-block:: systemrdl
     :emphasize-lines: 4

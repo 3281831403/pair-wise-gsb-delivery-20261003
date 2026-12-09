@@ -33,7 +33,7 @@ class WBufLogicGenerator(RDLForLoopGenerator):
         regwidth = node.get_property('regwidth')
         accesswidth = node.get_property('accesswidth')
         strb_prefix = self.exp.dereferencer.get_access_strobe(node, reduce_substrobes=False)
-        Segment = namedtuple("Segment", ["strobe", "bslice"])
+        Segment = namedtuple("Segment", ["strobe", "bslice", "biten", "index"])
         segments = []
         if accesswidth < regwidth:
             n_subwords = regwidth // accesswidth
@@ -41,11 +41,13 @@ class WBufLogicGenerator(RDLForLoopGenerator):
                 strobe = strb_prefix + f"[{i}]"
                 if node.is_msb0_order:
                     bslice = f"[{regwidth - (accesswidth * i) - 1}: {regwidth - (accesswidth * (i+1))}]"
+                    biten = "decoded_wr_biten_bswap"
                 else:
                     bslice = f"[{(accesswidth * (i + 1)) - 1}:{accesswidth * i}]"
-                segments.append(Segment(strobe, bslice))
+                    biten = "decoded_wr_biten"
+                segments.append(Segment(strobe, bslice, biten, i))
         else:
-            segments.append(Segment(strb_prefix, ""))
+            segments.append(Segment(strb_prefix, "", "decoded_wr_biten", 0))
 
         trigger = node.get_property('wbuffer_trigger')
         is_own_trigger = (isinstance(trigger, RegNode) and trigger == node)
@@ -59,5 +61,8 @@ class WBufLogicGenerator(RDLForLoopGenerator):
             'get_resetsignal': self.exp.dereferencer.get_resetsignal,
             'get_always_ff_event': self.exp.dereferencer.get_always_ff_event,
             'is_own_trigger': is_own_trigger,
+            'n_segments': len(segments),
+            'coverage_group': is_own_trigger and len(segments) > 1,
+            'highest_segment_mask': 1 << (len(segments) - 1),
         }
         self.add_content(self.template.render(context))
