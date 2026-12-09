@@ -1,0 +1,6 @@
+{"version": "1.2.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "«measurement-records»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

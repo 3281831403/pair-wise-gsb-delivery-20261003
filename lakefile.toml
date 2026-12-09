@@ -1,0 +1,4 @@
+name = "measurement-records"
+
+[[lean_lib]]
+name = "Exercise"
