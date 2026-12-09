@@ -14,6 +14,7 @@ test/*
 !test/*.py
 !test/cpp
 !test/cpp/
+!test/cpp/*.sh
 !test/issues/*.py
 !test/issues/data_3960/VisIt_volume
 *.egg-info
@@ -21,3 +22,7 @@ test/*
 
 # Generated MPI build configuration
 /mfem/_par/mpi-runtime.json
+
+# Local guest-VM development helper and transient archives
+/tools_guest.py
+/tmp_*.tar.gz

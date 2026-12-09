@@ -194,9 +194,9 @@ class SIntegrationRule(mfem.PyIntegrationRule):
 
     def SetElement(self, Element):
         if self.dim == 1:
-            intp = IntPoint(0)
+            intp = self.IntPoint(0)
             intp.x = self.Weights[0, Element]
-            intp.weight = Weights[1, Element]
+            intp.weight = self.Weights[1, Element]
         else:
             for ip in range(self.GetNPoints()):
                 intp = self.IntPoint(ip)
