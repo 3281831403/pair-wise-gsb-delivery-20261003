@@ -1,0 +1,10 @@
+# Compiled Coq artifacts
+*.vo
+*.vos
+*.vok
+*.glob
+*.aux
+
+# Checker scratch work and generated reports
+.candidates-work/
+*_report.json
