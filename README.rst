@@ -684,6 +684,30 @@ From Python, set ``alectryon.docutils.CACHE_DIRECTORY`` to enable caching.  For 
 
 See `<recipes/caching.v>`__ for an example.
 
+Class matches vs. value equality
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A cache lookup never confuses "belongs to the same class" with "has the same
+underlying value".  Each chunk is matched independently and the result is one
+of four states:
+
+1. ``exact``: the chunk matches a recorded value exactly, so its cached
+   annotation is reused.
+2. ``same_class``: a recorded value shares the chunk's class but differs in
+   value.  The class is preserved, but the annotation is recomputed: a class
+   match alone is never served as an answer that depended on the original value.
+3. ``inconclusive``: the chunk's class is known but no representative was
+   recorded, so neither equality nor class reuse can be concluded.
+4. ``unsatisfiable``: the active classification rule assigns no class to the
+   chunk, making its premise unsatisfiable (distinct from a real counterexample).
+
+Non-exact chunks never discard the exact conclusions recorded for the others,
+which remain available in their original order.  Choose a section's rule with
+``--cache-classifier`` (``identity`` by default; ``parity`` groups integer
+chunks by parity).  Each source file records the rule it was written with, and
+changing the rule invalidates that file's value-level conclusions without
+affecting other sections or their caches.
+
 Prettification
 --------------
 

@@ -76,16 +76,21 @@ def markup_to_code(rst, fpath, point, marker, frontend, backend):
     return _catch_parsing_errors(fpath, markup2code_marked, markup, rst, point, marker)
 
 def annotate_snippets(snippets, fpath, cache_directory, cache_compression,
-                      driver_configs, exit_code):
+                      cache_classifier, driver_configs, exit_code):
+    from .json import classifier_by_name
+    classifier = classifier_by_name(cache_classifier)
     annotated = driver_configs.annotate(snippets, fpath, cache_directory,
-                                        cache_compression)
+                                        cache_compression, classifier)
     exit_code.val = int(exit_code.val or driver_configs.observer.exit_code >= 3)
     return annotated
 
 def annotate_chunks(chunks, fpath, cache_directory, cache_compression,
-                    driver_configs, input_language, exit_code):
+                    cache_classifier, driver_configs, input_language, exit_code):
+    from .json import classifier_by_name
+    classifier = classifier_by_name(cache_classifier)
     annotated = driver_configs.annotate_chunks(
-        chunks, input_language, fpath, cache_directory, cache_compression)
+        chunks, input_language, fpath, cache_directory, cache_compression,
+        classifier)
     exit_code.val = int(exit_code.val or driver_configs.observer.exit_code >= 3)
     return annotated
 
@@ -106,6 +111,7 @@ def register_docutils(v, ctx):
     docutils.AlectryonTransform.DRIVER_CONFIGS = ctx["driver_configs"]
     docutils.CACHE_DIRECTORY = ctx["cache_directory"]
     docutils.CACHE_COMPRESSION = ctx["cache_compression"]
+    docutils.CACHE_CLASSIFIER = ctx["cache_classifier"]
     docutils.HTML_MINIFICATION = ctx["html_minification"]
     docutils.LONG_LINE_THRESHOLD = ctx["long_line_threshold"]
     docutils.setup(ctx["input_language"] or "coq")
@@ -1145,6 +1151,12 @@ and produce reStructuredText, HTML, LaTeX, or JSON output.""",
                            default=None, const="xz",
                            choices=CACHE_COMPRESSION_CHOICES,
                            help=CACHE_COMPRESSION_HELP)
+
+    CACHE_CLASSIFIER_HELP = ("Classification rule used to tell same-class "
+                             "matches from value-equality hits.")
+    cache_out.add_argument("--cache-classifier", default="identity",
+                           choices=("identity", "parity"),
+                           help=CACHE_CLASSIFIER_HELP)
 
     html_out = parser.add_argument_group("HTML output configuration")
 

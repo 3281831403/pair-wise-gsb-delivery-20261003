@@ -139,6 +139,10 @@ CACHE_COMPRESSION = None
 """Which compression to use for cache files.
 See the documentation of --cache-compression."""
 
+CACHE_CLASSIFIER = "identity"
+"""Name of the classification rule used to separate same-class cache matches
+from value-equality hits.  See the documentation of --cache-classifier."""
+
 HTML_MINIFICATION = False
 """Whether to minify generated HTML files."""
 
@@ -466,9 +470,11 @@ class AlectryonTransform(OneTimeTransform, metaclass=_AlectryonTransformMeta):
         pendings = list(self.document.findall(alectryon_pending))
         snippets = [DocutilsCodeSnippet.of_pending(p) for p in pendings]
         driver_configs = alectryon_state(self.document).config.driver_configs
+        from .json import classifier_by_name
+        classifier = classifier_by_name(CACHE_CLASSIFIER)
         annotated = driver_configs.annotate(
             snippets, self.document['source'] or "-",
-            CACHE_DIRECTORY, CACHE_COMPRESSION)
+            CACHE_DIRECTORY, CACHE_COMPRESSION, classifier)
         for s in annotated:
             self._try(self.replace_node, s.pending, s.contents, s.lang)
 

@@ -49,7 +49,8 @@ class json(unittest.TestCase):
     def cache(chunks, driver, root, docpath, lang, compression):
         from alectryon.json import CacheSet
         with CacheSet(root, docpath, compression) as caches:
-            return caches[lang].update(chunks, driver)
+            annotated, _statuses = caches[lang].update(chunks, driver)
+            return annotated
 
     def test_validation(self):
         from alectryon.vsrocq import VsRocq
@@ -75,6 +76,148 @@ class json(unittest.TestCase):
             with redirected_std() as (out, _):
                 self.cache(chunks, driver, cache_root, docpath, "coq", "xz")
                 self.assertRegex(out.getvalue().strip(), r"\ARecompression requested.*\Z")
+
+class cache_lookups(unittest.TestCase):
+    """Offline tests for the four cache lookup states and section rules."""
+
+    @staticmethod
+    def _driver(docpath):
+        from alectryon.noop import NoOp
+
+        class CountingNoOp(NoOp):
+            calls = 0
+
+            def annotate(self, chunks):
+                type(self).calls += 1
+                return super().annotate(chunks)
+
+        return CountingNoOp(fpath=docpath)
+
+    @staticmethod
+    def _cache_set(root, docpath, classifier):
+        from alectryon.json import CacheSet, IdentityClassifier, ParityClassifier
+        rules = {"identity": IdentityClassifier, "parity": ParityClassifier}
+        return CacheSet(root, docpath, "none", rules[classifier]())
+
+    def test_four_lookup_states(self):
+        from alectryon.json import Cache, LookupStatus, ParityClassifier
+        parity = ParityClassifier()
+        driver = self._driver(Path("t.v"))
+
+        empty = Cache(None, None)
+        # A known parity class with no recorded representative is inconclusive.
+        self.assertIs(
+            empty.lookup("2", driver.metadata, parity).status,
+            LookupStatus.INCONCLUSIVE)
+        # A value with no parity class makes the premise unsatisfiable.
+        self.assertIs(
+            empty.lookup("not-a-number", driver.metadata, parity).status,
+            LookupStatus.UNSATISFIABLE)
+
+        with TemporaryDirectory() as root:
+            root, doc = Path(root), Path(root) / "t.v"
+            driver = self._driver(doc)
+            with self._cache_set(root, doc, "parity") as caches:
+                caches["coq"].update(["2", "4"], driver)
+            with self._cache_set(root, doc, "parity") as caches:
+                cache = caches["coq"]
+                exact = cache.lookup("2", driver.metadata, parity)
+                same_class = cache.lookup("8", driver.metadata, parity)
+            self.assertIs(exact.status, LookupStatus.EXACT)
+            self.assertTrue(exact.reusable)
+            self.assertIs(same_class.status, LookupStatus.SAME_CLASS)
+            self.assertFalse(same_class.reusable)
+
+    def test_same_class_never_reuses_value(self):
+        from alectryon.json import LookupStatus
+        with TemporaryDirectory() as root:
+            root, doc = Path(root), Path(root) / "t.v"
+            driver = self._driver(doc)
+            with self._cache_set(root, doc, "parity") as caches:
+                first, _ = caches["coq"].update(["2"], driver)
+            self.assertEqual(driver.calls, 1)
+            # Same class, different actual number: must recompute, not reuse.
+            with self._cache_set(root, doc, "parity") as caches:
+                second, statuses = caches["coq"].update(["8"], driver)
+            self.assertEqual(driver.calls, 2)
+            self.assertEqual(statuses, [LookupStatus.EXACT])
+            self.assertEqual(second[0][0].contents, "8")
+            self.assertNotEqual(second, first)
+
+    def test_exact_hit_does_not_call_driver(self):
+        from alectryon.json import LookupStatus
+        with TemporaryDirectory() as root:
+            root, doc = Path(root), Path(root) / "t.v"
+            driver = self._driver(doc)
+            with self._cache_set(root, doc, "identity") as caches:
+                caches["coq"].update(["Check 1."], driver)
+            with self._cache_set(root, doc, "identity") as caches:
+                annotated, statuses = caches["coq"].update(["Check 1."], driver)
+            self.assertEqual(driver.calls, 1)
+            self.assertEqual(statuses, [LookupStatus.EXACT])
+            self.assertEqual(annotated[0][0].contents, "Check 1.")
+
+    def test_changing_rule_invalidates_old_conclusions(self):
+        with TemporaryDirectory() as root:
+            root, doc = Path(root), Path(root) / "t.v"
+            driver = self._driver(doc)
+            with self._cache_set(root, doc, "parity") as caches:
+                caches["coq"].update(["2"], driver)
+            self.assertEqual(driver.calls, 1)
+            with redirected_std():
+                with self._cache_set(root, doc, "identity") as caches:
+                    caches["coq"].update(["2"], driver)
+            self.assertEqual(driver.calls, 2)
+
+    def test_sections_keep_independent_value_conclusions(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            doc_a, doc_b = root / "a.v", root / "b.v"
+            driver_a, driver_b = self._driver(doc_a), self._driver(doc_b)
+            with self._cache_set(root, doc_a, "parity") as caches:
+                out_a, _ = caches["coq"].update(["2"], driver_a)
+            with self._cache_set(root, doc_b, "identity") as caches:
+                out_b, _ = caches["coq"].update(["8"], driver_b)
+            # Reopening each document reuses its own record, never the other's.
+            with self._cache_set(root, doc_a, "parity") as caches:
+                again_a, _ = caches["coq"].update(["2"], driver_a)
+            self.assertEqual(driver_a.calls, 1)
+            self.assertEqual(again_a, out_a)
+            self.assertNotEqual(again_a[0][0].contents, out_b[0][0].contents)
+
+    def test_other_entries_remain_in_order(self):
+        from alectryon.json import LookupStatus
+        with TemporaryDirectory() as root:
+            root, doc = Path(root), Path(root) / "t.v"
+            driver = self._driver(doc)
+            with self._cache_set(root, doc, "parity") as caches:
+                caches["coq"].update(["2", "3", "4"], driver)
+            with self._cache_set(root, doc, "parity") as caches:
+                cache = caches["coq"]
+                results = [cache.lookup(v, driver.metadata, cache.classifier)
+                           for v in ("2", "9", "4")]
+            statuses = [r.status for r in results]
+            self.assertEqual(statuses, [LookupStatus.EXACT,
+                                         LookupStatus.SAME_CLASS,
+                                         LookupStatus.EXACT])
+            self.assertTrue(results[0].reusable)
+            self.assertTrue(results[2].reusable)
+
+    def test_v1_and_v2_cache_upgrade(self):
+        import shutil
+        from alectryon.json import FileCacheSet, IdentityClassifier, LookupStatus
+        for fixture in ("cache_v1.v.cache", "cache_v2.v.cache"):
+            with self.subTest(fixture=fixture), TemporaryDirectory() as root:
+                root = Path(root)
+                stem = fixture[:-len(".cache")]
+                doc = root / stem
+                shutil.copy(Path(__file__).parent / fixture, root / fixture)
+                driver = self._driver(doc)
+                identity = IdentityClassifier()
+                with FileCacheSet(root, doc, "none", identity) as caches:
+                    result = caches["coq"].lookup("Check 1.", driver.metadata,
+                                                  identity)
+                self.assertIs(result.status, LookupStatus.EXACT)
 
 class lsp(unittest.TestCase):
     def test_styles(self):

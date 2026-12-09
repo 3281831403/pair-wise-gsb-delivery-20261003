@@ -42,6 +42,7 @@ import textwrap
 if TYPE_CHECKING:
     from typing_extensions import Self
     from .json import BaseCacheSet
+    from .json import Classifier
     from .pygments import Highlighter
     from .transforms import IOAnnots
 
@@ -1059,7 +1060,8 @@ class DriverConfigs:
     def _annotate(self, chunks: list[str], lang: str, fpath: _Path,
                   caches: BaseCacheSet) -> List[List[Fragment]]:
         driver = self.init_driver(lang, fpath)
-        return caches[lang].update(chunks, driver)
+        annotated, _statuses = caches[lang].update(chunks, driver, caches.classifier)
+        return annotated
 
     def _annotate_or_skip(self, key: SnippetKey, group: List[CodeSnippet], fpath: _Path,
                           caches: BaseCacheSet) -> Iterable[CodeSnippet]:
@@ -1072,19 +1074,22 @@ class DriverConfigs:
         return CodeSnippet._update(group, annotated)
 
     def annotate(self, snippets: Iterable[CodeSnippet], fpath: _Path,
-                 cache_directory: Optional[_Path], cache_compression: Optional[str]) -> List[CodeSnippet]:
+                 cache_directory: Optional[_Path], cache_compression: Optional[str],
+                 classifier: Optional[Classifier] = None) -> List[CodeSnippet]:
         from .json import CacheSet
         def _annotate_or_skip(key: SnippetKey, group: List[CodeSnippet]) -> Iterable[CodeSnippet]:
             return self._annotate_or_skip(key, group, fpath, caches)
-        with CacheSet(cache_directory, fpath, cache_compression) as caches:
+        with CacheSet(cache_directory, fpath, cache_compression, classifier) as caches:
             return by_group(snippets, key=CodeSnippet._polyglot_key, fn=_annotate_or_skip)
         assert False # Pacify pyright
 
     def annotate_chunks(self, chunks: list[str], lang: str, fpath: _Path,
                         cache_directory: Optional[_Path],
-                        cache_compression: Optional[str]) -> List[List[Fragment]]:
+                        cache_compression: Optional[str],
+                        classifier: Optional[Classifier] = None
+                        ) -> List[List[Fragment]]:
         from .json import CacheSet
-        with CacheSet(cache_directory, fpath, cache_compression) as caches:
+        with CacheSet(cache_directory, fpath, cache_compression, classifier) as caches:
             return self._annotate(chunks, lang, fpath, caches)
         assert False # Pacify pyright
 
