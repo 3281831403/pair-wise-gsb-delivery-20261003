@@ -2,6 +2,7 @@
 
 from . import (aggregation, amg_core, classical, gallery, krylov, relaxation, util, vis)
 from . import (blackbox, graph, graph_ref, multilevel, strength)
+from . import nonlinear
 
 from .multilevel import coarse_grid_solver, multilevel_solver, MultilevelSolver
 from .classical import ruge_stuben_solver, air_solver
@@ -28,6 +29,7 @@ __all__ = [
     'krylov',
     'multilevel',
     'multilevel_solver',
+    'nonlinear',
     'pairwise_solver',
     'relaxation',
     'rootnode_solver',
