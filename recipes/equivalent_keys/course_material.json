@@ -1,0 +1,155 @@
+{
+  "schema": "gsb.equivalent-keys.report/1",
+  "course_id": "coq-equivalent-keys-course",
+  "rules": {
+    "parity": {
+      "rule_id": "parity",
+      "kind": "parity",
+      "version": "1"
+    },
+    "mod3-same": {
+      "rule_id": "mod3-same",
+      "version": "1",
+      "default_category": "other",
+      "classes": [
+        {
+          "name": "same_class",
+          "match": {
+            "modulo": {
+              "divisor": 3,
+              "remainder": 0
+            }
+          }
+        }
+      ]
+    }
+  },
+  "segments": [
+    {
+      "id": "parity-page",
+      "title": "奇偶分类段",
+      "rule": "parity",
+      "filter_category": "even"
+    },
+    {
+      "id": "mod3-page",
+      "title": "模三同名类别段",
+      "rule": "mod3-same",
+      "filter_category": "same_class"
+    }
+  ],
+  "declarations": [
+    {
+      "id": "pair-4-6-category",
+      "segment_id": "parity-page",
+      "kind": "pair",
+      "left": 4,
+      "right": 6,
+      "claim": "category"
+    },
+    {
+      "id": "pair-4-6-value",
+      "segment_id": "parity-page",
+      "kind": "pair",
+      "left": 4,
+      "right": 6,
+      "claim": "value"
+    },
+    {
+      "id": "candidate-category-to-value-4-6",
+      "segment_id": "parity-page",
+      "kind": "candidate",
+      "premises": [
+        {
+          "kind": "same_category",
+          "left": 4,
+          "right": 6
+        }
+      ],
+      "conclusion": {
+        "kind": "same_value",
+        "left": 4,
+        "right": 6
+      }
+    },
+    {
+      "id": "candidate-category-to-value-4-7",
+      "segment_id": "parity-page",
+      "kind": "candidate",
+      "premises": [
+        {
+          "kind": "same_category",
+          "left": 4,
+          "right": 7
+        }
+      ],
+      "conclusion": {
+        "kind": "same_value",
+        "left": 4,
+        "right": 7
+      }
+    },
+    {
+      "id": "candidate-exact-4-4",
+      "segment_id": "parity-page",
+      "kind": "candidate",
+      "premises": [
+        {
+          "kind": "same_category",
+          "left": 4,
+          "right": 4
+        }
+      ],
+      "conclusion": {
+        "kind": "same_value",
+        "left": 4,
+        "right": 4
+      }
+    },
+    {
+      "id": "filter-even-4-6-versus-4-8",
+      "segment_id": "parity-page",
+      "kind": "filter_replacement",
+      "before": [4, 6, 7, 6],
+      "after": [4, 8, 9, 8],
+      "claim": "replacement"
+    },
+    {
+      "id": "filter-unretained-odd-change",
+      "segment_id": "parity-page",
+      "kind": "filter_replacement",
+      "before": [4, 6, 7, 6],
+      "after": [4, 6, 9, 6],
+      "claim": "replacement"
+    },
+    {
+      "id": "filter-zero-duplicates",
+      "segment_id": "parity-page",
+      "kind": "filter_replacement",
+      "before": [0, 0],
+      "after": [0, 0],
+      "claim": "output"
+    },
+    {
+      "id": "underconstrained-item",
+      "segment_id": "parity-page",
+      "kind": "needs_more_evidence"
+    },
+    {
+      "id": "mod3-4-6-category",
+      "segment_id": "mod3-page",
+      "kind": "pair",
+      "left": 4,
+      "right": 6,
+      "claim": "category"
+    },
+    {
+      "id": "mod3-3-6-category",
+      "segment_id": "mod3-page",
+      "kind": "pair",
+      "left": 3,
+      "right": 6,
+      "claim": "category"
+    }
+  ]
+}
