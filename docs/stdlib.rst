@@ -24,3 +24,4 @@ The Amaranth standard library is separate from the Amaranth language: everything
    stdlib/cdc
    stdlib/fifo
    stdlib/crc
+   stdlib/dither
