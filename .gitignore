@@ -13,6 +13,7 @@ __pycache__
 sandbox*
 .vscode
 *.lock
+tmp/
 
 # Doc build
 site

@@ -134,6 +134,7 @@ nav:
       - Getting Started: user-guide/getting-started.md
       - Basic Usage: user-guide/basic-usage.md
       - Tactic Mode: user-guide/tactic-mode.md
+      - Stepped Exercises: user-guide/stepped-exercises.md
       - Performance & Parallelization: user-guide/performance.md
       - Data Extraction: user-guide/data-extraction.md
       - Setting Lean Options: user-guide/set-options.md
@@ -144,6 +145,7 @@ nav:
       - REPL Configuration: api/config.md
       - Lean Server: api/server.md
       - Server Pool: api/pool.md
+      - Stepped Exercises: api/stepped.md
       - Interface: api/interface.md
       - Projects: api/project.md
       - Session Cache: api/sessioncache.md

@@ -18,6 +18,16 @@ from lean_interact.project import (
 )
 from lean_interact.server import AutoLeanServer, LeanServer
 from lean_interact.sessioncache import PickleSessionCache, ReplaySessionCache
+from lean_interact.stepped import (
+    BatchResult,
+    SteppedExercise,
+    TacticAttempt,
+    TacticOutcome,
+    classify_tactic,
+    run_batch,
+    start_exercise,
+    verify_compilation,
+)
 
 __all__ = [
     "LeanREPLConfig",
@@ -26,6 +36,14 @@ __all__ = [
     "LeanServerPool",
     "PickleSessionCache",
     "ReplaySessionCache",
+    "TacticOutcome",
+    "TacticAttempt",
+    "SteppedExercise",
+    "BatchResult",
+    "classify_tactic",
+    "start_exercise",
+    "verify_compilation",
+    "run_batch",
     "LeanRequire",
     "GitProject",
     "LocalProject",
