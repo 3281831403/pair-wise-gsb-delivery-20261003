@@ -1,3 +1,6 @@
+from functools import reduce
+from operator import or_
+
 from amaranth import *
 from amaranth.lib import enum, wiring
 from amaranth.lib.wiring import In, Out, connect, flipped
@@ -403,6 +406,30 @@ class Decoder(wiring.Component):
     def elaborate(self, platform):
         m = Module()
 
+        granularity_bits = exact_log2(self.bus.data_width // self.bus.granularity)
+
+        # Per-window response fan-in. Every output below is driven unconditionally (either from
+        # this fan-in or from the unmapped-address logic), so the decoder never infers a latch.
+        sub_dat_r = Signal(self.bus.data_width)
+        sub_ack   = Signal()
+        if hasattr(self.bus, "err"):
+            sub_err = Signal()
+        if hasattr(self.bus, "rty"):
+            sub_rty = Signal()
+        if hasattr(self.bus, "stall"):
+            sub_stall = Signal()
+
+        # High whenever ``bus.adr`` lands inside any of the windows. This signal is built out of
+        # the same address switch that selects a window, so its cost grows with the number of
+        # windows rather than with the size of the unmapped address space.
+        addr_valid = Signal()
+
+        sub_dat_r_list = []
+        sub_ack_list   = []
+        sub_err_list   = []
+        sub_rty_list   = []
+        sub_stall_list = []
+
         with m.Switch(self.bus.adr):
             for sub_map, sub_name, (sub_pattern, ratio) in self.bus.memory_map.window_patterns():
                 sub_bus = self._subs[sub_map]
@@ -410,6 +437,16 @@ class Decoder(wiring.Component):
                     _FeatureShim(sub_bus.addr_width, sub_bus.data_width, sub_bus.granularity,
                                  intr_features=self.bus.features, sub_features=sub_bus.features)
                 connect(m, shim.sub_bus, sub_bus)
+
+                select = Signal()
+                if hasattr(shim.intr_bus, "err"):
+                    sub_err_list.append(shim.intr_bus.err & select)
+                if hasattr(shim.intr_bus, "rty"):
+                    sub_rty_list.append(shim.intr_bus.rty & select)
+                if hasattr(shim.intr_bus, "stall"):
+                    sub_stall_list.append(shim.intr_bus.stall & select)
+                sub_dat_r_list.append(shim.intr_bus.dat_r & select.replicate(self.bus.data_width))
+                sub_ack_list.append(shim.intr_bus.ack & select)
 
                 m.d.comb += [
                     shim.intr_bus.adr.eq(self.bus.adr << exact_log2(ratio)),
@@ -425,19 +462,72 @@ class Decoder(wiring.Component):
                 if hasattr(self.bus, "bte"):
                     m.d.comb += shim.intr_bus.bte.eq(self.bus.bte)
 
-                granularity_bits = exact_log2(self.bus.data_width // self.bus.granularity)
                 with m.Case(sub_pattern[:-granularity_bits if granularity_bits > 0 else None]):
+                    # Only the selected window receives the cycle. An answer that arrives after
+                    # the cycle has moved on therefore cannot terminate a different transaction.
                     m.d.comb += [
                         shim.intr_bus.cyc.eq(self.bus.cyc),
-                        self.bus.dat_r.eq(shim.intr_bus.dat_r),
-                        self.bus.ack.eq(shim.intr_bus.ack)
+                        select.eq(1),
+                        addr_valid.eq(1),
                     ]
-                    if hasattr(self.bus, "err"):
-                        m.d.comb += self.bus.err.eq(shim.intr_bus.err)
-                    if hasattr(self.bus, "rty"):
-                        m.d.comb += self.bus.rty.eq(shim.intr_bus.rty)
-                    if hasattr(self.bus, "stall"):
-                        m.d.comb += self.bus.stall.eq(shim.intr_bus.stall)
+
+        if sub_dat_r_list:
+            m.d.comb += sub_dat_r.eq(reduce(or_, sub_dat_r_list))
+        if sub_ack_list:
+            m.d.comb += sub_ack.eq(reduce(or_, sub_ack_list))
+        if sub_err_list:
+            m.d.comb += sub_err.eq(reduce(or_, sub_err_list))
+        if sub_rty_list:
+            m.d.comb += sub_rty.eq(reduce(or_, sub_rty_list))
+        if sub_stall_list:
+            m.d.comb += sub_stall.eq(reduce(or_, sub_stall_list))
+
+        # Track the outcome of the current request. Mapped requests stay on the purely
+        # combinational pass-through path and keep their original latency and throughput; only an
+        # unmapped request is intercepted and answered with a registered, one-cycle response.
+        with m.FSM() as fsm:
+            with m.State("IDLE"):
+                with m.If(self.bus.cyc & self.bus.stb & ~addr_valid):
+                    m.next = "UNMAPPED"
+                with m.Elif(self.bus.cyc & self.bus.stb):
+                    m.next = "MAPPED"
+            with m.State("MAPPED"):
+                with m.If(~self.bus.cyc):
+                    m.next = "IDLE"
+                with m.Elif(self.bus.stb & ~addr_valid):
+                    m.next = "UNMAPPED"
+            with m.State("UNMAPPED"):
+                with m.If(~(self.bus.cyc & self.bus.stb)):
+                    m.next = "IDLE"
+                with m.Elif(addr_valid):
+                    m.next = "MAPPED"
+
+        with m.If(fsm.ongoing("UNMAPPED")):
+            # The request hits a gap between windows: no subordinate is being accessed, so the
+            # conclusion is produced locally and cannot be confused with a slow device response.
+            m.d.comb += [
+                self.bus.dat_r.eq(0),
+                self.bus.ack.eq(0 if hasattr(self.bus, "err") else 1),
+            ]
+            if hasattr(self.bus, "err"):
+                m.d.comb += self.bus.err.eq(1)
+            if hasattr(self.bus, "rty"):
+                m.d.comb += self.bus.rty.eq(0)
+            if hasattr(self.bus, "stall"):
+                m.d.comb += self.bus.stall.eq(0)
+        with m.Else():
+            # IDLE and MAPPED both use the unmodified combinational pass-through, so mapped
+            # transactions retain their original latency and throughput.
+            m.d.comb += [
+                self.bus.dat_r.eq(sub_dat_r),
+                self.bus.ack.eq(sub_ack),
+            ]
+            if hasattr(self.bus, "err"):
+                m.d.comb += self.bus.err.eq(sub_err)
+            if hasattr(self.bus, "rty"):
+                m.d.comb += self.bus.rty.eq(sub_rty)
+            if hasattr(self.bus, "stall"):
+                m.d.comb += self.bus.stall.eq(sub_stall)
 
         return m
 

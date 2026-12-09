@@ -685,6 +685,191 @@ class DecoderSimulationTestCase(unittest.TestCase):
             sim.run()
 
 
+class DecoderUnmappedSimulationTestCase(unittest.TestCase):
+    def _make_dut(self, features=frozenset({"err"})):
+        # Two 16-word windows at 0x00..0x40 and 0x40..0x80; everything from 0x80 up is a gap.
+        dut = wishbone.Decoder(addr_width=8, data_width=32, granularity=8,
+                               features=features)
+        subs = []
+        for base in (0x00, 0x40):
+            sub = wishbone.Interface(addr_width=4, data_width=32, granularity=8,
+                                     features={"err"})
+            sub.memory_map = MemoryMap(addr_width=6, data_width=8)
+            dut.add(flipped(sub), addr=base)
+            subs.append(sub)
+        return dut, subs
+
+    def test_unmapped_concludes_within_two_cycles(self):
+        dut, (sub_1, sub_2) = self._make_dut()
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.adr, 0xC0 >> 2)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            # No subordinate may be touched for an unmapped request.
+            await ctx.tick()
+            self.assertEqual(ctx.get(sub_1.cyc), 0)
+            self.assertEqual(ctx.get(sub_2.cyc), 0)
+            # The deterministic error is visible no later than the cycle after the request.
+            self.assertEqual(ctx.get(dut.bus.err), 1)
+            self.assertEqual(ctx.get(dut.bus.ack), 0)
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0)
+
+            ctx.set(dut.bus.cyc, 0)
+            ctx.set(dut.bus.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.err), 0)
+            self.assertEqual(ctx.get(dut.bus.ack), 0)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_mapped_waits_for_slow_subordinate(self):
+        dut, (sub_1, sub_2) = self._make_dut()
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.adr, 0x10 >> 2)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            for _ in range(5):
+                await ctx.tick()
+                # A slow but valid subordinate must never be reported as an error.
+                self.assertEqual(ctx.get(dut.bus.err), 0)
+                self.assertEqual(ctx.get(dut.bus.ack), 0)
+            ctx.set(sub_1.ack, 1)
+            ctx.set(sub_1.dat_r, 0x11223344)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(dut.bus.err), 0)
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0x11223344)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_unmapped_then_mapped_is_not_polluted(self):
+        dut, (sub_1, sub_2) = self._make_dut()
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.adr, 0xC0 >> 2)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            await ctx.tick()
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.err), 1)
+
+            # Immediately move to a mapped window. The stale error must not terminate the new,
+            # valid transaction, which still gets the subordinate's own answer.
+            ctx.set(dut.bus.adr, 0x50 >> 2)
+            ctx.set(sub_2.ack, 1)
+            ctx.set(sub_2.dat_r, 0x5555AAAA)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.err), 0)
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0x5555AAAA)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_late_subordinate_answer_is_isolated(self):
+        dut, (sub_1, sub_2) = self._make_dut()
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.adr, 0x10 >> 2)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            await ctx.tick()
+            await ctx.tick()
+            # The cycle moves to the other window while sub_1 stays silent.
+            ctx.set(dut.bus.adr, 0x50 >> 2)
+            ctx.set(sub_2.ack, 1)
+            ctx.set(sub_2.dat_r, 0x01020304)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0x01020304)
+
+            # sub_1 answers late; its data must not land on the ongoing sub_2 transaction.
+            ctx.set(sub_2.ack, 0)
+            ctx.set(sub_1.ack, 1)
+            ctx.set(sub_1.dat_r, 0xDEADBEEF)
+            await ctx.tick()
+            self.assertNotEqual(ctx.get(dut.bus.dat_r), 0xDEADBEEF)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_narrow_access_and_far_window_data_preserved(self):
+        # 16-bit granularity: narrow selects and the far window keep their original data.
+        dut = wishbone.Decoder(addr_width=8, data_width=32, granularity=16,
+                               features={"err"})
+        near = wishbone.Interface(addr_width=5, data_width=32, granularity=16)
+        near.memory_map = MemoryMap(addr_width=6, data_width=16)
+        dut.add(flipped(near), addr=0x00)
+        far = wishbone.Interface(addr_width=5, data_width=32, granularity=16)
+        far.memory_map = MemoryMap(addr_width=6, data_width=16)
+        dut.add(flipped(far), addr=0x100)
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+
+            # Narrow (single half-word) access in the near window.
+            ctx.set(dut.bus.adr, 0x10 >> 1)
+            ctx.set(dut.bus.sel, 0b01)
+            ctx.set(near.dat_r, 0x00020001)
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0x00020001)
+            ctx.set(near.ack, 1)
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(dut.bus.err), 0)
+            ctx.set(near.ack, 0)
+
+            # The other end of the address space still returns the far window's data.
+            ctx.set(dut.bus.adr, 0x100 >> 1)
+            ctx.set(dut.bus.sel, 0b11)
+            ctx.set(far.dat_r, 0x00040003)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.bus.dat_r), 0x00040003)
+            ctx.set(far.ack, 1)
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(dut.bus.err), 0)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_unmapped_without_err_feature_acks(self):
+        dut, (sub_1, sub_2) = self._make_dut(features=frozenset())
+
+        async def testbench(ctx):
+            ctx.set(dut.bus.adr, 0xC0 >> 2)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            await ctx.tick()
+            # Without an ERR signal the unmapped request still terminates deterministically.
+            self.assertEqual(ctx.get(dut.bus.ack), 1)
+            self.assertEqual(ctx.get(sub_1.cyc), 0)
+            self.assertEqual(ctx.get(sub_2.cyc), 0)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+
 class ArbiterTestCase(unittest.TestCase):
     def setUp(self):
         self.dut = wishbone.Arbiter(addr_width=31, data_width=32, granularity=16,
