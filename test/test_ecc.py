@@ -491,5 +491,194 @@ class TestECC(unittest.TestCase):
         ])
 
 
+class TestECCReadAccounting(unittest.TestCase):
+    @staticmethod
+    def ecc_dut(burst_cycles=1):
+        class DUT(Module):
+            def __init__(self):
+                self.port_from = LiteDRAMNativePort("both", 12, 32*burst_cycles)
+                self.port_to   = LiteDRAMNativePort("both", 12, 40*burst_cycles)
+                self.submodules.ecc = LiteDRAMNativePortECC(
+                    self.port_from, self.port_to, burst_cycles=burst_cycles)
+                self.submodules.enc = ECCEncoder(32)
+        return DUT()
+
+    @staticmethod
+    def codeword(dut, data, flips=0):
+        yield dut.enc.i.eq(data)
+        yield
+        codeword = (yield dut.enc.o)
+        yield dut.enc.i.eq(0)
+        return codeword ^ flips
+
+    def test_read_accounting_across_stall_and_clear(self):
+        # One SEC word is accepted (and counted) before a clear, then held at the output during
+        # the clear. The DED/SEC words that follow are accepted after the clear: only those two
+        # belong to the new interval, even though the old word is only consumed later.
+        dut = self.ecc_dut()
+        ecc, port_from, port_to = dut.ecc, dut.port_from, dut.port_to
+        data_a, data_b, data_c = 0x11111111, 0x22222222, 0x33333333
+        ingress = []
+        egress  = []
+        expected = []
+
+        @passive
+        def monitor():
+            cycle = 0
+            while True:
+                if (yield port_to.rdata.valid) and (yield port_to.rdata.ready):
+                    ingress.append((cycle, (yield port_to.rdata.data)))
+                if (yield port_from.rdata.valid) and (yield port_from.rdata.ready):
+                    egress.append((cycle, (yield port_from.rdata.data)))
+                cycle += 1
+                yield
+
+        def main_generator():
+            sec_a = yield from self.codeword(dut, data_a, 1 << 7)
+            ded_b = yield from self.codeword(dut, data_b, 0b11)
+            sec_c = yield from self.codeword(dut, data_c, 1 << 23)
+            expected.extend([sec_a, ded_b, sec_c])
+            for cycle in range(18):
+                yield ecc.clear.wr_stb.eq(int(cycle == 5))
+                yield ecc.enable.storage.eq(int(cycle not in [7, 8]))
+                yield port_from.rdata.ready.eq(int(cycle in [10, 13, 16]))
+                if cycle == 1:
+                    yield port_to.rdata.data.eq(sec_a)
+                    yield port_to.rdata.valid.eq(1)
+                elif cycle in [8, 9, 10]:
+                    yield port_to.rdata.data.eq(ded_b)
+                    yield port_to.rdata.valid.eq(1)
+                elif cycle in [11, 12, 13]:
+                    yield port_to.rdata.data.eq(sec_c)
+                    yield port_to.rdata.valid.eq(1)
+                else:
+                    yield port_to.rdata.valid.eq(0)
+                yield
+            dut.sec_errors = (yield ecc.sec_errors.status)
+            dut.ded_errors = (yield ecc.ded_errors.status)
+
+        run_simulation(dut, [main_generator(), monitor()])
+        self.assertEqual([code for _, code in ingress], expected)
+        self.assertEqual(len(egress), 3)
+        self.assertEqual(egress[0][1], data_a) # The old corrected word kept its value.
+        self.assertEqual(egress[2][1], data_c)
+        self.assertEqual((dut.sec_errors, dut.ded_errors), (1, 1))
+
+    def test_clear_and_accepted_read_same_cycle(self):
+        # A word accepted on the clear cycle belongs to the new interval (it is not discarded by
+        # the clear, and the old interval is not kept).
+        dut = self.ecc_dut()
+        ecc, port_to = dut.ecc, dut.port_to
+
+        def main_generator():
+            sec_word = yield from self.codeword(dut, 0x12345678, 1 << 5)
+            for cycle in range(10):
+                yield ecc.enable.storage.eq(1)
+                yield ecc.clear.wr_stb.eq(int(cycle == 5))
+                yield port_to.rdata.valid.eq(int(cycle == 5))
+                yield port_to.rdata.data.eq(sec_word)
+                yield
+            dut.sec_errors = (yield ecc.sec_errors.status)
+            dut.ded_errors = (yield ecc.ded_errors.status)
+            dut.sec_detected = (yield ecc.sec_detected)
+
+        run_simulation(dut, main_generator())
+        self.assertEqual((dut.sec_errors, dut.ded_errors, dut.sec_detected), (1, 0, 1))
+
+    def test_fragment_diagnostics_and_whole_word_counts(self):
+        # Several SEC fragments and one DED fragment in one physical word: the per-fragment
+        # diagnostics show each fragment, while the whole-word counters count one SEC and one DED
+        # event for the accepted word.
+        class DUT(Module):
+            def __init__(self):
+                self.port_from = LiteDRAMNativePort("both", 12, 32*4)
+                self.port_to   = LiteDRAMNativePort("both", 12, 40*4)
+                self.submodules.ecc = LiteDRAMNativePortECC(
+                    self.port_from, self.port_to, burst_cycles=4)
+                self.submodules.enc = ECCEncoder(32)
+        dut = DUT()
+        ecc, port_to = dut.ecc, dut.port_to
+        data = [0x01020304, 0x05060708, 0x090a0b0c, 0x0d0e0f10]
+        codes = []
+
+        def main_generator():
+            codes.append((yield from self.codeword(dut, data[0], 1 << 11)) & (2**40 - 1))
+            codes.append((yield from self.codeword(dut, data[1], 1 << 18)) & (2**40 - 1))
+            codes.append((yield from self.codeword(dut, data[2], 0b11))    & (2**40 - 1))
+            codes.append((yield from self.codeword(dut, data[3], 0))       & (2**40 - 1))
+            for cycle in range(5):
+                yield ecc.enable.storage.eq(1)
+                yield port_to.rdata.valid.eq(int(cycle == 1))
+                yield port_to.rdata.data.eq(sum(code << (40*i) for i, code in enumerate(codes)))
+                yield
+            dut.sec_errors = (yield ecc.sec_errors.status)
+            dut.ded_errors = (yield ecc.ded_errors.status)
+
+        run_simulation(dut, main_generator())
+        self.assertEqual((dut.sec_errors, dut.ded_errors), (1, 1))
+
+    def test_fragment_status(self):
+        # The per-fragment status vectors report exactly the fragment whose class occurred.
+        class DUT(Module):
+            def __init__(self):
+                self.submodules.eccr = LiteDRAMNativePortECCR(32*4, 40*4, burst_cycles=4)
+                self.submodules.enc  = ECCEncoder(32)
+        dut = DUT()
+        eccr, enc = dut.eccr, dut.enc
+        codes = []
+
+        def main_generator():
+            for data, flips in [(1, 1 << 3), (2, 1 << 9), (3, 0b11), (4, 0)]:
+                yield enc.i.eq(data)
+                yield
+                codes.append(((yield enc.o) ^ flips) & (2**40 - 1))
+            yield enc.i.eq(0)
+            yield eccr.enable.eq(1)
+            yield eccr.sink.valid.eq(1)
+            yield eccr.sink.data.eq(sum(code << (40*i) for i, code in enumerate(codes)))
+            yield
+            dut.sec = (yield eccr.sec)
+            dut.ded = (yield eccr.ded)
+
+        run_simulation(dut, main_generator())
+        self.assertEqual(dut.sec, 0b0011)
+        self.assertEqual(dut.ded, 0b0100)
+
+    def test_back_to_back_read_throughput(self):
+        # The acceptance accounting does not insert bubbles when the consumer keeps up.
+        dut = self.ecc_dut()
+        ecc, port_from, port_to = dut.ecc, dut.port_from, dut.port_to
+        words = []
+        ingress = []
+        egress  = []
+
+        @passive
+        def monitor():
+            while True:
+                if (yield port_to.rdata.valid) and (yield port_to.rdata.ready):
+                    ingress.append((yield port_to.rdata.data))
+                if (yield port_from.rdata.valid) and (yield port_from.rdata.ready):
+                    egress.append((yield port_from.rdata.data))
+                yield
+
+        def main_generator():
+            for data in range(16):
+                word = yield from self.codeword(dut, data << 16, 0)
+                words.append(word)
+            yield ecc.enable.storage.eq(1)
+            yield port_from.rdata.ready.eq(1)
+            for word in words:
+                yield port_to.rdata.data.eq(word)
+                yield port_to.rdata.valid.eq(1)
+                yield
+            yield port_to.rdata.valid.eq(0)
+            for _ in range(4):
+                yield
+
+        run_simulation(dut, [main_generator(), monitor()])
+        self.assertEqual(ingress, words)
+        self.assertEqual(egress, [(data << 16) for data in range(16)])
+
+
 if __name__ == "__main__":
     unittest.main()

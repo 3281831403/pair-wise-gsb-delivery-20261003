@@ -268,6 +268,10 @@ The table below compares it with the DFI ECC of the core ([DFI ECC](#arch-dfi-ec
 | Partial writes | Not supported within an ECC word | Not supported within a 64-bit word |
 | Registers | `enable`, `clear`, `sec_errors`, `ded_errors` | `enable`, `clear`, `sec`, `ded` |
 
+`sec_errors` and `ded_errors` count read words accepted at the ECC input (the memory-side
+`valid`/`ready` handshake), not while the word is held at the user port. Holding a returned word
+does not count it again, and a word accepted on the `clear` cycle belongs to the new interval.
+
 `with_error_injection` adds an 8-bit `flip` register that inverts the low 8 bits of each written
 codeword, to test the correction. `with_we_error_detection` adds `we_errors`, which counts writes with partial byte
 enables. The generator `ecc` option of a port builds this frontend; on an AXI port it also turns on

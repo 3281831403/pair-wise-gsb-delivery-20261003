@@ -140,8 +140,6 @@ class LiteDRAMNativePortECC(Module, AutoCSR):
             self.comb += port_to.wdata.data[:8].eq(self.flip.storage ^ ecc_wdata.source.data[:8])
 
         # Rdata (ECC decoding) ---------------------------------------------------------------------
-        sec = Signal()
-        ded = Signal()
         ecc_rdata = LiteDRAMNativePortECCR(port_from.data_width, port_to.data_width, burst_cycles)
         ecc_rdata = BufferizeEndpoints({"source": DIR_SOURCE})(ecc_rdata)
         self.submodules += ecc_rdata
@@ -152,24 +150,42 @@ class LiteDRAMNativePortECC(Module, AutoCSR):
         ]
 
         # Errors count -----------------------------------------------------------------------------
+        # Attribute each decoded word to the cycle where the memory-side read data is accepted
+        # (valid & ready at the ECC input). The output can be held for several cycles by the
+        # consumer, and clearing the counters can happen during such a stall: neither must turn
+        # one accepted word into several error events.
+        read_accept = Signal()
+        sec_any     = Signal()
+        ded_any     = Signal()
+        self.comb += [
+            read_accept.eq(port_to.rdata.valid & port_to.rdata.ready),
+            sec_any.eq(read_accept & (ecc_rdata.sec != 0)),
+            ded_any.eq(read_accept & (ecc_rdata.ded != 0)),
+        ]
+
         sec_errors = self.sec_errors.status
         ded_errors = self.ded_errors.status
         self.sync += [
             If(self.clear.wr_stb,
-                sec_errors.eq(0),
-                ded_errors.eq(0),
-                sec_detected.eq(0),
-                ded_detected.eq(0),
+                # A word accepted on the clear cycle belongs to the new interval.
+                sec_errors.eq(sec_any),
+                ded_errors.eq(ded_any),
+                sec_detected.eq(sec_any),
+                ded_detected.eq(ded_any),
             ).Else(
+                If(sec_any,
+                    sec_detected.eq(1)
+                ),
+                If(ded_any,
+                    ded_detected.eq(1)
+                ),
                 If(sec_errors != (2**len(sec_errors) - 1),
-                    If(ecc_rdata.sec != 0,
-                        sec_detected.eq(1),
+                    If(sec_any,
                         sec_errors.eq(sec_errors + 1)
                     )
                 ),
                 If(ded_errors != (2**len(ded_errors) - 1),
-                    If(ecc_rdata.ded != 0,
-                        ded_detected.eq(1),
+                    If(ded_any,
                         ded_errors.eq(ded_errors + 1)
                     )
                 )
