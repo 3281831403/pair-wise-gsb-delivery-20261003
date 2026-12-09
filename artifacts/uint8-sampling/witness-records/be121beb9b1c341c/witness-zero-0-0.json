@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-zero-0-0",
+  "sequence": 2,
+  "source": {
+    "a": 0,
+    "b": 0
+  },
+  "role": "legitimate_raw_zero",
+  "provenance": "The raw reading zero has a no-carry origin 0 + 0.",
+  "status": "verified",
+  "observation": {
+    "a": 0,
+    "b": 0,
+    "reading": 0,
+    "reading_hex": "0x00",
+    "total": 0,
+    "carry": false,
+    "carry_count": 0,
+    "region": "ordinary_small",
+    "region_zh": "普通小输入",
+    "boundary_tag": "ordinary_no_carry"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 2.8e-05,
+  "record_sha256": "74fe4bf98cd983c1a5845dd940fcf994fe2cd86d69e0481bab2df46fd47552f8"
+}

@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-wrap-seventeen-246-27",
+  "sequence": 5,
+  "source": {
+    "a": 246,
+    "b": 27
+  },
+  "role": "carry_origin_same_low_reading",
+  "provenance": "246 + 27 = 273; the low byte is 17 while the carry flag is set.",
+  "status": "verified",
+  "observation": {
+    "a": 246,
+    "b": 27,
+    "reading": 17,
+    "reading_hex": "0x11",
+    "total": 273,
+    "carry": true,
+    "carry_count": 1,
+    "region": "rollover",
+    "region_zh": "进位回卷",
+    "boundary_tag": "nonzero_wrap"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 4.3e-05,
+  "record_sha256": "274df27307377a3c4458822f6ead9d2916eac9e0b0abaa7eefabfa839cabc66e"
+}

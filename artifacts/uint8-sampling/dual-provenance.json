@@ -1,0 +1,454 @@
+{
+  "schema_version": "uint8-sampling-wrap-report/v1",
+  "fingerprint": "8c2a4487f8a07e16",
+  "groups": [
+    {
+      "group_id": "reading-0-exact-rollover",
+      "kind": "carry_ambiguity",
+      "reading": 0,
+      "title_zh": "读数 0：原始零与恰好回卷",
+      "check_description": "同一读数 0 可来自原始 0 + 0（无进位，总量 0），也可来自 246 + 10 = 256（有进位，总量 256，低字节为 0）。",
+      "status": "verified",
+      "distinguishable": true,
+      "missing_references": [],
+      "shared_reading": [
+        0
+      ],
+      "carry_values": [
+        false,
+        true
+      ],
+      "total_values": [
+        0,
+        256
+      ],
+      "sources": [
+        {
+          "collection": "witnesses",
+          "record_id": "witness-zero-0-0",
+          "status": "verified",
+          "source": {
+            "a": 0,
+            "b": 0
+          },
+          "observation": {
+            "a": 0,
+            "b": 0,
+            "reading": 0,
+            "reading_hex": "0x00",
+            "total": 0,
+            "carry": false,
+            "carry_count": 0,
+            "region": "ordinary_small",
+            "region_zh": "普通小输入",
+            "boundary_tag": "ordinary_no_carry"
+          },
+          "provenance": "The raw reading zero has a no-carry origin 0 + 0.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "32801f1b7ee361ebc285ed8df576a3edcbb59b6eff9e87d0c1a4d4a5dd18dae4"
+        },
+        {
+          "collection": "cases",
+          "record_id": "case-002",
+          "status": "verified",
+          "source": {
+            "a": 246,
+            "b": 10
+          },
+          "observation": {
+            "a": 246,
+            "b": 10,
+            "reading": 0,
+            "reading_hex": "0x00",
+            "total": 256,
+            "carry": true,
+            "carry_count": 1,
+            "region": "rollover",
+            "region_zh": "进位回卷",
+            "boundary_tag": "exact_rollover_zero"
+          },
+          "provenance": "Exact first rollover: 246 + 10 = 256 reads zero and carries.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "460bd7a85c9645e4fd67dd038b3650e01355ee84392794e188d80e9e9da10bdd"
+        }
+      ],
+      "independent_verification": [
+        "pure-Python oracle and invariant reconstruction",
+        "generated Lean checkObservation theorems by decide",
+        "generic Lean theorem over arbitrary UInt8 inputs"
+      ]
+    },
+    {
+      "group_id": "reading-4-prompt-ambiguity",
+      "kind": "carry_ambiguity",
+      "reading": 4,
+      "title_zh": "读数 4：合法原始四与 250+10 回卷",
+      "check_description": "同一读数 4 可来自合法原始值 4 + 0（无进位，总量 4），也可来自 250 + 10 = 260（有进位，总量 260，低字节为 4）。",
+      "status": "verified",
+      "distinguishable": true,
+      "missing_references": [],
+      "shared_reading": [
+        4
+      ],
+      "carry_values": [
+        false,
+        true
+      ],
+      "total_values": [
+        4,
+        260
+      ],
+      "sources": [
+        {
+          "collection": "witnesses",
+          "record_id": "witness-raw-four-4-0",
+          "status": "verified",
+          "source": {
+            "a": 4,
+            "b": 0
+          },
+          "observation": {
+            "a": 4,
+            "b": 0,
+            "reading": 4,
+            "reading_hex": "0x04",
+            "total": 4,
+            "carry": false,
+            "carry_count": 0,
+            "region": "ordinary_small",
+            "region_zh": "普通小输入",
+            "boundary_tag": "ordinary_no_carry"
+          },
+          "provenance": "The device directly receives or produces the legal raw eight-bit value 4; no addition crossed 256.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "d72a2bc6091d189a696054cad18b557ad3562cb6526056e2224dccb5760db46d"
+        },
+        {
+          "collection": "cases",
+          "record_id": "case-006",
+          "status": "verified",
+          "source": {
+            "a": 250,
+            "b": 10
+          },
+          "observation": {
+            "a": 250,
+            "b": 10,
+            "reading": 4,
+            "reading_hex": "0x04",
+            "total": 260,
+            "carry": true,
+            "carry_count": 1,
+            "region": "rollover",
+            "region_zh": "进位回卷",
+            "boundary_tag": "nonzero_wrap"
+          },
+          "provenance": "Prompt wrap: 250 + 10 = 260 reads four and carries.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "36a817703df021c39e82deb031f72310253a575fc946ad42ea8fc3b3ac9aacbb"
+        }
+      ],
+      "independent_verification": [
+        "pure-Python oracle and invariant reconstruction",
+        "generated Lean checkObservation theorems by decide",
+        "generic Lean theorem over arbitrary UInt8 inputs"
+      ]
+    },
+    {
+      "group_id": "reading-17-natural-and-wrap",
+      "kind": "carry_ambiguity",
+      "reading": 17,
+      "title_zh": "读数 17：7+10 与另一组进位来路",
+      "check_description": "读数 17 的普通来路是提示中的 7 + 10；246 + 27 = 273 则以进位方式得到相同低字节 17。",
+      "status": "verified",
+      "distinguishable": true,
+      "missing_references": [],
+      "shared_reading": [
+        17
+      ],
+      "carry_values": [
+        false,
+        true
+      ],
+      "total_values": [
+        17,
+        273
+      ],
+      "sources": [
+        {
+          "collection": "cases",
+          "record_id": "case-019",
+          "status": "verified",
+          "source": {
+            "a": 7,
+            "b": 10
+          },
+          "observation": {
+            "a": 7,
+            "b": 10,
+            "reading": 17,
+            "reading_hex": "0x11",
+            "total": 17,
+            "carry": false,
+            "carry_count": 0,
+            "region": "ordinary_small",
+            "region_zh": "普通小输入",
+            "boundary_tag": "ordinary_no_carry"
+          },
+          "provenance": "Prompt ordinary calculation: 7 + 10 agrees with natural addition.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "a68d262a8597ea099ba73f0c989b887b436421c984039d46ba5d239b94c7b145"
+        },
+        {
+          "collection": "witnesses",
+          "record_id": "witness-wrap-seventeen-246-27",
+          "status": "verified",
+          "source": {
+            "a": 246,
+            "b": 27
+          },
+          "observation": {
+            "a": 246,
+            "b": 27,
+            "reading": 17,
+            "reading_hex": "0x11",
+            "total": 273,
+            "carry": true,
+            "carry_count": 1,
+            "region": "rollover",
+            "region_zh": "进位回卷",
+            "boundary_tag": "nonzero_wrap"
+          },
+          "provenance": "246 + 27 = 273; the low byte is 17 while the carry flag is set.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "d69a482930f0e49e7bcceb8e8d86f7bf489c243a69d3a7632479ee71d6056d32"
+        }
+      ],
+      "independent_verification": [
+        "pure-Python oracle and invariant reconstruction",
+        "generated Lean checkObservation theorems by decide",
+        "generic Lean theorem over arbitrary UInt8 inputs"
+      ]
+    },
+    {
+      "group_id": "reading-254-high-residue",
+      "kind": "carry_ambiguity",
+      "reading": 254,
+      "title_zh": "读数 254：高位普通值与最大和回卷",
+      "check_description": "读数 254 可来自 254 + 0；255 + 255 = 510 发生进位后，机器低字节同样是 254。",
+      "status": "verified",
+      "distinguishable": true,
+      "missing_references": [],
+      "shared_reading": [
+        254
+      ],
+      "carry_values": [
+        false,
+        true
+      ],
+      "total_values": [
+        254,
+        510
+      ],
+      "sources": [
+        {
+          "collection": "witnesses",
+          "record_id": "witness-raw-residue-254-254-0",
+          "status": "verified",
+          "source": {
+            "a": 254,
+            "b": 0
+          },
+          "observation": {
+            "a": 254,
+            "b": 0,
+            "reading": 254,
+            "reading_hex": "0xFE",
+            "total": 254,
+            "carry": false,
+            "carry_count": 0,
+            "region": "ordinary_small",
+            "region_zh": "普通小输入",
+            "boundary_tag": "ordinary_no_carry"
+          },
+          "provenance": "Reading 254 has a direct no-carry source 254 + 0.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "ac9697470479f90696a3fc93529b137eaef19eb0a95f1ef6b249b3afcb21d2de"
+        },
+        {
+          "collection": "witnesses",
+          "record_id": "witness-max-sum-255-255",
+          "status": "verified",
+          "source": {
+            "a": 255,
+            "b": 255
+          },
+          "observation": {
+            "a": 255,
+            "b": 255,
+            "reading": 254,
+            "reading_hex": "0xFE",
+            "total": 510,
+            "carry": true,
+            "carry_count": 1,
+            "region": "rollover",
+            "region_zh": "进位回卷",
+            "boundary_tag": "nonzero_wrap"
+          },
+          "provenance": "255 + 255 = 510; the device reads 254 and the carry total is maximal.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "d587cb91f5a602bd6332daf295da92a65ecad5aaa155dde280590f8f17f7ee46"
+        }
+      ],
+      "independent_verification": [
+        "pure-Python oracle and invariant reconstruction",
+        "generated Lean checkObservation theorems by decide",
+        "generic Lean theorem over arbitrary UInt8 inputs"
+      ]
+    },
+    {
+      "group_id": "reading-255-maximum-unique",
+      "kind": "boundary_uniqueness",
+      "reading": 255,
+      "title_zh": "读数 255：最大可表示值的边界唯一性",
+      "check_description": "两个 UInt8 相加的进位总量只可能是 256..510，对应低字节 0..254；因此读数 255 只能由无进位的最大可表示结果产生。",
+      "status": "verified",
+      "distinguishable": true,
+      "missing_references": [],
+      "shared_reading": [
+        255
+      ],
+      "carry_values": [
+        false
+      ],
+      "total_values": [
+        255
+      ],
+      "sources": [
+        {
+          "collection": "cases",
+          "record_id": "case-001",
+          "status": "verified",
+          "source": {
+            "a": 245,
+            "b": 10
+          },
+          "observation": {
+            "a": 245,
+            "b": 10,
+            "reading": 255,
+            "reading_hex": "0xFF",
+            "total": 255,
+            "carry": false,
+            "carry_count": 0,
+            "region": "max_representable",
+            "region_zh": "最大可表示值",
+            "boundary_tag": "max_representable_reading"
+          },
+          "provenance": "Maximum representable reading: 245 + 10 = 255.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "924da5cdfc5940f61e80a9e65d6b1457326b78a3cc374d123bd9b6dd4703bc30"
+        },
+        {
+          "collection": "witnesses",
+          "record_id": "witness-max-byte-255-0",
+          "status": "verified",
+          "source": {
+            "a": 255,
+            "b": 0
+          },
+          "observation": {
+            "a": 255,
+            "b": 0,
+            "reading": 255,
+            "reading_hex": "0xFF",
+            "total": 255,
+            "carry": false,
+            "carry_count": 0,
+            "region": "max_representable",
+            "region_zh": "最大可表示值",
+            "boundary_tag": "max_representable_reading"
+          },
+          "provenance": "The maximum representable UInt8 reading 255 is available without a carry.",
+          "invariant_checks": {
+            "modular_reading": true,
+            "reading_in_uint8": true,
+            "carry_threshold": true,
+            "carry_is_binary": true,
+            "total_reconstruction": true,
+            "region_classification": true
+          },
+          "record_sha256": "810063097bdacce1600eb4267ed38aefffeb40bb9551ff6306b864fdd570ef1b"
+        }
+      ],
+      "independent_verification": [
+        "pure-Python oracle and invariant reconstruction",
+        "generated Lean checkObservation theorems by decide",
+        "generic Lean theorem over arbitrary UInt8 inputs"
+      ]
+    }
+  ]
+}

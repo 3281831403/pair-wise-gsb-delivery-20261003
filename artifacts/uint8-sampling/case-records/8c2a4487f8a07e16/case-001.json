@@ -1,0 +1,33 @@
+{
+  "case_id": "case-001",
+  "sequence": 0,
+  "source": {
+    "a": 245,
+    "b": 10
+  },
+  "group": "consecutive-u8-window",
+  "description": "Maximum representable reading: 245 + 10 = 255.",
+  "status": "verified",
+  "observation": {
+    "a": 245,
+    "b": 10,
+    "reading": 255,
+    "reading_hex": "0xFF",
+    "total": 255,
+    "carry": false,
+    "carry_count": 0,
+    "region": "max_representable",
+    "region_zh": "最大可表示值",
+    "boundary_tag": "max_representable_reading"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 3.9e-05,
+  "record_sha256": "924da5cdfc5940f61e80a9e65d6b1457326b78a3cc374d123bd9b6dd4703bc30"
+}

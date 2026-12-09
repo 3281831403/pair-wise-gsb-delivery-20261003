@@ -1,0 +1,33 @@
+{
+  "case_id": "case-011",
+  "sequence": 10,
+  "source": {
+    "a": 255,
+    "b": 10
+  },
+  "group": "consecutive-u8-window",
+  "description": "High-byte crossing in the consecutive window.",
+  "status": "verified",
+  "observation": {
+    "a": 255,
+    "b": 10,
+    "reading": 9,
+    "reading_hex": "0x09",
+    "total": 265,
+    "carry": true,
+    "carry_count": 1,
+    "region": "rollover",
+    "region_zh": "进位回卷",
+    "boundary_tag": "nonzero_wrap"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 2.8e-05,
+  "record_sha256": "9375dca1e43f09ed47be48c47376f8954ad0c9d7941f25fb0f287a9f17701b5e"
+}

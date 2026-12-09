@@ -1,0 +1,7 @@
+{
+  "backend": "pantograph-repl",
+  "status": "verified",
+  "duration_seconds": 1.4024,
+  "theorem": "∀ (a b : UInt8), (a + b).toNat = (a.toNat + b.toNat) % 256",
+  "root_excerpt": "fun a b => UInt8.toNat_add a b"
+}

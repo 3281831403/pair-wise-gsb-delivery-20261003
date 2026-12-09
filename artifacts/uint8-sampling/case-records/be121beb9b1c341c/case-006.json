@@ -1,0 +1,33 @@
+{
+  "case_id": "case-006",
+  "sequence": 5,
+  "source": {
+    "a": 250,
+    "b": 10
+  },
+  "group": "consecutive-u8-window",
+  "description": "Prompt wrap: 250 + 10 = 260 reads four and carries.",
+  "status": "verified",
+  "observation": {
+    "a": 250,
+    "b": 10,
+    "reading": 4,
+    "reading_hex": "0x04",
+    "total": 260,
+    "carry": true,
+    "carry_count": 1,
+    "region": "rollover",
+    "region_zh": "进位回卷",
+    "boundary_tag": "nonzero_wrap"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 4.2e-05,
+  "record_sha256": "a2d9dba1859cee06b0f2cd452597eb74fe025bce2ff7e20d6303f27b3c7439b8"
+}

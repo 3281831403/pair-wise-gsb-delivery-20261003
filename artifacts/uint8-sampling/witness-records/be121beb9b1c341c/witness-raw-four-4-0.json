@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-raw-four-4-0",
+  "sequence": 0,
+  "source": {
+    "a": 4,
+    "b": 0
+  },
+  "role": "legitimate_raw_reading",
+  "provenance": "The device directly receives or produces the legal raw eight-bit value 4; no addition crossed 256.",
+  "status": "verified",
+  "observation": {
+    "a": 4,
+    "b": 0,
+    "reading": 4,
+    "reading_hex": "0x04",
+    "total": 4,
+    "carry": false,
+    "carry_count": 0,
+    "region": "ordinary_small",
+    "region_zh": "普通小输入",
+    "boundary_tag": "ordinary_no_carry"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 3.3e-05,
+  "record_sha256": "5eb3e2c07c9207eece79113ac710f788707a6692f58f9fac08f3d51ca9db4d99"
+}

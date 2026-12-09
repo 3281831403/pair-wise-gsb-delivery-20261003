@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-raw-residue-254-254-0",
+  "sequence": 6,
+  "source": {
+    "a": 254,
+    "b": 0
+  },
+  "role": "high_no_carry_reading",
+  "provenance": "Reading 254 has a direct no-carry source 254 + 0.",
+  "status": "verified",
+  "observation": {
+    "a": 254,
+    "b": 0,
+    "reading": 254,
+    "reading_hex": "0xFE",
+    "total": 254,
+    "carry": false,
+    "carry_count": 0,
+    "region": "ordinary_small",
+    "region_zh": "普通小输入",
+    "boundary_tag": "ordinary_no_carry"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 2.5e-05,
+  "record_sha256": "ac9697470479f90696a3fc93529b137eaef19eb0a95f1ef6b249b3afcb21d2de"
+}

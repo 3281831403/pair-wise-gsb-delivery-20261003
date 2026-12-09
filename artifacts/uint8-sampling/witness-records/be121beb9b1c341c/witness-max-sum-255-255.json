@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-max-sum-255-255",
+  "sequence": 7,
+  "source": {
+    "a": 255,
+    "b": 255
+  },
+  "role": "maximum_two_uint8_sum",
+  "provenance": "255 + 255 = 510; the device reads 254 and the carry total is maximal.",
+  "status": "verified",
+  "observation": {
+    "a": 255,
+    "b": 255,
+    "reading": 254,
+    "reading_hex": "0xFE",
+    "total": 510,
+    "carry": true,
+    "carry_count": 1,
+    "region": "rollover",
+    "region_zh": "进位回卷",
+    "boundary_tag": "nonzero_wrap"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 3.1e-05,
+  "record_sha256": "027d9601d7149f0a58b9552f75e370b95e2cf9f082b5309b308481aabb40b982"
+}

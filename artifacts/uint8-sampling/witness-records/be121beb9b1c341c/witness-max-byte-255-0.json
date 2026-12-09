@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-max-byte-255-0",
+  "sequence": 3,
+  "source": {
+    "a": 255,
+    "b": 0
+  },
+  "role": "maximum_uint8_value",
+  "provenance": "The maximum representable UInt8 reading 255 is available without a carry.",
+  "status": "verified",
+  "observation": {
+    "a": 255,
+    "b": 0,
+    "reading": 255,
+    "reading_hex": "0xFF",
+    "total": 255,
+    "carry": false,
+    "carry_count": 0,
+    "region": "max_representable",
+    "region_zh": "最大可表示值",
+    "boundary_tag": "max_representable_reading"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 2.8e-05,
+  "record_sha256": "4b2d84976ccbf351d7b8e345029bc0c529fb4d3e18d84b8967ba45922ac4d7dd"
+}

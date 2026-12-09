@@ -1,0 +1,33 @@
+{
+  "case_id": "case-089",
+  "sequence": 88,
+  "source": {
+    "a": 77,
+    "b": 10
+  },
+  "group": "consecutive-u8-window",
+  "description": "Consecutive eight-bit window input: 77 + 10.",
+  "status": "verified",
+  "observation": {
+    "a": 77,
+    "b": 10,
+    "reading": 87,
+    "reading_hex": "0x57",
+    "total": 87,
+    "carry": false,
+    "carry_count": 0,
+    "region": "ordinary_small",
+    "region_zh": "普通小输入",
+    "boundary_tag": "ordinary_no_carry"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 2.6e-05,
+  "record_sha256": "2b52905cddcfafccce6b06ccaa0b942c71481e8c9413e0e08438f009114e32d2"
+}

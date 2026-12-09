@@ -1,0 +1,33 @@
+{
+  "witness_id": "witness-raw-seventeen-16-1",
+  "sequence": 4,
+  "source": {
+    "a": 16,
+    "b": 1
+  },
+  "role": "ordinary_natural_result",
+  "provenance": "A second no-carry origin for reading 17 besides the prompt's 7 + 10.",
+  "status": "verified",
+  "observation": {
+    "a": 16,
+    "b": 1,
+    "reading": 17,
+    "reading_hex": "0x11",
+    "total": 17,
+    "carry": false,
+    "carry_count": 0,
+    "region": "ordinary_small",
+    "region_zh": "普通小输入",
+    "boundary_tag": "ordinary_no_carry"
+  },
+  "invariant_checks": {
+    "modular_reading": true,
+    "reading_in_uint8": true,
+    "carry_threshold": true,
+    "carry_is_binary": true,
+    "total_reconstruction": true,
+    "region_classification": true
+  },
+  "duration_seconds": 3e-05,
+  "record_sha256": "d88fe0795b5e670fa519440fc57d8598e1003edc81fe720e586f237d38690882"
+}

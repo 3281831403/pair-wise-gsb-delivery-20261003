@@ -1,0 +1,62 @@
+{
+  "fingerprint": "8c2a4487f8a07e16",
+  "overall_status": "verified",
+  "case_count": 160,
+  "verification_elapsed_seconds": 3.7489,
+  "report_sha256": "535443b90d3bf3e4afb7387d48ef791f792a7ddf0bef1b3d3269253b65ecbb8d",
+  "markdown_sha256": "3eaf46cc34befd9ddf2107cd111a8911ee298686468c3789665002c050e986cb",
+  "proof": {
+    "canonical_file": "formal/Uint8SamplingWrap.lean",
+    "source_sha256": "c3224c364a1fcfdf6e51c0a55d81f805aa9ed14c96be4fe7c193eae6c455ac66",
+    "generic_theorems": [
+      "Uint8SamplingWrap.reading_eq_mod",
+      "Uint8SamplingWrap.total_reconstruction",
+      "Uint8SamplingWrap.same_reading_different_carry_total_differs"
+    ],
+    "batch_certificate": "lean/Certificate.lean",
+    "lean": {
+      "backend": "lean-kernel",
+      "status": "verified",
+      "exe": "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.EXE",
+      "version": "Lean (version 4.33.1, x86_64-w64-windows-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)",
+      "returncode": 0,
+      "duration_seconds": 1.3208,
+      "command": [
+        "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.EXE",
+        "--json",
+        "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76745\\artifacts\\uint8-sampling\\lean\\Certificate.lean"
+      ],
+      "error_count": 0,
+      "errors": [],
+      "log_path": "lean/lean-check.log",
+      "timed_out": false
+    },
+    "pantograph": {
+      "backend": "pantograph-repl",
+      "status": "verified",
+      "duration_seconds": 1.4024,
+      "theorem": "∀ (a b : UInt8), (a + b).toNat = (a.toNat + b.toNat) % 256",
+      "root_excerpt": "fun a b => UInt8.toNat_add a b"
+    }
+  },
+  "summary": {
+    "overall_status": "verified",
+    "total": 160,
+    "verified": 160,
+    "failed": 0,
+    "witness_total": 8,
+    "witness_verified": 8,
+    "witness_failed": 0,
+    "dual_group_count": 5,
+    "dual_groups_verified": 5,
+    "region_counts": {
+      "ordinary_small": 149,
+      "max_representable": 1,
+      "rollover": 10
+    },
+    "exhaustive_pairs": 65536,
+    "elapsed_seconds": 3.7489,
+    "within_time_budget": true,
+    "time_budget_seconds": 12.0
+  }
+}
