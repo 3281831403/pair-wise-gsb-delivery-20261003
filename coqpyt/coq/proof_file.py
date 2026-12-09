@@ -23,6 +23,7 @@ from coqpyt.coq.exceptions import *
 from coqpyt.coq.changes import *
 from coqpyt.coq.context import FileContext
 from coqpyt.coq.base_file import CoqFile
+from coqpyt.coq.sections import SectionContract, SectionContractInspector
 
 
 class _AuxFile(object):
@@ -117,6 +118,39 @@ class _AuxFile(object):
                         return result.message
                 break
         return None
+
+    def query_messages(
+        self, queries: List[Tuple[str, str]]
+    ) -> Dict[Tuple[str, str], Optional[str]]:
+        """Run information queries against the current auxiliary prefix.
+
+        The commands are appended to the already replayed proof prefix and
+        removed after the server answers. Only the requested queries are
+        added; the full environment is not copied for them.
+        """
+
+        if not queries:
+            return {}
+        commands = "".join(f"\n{keyword} {query}." for keyword, query in queries)
+        self.append(commands)
+        try:
+            self.didChange()
+            messages: Dict[Tuple[str, str], Optional[str]] = {}
+            for keyword, query in queries:
+                message = None
+                for result_query in self.__get_queries(keyword):
+                    if result_query.query == query and result_query.results:
+                        parts = [
+                            result.message
+                            for result in result_query.results
+                            if result.message
+                        ]
+                        message = "\n".join(parts) if parts else None
+                        break
+                messages[(keyword, query)] = message
+            return messages
+        finally:
+            self.truncate(commands)
 
     def read(self):
         with open(self.path, "r") as f:
@@ -796,6 +830,40 @@ class ProofFile(CoqFile):
         except Exception as e:
             self._handle_exception(e)
             raise e
+
+    def get_goals_at(self, position: Position) -> Optional[GoalAnswer]:
+        """Get the Coq goals reported at an arbitrary source position."""
+        return self.__goals(position)
+
+    def query_coq_messages(
+        self, queries: List[Tuple[str, str]]
+    ) -> Dict[Tuple[str, str], Optional[str]]:
+        """Query the currently replayed proof prefix with Coq commands."""
+        return self.__aux_file.query_messages(queries)
+
+    def section_contract(
+        self, name: str, include_goal: bool = True
+    ) -> SectionContract:
+        """Return the internal goal and visible/exported contract of a term."""
+        return SectionContractInspector(self).snapshot(
+            name, include_goal=include_goal
+        )
+
+    def section_contracts(
+        self, names: List[str], include_goal: bool = True
+    ) -> List[SectionContract]:
+        """Return section contracts for several names in one query batch."""
+        return SectionContractInspector(self).snapshots(
+            names, include_goal=include_goal
+        )
+
+    def compare_section_closure(
+        self, names: List[str], section_name: str
+    ):
+        """Compare closed, pre-close, and replayed section contracts."""
+        return SectionContractInspector(self).compare_closure(
+            names, section_name
+        )
 
     def __in_proof(self, goals: Optional[GoalAnswer]):
         return goals is not None and goals.goals is not None

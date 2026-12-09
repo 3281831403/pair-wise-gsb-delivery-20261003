@@ -1,5 +1,6 @@
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Optional, List, Union, Callable
+from typing import Any, Optional, List, Tuple, Union, Callable
 
 from coqpyt.lsp.structs import Diagnostic, Position
 from coqpyt.coq.lsp.structs import RangedSpan, GoalAnswer
@@ -66,6 +67,18 @@ class SegmentStack:
         self.__match_apply(self.stack.pop(self.__current), list.pop)
         self.__current -= 1
 
+    @property
+    def current_type(self) -> Optional[SegmentType]:
+        if self.__current < 0:
+            return None
+        return self.stack[self.__current]
+
+    @property
+    def next_type(self) -> Optional[SegmentType]:
+        if self.__current + 1 >= len(self.stack):
+            return None
+        return self.stack[self.__current + 1]
+
     def go_forward(self, name: str):
         self.__current += 1
         self.__match_apply(self.stack[self.__current], list.append, name)
@@ -126,6 +139,64 @@ class Term:
     @property
     def ast(self) -> RangedSpan:
         return self.step.ast
+
+
+@dataclass
+class SectionDeclaration:
+    """A section-local declaration together with its stable identity."""
+
+    name: str
+    kind: str
+    type_text: str
+    raw_text: str
+    step: Step
+    term: Term
+    frame_id: int
+    section_path: Tuple[str, ...]
+    identity: str
+    definition: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "type_text": self.type_text,
+            "raw_text": self.raw_text,
+            "frame_id": self.frame_id,
+            "section_path": list(self.section_path),
+            "identity": self.identity,
+            "definition": self.definition,
+        }
+
+
+@dataclass
+class SectionFrame:
+    """A section opened in a file.
+
+    Frames never store a copy of the surrounding environment. They only keep
+    the declarations that belong to the section, which keeps section-aware
+    bookkeeping proportional to the selected section rather than to the size
+    of the whole file.
+    """
+
+    name: str
+    path: Tuple[str, ...]
+    module_path: Tuple[str, ...]
+    frame_id: int
+    begin_step: Step
+    end_step: Optional[Step] = None
+    declarations: List[SectionDeclaration] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "path": list(self.path),
+            "module_path": list(self.module_path),
+            "frame_id": self.frame_id,
+            "declarations": [
+                declaration.to_dict() for declaration in self.declarations
+            ],
+        }
 
 
 class ProofStep:

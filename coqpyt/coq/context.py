@@ -4,7 +4,19 @@ from packaging import version
 from typing import Optional, List, Dict, Tuple, Union
 
 from coqpyt.coq.exceptions import NotationNotFoundException
-from coqpyt.coq.structs import SegmentType, SegmentStack, Step, TermType, Term
+from coqpyt.coq.structs import (
+    SegmentType,
+    SegmentStack,
+    SectionDeclaration,
+    SectionFrame,
+    Step,
+    TermType,
+    Term,
+)
+from coqpyt.coq.sections import (
+    ParsedSectionDeclaration,
+    parse_section_declarations,
+)
 
 
 class FileContext:
@@ -92,6 +104,10 @@ class FileContext:
         self.__last_terms: List[Tuple[str, Term]] = []
         self.__segments = SegmentStack()
         self.__anonymous_id: Optional[int] = None
+        self.__section_frames: List[SectionFrame] = []
+        self.__active_section_ids: List[int] = []
+        self.__next_frame_id = 0
+        self.__next_section_declaration_id = 0
 
     def __repr__(self) -> str:
         res = ""
@@ -103,25 +119,32 @@ class FileContext:
         term_type = self.__term_type(expr)
         text = step.short_text
 
-        # FIXME: Section-local terms are ignored. We do this to avoid
-        # overwriting global terms with section-local terms after the section
-        # is closed. Regardless, these should be handled given that they might
-        # be used within the section.
-        for keyword in [
-            "Variable",
-            "Let",
-            "Context",
-            "Hypothesis",
-            "Hypotheses",
-        ]:
-            if text.startswith(keyword):
-                # NOTE: We update the last term so as to obtain proofs even for
-                # section-local terms. This is safe, because the attribute is
-                # meant to be overwritten every time a new term is found.
-                self.__last_terms[-1].append(
-                    ("", Term(step, term_type, self.__path, self.__segments.modules[:]))
+        declarations = parse_section_declarations(text)
+        section_keyword = text.lstrip().startswith(
+            (
+                "Variable",
+                "Let",
+                "Context",
+                "Hypothesis",
+                "Hypotheses",
+            )
+        )
+        if declarations and (
+            len(self.__active_section_ids) > 0 or section_keyword
+        ):
+            # NOTE: We update the last term so as to obtain proofs even for
+            # section-local terms. This is safe, because the attribute is
+            # meant to be overwritten every time a new term is found.
+            for declaration in declarations:
+                term = Term(
+                    step,
+                    term_type,
+                    self.__path,
+                    self.__segments.modules[:],
                 )
-                return
+                self.__last_terms[-1].append(("", term))
+                self.__register_section_declaration(step, declaration, term)
+            return
 
         if self.__is_extend(expr, "VernacTacticNotation"):
             # FIXME: Handle this case
@@ -209,6 +232,119 @@ class FileContext:
         for module in reversed(self.__module):
             curr_module = module + "." + curr_module
             remove_term(curr_module + name)
+
+    def __frame_by_id(self, frame_id: int) -> Optional[SectionFrame]:
+        for frame in self.__section_frames:
+            if frame.frame_id == frame_id:
+                return frame
+        return None
+
+    @staticmethod
+    def __same_step(left: Optional[Step], right: Optional[Step]) -> bool:
+        if left is right:
+            return True
+        if left is None or right is None:
+            return False
+        if left.ast is None or right.ast is None:
+            return False
+        return left.ast.range == right.ast.range
+
+    def __frame_by_step(self, step: Step, end: bool = False) -> Optional[SectionFrame]:
+        for frame in self.__section_frames:
+            candidate = frame.end_step if end else frame.begin_step
+            if candidate is None:
+                continue
+            if self.__same_step(candidate, step):
+                return frame
+        return None
+
+    def __start_section(self, step: Step, name: str):
+        parent = None
+        if len(self.__active_section_ids) > 0:
+            parent = self.__frame_by_id(self.__active_section_ids[-1])
+        parent_path = (
+            parent.path if parent is not None else tuple(self.__segments.modules)
+        )
+        frame = SectionFrame(
+            name=name,
+            path=(*parent_path, name),
+            module_path=tuple(self.__segments.modules),
+            frame_id=self.__next_frame_id,
+            begin_step=step,
+        )
+        self.__next_frame_id += 1
+        self.__section_frames.append(frame)
+        self.__active_section_ids.append(frame.frame_id)
+
+    def __end_section(self, step: Step):
+        if len(self.__active_section_ids) == 0:
+            return
+        frame_id = self.__active_section_ids[-1]
+        frame = self.__frame_by_id(frame_id)
+        if frame is not None:
+            frame.end_step = step
+        self.__active_section_ids.pop()
+
+    def __undo_end_section(self, step: Step):
+        frame = self.__frame_by_step(step, end=True)
+        if frame is None:
+            return
+        # Keep [end_step] as the original section boundary. Visibility for
+        # declarations made before that boundary must not depend on whether the
+        # End command is currently executed or has been temporarily undone.
+        if frame.frame_id not in self.__active_section_ids:
+            self.__active_section_ids.append(frame.frame_id)
+
+    def __undo_begin_section(self, step: Step):
+        frame = self.__frame_by_step(step, end=False)
+        if frame is None:
+            return
+        if frame.frame_id in self.__active_section_ids:
+            self.__active_section_ids.remove(frame.frame_id)
+        self.__section_frames = [
+            candidate
+            for candidate in self.__section_frames
+            if candidate.frame_id != frame.frame_id
+        ]
+
+    def __register_section_declaration(
+        self,
+        step: Step,
+        parsed: ParsedSectionDeclaration,
+        term: Term,
+    ):
+        if len(self.__active_section_ids) == 0:
+            return
+        frame = self.__frame_by_id(self.__active_section_ids[-1])
+        if frame is None:
+            return
+        identity = (
+            f"section:{self.__path}:{frame.frame_id}:"
+            f"{self.__next_section_declaration_id}:{parsed.name}"
+        )
+        self.__next_section_declaration_id += 1
+        frame.declarations.append(
+            SectionDeclaration(
+                name=parsed.name,
+                kind=parsed.kind,
+                type_text=parsed.type_text,
+                raw_text=parsed.raw_text,
+                definition=parsed.definition,
+                step=step,
+                term=term,
+                frame_id=frame.frame_id,
+                section_path=frame.path,
+                identity=identity,
+            )
+        )
+
+    def __remove_section_declaration(self, step: Step):
+        for frame in self.__section_frames:
+            frame.declarations = [
+                declaration
+                for declaration in frame.declarations
+                if not self.__same_step(declaration.step, step)
+            ]
 
     # Simultaneous definition of terms and notations (where clause)
     # https://coq.inria.fr/refman/user-extensions/syntax-extensions.html#simultaneous-definition-of-terms-and-notations
@@ -427,6 +563,47 @@ class FileContext:
         """
         return self.__segments.modules[:]
 
+    @property
+    def section_frames(self) -> List[SectionFrame]:
+        """Return all section frames known to the current context.
+
+        Closed frames are retained because their declarations can still be
+        discharged into the exported type of a declaration they contain.
+        """
+        return list(self.__section_frames)
+
+    @property
+    def active_section_frames(self) -> List[SectionFrame]:
+        """Return the currently open section frames, outermost first."""
+        frames = []
+        for frame_id in self.__active_section_ids:
+            frame = self.__frame_by_id(frame_id)
+            if frame is not None:
+                frames.append(frame)
+        return frames
+
+    @property
+    def section_path(self) -> List[str]:
+        """Return the current nested section path."""
+        return [frame.name for frame in self.active_section_frames]
+
+    @property
+    def sections(self) -> List[str]:
+        """Alias for :attr:`section_path`."""
+        return self.section_path
+
+    def get_section_declaration(
+        self, name: str
+    ) -> Optional[SectionDeclaration]:
+        """Return the innermost active declaration named ``name``."""
+        if "." in name:
+            return None
+        for frame in reversed(self.active_section_frames):
+            for declaration in reversed(frame.declarations):
+                if declaration.name == name:
+                    return declaration
+        return None
+
     def process_step(self, step: Step):
         """Extracts the identifiers from a step and updates the context with
         new terms defined by the step.
@@ -445,13 +622,18 @@ class FileContext:
 
         # Keep track of current segments
         if expr[0] == "VernacEndSegment":
+            segment_type = self.__segments.current_type
             self.__segments.go_back()
+            if segment_type == SegmentType.SECTION:
+                self.__end_section(step)
         elif expr[0] == "VernacDefineModule" and len(expr[-1]) == 0:
             self.__segments.push(expr[2]["v"][1], SegmentType.MODULE)
         elif expr[0] == "VernacDeclareModuleType" and len(expr[-1]) == 0:
             self.__segments.push(expr[1]["v"][1], SegmentType.MODULE_TYPE)
         elif expr[0] == "VernacBeginSection":
-            self.__segments.push(expr[1]["v"][1], SegmentType.SECTION)
+            name = expr[1]["v"][1]
+            self.__segments.push(name, SegmentType.SECTION)
+            self.__start_section(step, name)
         # HACK: We ignore terms inside a Module Type since they can't be used outside
         # and should be overriden.
         elif not self.in_module_type:
@@ -468,15 +650,23 @@ class FileContext:
 
         # Keep track of current segments
         if expr[0] == "VernacEndSegment":
+            next_type = self.__segments.next_type
             self.__segments.go_forward(expr[1]["v"][1])
+            if next_type == SegmentType.SECTION:
+                self.__undo_end_section(step)
         elif expr[0] == "VernacDefineModule" and len(expr[-1]) == 0:
             self.__segments.pop()
         elif expr[0] == "VernacDeclareModuleType" and len(expr[-1]) == 0:
             self.__segments.pop()
         elif expr[0] == "VernacBeginSection":
+            segment_type = self.__segments.current_type
             self.__segments.pop()
+            if segment_type == SegmentType.SECTION:
+                self.__undo_begin_section(step)
 
         for name, term in terms:
+            if name == "":
+                self.__remove_section_declaration(step)
             self.__remove_term(name, term)
 
     def expr(self, step: Step) -> List:
@@ -524,6 +714,10 @@ class FileContext:
             TermType: The term type of the step.
         """
         return self.__term_type(self.expr(step))
+
+    def declared_names(self, step: Step) -> List[str]:
+        """Return the top-level names declared by a Coq command step."""
+        return self.__get_names(self.expr(step))
 
     def is_proof_term(self, step: Step) -> bool:
         """
@@ -637,6 +831,10 @@ class FileContext:
         Returns:
             Optional[Term]: The term mapped to the name, if it exists.
         """
+        declaration = self.get_section_declaration(name)
+        if declaration is not None:
+            return declaration.term
+
         for i in range(len(self.__segments.modules), -1, -1):
             curr_name = ".".join(self.__segments.modules[:i] + [name])
             if curr_name in self.__terms:

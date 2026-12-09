@@ -105,3 +105,10 @@ venv.bak/
 
 # Editor
 .vscode/
+
+# Local pytest basetemp used by host-side verification runs
+.pytest-tmp/
+
+# Local acceptance-check scratch workdirs (coqc probes and logs)
+/.verify/
+/.pytest-tmp2/

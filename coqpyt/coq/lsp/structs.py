@@ -192,9 +192,10 @@ class FlecheDocument(object):
         spans: List[RangedSpan] = []
         for span in fleche_document["spans"]:
             range = Range(**span["range"])
-            spans.append(
-                RangedSpan(range, None if "span" not in span else span["span"])
-            )
+            ast = span.get("span")
+            if ast is None:
+                ast = span.get("ast")
+            spans.append(RangedSpan(range, None if ast is None else ast))
         completion_status = CompletionStatus(
             fleche_document["completed"]["status"],
             Range(**fleche_document["completed"]["range"]),

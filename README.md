@@ -225,6 +225,74 @@ with ProofFile(os.path.join(os.getcwd(), "examples/readme.v")) as proof_file:
             print("Proof attempt not valid.")
 ```
 
+### Section Export Contracts
+
+`SectionContractInspector` combines the internal goal of a declaration with the
+signature that Coq actually exposes at the current navigation state. This makes
+it possible to see which section variables a proof used, which extra hypotheses
+were discharged into the public type, and how each exported argument maps back
+to its original declaration.
+
+```py
+from coqpyt.coq.proof_file import ProofFile
+from coqpyt.coq.sections import (
+    SectionContractInspector,
+    check_contract_arguments,
+    compare_contracts,
+)
+
+with ProofFile("coqpyt/tests/resources/test_section_closure.v") as proof_file:
+    comparison = SectionContractInspector(proof_file).compare_closure(
+        ["relation_preserve", "relation_preserve_with_extra"],
+        "InnerRelation",
+    )
+    primary = comparison[0]
+    print(primary.before_close.callable_names)
+    print(primary.closed.callable_names)
+    print(compare_contracts(primary.closed, comparison[1].closed).added_arguments)
+
+    proof_file.run()
+    final = proof_file.section_contract("relation_preserve")
+    external_conditions = [
+        "A", "relation", "predicate", "preserves_rule",
+        "x", "y", "edge", "h_predicate",
+    ]
+    aliases = {"inner_preserves": "preserves_rule"}
+    print(check_contract_arguments(
+        final, external_conditions, aliases=aliases
+    ).compatible)
+```
+
+`ProofFile.section_contract(name)` is the single-declaration shortcut. The
+nested-section fixture and the independent-module fixture are in
+`coqpyt/tests/resources/test_section_closure.v` and
+`coqpyt/tests/resources/test_section_closure_other.v`.
+
+The fixture has two nested `Section`s: the inner `InnerRelation` keeps one
+conclusion-related hypothesis (`inner_preserves`) for `relation_preserve`, while
+`relation_preserve_with_extra` additionally references `inner_extra_fact`, so
+closing the section discharges that extra assumption into its public type.
+`compare_section_closure` (or `SectionContractInspector.compare_closure`)
+compares the open, just-closed, and replayed states by driving the normal
+forward/backward navigation; every exported argument carries a stable
+section-scoped identity, so equal local names in different sections or in the
+independent module never overwrite each other. `check_contract_arguments`
+checks a caller's conditions against the exported contract (with optional name
+aliases), and `compare_contracts` reports the added/removed arguments between
+two variants.
+
+The executable acceptance check runs with real Coq:
+
+```bash
+python examples/section_contracts.py --backend coqc
+```
+
+It prints a JSON report and `SECTION_CONTRACT_ACCEPTANCE_OK`. With `coq-lsp`
+available, `--backend lsp` (or `--backend auto`) drives the CoqPyt session and
+the same checks through `ProofFile`. The parser, context bookkeeping, and real
+Coq/lsp scenarios are covered by
+`coqpyt/tests/test_section_contracts.py`.
+
 ## Tests
 
 To run the core tests for CoqPyt go to the folder ``coqpyt`` and run:
