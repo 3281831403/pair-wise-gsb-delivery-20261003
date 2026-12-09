@@ -21,4 +21,5 @@ with the version in `src/`!
 
 * `aesop.py`: Example of how to use the `aesop` tactic
 * `sketch.py`: Example of loading a sketch
+* `exercises/`: Position-aware collection of individual local-`let` exercise goals, with positive and negative Lean fixtures and an end-to-end acceptance script
 
