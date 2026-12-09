@@ -125,6 +125,28 @@ Might be implemented in the future:
 - `textDocument/prepareRename`, `textDocument/rename`
 - `$/lean/staleDependency`
 
+### Sampling-grid conversion
+
+`leanclient.sampling` keeps Lean's two integer conventions explicit when a
+sampling difference is split into whole and remainder cells:
+
+```python
+from leanclient.sampling import Convention, convert, readback
+
+euclidean = convert(-7, 3, Convention.EUCLIDEAN)   # Int.ediv / Int.emod
+truncated = convert(-7, 3, Convention.TRUNCATED)   # Int.tdiv / Int.tmod
+
+assert (euclidean.whole, euclidean.remainder) == (-3, 2)
+assert (truncated.whole, truncated.remainder) == (-2, -1)
+assert readback(euclidean.whole, euclidean.remainder, 3) == -7
+assert readback(truncated.whole, truncated.remainder, 3) == -7
+```
+
+Each result keeps its convention even when both conventions produce the same
+`(whole, remainder)` pair. Zero width, invalid operands and unknown
+conventions have separate statuses, so `evaluate_many` can process a batch
+without one bad record stopping its neighbours.
+
 ### Potential Features
 
 - Better Windows support

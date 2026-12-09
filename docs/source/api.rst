@@ -47,3 +47,12 @@ info_tree
 
 .. automodule:: leanclient.info_tree
    :members:
+
+
+sampling
+--------
+
+.. automodule:: leanclient.sampling
+   :members:
+   :undoc-members:
+   :show-inheritance:
