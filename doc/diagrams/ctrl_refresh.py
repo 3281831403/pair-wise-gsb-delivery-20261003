@@ -4,7 +4,7 @@
 # Copyright (c) 2015-2026 Florent Kermarrec <florent@enjoy-digital.fr>
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Refresher: tREFI timer, postponer, state machine, refresh sequencer and ZQCS executer.
+# Refresher: tREFI timer, debt/grouping queue, state machine, refresh sequencer and ZQCS executer.
 
 from core_helpers import *
 
@@ -12,7 +12,7 @@ from core_helpers import *
 def build():
     d = Diagram(CANVAS_WIDTH, 230)
     timer = d.add(Box(15,  40,  120, 56, label="Timer\ntREFI"))
-    post  = d.add(Box(165, 40,  120, 56, label="Postponer"))
+    post  = d.add(Box(165, 40,  120, 56, label="Debt queue\nN tREFI"))
     zqt   = d.add(Box(15,  150, 120, 56, label="ZQCS timer"))
     fsm   = d.add(Box(315, 40,  120, 166, label="Refresher\nstate\nmachine", fill=COLOR_ACCENT))
     seq   = d.add(Box(470, 40,  135, 56, label="Sequencer\nPREA, REF", fill=COLOR_ACCENT_LIGHT))

@@ -46,7 +46,7 @@
 <g fill="#fafafa" stroke="#5b5b5b" stroke-width="0.9" stroke-linejoin="round">
 <path d="M165,40 L273,40 L285,52 L285,96 Q285,96 285,96 L177,96 L165,84 L165,40 Q165,40 165,40 Z"/>
 </g>
-<text x="225" y="68" font-family="Carlito, Calibri, &#x27;Liberation Sans&#x27;, Arial, sans-serif" font-size="15" fill="#000000" text-anchor="middle" dominant-baseline="central"><tspan x="225" dy="0">Postponer</tspan></text>
+<text x="225" y="59" font-family="Carlito, Calibri, &#x27;Liberation Sans&#x27;, Arial, sans-serif" font-size="15" fill="#000000" text-anchor="middle" dominant-baseline="central"><tspan x="225" dy="0">Debt queue</tspan><tspan x="225" dy="18">N tREFI</tspan></text>
 <g fill="#000000" stroke="#000000" stroke-width="3.0" opacity="0.05" stroke-linejoin="round" aria-hidden="true">
 <path d="M16.2,152 L124.2,152 L136.2,164 L136.2,208 Q136.2,208 136.2,208 L28.2,208 L16.2,196 L16.2,152 Q16.2,152 16.2,152 Z"/>
 </g>

@@ -138,16 +138,26 @@ DRAM cells lose their charge, so every row must be refreshed within the retentio
 refresher asks for a refresh every tREFI and runs the refresh sequence once the bank machines have
 closed their rows. The figure below shows its parts.
 
-![Refresher. Look at the two sources of work: the tREFI timer through the postponer starts refresh
-sequences, and the ZQCS timer adds a ZQ calibration after a refresh.](ctrl_refresh.svg)
+![Refresher. The tREFI timer feeds the debt/grouping queue that starts refresh sequences, and the
+ZQCS timer adds a ZQ calibration after a refresh.](ctrl_refresh.svg)
 
 The handshake goes through the multiplexer. The refresher raises its request; each bank machine
 closes its row and grants; the multiplexer enters REFRESH once every bank machine has granted. The
 sequencer then sends a PREA, waits tRP, sends a REF and waits tRFC.
 
-The postponer groups refreshes (`refresh_postponing`, 1 by default, 8 at most). With N, it waits N
-tREFI periods and then runs N refresh sequences back to back. Fewer interruptions help long
-bursts of traffic, at the cost of a longer pause each time.
+The refresh scheduler groups periodic requests with `refresh_postponing` (N=1 by default, 8 at
+most). With N, it waits for N tREFI expirations and then runs N refresh sequences back to back.
+Fewer interruptions help long bursts of traffic, at the cost of a longer pause each time.
+
+A tREFI expiration that arrives while the multiplexer has not granted the refresh is kept as an
+ordered debt record instead of being replaced by the next periodic request. The Refresher exposes
+`pending`, `due_count`, `grant_count`, `issued_count`, `done_count` and `dropped_count` for
+simulation/debug tracing. After permission returns, the configured group is executed first and
+any residual debt is drained in batches of at most N; separate FSM handshakes and the existing
+PREA/tRP/REF/tRFC sequence keep the device timing limits. The debt FIFO holds at most
+`REFRESH_POSTPONING_MAX` (8) records. An expiration beyond that boundary is counted as dropped and
+latches `overdue`; the accepted debt is still completed. This gives a bounded worst-case catch-up
+time while leaving the normal read/write arbitration and bank safety intervals unchanged.
 
 A ZQCS command recalibrates the output drivers and terminations of the DRAM. When the module
 defines tZQCS, the refresher runs one at `refresh_zqcs_freq`, 1 Hz by default. The request waits
@@ -217,7 +227,7 @@ but `refresh_cls` as YAML keys ([Build options](#build-options)). The table belo
 | `with_refresh` | `True` | Periodic refresh |
 | `refresh_cls` | `Refresher` | Class of the refresher |
 | `refresh_zqcs_freq` | `1e0` | ZQCS frequency in Hz |
-| `refresh_postponing` | `1` | Refreshes grouped per request, 8 at most |
+| `refresh_postponing` | `1` | Refresh group/debt batch size, 8 at most |
 | `with_dynamic_odt` | `False` | ODT only around writes, DDR3 single rank |
 | `with_auto_precharge` | `True` | Close the row with the CAS when the next request misses |
 | `address_mapping` | `"ROW_BANK_COL"` | Address mapping, the only one |
