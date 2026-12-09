@@ -2,7 +2,7 @@
 
 ## <0.11.0.1>.dev0
 
-- *Replace this line with new entries*
+- Added opt-in bounded output collection: pass `max_response_buffer_size` to `GdbController` (or `IoManager`) to have a background thread read gdb's output into a bounded buffer. Ordinary target output (`output`/`target` records) is dropped oldest-first when the buffer is full, with a `dropped` marker record left in place stating how many records were dropped; debugger events (command results, stop and exit notifications, ...) are always retained. The default batch-wise reading behavior is unchanged.
 
 ## 0.11.0.0
 

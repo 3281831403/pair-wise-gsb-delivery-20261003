@@ -143,6 +143,20 @@ response = gdbmi.write('continue')
 response = gdbmi.exit()
 ```
 
+## Bounded Output Collection
+
+By default, responses are read in batches when `get_gdb_response` is called, which suits most tools. If the debugged program prints far more than you consume (for example, continuous progress output while your reader is busy elsewhere), you can opt into bounded collection so memory usage is controlled by an explicit capacity rather than by the target's output volume:
+
+```python
+gdbmi = GdbController(max_response_buffer_size=1000)
+```
+
+In this mode a background thread continuously reads gdb's output into a single bounded buffer shared by all readers:
+
+- Debugger events (command results, stop and exit notifications, etc.) are always retained, even if identical events arrive repeatedly.
+- Ordinary target output (types `output` and `target`) is retained up to the given capacity. When the buffer is full, the oldest such records are dropped, and a marker record of `type` `dropped` is left at that position. Its payload states how many records were dropped, their types, and the first and last dropped payloads, so the gap is observable where it happened.
+- Retained records are returned in the order they arrived. The total number of dropped records is available as `gdbmi.io_manager.dropped_response_count`.
+
 ## Parsed Output Format
 
 Each parsed gdb response consists of a list of dictionaries. Each dictionary has keys `message`, `payload`, `token`, and `type`.
@@ -160,6 +174,7 @@ The `type` is defined based on gdb's various [mi output record types](<(https://
 - `output` - output from target
 - `target` - output from remote target
 - `done` - when gdb has finished its output
+- `dropped` - synthetic marker emitted by bounded output collection (see above), not by gdb
 
 ## Contributing
 

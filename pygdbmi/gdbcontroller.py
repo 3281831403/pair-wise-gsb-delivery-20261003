@@ -27,6 +27,7 @@ class GdbController:
         self,
         command: Optional[List[str]] = None,
         time_to_check_for_additional_output_sec: float = DEFAULT_TIME_TO_CHECK_FOR_ADDITIONAL_OUTPUT_SEC,
+        max_response_buffer_size: Optional[int] = None,
     ) -> None:
         """
         Run gdb as a subprocess. Send commands and receive structured output.
@@ -35,6 +36,17 @@ class GdbController:
         Args:
             command: Command to run in shell to spawn new gdb subprocess
             time_to_check_for_additional_output_sec: When parsing responses, wait this amout of time before exiting (exits before timeout is reached to save time). If <= 0, full timeout time is used.
+            max_response_buffer_size: If None (the default), responses are read
+                in batches when get_gdb_response is called, which is suitable
+                for most existing tools. If set to an int, a background thread
+                continuously reads gdb's output into a bounded buffer that
+                retains at most this many ordinary target output records, so
+                memory usage stays bounded by this capacity even if the
+                debugged program prints far more than is consumed. Debugger
+                events (command results, stop and exit notifications, ...) are
+                always retained, and dropped target output is marked in place
+                by a record of type "dropped" stating how many records were
+                dropped. See BoundedResponseBuffer for details.
         Returns:
             New GdbController object
         """
@@ -52,6 +64,7 @@ class GdbController:
         self.time_to_check_for_additional_output_sec = (
             time_to_check_for_additional_output_sec
         )
+        self.max_response_buffer_size = max_response_buffer_size
         self.gdb_process: Optional[subprocess.Popen] = None
         self._allow_overwrite_timeout_times = (
             self.time_to_check_for_additional_output_sec > 0
@@ -103,6 +116,7 @@ class GdbController:
             self.gdb_process.stdout,
             self.gdb_process.stderr,
             self.time_to_check_for_additional_output_sec,
+            self.max_response_buffer_size,
         )
         return self.gdb_process.pid
 
@@ -128,6 +142,8 @@ class GdbController:
 
     def exit(self) -> None:
         """Terminate gdb process"""
+        if getattr(self, "io_manager", None) is not None:
+            self.io_manager.shutdown()
         if self.gdb_process:
             self.gdb_process.terminate()
             self.gdb_process.wait()
