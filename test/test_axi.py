@@ -564,3 +564,349 @@ class TestAXI(unittest.TestCase):
             r_valid_random  = 90,
             r_ready_random  = 90
         )
+
+    # Unsupported (WRAP) burst rejection -----------------------------------------------------------
+    def _wrap_reject_dut(self, with_wrap=False, w_buffer_depth=16, r_buffer_depth=16,
+        with_read_modify_write=False):
+        axi_port  = LiteDRAMAXIPort(data_width=32, address_width=32, id_width=8)
+        dram_port = LiteDRAMNativePort("both", 32, 32)
+        dut       = LiteDRAMAXI2Native(axi_port, dram_port,
+            w_buffer_depth=w_buffer_depth, r_buffer_depth=r_buffer_depth,
+            with_read_modify_write=with_read_modify_write, with_wrap=with_wrap)
+        mem       = DRAMMemory(32, 1024)
+        return axi_port, dram_port, dut, mem
+
+    def _ax_burst(self, ch, addr, _id, burst, length, size=log2_int(32//8)):
+        # Drive one AW/AR burst request until accepted.
+        yield ch.valid.eq(1)
+        yield ch.addr.eq(addr)
+        yield ch.burst.eq(burst)
+        yield ch.len.eq(length)
+        yield ch.size.eq(size)
+        yield ch.id.eq(_id)
+        yield
+        while (yield ch.ready) == 0:
+            yield
+        yield ch.valid.eq(0)
+
+    def _w_beats(self, axi_port, nbeats, data_base=0):
+        for i in range(nbeats):
+            yield axi_port.w.valid.eq(1)
+            yield axi_port.w.data.eq(data_base + i)
+            yield axi_port.w.strb.eq(0xf)
+            yield axi_port.w.last.eq(i == nbeats - 1)
+            yield
+            while (yield axi_port.w.ready) == 0:
+                yield
+            yield axi_port.w.valid.eq(0)
+
+    def _collect_b(self, axi_port, target, pre_stall=0):
+        # Collect B responses until `target` tuples (id, resp) are gathered, optionally holding
+        # BREADY low for `pre_stall` cycles first (back-pressure). BREADY is then held high and a
+        # response is only recorded once its payload has settled: the response FIFO can assert
+        # BVALID one cycle before presenting BID/BRESP, which read as the (0, 0) sentinel meanwhile.
+        out = []
+        yield axi_port.b.ready.eq(0)
+        for _ in range(pre_stall):
+            yield
+        yield axi_port.b.ready.eq(1)
+        while len(out) < target:
+            cur_valid = yield axi_port.b.valid
+            if cur_valid:
+                _id  = yield axi_port.b.id
+                resp = yield axi_port.b.resp
+                if not ((_id == 0) and (resp == 0)):
+                    out.append((_id, resp))
+            yield
+        return out
+
+    def _collect_r(self, axi_port, target, stall=0):
+        # Collect R beats until `target` tuples (id, resp, last, data) are gathered, optionally
+        # pausing the receiver (RREADY low) to exercise back-pressure.
+        out = []
+        yield axi_port.r.ready.eq(0)
+        while len(out) < target:
+            for _ in range(stall):
+                yield
+            while (yield axi_port.r.valid) == 0:
+                yield
+            _id   = yield axi_port.r.id
+            resp  = yield axi_port.r.resp
+            last  = yield axi_port.r.last
+            data  = yield axi_port.r.data
+            out.append((_id, resp, last, data))
+            yield axi_port.r.ready.eq(1)
+            yield
+            yield axi_port.r.ready.eq(0)
+            yield
+        return out
+
+    def test_axi2native_wrap_write_rejected_no_native(self):
+        # A rejected 4-beat WRAP write produces no native command/write and gets one SLVERR B.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+        native_cmds, native_w = [], []
+
+        def master():
+            yield from self._ax_burst(axi_port.aw, 0x10, 5, BURST_WRAP, 3)
+            yield from self._w_beats(axi_port, 4, data_base=0x100)
+            for _ in range(64):
+                yield
+
+        def monitor():
+            yield dram_port.cmd.ready.eq(1)
+            yield dram_port.wdata.ready.eq(1)
+            for _ in range(300):
+                if (yield dram_port.cmd.valid):
+                    native_cmds.append((yield dram_port.cmd.addr))
+                if (yield dram_port.wdata.valid):
+                    native_w.append((yield dram_port.wdata.data))
+                yield
+
+        def b_collect():
+            self.wrap_b = yield from self._collect_b(axi_port, 1)
+
+        run_simulation(dut, [master(), monitor(), b_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(native_cmds, [])
+        self.assertEqual(native_w, [])
+        self.assertEqual(self.wrap_b, [(5, RESP_SLVERR)])
+        self.assertEqual(any(x != 0 for x in mem.mem[:16]), False)
+
+    def test_axi2native_wrap_read_rejected_beats_id_last(self):
+        # A rejected 4-beat WRAP read returns 4 SLVERR beats, same ID, RLAST on the final beat,
+        # and never reaches the native read port.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+        native_cmds = []
+
+        def master():
+            yield from self._ax_burst(axi_port.ar, 0x20, 9, BURST_WRAP, 3)
+
+        def monitor():
+            yield dram_port.cmd.ready.eq(1)
+            for _ in range(300):
+                if (yield dram_port.cmd.valid):
+                    native_cmds.append((yield dram_port.cmd.addr))
+                yield
+
+        def r_collect():
+            self.wrap_r = yield from self._collect_r(axi_port, 4)
+
+        run_simulation(dut, [master(), monitor(), r_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(native_cmds, [])
+        self.assertEqual(len(self.wrap_r), 4)
+        self.assertEqual([r[0] for r in self.wrap_r], [9]*4)
+        self.assertEqual([r[1] for r in self.wrap_r], [RESP_SLVERR]*4)
+        self.assertEqual([r[2] for r in self.wrap_r], [0, 0, 0, 1])
+
+    def test_axi2native_wrap_reject_then_legal_read_ordering(self):
+        # After a rejected WRAP read (ID 1), a legal INCR read (ID 2) keeps its own data/ID/RLAST
+        # and order, even with RREADY pausing between beats.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+        for i in range(8):
+            mem.mem[0x40//4 + i] = 0xA000 + i
+
+        def master():
+            yield from self._ax_burst(axi_port.ar, 0x00, 1, BURST_WRAP, 1)  # 2-beat rejected
+            yield from self._ax_burst(axi_port.ar, 0x40, 2, BURST_INCR, 2)  # 3-beat legal
+
+        def r_collect():
+            self.wrap_r = yield from self._collect_r(axi_port, 5, stall=3)
+
+        run_simulation(dut, [master(), r_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        received = self.wrap_r
+        self.assertEqual([r[0] for r in received[:2]], [1, 1])
+        self.assertEqual([r[1] for r in received[:2]], [RESP_SLVERR, RESP_SLVERR])
+        self.assertEqual(received[1][2], 1)
+        legal = received[2:]
+        self.assertEqual([r[0] for r in legal], [2, 2, 2])
+        self.assertEqual([r[1] for r in legal], [RESP_OKAY, RESP_OKAY, RESP_OKAY])
+        self.assertEqual([r[3] for r in legal], [0xA000, 0xA001, 0xA002])
+        self.assertEqual([r[2] for r in legal], [0, 0, 1])
+
+    def test_axi2native_wrap_read_then_legal_read_distinct_ids(self):
+        # Rejected WRAP and a legal INCR with different IDs are distinguishable and each complete.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+        mem.mem[0x80//4] = 0xBEEF
+
+        def master():
+            yield from self._ax_burst(axi_port.ar, 0x80, 20, BURST_INCR, 0)  # legal 1-beat
+            yield from self._ax_burst(axi_port.ar, 0x00, 30, BURST_WRAP, 0)  # rejected 1-beat
+
+        def r_collect():
+            beats = yield from self._collect_r(axi_port, 2)
+            self.by_id = {}
+            for _id, resp, last, data in beats:
+                self.by_id.setdefault(_id, []).append((resp, last, data))
+
+        run_simulation(dut, [master(), r_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(self.by_id[20], [(RESP_OKAY, 1, 0xBEEF)])
+        self.assertEqual(self.by_id[30], [(RESP_SLVERR, 1, 2**32 - 1)])
+
+    def test_axi2native_wrap_write_then_legal_write_isolation(self):
+        # An unfinished rejected WRAP write must not pollute a following legal write's data or B.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+
+        def master():
+            # Rejected 4-beat WRAP at id 3.
+            yield from self._ax_burst(axi_port.aw, 0x00, 3, BURST_WRAP, 3)
+            yield from self._w_beats(axi_port, 4, data_base=0xDEAD0)
+            # Legal 2-beat INCR at id 4, addresses 0x40/0x44.
+            yield from self._ax_burst(axi_port.aw, 0x40, 4, BURST_INCR, 1)
+            yield from self._w_beats(axi_port, 2, data_base=0xCA00)
+            for _ in range(64):
+                yield
+
+        def b_collect():
+            self.b = yield from self._collect_b(axi_port, 2)
+
+        run_simulation(dut, [master(), b_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(self.b, [(3, RESP_SLVERR), (4, RESP_OKAY)])
+        # Rejected region untouched; legal write landed with its own data.
+        self.assertEqual(any(x != 0 for x in mem.mem[0:0x40//4]), False)
+        self.assertEqual(mem.mem[0x40//4], 0xCA00)
+        self.assertEqual(mem.mem[0x44//4], 0xCA01)
+
+    def test_axi2native_wrap_reject_with_b_and_r_backpressure(self):
+        # Hold BREADY/RREADY low: pending valid responses stay put and later complete correctly.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+
+        def master():
+            yield from self._ax_burst(axi_port.aw, 0x00, 7, BURST_WRAP, 0)
+            yield from self._w_beats(axi_port, 1)
+            yield from self._ax_burst(axi_port.ar, 0x00, 8, BURST_WRAP, 0)
+            for _ in range(60):
+                yield
+
+        def collect():
+            # Stall the B receiver (pre_stall) and the R receiver (stall) before accepting.
+            b_resp = yield from self._collect_b(axi_port, 1, pre_stall=40)
+            r_beats = yield from self._collect_r(axi_port, 1)
+            self.bp_b, self.bp_r = b_resp, r_beats
+
+        run_simulation(dut, [master(), collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(self.bp_b, [(7, RESP_SLVERR)])
+        self.assertEqual([(x[0], x[1], x[2]) for x in self.bp_r], [(8, RESP_SLVERR, 1)])
+
+    def test_axi2native_wrap_accepted_when_supported(self):
+        # With with_wrap=True (default) WRAP bursts are accepted, not rejected: responses OKAY and
+        # native commands are issued.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut(with_wrap=True)
+        native_cmds = []
+
+        def master():
+            yield from self._ax_burst(axi_port.aw, 0x00, 2, BURST_WRAP, 3)
+            yield from self._w_beats(axi_port, 4)
+            for _ in range(40):
+                yield
+
+        def monitor():
+            yield dram_port.cmd.ready.eq(1)
+            yield dram_port.wdata.ready.eq(1)
+            for _ in range(300):
+                if (yield dram_port.cmd.valid) and (yield dram_port.cmd.ready):
+                    native_cmds.append((yield dram_port.cmd.we))
+                yield
+
+        def b_collect():
+            self.b = yield from self._collect_b(axi_port, 1)
+
+        run_simulation(dut, [master(), monitor(), b_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(2000)])
+        self.assertEqual(len(native_cmds), 4)
+        self.assertEqual(self.b, [(2, RESP_OKAY)])
+
+    def test_axi2native_wrap_rejected_with_read_modify_write(self):
+        # With Read-Modify-Write enabled, a rejected WRAP write still gets its SLVERR and must not
+        # disturb a following legal (partial, RMW) write.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut(with_read_modify_write=True)
+        mem.mem[0x40//4] = 0xAABBCC00
+        native_cmds = []
+
+        def master():
+            # Rejected 4-beat WRAP at id 3.
+            yield from self._ax_burst(axi_port.aw, 0x00, 3, BURST_WRAP, 3)
+            yield from self._w_beats(axi_port, 4, data_base=0x100)
+            # Legal single-beat partial INCR at id 4 (exercises the RMW path).
+            yield from self._ax_burst(axi_port.aw, 0x40, 4, BURST_INCR, 0)
+            for i in range(1):
+                yield axi_port.w.valid.eq(1)
+                yield axi_port.w.data.eq(0xDD)
+                yield axi_port.w.strb.eq(0x1)
+                yield axi_port.w.last.eq(1)
+                yield
+                while (yield axi_port.w.ready) == 0:
+                    yield
+                yield axi_port.w.valid.eq(0)
+            for _ in range(80):
+                yield
+
+        def monitor():
+            yield dram_port.cmd.ready.eq(1)
+            yield dram_port.wdata.ready.eq(1)
+            for _ in range(400):
+                if (yield dram_port.cmd.valid) and (yield dram_port.cmd.ready):
+                    native_cmds.append((yield dram_port.cmd.we))
+                yield
+
+        def b_collect():
+            self.b = yield from self._collect_b(axi_port, 2)
+
+        run_simulation(dut, [master(), monitor(), b_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(3000)])
+        # The rejected burst produces no native write; the only native write is the legal RMW one.
+        self.assertEqual(native_cmds, [1])
+        self.assertEqual(self.b, [(3, RESP_SLVERR), (4, RESP_OKAY)])
+        # Rejected region untouched; the legal partial write merged via RMW at its own address.
+        self.assertEqual(any(x != 0 for x in mem.mem[0:0x40//4]), False)
+        self.assertEqual(mem.mem[0x40//4], 0xAABBCCDD)
+
+    def test_axi2native_wrap_write_delayed_w_data(self):
+        # AW of a rejected WRAP arrives well before its W data; the FSM must wait for and drain all
+        # the data, still return SLVERR, and not corrupt a following legal write.
+        axi_port, dram_port, dut, mem = self._wrap_reject_dut()
+        native_cmds = []
+
+        def master():
+            # Rejected 4-beat WRAP at id 6, with W data delayed by 15 cycles.
+            yield from self._ax_burst(axi_port.aw, 0x00, 6, BURST_WRAP, 3)
+            for _ in range(15):
+                yield
+            yield from self._w_beats(axi_port, 4, data_base=0x900)
+            # Legal single-beat INCR at id 7.
+            yield from self._ax_burst(axi_port.aw, 0x40, 7, BURST_INCR, 0)
+            yield from self._w_beats(axi_port, 1, data_base=0x77)
+            for _ in range(60):
+                yield
+
+        def monitor():
+            yield dram_port.cmd.ready.eq(1)
+            yield dram_port.wdata.ready.eq(1)
+            for _ in range(300):
+                if (yield dram_port.cmd.valid) and (yield dram_port.cmd.ready):
+                    native_cmds.append((yield dram_port.cmd.we))
+                yield
+
+        def b_collect():
+            self.b = yield from self._collect_b(axi_port, 2)
+
+        run_simulation(dut, [master(), monitor(), b_collect(),
+                             mem.read_handler(dram_port), mem.write_handler(dram_port),
+                             timeout_generator(3000)])
+        # The rejected burst reaches the native port with no write command.
+        self.assertEqual(native_cmds, [1])
+        self.assertEqual(self.b, [(6, RESP_SLVERR), (7, RESP_OKAY)])
+        self.assertEqual(any(x != 0 for x in mem.mem[0:0x40//4]), False)
+        self.assertEqual(mem.mem[0x40//4], 0x77)

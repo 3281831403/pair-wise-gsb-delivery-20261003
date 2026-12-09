@@ -165,11 +165,16 @@ parameters.
 | `r_buffer_depth` | 16 | Read buffer depth |
 | `base_address` | 0 | Address of the DRAM on the AXI bus |
 | `with_read_modify_write` | `False` | Read-modify-write of partial writes |
-| `with_wrap` | `True` | WRAP bursts |
+| `with_wrap` | `True` | WRAP bursts; when disabled they are rejected |
 
-The responses are always OKAY and the bridge does not reorder transactions. Read-modify-write
-reads the word, merges the written bytes and writes it back whole. A memory that only takes full
-words needs it, such as a DFI ECC core or a port ECC.
+The bridge does not reorder transactions. With `with_wrap=True` every response is OKAY. With
+`with_wrap=False` a WRAP burst is unsupported and is rejected without reaching the native port: no
+native read or write command is issued, its write data is drained, a write completes with a single
+SLVERR on the B channel and a read returns `AWLEN+1` SLVERR beats on R, each carrying the request
+ID with RLAST on the final beat. Transactions already in flight keep their data, IDs and ordering,
+and subsequent legal bursts are unaffected. Read-modify-write reads the word, merges the written
+bytes and writes it back whole. A memory that only takes full words needs it, such as a DFI ECC
+core or a port ECC.
 
 In a LiteX SoC, `add_sdram` connects a CPU with an AXI memory bus through this bridge, with an AXI
 width converter when the widths differ.
