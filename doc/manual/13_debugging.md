@@ -165,7 +165,7 @@ is in [the introduction](#intro-status).
 | Generic quad enable | Modules without `quad_enable`: WREN, then `01 43 07`, with no read-back; it also clears the block protection bits of SR1 | Check the status registers from the host |
 | BIOS with `add_spi_ram` | The SPI RAM calibration of `spiram.c` uses `SPIRAM_BLOCK_SIZE`, which LiteX does not define: the BIOS does not build | Define it in the target ([SPI RAM](#integ-spi-ram)) |
 | QPI entry | The BIOS sends `0x35` only; the master stays on one line afterwards | Check the QPI entry opcode of the chip |
-| `phy_mode` | Only bit 1 (SCK idle level) is used: modes 1 and 2 behave as modes 0 and 3 with the other idle level | Write 0 or 3 |
+| `phy_mode` | Bits 1:0 select CPOL:CPHA. Modes 0 and 1 idle low and sample on opposite edges; modes 2 and 3 idle high and do the same. The mode is latched by each accepted transfer | Write 0, 1, 2 or 3 |
 
 ## Where to go next {#debug-next}
 

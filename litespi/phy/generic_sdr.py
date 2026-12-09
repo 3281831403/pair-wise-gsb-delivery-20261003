@@ -25,7 +25,9 @@ class LiteSPISDRPHYCore(LiteXModule):
 
     The ``LiteSPISDRPHYCore`` class provides a generic PHY that can be connected to the ``LiteSPICore``.
 
-    It supports single/dual/quad/octal output reads from the flash chips.
+    It supports SPI modes 0 to 3 and single/dual/quad/octal output reads from the flash chips.
+    The mode is latched when a transfer is accepted, so changing it does not alter a transfer
+    already in progress or its pending result.
 
     Parameters
     ----------
@@ -72,7 +74,7 @@ class LiteSPISDRPHYCore(LiteXModule):
 
         self.clk_divisor      = clk_divisor = CSRStorage(len(sink.clk_div), reset=self._default_divisor)
 
-        self.mode = mode = CSRStorage(2, reset=0, description="SPI mode: write 0 (mode 0) or 3 (mode 3). Only bit 1 is used, as the SCK idle level (CPOL); bit 0 (CPHA) is ignored: the PHY always shifts out on the falling edge and samples on the rising edge of SCK.")
+        self.mode = mode = CSRStorage(2, reset=0, description="SPI mode (CPOL/CPHA): 0, 1, 2 or 3. Bit 1 is CPOL (SCK idle level), bit 0 is CPHA. The mode is latched when a transfer is accepted.")
 
         # # #
 
@@ -130,7 +132,9 @@ class LiteSPISDRPHYCore(LiteXModule):
             clk_io         = clk_io,
         )
 
-        self.submodules += ResyncReg(mode.storage, clkgen.mode, clock_domain)
+        spi_mode    = Signal(2)
+        mode_active = Signal(2)
+        self.submodules += ResyncReg(mode.storage, spi_mode, clock_domain)
 
         # CS control.
         cs = Signal().like(self.cs)
@@ -176,11 +180,14 @@ class LiteSPISDRPHYCore(LiteXModule):
         # Data Shift Registers.
         sr_out_cnt   = Signal(len(sink.len), reset_less=True)
         sr_in_cnt    = Signal(len(sink.len), reset_less=True)
-        sr_out_load  = Signal()
-        sr_out_shift = Signal()
-        sr_out       = Signal().like(sink.data)
-        sr_in_shift  = Signal()
-        sr_in        = Signal().like(sink.data)
+        sr_out_load        = Signal()
+        sr_out_shift       = Signal()
+        sr_out_started     = Signal()
+        sr_out_started_raw = Signal()
+        sr_out_visible     = Signal()
+        sr_out             = Signal().like(sink.data)
+        sr_in_shift        = Signal()
+        sr_in              = Signal().like(sink.data)
 
         no_read = Signal()
         last_sink_width = Signal.like(sink.width)
@@ -200,10 +207,10 @@ class LiteSPISDRPHYCore(LiteXModule):
         # Data Out Generation/Load/Shift.
         self.comb += [
             Case(last_sink_width, {
-                1 : dq_o.eq(sr_out[-1:]),
-                2 : dq_o.eq(sr_out[-2:]),
-                4 : dq_o.eq(sr_out[-4:]),
-                8 : dq_o.eq(sr_out[-8:]),
+                1 : dq_o.eq(sr_out[-1:] & Replicate(sr_out_visible, 1)),
+                2 : dq_o.eq(sr_out[-2:] & Replicate(sr_out_visible, 2)),
+                4 : dq_o.eq(sr_out[-4:] & Replicate(sr_out_visible, 4)),
+                8 : dq_o.eq(sr_out[-8:] & Replicate(sr_out_visible, 8)),
             })
         ]
         self.sync += If(sr_out_load,
@@ -216,6 +223,14 @@ class LiteSPISDRPHYCore(LiteXModule):
             sr_out.eq(sr_out << last_sink_width),
             sr_out_cnt.eq(sr_out_cnt - last_sink_width),
         )
+        self.sync += [
+            If(sr_out_load,
+                sr_out_started.eq(0),
+            ),
+            If(sr_out_started_raw,
+                sr_out_started.eq(1),
+            ),
+        ]
 
         # Data In Shift.
         self.sync += If(sr_in_shift,
@@ -230,11 +245,36 @@ class LiteSPISDRPHYCore(LiteXModule):
 
         # FSM.
         self.fsm = fsm = FSM(reset_state="WAIT-CMD-DATA")
+
+        # Edge roles for the latched SPI mode. CPHA=0 samples on the leading edge and changes
+        # data on the trailing edge; CPHA=1 does the opposite. CPOL selects which physical
+        # edge is leading. Modes 0/3 therefore keep sampling on rising edges, while modes
+        # 1/2 sample on falling edges.
+        sample_at_posedge = Signal()
+        raw_sample        = Signal()
+        delayed_sample    = Signal()
+        raw_launch        = Signal()
+        self.comb += [
+            sample_at_posedge.eq(~(mode_active[0] ^ mode_active[1])),
+            raw_sample.eq(Mux(sample_at_posedge, clkgen.posedge_raw,    clkgen.negedge_raw)),
+            delayed_sample.eq(Mux(sample_at_posedge, clkgen.posedge_raw_reg2, clkgen.negedge_raw_reg2)),
+            raw_launch.eq(Mux(sample_at_posedge, clkgen.negedge_raw,    clkgen.posedge_raw)),
+            sr_out_started_raw.eq(raw_sample),
+            # The mode follows the register while waiting and is frozen for the complete
+            # accepted transfer, including while its result waits in SEND-STATUS-DATA.
+            clkgen.mode.eq(Mux(fsm.ongoing("WAIT-CMD-DATA"), spi_mode, mode_active)),
+        ]
+
         fsm.act("WAIT-CMD-DATA",
             NextValue(spi_clk_divisor_delayed, spi_clk_divisor),
             # Wait for CS and a CMD from the Core.
             If(cs_control.enable & sink.valid,
                 self.clkgen.start.eq(1),
+                NextValue(mode_active, spi_mode),
+                # CPHA=1 starts its first bit on the leading edge. Mode 1 has no immediate
+                # leading edge at CS assertion, so keep DQ low until that first edge. Mode 3
+                # drops SCK at the start of the transfer, so its first bit is visible at once.
+                NextValue(sr_out_visible, ~(spi_mode[0] & ~spi_mode[1])),
                 NextValue(dq_oe, sink.mask),
                 NextValue(last_sink_width, sink.width),
                 sr_out_load.eq(1),
@@ -252,24 +292,39 @@ class LiteSPISDRPHYCore(LiteXModule):
             self.clkgen.en.eq(1),
 
             # Data In Shift.
-            If(clkgen.posedge_reg2, sr_in_shift.eq(1)),
+            If(delayed_sample, sr_in_shift.eq(1)),
 
             # Data Out Shift.
-            If(self.clkgen.negedge,
-                sr_out_shift.eq(1),
-                # End XFer.
-                If(sr_out_cnt == 0,
+            If(raw_launch,
+                If(mode_active[0] & ~sr_out_started,
+                    NextValue(sr_out_visible, 1),
+                ),
+                # In CPHA=1 the first leading edge starts the first bit, which is already
+                # loaded; the following launches advance to the next group.
+                If(~mode_active[0] | sr_out_started,
+                    sr_out_shift.eq(1),
+                ),
+                # CPHA=0 completes on the trailing edge that returns SCK to idle.
+                If(~mode_active[0] & (sr_out_cnt == 0),
                     self.clkgen.en.eq(0),
                     NextState("XFER-END"),
-                    If(no_read | (sr_in_cnt == 0) | (clkgen.posedge_reg2 & (sr_in_cnt == last_sink_width)),
+                    If(no_read | (sr_in_cnt == 0) | (delayed_sample & (sr_in_cnt == last_sink_width)),
                         NextState("SEND-STATUS-DATA"),
                     ),
                 ),
             ),
-
+            # CPHA=1 completes on the trailing sampling edge, which is already at the idle
+            # level of SCK.
+            If(mode_active[0] & raw_sample & (sr_out_cnt == 0),
+                self.clkgen.en.eq(0),
+                NextState("XFER-END"),
+                If(no_read,
+                    NextState("SEND-STATUS-DATA"),
+                ),
+            ),
         )
         fsm.act("XFER-END",
-            If(clkgen.posedge_reg2,
+            If(delayed_sample,
                 sr_in_shift.eq(1),
                 If(sr_in_cnt == last_sink_width,
                     # Send Status/Data to Core.

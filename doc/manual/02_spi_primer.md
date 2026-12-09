@@ -37,22 +37,30 @@ use, and as a `spiflash4x` pad set with `cs_n`, `clk` and a 4-bit `dq` for quad 
 ## Clock polarity and phase {#primer-modes}
 
 SPI defines four *SPI modes*, from two settings. The clock polarity (CPOL) gives the level of SCK
-when idle; the clock phase (CPHA) gives the edge that samples the data. SPI memories support SPI
-mode 0 (SCK idles low) and SPI mode 3 (SCK idles high). In both, the data changes on the falling
-edge of SCK and is sampled on the rising edge, as the figure below shows.
+when idle; the clock phase (CPHA) gives the edge that samples the data. SPI memories usually use
+mode 0 (SCK idles low) or mode 3 (SCK idles high). In both, the data changes on the falling edge
+of SCK and is sampled on the rising edge, as the figure below shows.
+
+| Mode | CPOL | CPHA | SCK idle | Data changes | Data sampled |
+|:----:|:----:|:----:|:--------:|:------------:|:------------:|
+| 0 | 0 | 0 | low | falling | rising |
+| 1 | 0 | 1 | low | rising | falling |
+| 2 | 1 | 0 | high | rising | falling |
+| 3 | 1 | 1 | high | falling | rising |
 
 ![SPI modes 0 and 3. Only the idle level of SCK differs; the rising edges, where both sides sample
-the data, fall at the same instants, and the data changes on the falling edges.](primer_modes.svg)
+the data, fall at the same instants, and the data changes on the falling edges. Modes 1 and 2 swap
+the sampling and changing edges.](primer_modes.svg)
 
-The memory samples the controller's bits on the rising edge, and drives its own bits after the
-falling edge. The controller samples them on the next rising edge. Half an SCK period is thus left
-for the output delay of the memory, the board traces and the input delay of the FPGA: this sets the
-highest usable SCK frequency of a board.
+The memory samples the controller's bits on the mode's sampling edge, and drives its own bits on
+the opposite edge. Half an SCK period is thus left for the output delay of the memory, the board
+traces and the input delay of the FPGA: this sets the highest usable SCK frequency of a board.
 
-In LiteSPI, the SDR PHY supports SPI mode 0 and SPI mode 3, chosen by its `mode` register. It
-changes its outputs on the falling edge of SCK and samples its inputs on the rising edge, delayed
-by its I/O registers ([PHYs](#phys)). The 1:2 PHY has no `mode` register and always uses SPI mode
-0.
+In LiteSPI, the SDR PHY supports all four modes, chosen by its `mode` register. It changes its
+outputs on the mode's change edge and samples its inputs on its sampling edge, delayed by its I/O
+registers ([PHYs](#phys)). The mode is latched when a transfer is accepted, so a later register
+write does not change the edges of a transfer already in progress. The 1:2 PHY has no `mode`
+register and always uses SPI mode 0.
 
 ## More data lines {#primer-lines}
 

@@ -158,11 +158,26 @@ class LiteSPIClkGen(LiteXModule):
         Clock divisor, output clock frequency will be equal to ``sys_clk_freq/(2*((div + 1)//2))``.
         It's ``sys_clk_freq/div``, but div is rounded up to the nearest even number.
 
+    mode : Signal(2), in
+        SPI mode: bit 1 is CPOL (SCK idle level), bit 0 is CPHA.
+
     posedge : Signal(), out
         Outputs 1 when there is a rising edge on the generated clock, 0 otherwise.
 
     negedge : Signal(), out
         Outputs 1 when there is a falling edge on the generated clock, 0 otherwise.
+
+    posedge_raw : Signal(), out
+        Physical rising edge marker, independent of the clock enable.
+
+    negedge_raw : Signal(), out
+        Physical falling edge marker, independent of the clock enable.
+
+    posedge_reg2 : Signal(), out
+        Delayed ``posedge`` used to capture the registered DQ inputs.
+
+    negedge_reg2 : Signal(), out
+        Delayed ``negedge`` used to capture the registered DQ inputs in CPHA=1 modes.
 
     en : Signal(), in
         Clock enable input, output clock will be generated if set to 1, 0 resets the core.
@@ -176,40 +191,66 @@ class LiteSPIClkGen(LiteXModule):
         if not hasattr(pads, "clk") and clk_io is None:
             raise ValueError("LiteSPIClkGen requires a physical clk pad or a clock-only backend")
 
-        self.div        = div        = Signal(div_width)
-        self.posedge    = posedge    = Signal()
-        self.negedge    = negedge    = Signal()
-        self.mode       = mode       = Signal(2)
-        self.en         = en         = Signal()
-        self.start      = start      = Signal()
-        self.ready      = ready      = Signal()
-        cnt             = Signal(div_width)
-        en_int          = Signal()
-        clk             = Signal()
-        half            = Signal(div_width)
+        self.div         = div         = Signal(div_width)
+        self.posedge     = posedge     = Signal()
+        self.negedge     = negedge     = Signal()
+        self.posedge_raw = posedge_raw = Signal()
+        self.negedge_raw = negedge_raw = Signal()
+        self.mode        = mode        = Signal(2)
+        self.en          = en          = Signal()
+        self.start       = start       = Signal()
+        self.ready       = ready       = Signal()
+        cnt              = Signal(div_width)
+        en_int           = Signal()
+        clk              = Signal()
+        half             = Signal(div_width)
+        active           = Signal()
 
         self.comb += half.eq((div + 1) >> 1)
 
         self.comb += [
             posedge.eq((en | en_int) & ~clk & (cnt <= 1)),
-            negedge.eq(clk & (cnt <= 1)),
+            negedge.eq(active & clk & (cnt <= 1)),
+            # Physical edge markers. They do not depend on ``en`` so the PHY can use them
+            # to decide when to stop without creating a combinational loop through the
+            # clock enable.
+            posedge_raw.eq(active & ~clk & (cnt <= 1)),
+            negedge_raw.eq(active &  clk & (cnt <= 1)),
         ]
 
         # Delayed edge to account for IO register delays.
-        posedge_reg  = Signal(1 + 1 + int(extra_latency))
+        posedge_reg      = Signal(1 + 1 + int(extra_latency))
+        negedge_reg      = Signal(1 + 1 + int(extra_latency))
         self.posedge_reg2 = posedge_reg2 = Signal()
+        self.negedge_reg2 = negedge_reg2 = Signal()
+        posedge_raw_reg  = Signal(1 + 1 + int(extra_latency))
+        negedge_raw_reg  = Signal(1 + 1 + int(extra_latency))
+        self.posedge_raw_reg2 = posedge_raw_reg2 = Signal()
+        self.negedge_raw_reg2 = negedge_raw_reg2 = Signal()
 
         self.sync += [
             posedge_reg.eq(Cat(posedge_reg[1:], posedge)),
+            negedge_reg.eq(Cat(negedge_reg[1:], negedge)),
+            posedge_raw_reg.eq(Cat(posedge_raw_reg[1:], posedge_raw)),
+            negedge_raw_reg.eq(Cat(negedge_raw_reg[1:], negedge_raw)),
             If(start,
                 posedge_reg.eq(0),
+                negedge_reg.eq(0),
+                posedge_raw_reg.eq(0),
+                negedge_raw_reg.eq(0),
             ),
         ]
 
-        self.comb += posedge_reg2.eq(posedge_reg[:1])
+        self.comb += [
+            posedge_reg2.eq(posedge_reg[:1]),
+            negedge_reg2.eq(negedge_reg[:1]),
+            posedge_raw_reg2.eq(posedge_raw_reg[:1]),
+            negedge_raw_reg2.eq(negedge_raw_reg[:1]),
+        ]
 
         self.sync += [
             If(en | en_int,
+                active.eq(1),
                 If(cnt <= 1,
                     clk.eq(~clk),   # 50 % duty-cycle toggle.
                     cnt.eq(half)    # reload count.
@@ -217,9 +258,14 @@ class LiteSPIClkGen(LiteXModule):
                     cnt.eq(cnt - 1) # simple down-count.
                 )
             ).Elif(start,
-                clk.eq(0),
+                active.eq(1),
+                # Modes 0 and 1 idle low and stay there. Mode 3 starts by dropping SCK to
+                # produce its first leading edge; mode 2 keeps SCK high until the first
+                # leading falling edge is generated by ``en``.
+                clk.eq(mode[1] & ~mode[0]),
                 cnt.eq(half),
             ).Else(
+                active.eq(0),
                 clk.eq(mode[1]),
                 cnt.eq(half),
             )

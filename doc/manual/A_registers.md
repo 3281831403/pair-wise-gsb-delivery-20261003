@@ -48,9 +48,10 @@ The table below gives the offsets of the `sdr` configuration. The 1:2 PHY of the
 configuration has no `phy_mode` register, so the offsets of the other registers differ:
 software uses the names of the `csr.csv` of its own build, never these offsets.
 
-`phy_mode`: the clock generator uses bit 1 only, as the idle level of SCK
-(`litespi/clkgen.py`); write 0 for mode 0 and 3 for mode 3. In both modes the PHY
-changes its outputs on the falling edge of SCK and samples on the rising edge.
+`phy_mode`: bits 1:0 select CPOL:CPHA, from mode 0 to mode 3. CPOL is the idle level
+of SCK; CPHA selects whether data changes and is sampled on the leading or trailing
+edge. The PHY latches the mode when it accepts a transfer, so a later write affects
+the next transfer only.
 
 `master_rxtx` is a LiteX `CSR`, a register with separate write and read data: the
 Access column shows `wo` for its type, but software also reads it to pop the RX FIFO.
@@ -63,7 +64,7 @@ Bank `spiflash`.
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
 | `phy_clk_divisor` | `0x0000` | 10 | rw | SCK divisor of the PHY. SDR PHY: SCK = sys / (2 x ceil(div / 2)), sys / 2 for div 0 to 2. 1:2 PHY: SCK = sys / div, sys for div 0 or 1. The reset value is the `default_divisor` of the PHY, computed by `add_spi_flash` from `clk_freq`. Used when a transfer carries a 0 divisor. Reset `0x4`. |
-| `phy_mode` | `0x0004` | 2 | rw | SPI mode: write 0 (mode 0) or 3 (mode 3). Only bit 1 is used, as the SCK idle level (CPOL); bit 0 (CPHA) is ignored: the PHY always shifts out on the falling edge and samples on the rising edge of SCK. Reset `0x0`. |
+| `phy_mode` | `0x0004` | 2 | rw | SPI mode (CPOL/CPHA): 0, 1, 2 or 3. Bit 1 is CPOL (SCK idle level), bit 0 is CPHA. The mode is latched when a transfer is accepted. Reset `0x0`. |
 | `mmap_clk_` `divisor` | `0x0008` | 10 | rw | Divisor of the MMAP commands, sent with each transfer. 0: use `phy_clk_divisor`. Reset `0x0`. |
 | `mmap_dummy_bits` | `0x000c` | 8 | rw | Dummy phase of the MMAP read command, in bits at the address width (dummy cycles x address lines). The reset value is `dummy_cycles` x `addr_width` of the module for a fast read, else 0. Present with `with_csr=True` (default). Reset `0x8`. |
 | `mmap_write_` `config` | `0x0010` | 1 | rw | Bit 0 `write_enable`: 1 sends the Wishbone writes to the chip as page programs (`program_cmd` of the module), 0 acknowledges and drops them. The MMAP sends no write enable (WREN) itself. Present with `with_mmap_write="csr"`. Reset `0x0`. |

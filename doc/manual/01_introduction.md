@@ -63,7 +63,7 @@ of one chip, so a design names its flash instead of configuring the core by hand
 |--------------------|------------------------------------------------------------------------|
 | PHYs | SDR PHY on any FPGA with SCK divided from the system clock; 1:2 PHY with SCK at its own clock (the system clock by default) or divided from it, through DDR I/O registers; STARTUPE2 (Xilinx 7-Series) and USRMCLK (Lattice ECP5) clock paths; STARTUPE3 I/O path (Xilinx UltraScale+) |
 | Widths | x1, x2, x4 and x8 data lines; command, address and data phases each at their own width |
-| SPI modes | SPI mode 0 and SPI mode 3, selected by a register of the SDR PHY |
+| SPI modes | SPI modes 0, 1, 2 and 3, selected by a register of the SDR PHY; mode 0 on the 1:2 PHY |
 | Clock | SDR PHY: SCK divisor set at build time and changed at run time by a register; 1:2 PHY: SCK at the PHY clock divided by any integer, set the same way; separate SPI clock domain optional |
 | MMAP | Wishbone slave for reads, bursts of sequential words under one command, programmable dummy cycles, writes for SPI RAM |
 | Master | Register access to any command: chip select, length, width and output enable of each transfer, FIFOs, optional interrupt |

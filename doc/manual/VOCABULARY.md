@@ -35,7 +35,7 @@ Project-specific writing rules, completing the generic `STYLE.md` of the manual 
   (`READ_1_1_4`). *x1*, *x2*, *x4*, *x8* name the data width of a PHY or of a pad set.
 - *phase*: command (the opcode), address, dummy, data. *dummy cycles* are SCK cycles; *dummy bits*
   is used only for the MMAP register and the module attribute of that name.
-- *SPI mode 0* and *SPI mode 3* for the clock polarity and phase (CPOL, CPHA).
+- *SPI mode 0* to *SPI mode 3* for the four combinations of clock polarity and phase (CPOL, CPHA).
 - *SDR* and *DTR* for the flash side (one or two bits per line per SCK cycle); *QPI* for the 4-4-4
   mode entered by a command; *OPI* for 8-8-8; *XIP* for executing code from the flash.
 - Flash commands by their datasheet mnemonic in capitals with the opcode in code font: WREN

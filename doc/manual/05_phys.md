@@ -19,9 +19,9 @@ Designs instantiate `LiteSPIPHY`, which builds the SDR PHY for `rate="1:1"` and 
 `rate="1:2"`; the UltraScale PHY is its own class. Which paths are validated on hardware is stated
 once, in the [status table](#intro-status) of the introduction.
 
-Both PHYs work in SPI mode 0, the SDR PHY also in mode 3, and both transfer one bit per line per
-SCK cycle. They refuse a module whose read opcode is a DTR opcode (`flash.ddr`). The "1:2" of the
-second PHY is the rate of the FPGA I/O registers, not a double rate on the flash side.
+Both PHYs work in SPI mode 0, the SDR PHY also in modes 1, 2 and 3, and both transfer one bit per
+line per SCK cycle. They refuse a module whose read opcode is a DTR opcode (`flash.ddr`). The "1:2"
+of the second PHY is the rate of the FPGA I/O registers, not a double rate on the flash side.
 
 Both also check that the pads offer at least the data width of the module read mode
 (`check_bus_width`). A pad set has either two single lines `mosi` and `miso` (x1) or a `dq` vector
@@ -102,9 +102,9 @@ period counter of the clock generator is as wide as the divisor.
 
 ### Sampling and extra latency {#phys-sdr-sampling}
 
-The PHY changes DQ with each falling edge of SCK and reads DQ with each rising edge. The flash does
-the reverse: it samples on rising edges and changes its outputs after falling edges. The figure
-below shows both edges at divisors 2 and 4.
+In mode 0, the PHY changes DQ with each falling edge of SCK and reads DQ with each rising edge. The
+flash does the reverse: it samples on rising edges and changes its outputs after falling edges.
+The figure below shows both edges at divisors 2 and 4.
 
 ![SDR PHY timing in mode 0 at divisors 2 and 4, at the pins: SCK is the PHY clock divided by
 the divisor, DQ changes on the falling edges of SCK and is sampled on its rising edges (dotted
@@ -121,19 +121,28 @@ data of the flash arrives later. The SDR PHY truncates it to an integer (`int(ex
 
 ### SPI modes {#phys-sdr-modes}
 
-The `mode` register selects the SPI mode, 0 (reset value) or 3. The PHY uses only its bit 1, the
-clock polarity: it sets the level of SCK between transfers, low in mode 0 and high in mode 3. At the
-start of a transfer SCK goes low in both modes, and the shift and sample edges are the same.
+The `mode` register selects one of the four SPI modes. Bit 1 is CPOL, which sets the level of SCK
+between transfers; bit 0 is CPHA, which selects the sampling edge. The PHY changes DQ on the edge
+opposite to the sampling edge.
 
-Modes 1 and 2 are not supported, and SPI memories do not use them ([SPI memories in a
-nutshell](#spi-primer)).
+| Mode | CPOL | CPHA | SCK idle | Changes DQ | Samples DQ |
+|:----:|:----:|:----:|:--------:|:----------:|:----------:|
+| 0 | 0 | 0 | low | falling | rising |
+| 1 | 0 | 1 | low | rising | falling |
+| 2 | 1 | 0 | high | rising | falling |
+| 3 | 1 | 1 | high | falling | rising |
+
+The mode is sampled together with the transfer at `sink.ready`, not continuously from the CSR. A
+write during an accepted transfer, or while its result waits in `SEND-STATUS-DATA`, therefore
+does not move the current sampling edge or rewrite the result and CS timing. The next accepted
+transfer uses the new mode. Modes 0 and 1 share the low idle level but sample on opposite edges.
 
 ### Registers {#phys-sdr-registers}
 
 | Register | Width | Reset | Content |
 |------------------------|-------|-------------------------|------------------------------|
 | `phy_clk_divisor` | 10 | `default_divisor` | SCK divisor |
-| `phy_mode` | 2 | 0 | SPI mode, 0 or 3 |
+| `phy_mode` | 2 | 0 | SPI mode, 0 to 3 (CPOL:CPHA) |
 
 LiteX prefixes them with the name of the flash, `spiflash_` by default. Their addresses and field
 descriptions are in the [Register reference](#registers). Both cross into the PHY domain through
@@ -197,7 +206,7 @@ drives its lines returns without waiting for the input pipeline.
 |---------------------------|------------------------|------------------------------------|
 | SCK divisor | `clk_divisor`, `clk_div`; even values | `clk_divisor`, `clk_div`; any value |
 | Registers | `clk_divisor`, `mode` | `clk_divisor` |
-| SPI mode 3 | Yes | No: SCK idles low |
+| SPI modes 1 to 3 | Yes | No: SCK idles low |
 | Clock backends | STARTUPE2, USRMCLK | None: needs a `clk` pad |
 | `extra_latency` | Integer part | Steps of 0.5 |
 
@@ -343,7 +352,7 @@ SoC](#integration)). On the CrossLink-NX EVN and Certus-NX Versa targets, the mo
 - No DTR: both PHYs refuse DTR opcodes, and no PHY clocks data on both SCK edges at the flash.
 - No data strobe input and no per-line input delay or calibration: the only timing knobs are the
   divisor and `extra_latency`, in whole cycles of the PHY clock (steps of 0.5 on the 1:2 PHY).
-- SPI modes 0 and 3 only on the SDR PHY, mode 0 only on the 1:2 PHY.
+- SPI modes 0 to 3 on the SDR PHY, mode 0 only on the 1:2 PHY.
 - The 1:2 PHY has no mode register and no clock backend: it needs a `clk` pad and keeps SCK low
   between transfers.
 - The STARTUPE3 path always has four data lines and no x8.
