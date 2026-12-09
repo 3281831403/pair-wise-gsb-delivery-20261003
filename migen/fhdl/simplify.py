@@ -85,21 +85,22 @@ class MemoryToArray(ModuleTransformer):
                     sync = f.sync[port.clock.cd] = []
 
                 # read
-                if port.async_read:
-                    f.comb.append(port.dat_r.eq(storage[port.adr]))
-                else:
-                    if port.mode == WRITE_FIRST:
-                        adr_reg = Signal.like(port.adr)
-                        rd_stmt = adr_reg.eq(port.adr)
-                        f.comb.append(port.dat_r.eq(storage[adr_reg]))
-                    elif port.mode == NO_CHANGE and port.we is not None:
-                        rd_stmt = If(~port.we, port.dat_r.eq(storage[port.adr]))
-                    else: # NO_CHANGE without write capability reduces to READ_FIRST
-                        rd_stmt = port.dat_r.eq(storage[port.adr])
-                    if port.re is None:
-                        sync.append(rd_stmt)
+                if port.dat_r is not None:
+                    if port.async_read:
+                        f.comb.append(port.dat_r.eq(storage[port.adr]))
                     else:
-                        sync.append(If(port.re, rd_stmt))
+                        if port.mode == WRITE_FIRST:
+                            adr_reg = Signal.like(port.adr)
+                            rd_stmt = adr_reg.eq(port.adr)
+                            f.comb.append(port.dat_r.eq(storage[adr_reg]))
+                        elif port.mode == NO_CHANGE and port.we is not None:
+                            rd_stmt = If(~port.we, port.dat_r.eq(storage[port.adr]))
+                        else: # NO_CHANGE without write capability reduces to READ_FIRST
+                            rd_stmt = port.dat_r.eq(storage[port.adr])
+                        if port.re is None:
+                            sync.append(rd_stmt)
+                        else:
+                            sync.append(If(port.re, rd_stmt))
 
                 # write
                 if port.we is not None:
@@ -176,6 +177,7 @@ class SplitMemory(ModuleTransformer):
 
     def _split_port(self, port, mems):
         ports = [mem.get_port(write_capable=port.we is not None,
+                              read_capable=port.dat_r is not None,
                               async_read=port.async_read,
                               has_re=port.re is not None,
                               we_granularity=port.we_granularity,
@@ -196,7 +198,8 @@ class SplitMemory(ModuleTransformer):
         comb += reversed([If(~port.adr[len(p.adr)], sel.eq(i))
                           for i, p in enumerate(ports)])
         comb += [p.adr.eq(port.adr) for p in ports]
-        comb.append(port.dat_r.eq(Array([p.dat_r for p in ports])[sel_r]))
+        if port.dat_r is not None:
+            comb.append(port.dat_r.eq(Array([p.dat_r for p in ports])[sel_r]))
         if port.we is not None:
             comb.append(Array([p.we for p in ports])[sel].eq(port.we))
             comb += [p.dat_w.eq(port.dat_w) for p in ports]
