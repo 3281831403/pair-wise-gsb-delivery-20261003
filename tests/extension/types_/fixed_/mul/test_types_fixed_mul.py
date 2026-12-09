@@ -4,7 +4,11 @@ import veriloggen
 import types_fixed_mul
 
 expected_verilog = """
-module test;
+
+module test
+(
+
+);
 
   reg uut_CLK;
   reg uut_RST;
@@ -57,6 +61,56 @@ module blinkled #
   reg signed [32-1:0] sb;
   reg signed [32-1:0] sc;
   reg signed [32-1:0] sd;
+  wire [64-1:0] fixed_src_0;
+  assign fixed_src_0 = b * a >> 8;
+  wire [64-1:0] fixed_round_1;
+  assign fixed_round_1 = fixed_src_0;
+  wire [1-1:0] fixed_sat_2;
+  assign fixed_sat_2 = 1'd0 || (fixed_round_1 > 32'd4294967295);
+  wire [32-1:0] fixed_out_3;
+  assign fixed_out_3 = (fixed_round_1 > 32'd4294967295)? 32'd4294967295 : fixed_round_1;
+  wire [1-1:0] fixed_exact_4;
+  assign fixed_exact_4 = !1'd0 && !fixed_sat_2;
+  wire [1-1:0] fixed_roundflag_5;
+  assign fixed_roundflag_5 = 1'd0 && !fixed_sat_2;
+  wire [64-1:0] fixed_src_6;
+  assign fixed_src_6 = a * b >> 8;
+  wire [64-1:0] fixed_round_7;
+  assign fixed_round_7 = fixed_src_6;
+  wire [1-1:0] fixed_sat_8;
+  assign fixed_sat_8 = 1'd0 || (fixed_round_7 > 32'd4294967295);
+  wire [32-1:0] fixed_out_9;
+  assign fixed_out_9 = (fixed_round_7 > 32'd4294967295)? 32'd4294967295 : fixed_round_7;
+  wire [1-1:0] fixed_exact_10;
+  assign fixed_exact_10 = !1'd0 && !fixed_sat_8;
+  wire [1-1:0] fixed_roundflag_11;
+  assign fixed_roundflag_11 = 1'd0 && !fixed_sat_8;
+  wire signed [64-1:0] fixed_src_12;
+  assign fixed_src_12 = $signed((sb * sa >>> 8));
+  wire signed [64-1:0] fixed_round_13;
+  assign fixed_round_13 = fixed_src_12;
+  wire [1-1:0] fixed_sat_14;
+  assign fixed_sat_14 = (fixed_round_13 < -'sd2147483648) || (fixed_round_13 > 'sd2147483647);
+  wire signed [32-1:0] fixed_out_15;
+  assign fixed_out_15 = (fixed_round_13 < -'sd2147483648)? -32'sd2147483648 : 
+                        (fixed_round_13 > 'sd2147483647)? 32'sd2147483647 : fixed_round_13;
+  wire [1-1:0] fixed_exact_16;
+  assign fixed_exact_16 = !1'd0 && !fixed_sat_14;
+  wire [1-1:0] fixed_roundflag_17;
+  assign fixed_roundflag_17 = 1'd0 && !fixed_sat_14;
+  wire signed [64-1:0] fixed_src_18;
+  assign fixed_src_18 = $signed(($signed(a) * sb >>> 8));
+  wire signed [64-1:0] fixed_round_19;
+  assign fixed_round_19 = fixed_src_18;
+  wire [1-1:0] fixed_sat_20;
+  assign fixed_sat_20 = (fixed_round_19 < -'sd2147483648) || (fixed_round_19 > 'sd2147483647);
+  wire signed [32-1:0] fixed_out_21;
+  assign fixed_out_21 = (fixed_round_19 < -'sd2147483648)? -32'sd2147483648 : 
+                        (fixed_round_19 > 'sd2147483647)? 32'sd2147483647 : fixed_round_19;
+  wire [1-1:0] fixed_exact_22;
+  assign fixed_exact_22 = !1'd0 && !fixed_sat_20;
+  wire [1-1:0] fixed_roundflag_23;
+  assign fixed_roundflag_23 = 1'd0 && !fixed_sat_20;
 
   always @(posedge CLK) begin
     if(RST) begin
@@ -71,17 +125,18 @@ module blinkled #
     end else begin
       a <= a;
       b <= b;
-      c <= b * a >> 8;
-      d <= a * b >> 8;
+      c <= fixed_out_3;
+      d <= fixed_out_9;
       sa <= sa;
       sb <= sb;
-      sc <= sb * sa >>> 8;
-      sd <= $signed(a) * sb >>> 8;
+      sc <= fixed_out_15;
+      sd <= fixed_out_21;
     end
   end
 
 
 endmodule
+
 """
 
 

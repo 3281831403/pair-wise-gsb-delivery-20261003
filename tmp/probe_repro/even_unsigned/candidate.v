@@ -1,0 +1,44 @@
+
+
+module candidate
+(
+  input [8-1:0] sample_in,
+  output [4-1:0] quantized,
+  output [1-1:0] o_exact,
+  output [1-1:0] o_rounded,
+  output [1-1:0] o_saturated
+);
+
+  wire [8-1:0] fixed_src_0;
+  assign fixed_src_0 = sample_in;
+  wire [8-1:0] fixed_mag_1;
+  assign fixed_mag_1 = fixed_src_0;
+  wire [8-1:0] fixed_main_2;
+  assign fixed_main_2 = fixed_mag_1 >> 3;
+  wire [3-1:0] fixed_frag_3;
+  assign fixed_frag_3 = fixed_mag_1 & { 3{ 1'd1 } };
+  wire [1-1:0] fixed_lost_4;
+  assign fixed_lost_4 = fixed_frag_3 != 3'd0;
+  wire [1-1:0] fixed_lsb_5;
+  assign fixed_lsb_5 = fixed_main_2 & 1'd1;
+  wire [1-1:0] fixed_up_6;
+  assign fixed_up_6 = (fixed_frag_3 > 3'd4) || (fixed_frag_3 == 3'd4) && fixed_lsb_5;
+  wire [8-1:0] fixed_rmag_7;
+  assign fixed_rmag_7 = fixed_main_2 + ((fixed_up_6)? 1'd1 : 1'd0);
+  wire [8-1:0] fixed_round_8;
+  assign fixed_round_8 = fixed_rmag_7;
+  wire [1-1:0] fixed_sat_9;
+  assign fixed_sat_9 = 1'd0 || (fixed_round_8 > 4'd15);
+  wire [4-1:0] fixed_out_10;
+  assign fixed_out_10 = (fixed_round_8 > 4'd15)? 4'd15 : fixed_round_8;
+  wire [1-1:0] fixed_exact_11;
+  assign fixed_exact_11 = !fixed_lost_4 && !fixed_sat_9;
+  wire [1-1:0] fixed_roundflag_12;
+  assign fixed_roundflag_12 = fixed_lost_4 && !fixed_sat_9;
+  assign quantized = fixed_out_10;
+  assign o_exact = fixed_exact_11;
+  assign o_rounded = fixed_roundflag_12;
+  assign o_saturated = fixed_sat_9;
+
+endmodule
+

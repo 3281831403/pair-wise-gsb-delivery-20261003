@@ -4,7 +4,11 @@ import veriloggen
 import thread_fixed_tmp_variable
 
 expected_verilog = """
-module test;
+
+module test
+(
+
+);
 
   reg CLK;
   reg RST;
@@ -48,6 +52,19 @@ module blinkled
 
   reg [8-1:0] LED;
   reg signed [8-1:0] count;
+  wire signed [33-1:0] fixed_src_0;
+  assign fixed_src_0 = $signed((count + 'sd8));
+  wire signed [33-1:0] fixed_round_1;
+  assign fixed_round_1 = fixed_src_0;
+  wire [1-1:0] fixed_sat_2;
+  assign fixed_sat_2 = (fixed_round_1 < -'sd128) || (fixed_round_1 > 'sd127);
+  wire signed [8-1:0] fixed_out_3;
+  assign fixed_out_3 = (fixed_round_1 < -'sd128)? -8'sd128 : 
+                       (fixed_round_1 > 'sd127)? 8'sd127 : fixed_round_1;
+  wire [1-1:0] fixed_exact_4;
+  assign fixed_exact_4 = !1'd0 && !fixed_sat_2;
+  wire [1-1:0] fixed_roundflag_5;
+  assign fixed_roundflag_5 = 1'd0 && !fixed_sat_2;
   reg [32-1:0] th_blink;
   localparam th_blink_init = 0;
   reg signed [32-1:0] _th_blink_times_0;
@@ -58,7 +75,7 @@ module blinkled
     if(RST) begin
       count <= 0;
     end else begin
-      count <= count + 'sd8;
+      count <= fixed_out_3;
     end
   end
 
@@ -120,6 +137,7 @@ module blinkled
 
 
 endmodule
+
 """
 
 

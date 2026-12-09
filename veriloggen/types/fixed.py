@@ -4,6 +4,32 @@ from __future__ import print_function
 import veriloggen.core.vtypes as vtypes
 
 
+# Rounding modes supported when narrowing a fixed-point value.
+# ROUND_EVEN rounds a discarded half toward the nearest even code
+# (banker's rounding); ROUND_ZERO always truncates toward zero.
+ROUND_EVEN = 'even'
+ROUND_ZERO = 'zero'
+_DEFAULT_ROUND = ROUND_EVEN
+
+
+def _is_rtl(value):
+    return not isinstance(value, (int, bool, float))
+
+
+def _resolve_module(node):
+    """Find the owning module of an RTL expression, descending into operands."""
+    direct = node._get_module() if hasattr(node, '_get_module') else None
+    if direct is not None:
+        return direct
+    for attr in getattr(node, 'attr_names', ()):
+        child = getattr(node, attr, None)
+        if isinstance(child, vtypes.VeriloggenNode):
+            found = _resolve_module(child)
+            if found is not None:
+                return found
+    return None
+
+
 _tmp_count = 0
 
 
@@ -237,20 +263,247 @@ def adjust(left, right, lpoint, rpoint, signed=True):
     return _ldata, _rdata
 
 
-def write_adjust(value, point):
-    lpoint = point
-    rvalue = value
-    rsigned = vtypes.get_signed(value)
-    if not isinstance(value, _FixedBase):
-        rpoint = 0
-    else:
-        rpoint = value.point
+class FixedConvert(object):
+    """Result of a fixed-point requantization.
 
-    ldiff = vtypes.Mux(lpoint <= rpoint, 0, lpoint - rpoint)
-    rdiff = vtypes.Mux(lpoint >= rpoint, 0, rpoint - lpoint)
-    v = vtypes.Mux(lpoint > rpoint, shift_left(rvalue, ldiff, rsigned),
-                   vtypes.Mux(lpoint < rpoint, shift_right(rvalue, rdiff, rsigned), rvalue))
-    return v
+    ``value`` is the code that can be driven onto the destination, while the
+    sideband flags describe the category of this conversion so a downstream
+    consumer can tell exact, rounded and saturated samples apart.  The flags
+    are mutually exclusive:
+
+    * ``exact``     - no information was discarded and no clipping happened;
+    * ``rounded``   - discarded bits carried information but the rounded value
+                      still fits the destination range;
+    * ``saturated`` - the rounded value was outside the destination range and
+                      had to be clipped to the positive/negative endpoint.
+
+    The object delegates ordinary expression access to its underlying
+    ``value``, so existing call sites that only consume the converted code
+    keep working unchanged.
+    """
+
+    def __init__(self, value, exact, rounded, saturated):
+        self.value = value
+        self.exact = exact
+        self.rounded = rounded
+        self.saturated = saturated
+
+    @property
+    def precision_lost(self):
+        return vtypes.Ors(self.rounded, self.saturated)
+
+    def get_width(self):
+        return vtypes.get_width(self.value)
+
+    def get_signed(self):
+        return vtypes.get_signed(self.value)
+
+    def __getattr__(self, name):
+        return getattr(self.value, name)
+
+
+def _convert_int(raw, diff, out_width, signed, round_mode):
+    """Pure-python requantization used for constants and simulation models."""
+    if diff <= 0:
+        rounded = raw << (-diff)
+        precision_lost = False
+    elif signed:
+        negative = raw < 0
+        magnitude = -raw if negative else raw
+        mainpart = magnitude >> diff
+        fragment = magnitude & ((1 << diff) - 1)
+        half = 1 << (diff - 1)
+        precision_lost = fragment != 0
+        if (round_mode == ROUND_EVEN and
+                (fragment > half or (fragment == half and (mainpart & 1)))):
+            mainpart += 1
+        rounded = -mainpart if negative else mainpart
+    else:
+        mainpart = raw >> diff
+        fragment = raw & ((1 << diff) - 1)
+        half = 1 << (diff - 1)
+        precision_lost = fragment != 0
+        if (round_mode == ROUND_EVEN and
+                (fragment > half or (fragment == half and (mainpart & 1)))):
+            mainpart += 1
+        rounded = mainpart
+
+    if signed:
+        minimum = -(1 << (out_width - 1))
+        maximum = (1 << (out_width - 1)) - 1
+    else:
+        minimum = 0
+        maximum = (1 << out_width) - 1
+
+    saturated = rounded < minimum or rounded > maximum
+    value = max(minimum, min(maximum, rounded))
+    exact = (not precision_lost) and (not saturated)
+    return value, exact, precision_lost and not saturated, saturated
+
+
+def _convert_rtl(module, raw, width, diff, out_width, signed, round_mode):
+    """Synthesizable requantization sharing each wide subexpression once."""
+    # Normalize the source into a plain code of known width so that internal
+    # arithmetic never inherits fixed-point binary-point adjustments.
+    src = module.TmpWire(width, signed=signed, prefix='fixed_src')
+    src_code = vtypes.Signed(raw) if signed else raw
+    module.Assign(vtypes.Subst(src, src_code))
+
+    if diff <= 0:
+        # Widening or keeping the binary point: no bits are discarded.
+        grow = -diff
+        rounded_width = width + grow
+        rounded = module.TmpWire(rounded_width, signed=signed,
+                                 prefix='fixed_round')
+        if grow:
+            extended = module.TmpWire(rounded_width, signed=signed,
+                                      prefix='fixed_ext')
+            extended.assign(vtypes.Signed(src) if signed else src)
+            rounded.assign(vtypes.Sll(extended, grow))
+        else:
+            rounded.assign(src)
+        precision_lost = vtypes.Int(0, 1)
+    else:
+        if signed:
+            sign = module.TmpWire(1, prefix='fixed_sign')
+            sign.assign(vtypes.LessThan(src, vtypes.Int(0, signed=True)))
+            magnitude = module.TmpWire(width, signed=True,
+                                       prefix='fixed_mag')
+            magnitude.assign(vtypes.Mux(
+                sign,
+                vtypes.Plus(vtypes.Unot(src),
+                            vtypes.Int(1, signed=True)),
+                src))
+        else:
+            sign = vtypes.Int(0, 1)
+            magnitude = module.TmpWire(width, signed=False,
+                                       prefix='fixed_mag')
+            magnitude.assign(src)
+
+        mainpart = module.TmpWire(width, signed=signed, prefix='fixed_main')
+        mainpart.assign(vtypes.Sra(magnitude, diff) if signed
+                        else vtypes.Srl(magnitude, diff))
+
+        fragment = module.TmpWire(diff, signed=False, prefix='fixed_frag')
+        fragment.assign(vtypes.And(
+            magnitude, vtypes.Repeat(vtypes.Int(1, 1), diff)))
+
+        precision_lost = module.TmpWire(1, prefix='fixed_lost')
+        precision_lost.assign(vtypes.NotEq(fragment, vtypes.Int(0, diff)))
+
+        half = 1 << (diff - 1)
+        if round_mode == ROUND_EVEN:
+            lsb = module.TmpWire(1, prefix='fixed_lsb')
+            lsb.assign(vtypes.And(mainpart, vtypes.Int(1, 1)))
+            round_up = module.TmpWire(1, prefix='fixed_up')
+            round_up.assign(vtypes.Ors(
+                vtypes.GreaterThan(fragment, vtypes.Int(half, diff)),
+                vtypes.Ands(vtypes.Eq(fragment, vtypes.Int(half, diff)),
+                            lsb)))
+        else:
+            round_up = vtypes.Int(0, 1)
+
+        rounded_mag = module.TmpWire(width, signed=signed,
+                                     prefix='fixed_rmag')
+        rounded_mag.assign(vtypes.Plus(
+            mainpart,
+            vtypes.Mux(round_up, vtypes.Int(1, 1), vtypes.Int(0, 1))))
+
+        rounded = module.TmpWire(width, signed=signed, prefix='fixed_round')
+        if signed:
+            rounded.assign(vtypes.Mux(
+                sign,
+                vtypes.Plus(vtypes.Unot(rounded_mag),
+                            vtypes.Int(1, signed=True)),
+                rounded_mag))
+        else:
+            rounded.assign(rounded_mag)
+
+    if signed:
+        minimum = -(1 << (out_width - 1))
+        maximum = (1 << (out_width - 1)) - 1
+        below = vtypes.LessThan(rounded, vtypes.Int(minimum, signed=True))
+        above = vtypes.GreaterThan(rounded, vtypes.Int(maximum, signed=True))
+        clipped = vtypes.Mux(
+            below, vtypes.Int(minimum, out_width, signed=True),
+            vtypes.Mux(above, vtypes.Int(maximum, out_width, signed=True),
+                       rounded))
+    else:
+        minimum = 0
+        maximum = (1 << out_width) - 1
+        below = vtypes.Int(0, 1)
+        above = vtypes.GreaterThan(rounded, vtypes.Int(maximum, out_width))
+        clipped = vtypes.Mux(above, vtypes.Int(maximum, out_width), rounded)
+
+    saturated = module.TmpWire(1, prefix='fixed_sat')
+    saturated.assign(vtypes.Ors(below, above))
+
+    value = module.TmpWire(out_width, signed=signed, prefix='fixed_out')
+    value.assign(clipped)
+
+    exact = module.TmpWire(1, prefix='fixed_exact')
+    exact.assign(vtypes.Ands(vtypes.Not(precision_lost),
+                             vtypes.Not(saturated)))
+    rounded_flag = module.TmpWire(1, prefix='fixed_roundflag')
+    rounded_flag.assign(vtypes.Ands(precision_lost, vtypes.Not(saturated)))
+
+    return FixedConvert(value, exact, rounded_flag, saturated)
+
+
+def requantize(value, point, width=None, round_mode=_DEFAULT_ROUND):
+    """Convert ``value`` onto a fixed-point destination.
+
+    ``point`` is the destination binary-point position and ``width`` its bit
+    width.  When ``width`` is omitted the source width is reused, which keeps
+    historical callers that only realign the binary point working unchanged.
+    Returns a :class:`FixedConvert` carrying the converted value plus exact,
+    rounded and saturated sideband flags that stay associated with this
+    request even when several conversions are composed.
+    """
+    signed = vtypes.get_signed(value)
+    if isinstance(value, _FixedBase):
+        src_point = value.point
+    else:
+        src_point = 0
+
+    diff = src_point - point
+    src_width = vtypes.get_width(value)
+    out_width = width if width is not None else src_width
+
+    # An exact, in-range conversion that neither shifts the binary point nor
+    # clips the width hands the original node back untouched, preserving its
+    # type information (for example fixed-point constants) for downstream
+    # optimization and rendering.  A width change still needs saturation even
+    # when the binary point stays in place.
+    if diff == 0 and out_width == src_width:
+        exact = vtypes.Int(1, 1) if _is_rtl(value) else True
+        rounded = vtypes.Int(0, 1) if _is_rtl(value) else False
+        saturated = vtypes.Int(0, 1) if _is_rtl(value) else False
+        return FixedConvert(value, exact, rounded, saturated)
+
+    if isinstance(value, (int, bool, float)):
+        result = _convert_int(int(value), diff, out_width, signed, round_mode)
+        return FixedConvert(*result)
+
+    # Fixed-point and plain integer constants are resolved at construction
+    # time through the pure-python model.  The converted code is wrapped in a
+    # typed Int to keep signed width rendering consistent with the source.
+    if isinstance(value, (_FixedConstant, vtypes.Int, vtypes.Float)):
+        converted, exact, rounded, saturated = _convert_int(
+            int(value.value), diff, out_width, signed, round_mode)
+        typed = vtypes.Int(converted, width=out_width, signed=signed)
+        return FixedConvert(typed, exact, rounded, saturated)
+
+    module = _resolve_module(value)
+    if module is None:
+        raise ValueError(
+            "cannot resolve the owning module of the fixed-point value")
+    return _convert_rtl(module, value, src_width, diff, out_width,
+                        signed, round_mode)
+
+
+def write_adjust(value, point):
+    return requantize(value, point).value
 
 
 def shift_left(value, size, signed=True):
@@ -319,7 +572,7 @@ class _FixedBase(object):
         return self.int_part
 
     def _adjust(self, value):
-        return write_adjust(value, self.point)
+        return requantize(value, self.point, width=self.width).value
 
     @property
     def raw(self):
