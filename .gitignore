@@ -1,5 +1,6 @@
 a.out
 *.a
+*.elf
 build
 dist
 .DS_Store

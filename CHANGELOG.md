@@ -2,7 +2,10 @@
 
 ## <0.11.0.1>.dev0
 
-- *Replace this line with new entries*
+- Added the `pygdbmi.stop_evidence` package: a read-only layer that binds GDB
+  memory reads to the concrete `*stopped` event during which each byte was
+  observed, voids reads outstanding across a resume, marks partial byte ranges,
+  bounds in-flight storage and persists re-openable evidence history
 
 ## 0.11.0.0
 
