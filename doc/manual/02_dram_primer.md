@@ -202,9 +202,9 @@ command, sent from time to time, recalibrates them against an external precision
 
 In LiteDRAM, the refresher sends PREA, waits tRP, sends REF and waits tRFC every tREFI
 (`Refresher` in `litedram/core/refresher.py`). It can postpone up to 8 refreshes
-(`refresh_postponing`, default 1) and sends a ZQCS at `refresh_zqcs_freq`, once per second by
-default, when the module gives a tZQCS. DDR4 module classes give tREFI and tRFC for each fine
-granularity mode.
+(`refresh_postponing` groups them into bursts, default 1) and sends a ZQCS at
+`refresh_zqcs_freq`, once per second by default, when the module gives a tZQCS. DDR4 module
+classes give tREFI and tRFC for each fine granularity mode.
 
 ## Mode registers and power-up {#primer-init}
 

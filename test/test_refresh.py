@@ -9,7 +9,7 @@ import unittest
 from migen import *
 
 from litedram.core.multiplexer import cmd_request_rw_layout
-from litedram.core.refresher import RefreshSequencer, RefreshTimer, Refresher
+from litedram.core.refresher import RefreshSequencer, RefreshTimer, RefreshPostponer, Refresher
 
 
 def c2bool(c):
@@ -128,3 +128,119 @@ class TestRefresh(unittest.TestCase):
         for postponing in [1, 2, 4, 8]:
             with self.subTest(postponing=postponing):
                 self.refresher_test(postponing)
+
+    def test_refresh_postponer_backlog(self):
+        # A postponed refresh must not be replaced by a later one. The backlog saturates at the
+        # maximum allowed postponing, with a warning and a drop record for the excess.
+        dut = RefreshPostponer(postponing=2, max_postponing=8)
+
+        def generator(dut):
+            for _ in range(12):
+                yield dut.req_i.eq(1)
+                yield
+                yield dut.req_i.eq(0)
+                yield
+            dut.counts = {
+                "pending":  (yield dut.pending),
+                "expired":  (yield dut.expired),
+                "dropped":  (yield dut.dropped),
+                "warning":  (yield dut.warning),
+                "n":        (yield dut.n_o),
+            }
+            # Grant one burst and complete the whole backlog.
+            yield dut.ack_i.eq(1)
+            yield
+            yield dut.ack_i.eq(0)
+            for _ in range(8):
+                yield dut.done_i.eq(1)
+                yield
+                yield dut.done_i.eq(0)
+            yield
+            dut.counts.update({
+                "pending_after":   (yield dut.pending),
+                "granted":         (yield dut.granted),
+                "completed":       (yield dut.completed),
+                "grants":          (yield dut.grants),
+            })
+
+        run_simulation(dut, [generator(dut)])
+        self.assertEqual(dut.counts["pending"],  8)
+        self.assertEqual(dut.counts["expired"],  12)
+        self.assertEqual(dut.counts["dropped"],  4)
+        self.assertEqual(dut.counts["warning"],  1)
+        self.assertEqual(dut.counts["n"],        2)
+        self.assertEqual(dut.counts["pending_after"], 0)
+        self.assertEqual(dut.counts["granted"],  2)
+        self.assertEqual(dut.counts["completed"], 8)
+        self.assertEqual(dut.counts["grants"],   1)
+
+    def test_refresher_backlog_across_grant_windows(self):
+        # Withhold the refresh grant for several tREFI periods, let one bounded burst through,
+        # then withhold it again. The backlog must stay visible across both windows.
+        class Obj: pass
+        settings = Obj()
+        settings.with_refresh = True
+        settings.refresh_zqcs_freq = 100e6/1000
+        settings.timing = Obj()
+        settings.timing.tREFI = 128
+        settings.timing.tRP   = 1
+        settings.timing.tRFC  = 2
+        settings.timing.tZQCS = None
+        settings.geom = Obj()
+        settings.geom.addressbits = 16
+        settings.geom.bankbits    = 3
+        settings.phy = Obj()
+        settings.phy.nranks = 1
+
+        results = {"refs": 0}
+
+        def generator(dut):
+            yield dut.cmd.ready.eq(0)
+            while (yield dut.expired) < 6:
+                yield
+            results["pending_before"] = (yield dut.pending)
+            self.assertEqual(results["pending_before"], 6)
+            self.assertEqual((yield dut.warning), 0)
+
+            # Let the first burst complete, then close the grant window again.
+            completed = (yield dut.completed)
+            yield dut.cmd.ready.eq(1)
+            while (yield dut.completed) < completed + 2:
+                if (yield dut.cmd.ras) and (yield dut.cmd.cas) and not (yield dut.cmd.we):
+                    results["refs"] += 1
+                yield
+            yield dut.cmd.ready.eq(0)
+            for _ in range(16):
+                if (yield dut.cmd.ras) and (yield dut.cmd.cas) and not (yield dut.cmd.we):
+                    results["refs"] += 1
+                yield
+            results["pending_after_first"] = (yield dut.pending)
+            self.assertEqual(results["pending_after_first"], 4)
+
+            # One more tREFI expires: the remaining debt and the new request are both visible.
+            expired = (yield dut.expired)
+            while (yield dut.expired) == expired:
+                yield
+            results["pending_second_window"] = (yield dut.pending)
+            self.assertEqual(results["pending_second_window"], 5)
+
+            # The next grant completes the whole remaining backlog.
+            yield dut.cmd.ready.eq(1)
+            for _ in range(2000):
+                if (yield dut.cmd.ras) and (yield dut.cmd.cas) and not (yield dut.cmd.we):
+                    results["refs"] += 1
+                if (yield dut.pending) == 0:
+                    break
+                yield
+            results["expired"]   = (yield dut.expired)
+            results["completed"] = (yield dut.completed)
+            results["granted"]   = (yield dut.granted)
+            results["dropped"]   = (yield dut.dropped)
+
+        dut = Refresher(settings, clk_freq=100e6,
+            zqcs_freq=settings.refresh_zqcs_freq, postponing=2)
+        run_simulation(dut, [generator(dut)])
+        self.assertEqual(results["refs"], results["expired"])
+        self.assertEqual(results["completed"], results["expired"])
+        self.assertEqual(results["granted"], results["expired"])
+        self.assertEqual(results["dropped"], 0)

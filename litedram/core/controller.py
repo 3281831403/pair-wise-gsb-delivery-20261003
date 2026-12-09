@@ -46,7 +46,8 @@ class ControllerSettings(Settings):
         with_refresh        = True,           # Enable periodic refresh operations.
         refresh_cls         = Refresher,      # Class used for refresh logic.
         refresh_zqcs_freq   = 1e0,            # Frequency of ZQCS (ZQ Calibration Short) commands.
-        refresh_postponing  = 1,              # Maximum number of refresh postponements allowed.
+        refresh_postponing  = 1,              # Refreshes grouped per burst (1 to 8).
+        refresh_max_postponing = 8,           # Maximum refreshes pending before warning/dropping.
 
         # ODT.
         with_dynamic_odt    = False,          # Drive ODT only around WRITEs (DDR3, nranks=1) instead

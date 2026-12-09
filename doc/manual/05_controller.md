@@ -145,9 +145,14 @@ The handshake goes through the multiplexer. The refresher raises its request; ea
 closes its row and grants; the multiplexer enters REFRESH once every bank machine has granted. The
 sequencer then sends a PREA, waits tRP, sends a REF and waits tRFC.
 
-The postponer groups refreshes (`refresh_postponing`, 1 by default, 8 at most). With N, it waits N
-tREFI periods and then runs N refresh sequences back to back. Fewer interruptions help long
-bursts of traffic, at the cost of a longer pause each time.
+The postponer groups refreshes (`refresh_postponing`, 1 by default, 8 at most). With N, it waits
+until N refreshes are pending and then runs a burst of at most N refresh sequences. The number of
+expired refreshes still to complete is kept across grant windows: delaying the grant does not
+replace an older request with a newer one. A burst is bounded so that regular traffic keeps a
+bounded maximum wait; the rest of the backlog, if any, is handled by a following request. The
+`expired`, `granted` and `completed` counters in the refresher record each refresh separately.
+Up to 8 refreshes can be pending, the standard limit for DDR3/DDR4; a further expired refresh is
+counted in `dropped`, and the `warning` output is asserted at the limit.
 
 A ZQCS command recalibrates the output drivers and terminations of the DRAM. When the module
 defines tZQCS, the refresher runs one at `refresh_zqcs_freq`, 1 Hz by default. The request waits
@@ -217,7 +222,8 @@ but `refresh_cls` as YAML keys ([Build options](#build-options)). The table belo
 | `with_refresh` | `True` | Periodic refresh |
 | `refresh_cls` | `Refresher` | Class of the refresher |
 | `refresh_zqcs_freq` | `1e0` | ZQCS frequency in Hz |
-| `refresh_postponing` | `1` | Refreshes grouped per request, 8 at most |
+| `refresh_postponing` | `1` | Refreshes grouped per burst, 8 at most |
+| `refresh_max_postponing` | `8` | Maximum pending refreshes, 8 at most |
 | `with_dynamic_odt` | `False` | ODT only around writes, DDR3 single rank |
 | `with_auto_precharge` | `True` | Close the row with the CAS when the next request misses |
 | `address_mapping` | `"ROW_BANK_COL"` | Address mapping, the only one |
