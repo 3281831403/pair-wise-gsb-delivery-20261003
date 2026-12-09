@@ -27,7 +27,9 @@ class LiteDRAMCrossbar(Module):
     """Multiplexes LiteDRAMController (slave) between ports (masters)
 
     To get a port to LiteDRAM, use the `get_port` method. It handles data width
-    conversion and clock domain crossing, returning LiteDRAMNativePort.
+    conversion and clock domain crossing, returning LiteDRAMNativePort. Each port
+    may use its own address mapping (`address_mapping`), so masters with different
+    row/bank orderings can share the same physical memory.
 
     The crossbar routes requests from masters to the BankMachines
     (bankN.cmd_layout) and connects data path directly to the Multiplexer
@@ -75,11 +77,27 @@ class LiteDRAMCrossbar(Module):
         self.bank_bits = log2_int(self.nbanks, False)
         self.rank_bits = log2_int(self.nranks, False)
 
-        self.masters = []
+        # Address mappings supported on a per-port basis. The low bits always
+        # encode the column; only the ordering of row/bank above them differs.
+        self.address_mappings = ["ROW_BANK_COL", "BANK_ROW_COL"]
 
-    def get_port(self, mode="both", data_width=None, clock_domain="sys", reverse=False):
+        self.masters          = []
+        self.master_mappings  = []
+
+    def get_port(self, mode="both", data_width=None, clock_domain="sys", reverse=False,
+        address_mapping=None):
         if self.finalized:
             raise FinalizeError
+
+        # Each port interprets its own address with its own mapping. By default,
+        # a port inherits the controller's mapping (preserving the legacy
+        # behaviour where every port used the single controller-wide mapping).
+        if address_mapping is None:
+            address_mapping = self.controller.settings.address_mapping
+        if address_mapping not in self.address_mappings:
+            raise ValueError(
+                "Unsupported address mapping %r (supported: %s)" %
+                (address_mapping, ", ".join(self.address_mappings)))
 
         if data_width is None:
             # use internal data_width when no width adaptation is requested
@@ -121,6 +139,7 @@ class LiteDRAMCrossbar(Module):
                 LiteDRAMNativePortConverter(new_port, port, reverse))
             port = new_port
 
+        self.master_mappings.append(address_mapping)
         return port
 
     def do_finalize(self):
@@ -128,15 +147,25 @@ class LiteDRAMCrossbar(Module):
         nmasters   = len(self.masters)
 
         # Address mapping --------------------------------------------------------------------------
-        cba_shifts = {
-            "ROW_BANK_COL": max(
-                controller.settings.geom.colbits - controller.address_align,
-                log2_int(getattr(controller.settings, "bank_byte_alignment", 0) //(controller.data_width // 8))
-            )
-        }
-        cba_shift = cba_shifts[controller.settings.address_mapping]
-        m_ba      = [m.get_bank_address(self.bank_bits, cba_shift)for m in self.masters]
-        m_rca     = [m.get_row_column_address(self.bank_bits, self.rca_bits, cba_shift) for m in self.masters]
+        # Each master uses its own mapping (captured when the port was requested), so two ports may
+        # present the same physical word with different row/bank orderings and still reach the same
+        # bank/row/column. The column bits stay the least significant in every supported mapping.
+        def cba_shift_for(address_mapping):
+            if address_mapping == "ROW_BANK_COL":
+                return max(
+                    controller.settings.geom.colbits - controller.address_align,
+                    log2_int(getattr(controller.settings, "bank_byte_alignment", 0) //
+                             (controller.data_width // 8)))
+            if address_mapping == "BANK_ROW_COL":
+                return self.rca_bits - self.rank_bits
+            raise ValueError("Unsupported address mapping %r" % address_mapping)
+
+        m_ba  = []
+        m_rca = []
+        for master, address_mapping in zip(self.masters, self.master_mappings):
+            cba_shift = cba_shift_for(address_mapping)
+            m_ba.append(master.get_bank_address(self.bank_bits, cba_shift))
+            m_rca.append(master.get_row_column_address(self.bank_bits, self.rca_bits, cba_shift))
 
         master_readys       = [0]*nmasters
         master_wdata_readys = [0]*nmasters

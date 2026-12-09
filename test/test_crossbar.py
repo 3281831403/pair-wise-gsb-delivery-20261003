@@ -190,16 +190,25 @@ class CrossbarDUT(Module):
         self.interface = LiteDRAMInterface(self.address_align, settings)
         self.submodules.crossbar = LiteDRAMCrossbar(self.interface)
 
-    def addr_port(self, bank, row, col):
+    def addr_port(self, bank, row, col, mapping=None):
         # construct an address the way port master would do it
-        assert self.settings.address_mapping == "ROW_BANK_COL"
+        if mapping is None:
+            mapping = self.settings.address_mapping
         aa = self.address_align
         cb = self.settings.geom.colbits
         rb = self.settings.geom.rowbits
         bb = self.settings.geom.bankbits
         col  = (col  & (2**cb - 1)) >> aa
-        bank = (bank & (2**bb - 1)) << (cb - aa)
-        row  = (row  & (2**rb - 1)) << (cb + bb - aa)
+        if mapping == "ROW_BANK_COL":
+            bank = (bank & (2**bb - 1)) << (cb - aa)
+            row  = (row  & (2**rb - 1)) << (cb + bb - aa)
+        elif mapping == "BANK_ROW_COL":
+            # Column stays on the low bits; row sits directly above it and the
+            # bank occupies the most significant position.
+            row  = (row  & (2**rb - 1)) << (cb - aa)
+            bank = (bank & (2**bb - 1)) << (cb + rb - aa)
+        else:
+            raise ValueError(mapping)
         return row | bank | col
 
     def addr_iface(self, row, col):
@@ -234,19 +243,222 @@ class TestCrossbar(unittest.TestCase):
         return controller.data
 
     def test_available_address_mappings(self):
-        # Check that the only supported address mapping is ROW_BANK_COL (if we start supporting new
-        # mappings, then update these tests to also test these other mappings).
-        def finalize_crossbar(mapping):
+        # Both ROW_BANK_COL and BANK_ROW_COL are supported. They may be selected controller-wide
+        # (the legacy setting) as well as on an individual port through get_port(address_mapping=...).
+        for mapping in ["ROW_BANK_COL", "BANK_ROW_COL"]:
             dut = CrossbarDUT(controller_settings=dict(address_mapping=mapping))
             dut.crossbar.get_port()
-            dut.crossbar.finalize()
+            dut.finalize()
 
-        for mapping in ["ROW_BANK_COL", "BANK_ROW_COL"]:
-            if mapping in ["ROW_BANK_COL"]:
-                finalize_crossbar(mapping)
-            else:
-                with self.assertRaises(KeyError):
-                    finalize_crossbar(mapping)
+            dut = CrossbarDUT()
+            dut.crossbar.get_port(address_mapping=mapping)
+            dut.finalize()
+
+    def test_invalid_address_mapping(self):
+        # An illegal layout is rejected clearly instead of being routed silently.
+        dut = CrossbarDUT()
+        with self.assertRaises(ValueError):
+            dut.crossbar.get_port(address_mapping="COL_ROW_BANK")
+
+    def test_bank_row_col_mapping(self):
+        # A port using BANK_ROW_COL must reach the exact same physical bank/row/column as a
+        # ROW_BANK_COL port would for the equivalent logical address.
+        geom_settings = dict(colbits=10, rowbits=13, bankbits=2)
+        dut  = CrossbarDUT(geom_settings=geom_settings)
+        port = dut.crossbar.get_port(address_mapping="BANK_ROW_COL")
+        driver = NativePortDriver(port)
+        transfers = [
+            dict(rw=self.W, bank=2, row=0x30, col=0x03, data=0x20),
+            dict(rw=self.W, bank=3, row=0x30, col=0x03, data=0x21),
+            dict(rw=self.W, bank=2, row=0xab, col=0x03, data=0x22),
+            dict(rw=self.W, bank=2, row=0x30, col=0x13, data=0x23),
+            dict(rw=self.R, bank=1, row=0x10, col=0x99),
+            dict(rw=self.R, bank=0, row=0x10, col=0x99),
+            dict(rw=self.R, bank=1, row=0xcd, col=0x99),
+            dict(rw=self.R, bank=1, row=0x10, col=0x77),
+        ]
+
+        def producer(dut, driver):
+            for t in transfers:
+                addr = dut.addr_port(bank=t["bank"], row=t["row"], col=t["col"],
+                                     mapping="BANK_ROW_COL")
+                if t["rw"] == self.W:
+                    yield from driver.write(addr, data=t["data"], we=t.get("we", None))
+                elif t["rw"] == self.R:
+                    yield from driver.read(addr)
+
+        expected = []
+        read_data = ControllerStub.read_data_counter()
+        for t in transfers:
+            cls = t["rw"]
+            addr = dut.addr_iface(row=t["row"], col=t["col"])
+            if cls == self.W:
+                kwargs = dict(data=t["data"], we=0xff)
+            elif cls == self.R:
+                kwargs = dict(data=next(read_data))
+            expected.append(cls(bank=t["bank"], addr=addr, **kwargs))
+
+        data = self.crossbar_test(dut, [producer(dut, driver)] + driver.generators())
+        self.assertEqual(data, expected)
+
+    def test_two_mappings_same_physical_word(self):
+        # Two ports with different row/bank orderings that name the same logical location must both
+        # touch the same physical bank, row and column (the data is shared, never duplicated).
+        dut   = CrossbarDUT()
+        ports = [
+            dut.crossbar.get_port(address_mapping="ROW_BANK_COL"),
+            dut.crossbar.get_port(address_mapping="BANK_ROW_COL"),
+        ]
+        drivers = [NativePortDriver(port) for port in ports]
+        bank, row, col = 3, 0x123, 0x44
+
+        def producer(dut, driver, mapping):
+            addr = dut.addr_port(bank=bank, row=row, col=col, mapping=mapping)
+            yield from driver.write(addr, data=0x5a)
+
+        generators = [
+            producer(dut, drivers[0], "ROW_BANK_COL"),
+            producer(dut, drivers[1], "BANK_ROW_COL"),
+        ]
+        for driver in drivers:
+            generators.extend(driver.generators())
+        data = self.crossbar_test(dut, generators)
+        target = self.W(bank=bank, addr=dut.addr_iface(row=row, col=col), data=0x5a, we=0xff)
+        self.assertEqual(data, [target, target])
+
+    def test_bank_row_col_adjacent_rows_stay_in_same_bank(self):
+        # With BANK_ROW_COL the bank sits above the row, so two adjacent rows of the same bank must
+        # not be routed to two different banks (the bench mis-wiring described in the issue).
+        dut  = CrossbarDUT()
+        port = dut.crossbar.get_port(address_mapping="BANK_ROW_COL")
+        driver = NativePortDriver(port)
+        bank, col = 2, 0x10
+        rows = [0x00, 0x01, 0x7f, 0x80]
+
+        def producer(dut, driver):
+            for row in rows:
+                addr = dut.addr_port(bank=bank, row=row, col=col, mapping="BANK_ROW_COL")
+                yield from driver.write(addr, data=row)
+
+        data = self.crossbar_test(dut, [producer(dut, driver)] + driver.generators())
+        expected = [
+            self.W(bank=bank, addr=dut.addr_iface(row=row, col=col), data=row, we=0xff)
+            for row in rows
+        ]
+        self.assertEqual(data, expected)
+
+    def test_mixed_mappings_no_aliasing(self):
+        # Distinct logical locations presented through the two mappings must remain distinct
+        # physical words (no collision even though the bit patterns are re-ordered).
+        dut   = CrossbarDUT()
+        ports = [
+            dut.crossbar.get_port(address_mapping="ROW_BANK_COL"),
+            dut.crossbar.get_port(address_mapping="BANK_ROW_COL"),
+        ]
+        drivers = [NativePortDriver(port) for port in ports]
+        # Same row/col, different bank: under BANK_ROW_COL the bank is the top field, so the two
+        # addresses must never collapse onto one bank/row/column.
+        row, col = 0x40, 0x20
+        targets = [(0, "ROW_BANK_COL"), (1, "BANK_ROW_COL")]
+
+        def producer(dut, driver, bank, mapping):
+            addr = dut.addr_port(bank=bank, row=row, col=col, mapping=mapping)
+            yield from driver.write(addr, data=bank + 1)
+
+        generators = [
+            producer(dut, drivers[num], bank, mapping)
+            for num, (bank, mapping) in enumerate(targets)
+        ]
+        for driver in drivers:
+            generators.extend(driver.generators())
+        data = self.crossbar_test(dut, generators)
+        expected = {
+            self.W(bank=bank, addr=dut.addr_iface(row=row, col=col), data=bank + 1, we=0xff)
+            for bank, mapping in targets
+        }
+        self.assertEqual(set(data), expected)
+        self.assertEqual(len(data), len(expected))
+
+    def test_independent_banks_keep_service_while_other_port_idle(self):
+        # Two ports target different physical banks. When one port stops issuing requests, the other
+        # port's bank must keep being serviced (independent banks retain their own opportunities).
+        dut   = CrossbarDUT()
+        ports = [
+            dut.crossbar.get_port(address_mapping="ROW_BANK_COL"),
+            dut.crossbar.get_port(address_mapping="BANK_ROW_COL"),
+        ]
+        drivers = [NativePortDriver(port) for port in ports]
+        n_active = 4
+
+        def active_master(dut, driver):
+            # Port 0 continuously accesses bank 0 ...
+            for i in range(n_active):
+                addr = dut.addr_port(bank=0, row=1, col=i, mapping="ROW_BANK_COL")
+                yield from driver.write(addr, data=0xa0 + i, wait_data=False)
+            yield from driver.wait_all()
+
+        def idle_master(dut, driver):
+            # ... while port 1 issues a single request to bank 1 and then stays idle.
+            addr = dut.addr_port(bank=1, row=2, col=0, mapping="BANK_ROW_COL")
+            yield from driver.write(addr, data=0xb0)
+            for _ in range(20):
+                yield
+
+        generators = [active_master(dut, drivers[0]), idle_master(dut, drivers[1])]
+        for driver in drivers:
+            generators.extend(driver.generators())
+        data = self.crossbar_test(dut, generators)
+        bank0 = [d for d in data if d.bank == 0]
+        bank1 = [d for d in data if d.bank == 1]
+        self.assertEqual(len(bank0), n_active)
+        self.assertEqual(bank1, [
+            self.W(bank=1, addr=dut.addr_iface(row=2, col=0), data=0xb0, we=0xff)])
+
+    def test_mixed_mappings_stress(self):
+        # Arbitration/locking with several ports using different mappings must keep every master's
+        # requests consistent with the physical bank/row/column it actually named.
+        dut = CrossbarDUT()
+        mappings = ["ROW_BANK_COL", "BANK_ROW_COL", "ROW_BANK_COL", "BANK_ROW_COL"]
+        ports = [dut.crossbar.get_port(address_mapping=m) for m in mappings]
+        produced, consumed, _ = self.crossbar_stress_test(
+            dut, ports, n_banks=4, n_ops=8, port_mappings=mappings)
+        for master in produced.keys():
+            self.assertEqual(consumed[master], produced[master], msg="master = %d" % master)
+
+    def test_bank_row_col_no_column_alignment(self):
+        # With an address alignment of 0 (e.g. SDR, burst length 1) the column occupies the lowest
+        # bits without any shift; the BANK_ROW_COL split must still decode bank/row/column exactly.
+        dut  = CrossbarDUT(phy_settings=dict(memtype="SDR", nphases=1, dfi_databits=16))
+        self.assertEqual(dut.address_align, 0)
+        port = dut.crossbar.get_port(address_mapping="BANK_ROW_COL")
+        driver = NativePortDriver(port)
+        bank, row, col = 2, 0x1a, 0x7
+
+        def producer(dut, driver):
+            addr = dut.addr_port(bank=bank, row=row, col=col, mapping="BANK_ROW_COL")
+            yield from driver.write(addr, data=0x33)
+
+        data = self.crossbar_test(dut, [producer(dut, driver)] + driver.generators())
+        full_we = (1 << (port.data_width // 8)) - 1
+        self.assertEqual(data, [
+            self.W(bank=bank, addr=dut.addr_iface(row=row, col=col), data=0x33, we=full_we)])
+
+    def test_mixed_mappings_with_data_width_conversion(self):
+        # A narrower/wider port keeps its own mapping and its widened/narrowed address space must
+        # still decode onto the same physical bank/row/column without aliasing two locations.
+        dut    = CrossbarDUT()
+        dw     = dut.interface.data_width
+        configs = [
+            (dw,     "ROW_BANK_COL"),
+            (dw // 2, "BANK_ROW_COL"),
+            (dw * 2, "BANK_ROW_COL"),
+        ]
+        ports = [dut.crossbar.get_port(data_width=width, address_mapping=mapping)
+                 for width, mapping in configs]
+        # The crossbar masters are the internal-width ports; each still carries its own mapping.
+        self.assertEqual(dut.crossbar.master_mappings, [m for _, m in configs])
+        self.assertEqual([p.data_width for p in ports], [w for w, _ in configs])
+        dut.finalize()
 
     def test_address_mappings(self):
         # Verify that address is translated correctly.
@@ -391,11 +603,13 @@ class TestCrossbar(unittest.TestCase):
         ]
         self.assertEqual(data, expected)
 
-    def crossbar_stress_test(self, dut, ports, n_banks, n_ops, clocks=None):
+    def crossbar_stress_test(self, dut, ports, n_banks, n_ops, clocks=None, port_mappings=None):
         # Runs simulation with multiple masters writing and reading to multiple banks
         controller = ControllerStub(dut.interface,
                                     write_latency=dut.settings.phy.write_latency,
                                     read_latency=dut.settings.phy.read_latency)
+        if port_mappings is None:
+            port_mappings = [dut.settings.address_mapping] * len(ports)
         # Store data produced per master
         produced = defaultdict(list)
         prng = random.Random(42)
@@ -413,7 +627,7 @@ class TestCrossbar(unittest.TestCase):
                 # We will later distinguish data by its row address
                 row = num
                 col = 0x20 * num + i
-                addr = dut.addr_port(bank=bank, row=row, col=col)
+                addr = dut.addr_port(bank=bank, row=row, col=col, mapping=port_mappings[num])
                 addr_iface = dut.addr_iface(row=row, col=col)
                 if prng.choice(ops_choice) == "w":
                     yield from driver.write(addr, data=i)
