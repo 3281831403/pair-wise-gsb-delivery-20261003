@@ -47,3 +47,11 @@ info_tree
 
 .. automodule:: leanclient.info_tree
    :members:
+
+
+observation_certificates
+-----------------------
+
+.. automodule:: leanclient.observation_certificates
+   :members:
+   :undoc-members:

@@ -1,0 +1,511 @@
+{
+  "case_id": "observation-order-certificate",
+  "generated_at": "2026-12-09T18:33:09.650169+00:00",
+  "ok": true,
+  "canonical_lean_file": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76151\\examples\\observation_order\\ObservationOrder.lean",
+  "source_sha256": "2b9b82f68dc8ca351ee1a8eee33df7b01b5f0582386dae4bac2a8e712a7720b2",
+  "scenario": {
+    "initial_state": [
+      0,
+      0
+    ],
+    "first_update_value": 3,
+    "second_update_value": 7,
+    "left_trace": [
+      [
+        3,
+        0
+      ],
+      [
+        3,
+        7
+      ]
+    ],
+    "right_trace": [
+      [
+        0,
+        7
+      ],
+      [
+        3,
+        7
+      ]
+    ],
+    "final_states": [
+      [
+        3,
+        7
+      ],
+      [
+        3,
+        7
+      ]
+    ],
+    "first_records": [
+      [
+        3,
+        0
+      ],
+      [
+        0,
+        7
+      ]
+    ]
+  },
+  "confirmed_conclusions": {
+    "final_state_agreement": true,
+    "complete_observation_agreement": false,
+    "final_only_scoped_agreement": true,
+    "first_and_final_scoped_agreement": false,
+    "positive_certificate_levels": [
+      "final_state",
+      "scoped_observation"
+    ],
+    "kernel_certified_distinctions": [
+      "complete_trace_counterexample",
+      "first_and_final_scope_distinction",
+      "first_point_scope_distinction",
+      "expanded_initial_scope_distinction",
+      "silent_second_policy_first_view_distinction"
+    ],
+    "traces_replayed_from_lean_output": true,
+    "missing_theorem_names": []
+  },
+  "checks": [
+    {
+      "key": "final_state_exchange",
+      "title": "Final two-slot values agree",
+      "boundary": "No intermediate observation is required.",
+      "left_evidence": [
+        3,
+        7
+      ],
+      "right_evidence": [
+        3,
+        7
+      ],
+      "equivalent": true,
+      "informative": true,
+      "level": "final_state",
+      "lean_theorems": [
+        "final_state_exchange",
+        "canonical_final_states_are_both_3_7"
+      ],
+      "detail": "Both schedules terminate at (3, 7). This proves final-state exchange only.",
+      "unresolved": [],
+      "kernel_certified": true
+    },
+    {
+      "key": "complete_trace_counterexample",
+      "title": "Complete ordered traces are different",
+      "boundary": "Both post-update records are observed in order.",
+      "left_evidence": [
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "right_evidence": [
+        [
+          0,
+          7
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "equivalent": false,
+      "informative": true,
+      "level": "counterexample",
+      "lean_theorems": [
+        "canonical_traces_are_not_exchangeable",
+        "canonical_first_records_differ"
+      ],
+      "detail": "The first records are (3, 0) and (0, 7); the traces are a kernel-checked counterexample to unrestricted event exchange.",
+      "unresolved": [
+        "The claim that the complete event sequences are interchangeable is refuted."
+      ],
+      "kernel_certified": true
+    },
+    {
+      "key": "final_point_scoped_equivalence",
+      "title": "Final-only observer sees equivalence",
+      "boundary": "Observe only the state after the second update.",
+      "left_evidence": [
+        [
+          3,
+          7
+        ]
+      ],
+      "right_evidence": [
+        [
+          3,
+          7
+        ]
+      ],
+      "equivalent": true,
+      "informative": true,
+      "level": "scoped_observation",
+      "lean_theorems": [
+        "final_point_view_agrees",
+        "final_point_view_general",
+        "verdict_final_point_is_equivalent"
+      ],
+      "detail": "A consumer fixed at the last point observes [(3, 7)] on both schedules.",
+      "unresolved": [],
+      "kernel_certified": true
+    },
+    {
+      "key": "first_and_final_scope_distinction",
+      "title": "First-and-last observer distinguishes the schedules",
+      "boundary": "Observe both intermediate and final records; this is the complete two-point trace.",
+      "left_evidence": [
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "right_evidence": [
+        [
+          0,
+          7
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "equivalent": false,
+      "informative": true,
+      "level": "complete_trace",
+      "lean_theorems": [
+        "first_and_final_views_differ",
+        "verdict_first_and_final_is_different"
+      ],
+      "detail": "The small target that also observes the first moment receives different traces.",
+      "unresolved": [],
+      "kernel_certified": true
+    },
+    {
+      "key": "first_point_scope_distinction",
+      "title": "First-point observer distinguishes the schedules",
+      "boundary": "Observe only the state after the first update.",
+      "left_evidence": [
+        [
+          3,
+          0
+        ]
+      ],
+      "right_evidence": [
+        [
+          0,
+          7
+        ]
+      ],
+      "equivalent": false,
+      "informative": true,
+      "level": "scoped_observation",
+      "lean_theorems": [
+        "first_point_view_differs",
+        "verdict_first_point_is_different"
+      ],
+      "detail": "The first recorded values are exactly (3, 0) and (0, 7).",
+      "unresolved": [],
+      "kernel_certified": true
+    },
+    {
+      "key": "expanded_initial_scope_distinction",
+      "title": "Expanding the scope to the initial point preserves the distinction",
+      "boundary": "Expand the boundary to include the initial state.",
+      "left_evidence": [
+        [
+          0,
+          0
+        ],
+        [
+          3,
+          0
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "right_evidence": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          3,
+          7
+        ]
+      ],
+      "equivalent": false,
+      "informative": true,
+      "level": "scoped_observation",
+      "lean_theorems": [
+        "expanded_initial_view_differs"
+      ],
+      "detail": "Including the shared initial (0, 0) does not repair the first-update difference.",
+      "unresolved": [],
+      "kernel_certified": true
+    },
+    {
+      "key": "silent_first_policy_equivalence",
+      "title": "Silent-first emission policy yields scoped equivalence",
+      "boundary": "The first step is permitted not to emit a record; the final event is retained.",
+      "left_evidence": [
+        [
+          3,
+          7
+        ]
+      ],
+      "right_evidence": [
+        [
+          3,
+          7
+        ]
+      ],
+      "equivalent": true,
+      "informative": true,
+      "level": "scoped_observation",
+      "lean_theorems": [
+        "silent_first_emission_view_agrees"
+      ],
+      "detail": "Both filtered streams contain only the final (3, 7) event.",
+      "unresolved": [
+        "The differing first intermediate state was not observed under this policy."
+      ],
+      "kernel_certified": true
+    },
+    {
+      "key": "silent_second_policy_first_view_distinction",
+      "title": "Suppressing the final event leaves the first-record distinction",
+      "boundary": "The second step is permitted not to emit; the first record is retained.",
+      "left_evidence": [
+        [
+          3,
+          0
+        ]
+      ],
+      "right_evidence": [
+        [
+          0,
+          7
+        ]
+      ],
+      "equivalent": false,
+      "informative": true,
+      "level": "scoped_observation",
+      "lean_theorems": [
+        "suppress_final_first_view_differs"
+      ],
+      "detail": "The visible streams are [(3, 0)] and [(0, 7)], so final equality cannot be used here.",
+      "unresolved": [
+        "The final emission is absent from this observation boundary."
+      ],
+      "kernel_certified": true
+    },
+    {
+      "key": "silent_both_policy_vacuous",
+      "title": "Suppressing both events gives only a vacuous equality",
+      "boundary": "Neither step emits a recorded event.",
+      "left_evidence": [],
+      "right_evidence": [],
+      "equivalent": true,
+      "informative": false,
+      "level": "vacuous_observation",
+      "lean_theorems": [
+        "both_silent_emission_is_vacuous",
+        "verdict_empty_scope_is_empty"
+      ],
+      "detail": "Empty views are equal, but this says nothing about update order or storage.",
+      "unresolved": [
+        "No exercise-specific observation remains."
+      ],
+      "kernel_certified": true
+    }
+  ],
+  "ledger": [
+    {
+      "order": 1,
+      "refinement": "Compute the two final storage values.",
+      "confirmed_conclusion": "Final states are both (3, 7).",
+      "outcome": "kernel_certified_positive",
+      "certificate": "final_state_exchange",
+      "carried_forward": true,
+      "visible_gap": null
+    },
+    {
+      "order": 2,
+      "refinement": "Refine the convention to the complete ordered trace.",
+      "confirmed_conclusion": "The two traces are not equal.",
+      "outcome": "kernel_certified_counterexample",
+      "certificate": "canonical_traces_are_not_exchangeable",
+      "carried_forward": false,
+      "visible_gap": "Do not carry final-state exchange forward as event-order exchange."
+    },
+    {
+      "order": 3,
+      "refinement": "Narrow observation to the fixed last point.",
+      "confirmed_conclusion": "The selected last-point views are equal.",
+      "outcome": "kernel_certified_scoped_equivalence",
+      "certificate": "final_point_view_agrees",
+      "carried_forward": true,
+      "visible_gap": "The conclusion is limited to scope [1]."
+    },
+    {
+      "order": 4,
+      "refinement": "Add the first observation point.",
+      "confirmed_conclusion": "The first-and-last views are different.",
+      "outcome": "kernel_certified_distinction",
+      "certificate": "first_and_final_views_differ",
+      "carried_forward": false,
+      "visible_gap": "The previous final-only equivalence does not cover this expanded scope."
+    },
+    {
+      "order": 5,
+      "refinement": "Expand further to include the initial point.",
+      "confirmed_conclusion": "The expanded timelines remain different.",
+      "outcome": "kernel_certified_distinction",
+      "certificate": "expanded_initial_view_differs",
+      "carried_forward": false,
+      "visible_gap": "Shared initial state does not resolve the first-record mismatch."
+    },
+    {
+      "order": 6,
+      "refinement": "Allow the first step to be silent.",
+      "confirmed_conclusion": "The filtered final-event streams are equal.",
+      "outcome": "kernel_certified_scoped_equivalence",
+      "certificate": "silent_first_emission_view_agrees",
+      "carried_forward": true,
+      "visible_gap": "The first intermediate difference stays explicitly unobserved, not disproved."
+    },
+    {
+      "order": 7,
+      "refinement": "Allow the second step to be silent while retaining the first record.",
+      "confirmed_conclusion": "The retained first records are different.",
+      "outcome": "kernel_certified_distinction",
+      "certificate": "suppress_final_first_view_differs",
+      "carried_forward": false,
+      "visible_gap": "Final-state agreement cannot justify equivalence under this narrower event policy."
+    }
+  ],
+  "budget": {
+    "lean_timeout_seconds": 20.0,
+    "lean_memory_mb": 512,
+    "lsp_diagnostic_timeout_seconds": 8.0,
+    "lsp_request_limit": 8,
+    "max_open_files": 1
+  },
+  "kernel": {
+    "lean_bin": "E:\\GSB\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.exe",
+    "command": [
+      "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\lean\\lean-4.33.1-windows\\bin\\lean.EXE",
+      "-M",
+      "512",
+      "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76151\\examples\\observation_order\\ObservationOrder.lean"
+    ],
+    "exit_code": 0,
+    "timed_out": false,
+    "elapsed_seconds": 0.75,
+    "lean_version": "Lean (version 4.33.1, x86_64-w64-windows-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)",
+    "source_sha256": "2b9b82f68dc8ca351ee1a8eee33df7b01b5f0582386dae4bac2a8e712a7720b2",
+    "output": "[(3, 0), (3, 7)]\n[(0, 7), (3, 7)]\n(3, 7)\n(3, 7)\nObservationOrder.ScopeVerdict.equivalent\nObservationOrder.ScopeVerdict.different\nObservationOrder.ScopeVerdict.different\nObservationOrder.ScopeVerdict.empty\n'ObservationOrder.final_state_exchange' does not depend on any axioms\n'ObservationOrder.canonical_traces_are_not_exchangeable' does not depend on any axioms\n'ObservationOrder.final_point_view_agrees' depends on axioms: [propext]\n'ObservationOrder.first_and_final_views_differ' depends on axioms: [propext]\n'ObservationOrder.observation_order_ladder' depends on axioms: [propext]\n",
+    "trace_lines": [
+      "[(3, 0), (3, 7)]",
+      "[(0, 7), (3, 7)]"
+    ],
+    "error_lines": []
+  },
+  "lsp_window": {
+    "project_root": "F:\\GSB\\workspaces\\midnight-personal-130-20261210\\76151\\examples\\observation_order",
+    "file_name": "ObservationOrder.lean",
+    "diagnostics_success": true,
+    "error_count": 0,
+    "diagnostic_messages": [],
+    "document_symbols": [
+      "ObservationOrder",
+      "State",
+      "writeFirst",
+      "writeSecond",
+      "finalAfterFirstThenSecond",
+      "finalAfterSecondThenFirst",
+      "final_state_exchange",
+      "traceFirstThenSecond",
+      "traceSecondThenFirst",
+      "canonicalLeftTrace",
+      "canonicalRightTrace",
+      "canonical_final_states_are_both_3_7",
+      "canonical_traces_are_not_exchangeable",
+      "canonical_first_records_differ",
+      "projectAt",
+      "firstPoint",
+      "finalPoint",
+      "firstAndFinalPoints",
+      "initialFirstFinalPoints",
+      "withInitialPoint",
+      "canonicalLeftTimeline",
+      "canonicalRightTimeline",
+      "final_point_view_agrees",
+      "final_point_view_general",
+      "first_and_final_views_differ",
+      "first_point_view_differs",
+      "expanded_initial_view_differs",
+      "emittedStates",
+      "silent_first_emission_view_agrees",
+      "suppress_final_first_view_differs",
+      "both_silent_emission_is_vacuous",
+      "ScopeVerdict",
+      "scopeVerdict",
+      "verdict_final_point_is_equivalent",
+      "verdict_first_and_final_is_different",
+      "verdict_first_point_is_different",
+      "verdict_empty_scope_is_empty",
+      "observation_order_ladder"
+    ],
+    "goals": [
+      {
+        "theorem": "final_point_view_agrees",
+        "line_zero_based": 97,
+        "character": 2,
+        "response": {
+          "goals": [
+            "⊢ projectAt canonicalLeftTrace finalPoint = projectAt canonicalRightTrace finalPoint"
+          ],
+          "rendered": "```lean\n⊢ projectAt canonicalLeftTrace finalPoint = projectAt canonicalRightTrace finalPoint\n```"
+        }
+      },
+      {
+        "theorem": "first_and_final_views_differ",
+        "line_zero_based": 108,
+        "character": 2,
+        "response": {
+          "goals": [
+            "⊢ projectAt canonicalLeftTrace firstAndFinalPoints ≠ projectAt canonicalRightTrace firstAndFinalPoints"
+          ],
+          "rendered": "```lean\n⊢ projectAt canonicalLeftTrace firstAndFinalPoints ≠ projectAt canonicalRightTrace firstAndFinalPoints\n```"
+        }
+      }
+    ],
+    "rpc_requests_observed": 5,
+    "request_limit": 8,
+    "max_open_files": 1,
+    "ok": true,
+    "error": null
+  }
+}
