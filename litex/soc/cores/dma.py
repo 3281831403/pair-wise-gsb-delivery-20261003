@@ -231,8 +231,12 @@ class WishboneDMAWriter(LiteXModule):
 
         With ``with_be=True``, ``sink.be`` selects each written byte on every beat, including
         sparse and zero masks. The mask is reversed with the data when byte swapping is enabled.
-        A zero-mask beat still completes a bus transaction. The optional controller retains its
-        word-aligned base and length contract; masks select bytes within those addressed words.
+        A zero-mask beat still completes a bus transaction. With the optional controller, byte
+        masks also bound the head and tail partial words of a byte-granular transfer.
+
+        ``bus_err`` pulses when a write beat is terminated by ``bus.err`` instead of ``bus.ack``:
+        the beat is not handshaken (``sink.ready`` stays low) so its payload remains available for
+        retry, and the bus signals stay stable until the slave responds.
         """
         if not isinstance(bus, wishbone.Interface):
             raise TypeError("DMAWriter requires a Wishbone bus.")
@@ -253,6 +257,7 @@ class WishboneDMAWriter(LiteXModule):
         be = (sink.be[::-1] if with_byteswap else sink.be) if with_be else (1 << (bus.data_width//8)) - 1
 
         # Writes.
+        self.bus_err = bus_err = Signal()
         self.comb += [
             bus.stb.eq(sink.valid),
             bus.cyc.eq(sink.valid),
@@ -260,6 +265,7 @@ class WishboneDMAWriter(LiteXModule):
             bus.sel.eq(be),
             bus.adr.eq(sink.address),
             bus.dat_w.eq(format_bytes(sink.data, endianness, with_byteswap)),
+            bus_err.eq(sink.valid & bus.err),
             sink.ready.eq(bus.ack),
         ]
 
@@ -276,7 +282,16 @@ class WishboneDMAWriter(LiteXModule):
             self.add_csr()
 
     def add_ctrl(self, default_base=0, default_length=0, default_enable=0, default_loop=0, ready_on_idle=1):
-        """Add a controller with the same alignment/completion rules as the DMA reader.
+        """Add a byte-granular transfer controller.
+
+        With ``with_be=True`` the base and length are byte addresses/counts and no longer need to
+        be word aligned: the first and last words carry masked byte enables so neighbouring bytes
+        are never touched. ``offset`` counts bytes committed by acknowledged writes, giving
+        software the exact resume boundary after a bus error. A beat rejected by ``bus.err`` is
+        not consumed and the FSM stops in ``ERROR``; the surrounding bytes of the partial tail
+        word stay undisturbed. Without byte enables, the legacy word-aligned contract is
+        retained and sub-word transfers complete with ``error`` asserted. Empty transfers
+        complete without bus activity, including in loop mode.
 
         ``ready_on_idle`` retains the optional discard behavior while the controller is idle.
         """
@@ -296,27 +311,94 @@ class WishboneDMAWriter(LiteXModule):
 
         # # #
 
-        shift   = log2_int(self.bus.data_width//8)
-        base    = Signal(self.bus.adr_width)
-        offset  = Signal(self.bus.adr_width)
-        length  = Signal(self.bus.adr_width)
-        self.comb += base.eq(self.base[shift:])
-        self.comb += length.eq(self.length[shift:])
-        unaligned = (self.base[:shift] != 0) | (self.length[:shift] != 0) if shift else 0
+        word_bytes = self.bus.data_width//8
+        lanes      = word_bytes
+        shift      = log2_int(word_bytes)
 
-        self.comb += self.offset.eq(offset)
+        # Byte-granular transfer geometry, derived combinationally from base/length: no payload or
+        # length-sized buffer is needed, the stream itself holds the current beat while waiting.
+        base_word  = Signal(self.bus.adr_width)
+        first_lsb  = Signal(shift) if shift else Signal()
+        tail_lsb   = Signal(shift) if shift else Signal()
+        nwords     = Signal(self.bus.adr_width)
+        word_index = Signal(self.bus.adr_width)
+        if shift:
+            self.comb += [
+                base_word.eq(self.base[shift:]),
+                first_lsb.eq(self.base[:shift]),
+                tail_lsb.eq((self.base + self.length)[:shift]),
+                nwords.eq(((self.base[:shift] + self.length + word_bytes - 1) >> shift)),
+            ]
+        else:
+            self.comb += [
+                base_word.eq(self.base),
+                first_lsb.eq(0),
+                tail_lsb.eq(0),
+                nwords.eq(self.length),
+            ]
+
+        # Byte enables covering the head and tail partial words. A length that ends on a word
+        # boundary keeps the full mask on the final beat instead of dropping the last byte.
+        head_mask = Signal(lanes)
+        tail_mask = Signal(lanes)
+        if lanes > 1:
+            self.comb += [
+                head_mask.eq(((1 << lanes) - 1) << first_lsb),
+                If(tail_lsb == 0,
+                    tail_mask.eq((1 << lanes) - 1),
+                ).Else(
+                    tail_mask.eq((1 << tail_lsb) - 1),
+                ),
+            ]
+        else:
+            self.comb += [
+                head_mask.eq(1),
+                tail_mask.eq(1),
+            ]
+        base_mask = Signal(lanes)
+        beat_mask = Signal(lanes)
+        self.comb += [
+            base_mask.eq(Mux(word_index == 0, head_mask, (1 << lanes) - 1)),
+            If(word_index == (nwords - 1),
+                beat_mask.eq(base_mask & tail_mask),
+            ).Else(
+                beat_mask.eq(base_mask),
+            ),
+        ]
 
         if self.with_be:
-            self.comb += self._sink.be.eq(self.sink.be)
+            # Descriptor bounds trim the producer mask on the head/tail words.
+            self.comb += self._sink.be.eq(self.sink.be & beat_mask)
+
+        # Sub-word addressing only works when the bus has byte enables.
+        unaligned = ((self.base[:shift] != 0) | (self.length[:shift] != 0)) if shift else 0
+        alignment_error = unaligned if not self.with_be else 0
+
+        last_beat = word_index == (nwords - 1)
+
+        # Bytes committed by acknowledged writes. The single fixed-width word counter is the only
+        # state added (independent of transfer length); the byte count is derived combinationally
+        # and clamps to the requested length once the final beat has been acknowledged.
+        committed = Signal(self.bus.adr_width)
+        if shift:
+            self.comb += [
+                self.offset.eq(word_bytes*committed),
+                If(committed == nwords,
+                    self.offset.eq(self.length),
+                ),
+            ]
+        else:
+            self.comb += self.offset.eq(committed)
 
         self.fsm = fsm = ResetInserter()(FSM(reset_state="IDLE"))
         self.comb += fsm.reset.eq(~self.enable)
         fsm.act("IDLE",
             self.sink.ready.eq(ready_on_idle),
-            NextValue(offset, 0),
+            NextValue(word_index, 0),
+            NextValue(committed, 0),
             If(self.length == 0,
                 NextState("DONE"),
-            ).Elif(unaligned,
+            ).Elif(alignment_error,
                 NextState("ERROR"),
             ).Else(
                 NextState("RUN"),
@@ -324,15 +406,21 @@ class WishboneDMAWriter(LiteXModule):
         )
         fsm.act("RUN",
             self._sink.valid.eq(self.sink.valid),
-            self._sink.last.eq(self.sink.last | (offset + 1 == length)),
-            self._sink.address.eq(base + offset),
+            self._sink.last.eq(last_beat),
+            self._sink.address.eq(base_word + word_index),
             self._sink.data.eq(self.sink.data),
+            # A bus error terminates the beat without consuming it, so the payload stays parked on
+            # the stream and bus address/select/data remain stable while the slave responds.
             self.sink.ready.eq(self._sink.ready),
-            If(self.sink.valid & self.sink.ready,
-                NextValue(offset, offset + 1),
-                If(self._sink.last,
+            If(self.bus_err,
+                NextState("ERROR"),
+            ).Elif(self.sink.valid & self.sink.ready,
+                NextValue(word_index, word_index + 1),
+                NextValue(committed, committed + 1),
+                If(last_beat,
                     If(self.loop,
-                        NextValue(offset, 0)
+                        NextValue(word_index, 0),
+                        NextValue(committed, 0),
                     ).Else(
                         NextState("DONE")
                     )
@@ -350,8 +438,8 @@ class WishboneDMAWriter(LiteXModule):
         self._enable = CSRStorage(reset=default_enable,     description="DMA Writer enable.")
         self._done   = CSRStatus(1,                         description="DMA Writer transfer done.")
         self._loop   = CSRStorage(reset=default_loop,       description="DMA Writer loop enable.")
-        self._offset = CSRStatus(32,                        description="DMA Writer current transfer offset.")
-        self._error  = CSRStatus(1, description="DMA Writer rejected a non-word-aligned base or length. Cleared when disabled.")
+        self._offset = CSRStatus(32,                        description="DMA Writer bytes committed by acknowledged writes (resume boundary after an error).")
+        self._error  = CSRStatus(1, description="DMA Writer bus error or, without byte enables, a sub-word transfer. Cleared when disabled.")
 
         # # #
 
