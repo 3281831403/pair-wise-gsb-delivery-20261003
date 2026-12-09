@@ -1,0 +1,555 @@
+{
+  "schema": "pygdbmi.rounding-report/v1",
+  "session_id": "live-module-validation",
+  "created_at": "2026-12-09T05:53:18.081071Z",
+  "observations": [
+    {
+      "schema": "pygdbmi.rounding-observation/v1",
+      "observation_id": "live-module-validation:stop-0001",
+      "stop_index": 1,
+      "session_id": "live-module-validation",
+      "gdb_pid": 5332,
+      "stop": {
+        "observation_id": "live-module-validation:stop-0001",
+        "stop_index": 1,
+        "session_id": "live-module-validation",
+        "event": {
+          "type": "notify",
+          "message": "stopped",
+          "payload": {
+            "reason": "breakpoint-hit",
+            "disp": "keep",
+            "bkptno": "1",
+            "frame": {
+              "addr": "0x0000000000100023",
+              "func": "??",
+              "args": [],
+              "arch": "i386:x86-64"
+            },
+            "thread-id": "1",
+            "stopped-threads": "all"
+          },
+          "token": null,
+          "stream": "stdout"
+        },
+        "reason": "breakpoint-hit",
+        "breakpoint_number": "1",
+        "address": 1048611,
+        "address_text": "0x0000000000100023",
+        "function": "??",
+        "arch": "i386:x86-64",
+        "thread_id": "1",
+        "stopped_threads": "all",
+        "source": "mi-stopped",
+        "captured_at": "2026-12-09T05:53:18.294536Z"
+      },
+      "outputs": [
+        {
+          "target": {
+            "name": "rounded_value",
+            "address": 1048645,
+            "size": 4,
+            "role": "output",
+            "byte_order": "little",
+            "signed": true,
+            "unit": "x87",
+            "encoding": null
+          },
+          "status": "ok",
+          "bytes_hex": "04000000",
+          "unsigned_value": 4,
+          "signed_value": 4,
+          "floating_value": null,
+          "error": null,
+          "command": "-data-read-memory-bytes 0x100045 4",
+          "payload": {
+            "memory": [
+              {
+                "begin": "0x0000000000100045",
+                "offset": "0x0000000000000000",
+                "end": "0x0000000000100049",
+                "contents": "04000000"
+              }
+            ]
+          }
+        }
+      ],
+      "inputs": [
+        {
+          "target": {
+            "name": "source_value",
+            "address": 1048635,
+            "size": 8,
+            "role": "output",
+            "byte_order": "little",
+            "signed": false,
+            "unit": null,
+            "encoding": "ieee754-double"
+          },
+          "status": "ok",
+          "bytes_hex": "0000000000000c40",
+          "unsigned_value": 4615063718147915776,
+          "signed_value": 4615063718147915776,
+          "floating_value": 3.5,
+          "error": null,
+          "command": "-data-read-memory-bytes 0x10003b 8",
+          "payload": {
+            "memory": [
+              {
+                "begin": "0x000000000010003b",
+                "offset": "0x0000000000000000",
+                "end": "0x0000000000100043",
+                "contents": "0000000000000c40"
+              }
+            ]
+          }
+        }
+      ],
+      "controls": [
+        {
+          "spec": {
+            "unit": "x87",
+            "register": "fctrl",
+            "expression": "$fctrl",
+            "strategy": "auto"
+          },
+          "status": "ok",
+          "value": 895,
+          "raw_text": "895",
+          "method": "evaluate-expression",
+          "control": {
+            "unit": "x87",
+            "register": "fctrl",
+            "value": 895,
+            "rounding_code": 0,
+            "rounding_mode": "round-to-nearest-even",
+            "rounding_direction": "nearest",
+            "precision_code": 3,
+            "precision": "extended-64-bit",
+            "masks": {
+              "IM": true,
+              "DM": true,
+              "ZM": true,
+              "OM": true,
+              "UM": true,
+              "PM": true
+            },
+            "flags": {},
+            "extra": {},
+            "is_architectural_default": true
+          },
+          "error": null,
+          "command": "-data-evaluate-expression $fctrl",
+          "payload": {
+            "value": "895"
+          },
+          "attempts": [
+            {
+              "method": "evaluate-expression",
+              "command": "-data-evaluate-expression $fctrl",
+              "requested": "$fctrl",
+              "value": 895
+            }
+          ]
+        },
+        {
+          "spec": {
+            "unit": "sse",
+            "register": "mxcsr",
+            "expression": "$mxcsr",
+            "strategy": "auto"
+          },
+          "status": "ok",
+          "value": 8064,
+          "raw_text": "0x1f80",
+          "method": "register-value",
+          "control": {
+            "unit": "sse",
+            "register": "mxcsr",
+            "value": 8064,
+            "rounding_code": 0,
+            "rounding_mode": "round-to-nearest-even",
+            "rounding_direction": "nearest",
+            "precision_code": null,
+            "precision": null,
+            "masks": {
+              "IM": true,
+              "DM": true,
+              "ZM": true,
+              "OM": true,
+              "UM": true,
+              "PM": true
+            },
+            "flags": {
+              "IE": false,
+              "DE": false,
+              "ZE": false,
+              "OE": false,
+              "UE": false,
+              "PE": false
+            },
+            "extra": {
+              "denormals_are_zero": false,
+              "flush_to_zero": false
+            },
+            "is_architectural_default": true
+          },
+          "error": null,
+          "command": "-data-list-register-values x 180",
+          "payload": {
+            "register-values": [
+              {
+                "number": "180",
+                "value": "0x1f80"
+              }
+            ]
+          },
+          "attempts": [
+            {
+              "method": "evaluate-expression",
+              "command": "-data-evaluate-expression $mxcsr",
+              "requested": "$mxcsr",
+              "raw_value_text": "[ IM DM ZM OM UM PM ]",
+              "parse": "value is not an integer register representation"
+            },
+            {
+              "method": "register-value",
+              "command": "-data-list-register-values x 180",
+              "requested": "mxcsr",
+              "value": 8064
+            }
+          ]
+        }
+      ],
+      "attribution": {
+        "status": "unique",
+        "basis": [
+          "Output target 'rounded_value' is scoped to x87.",
+          "Fresh x87 read from fctrl at this stop: 0x37f (895), rounding=nearest."
+        ],
+        "limitations": [],
+        "applicable_unit": "x87",
+        "applicable_register": "fctrl",
+        "control": {
+          "unit": "x87",
+          "register": "fctrl",
+          "value": 895,
+          "rounding_code": 0,
+          "rounding_mode": "round-to-nearest-even",
+          "rounding_direction": "nearest",
+          "precision_code": 3,
+          "precision": "extended-64-bit",
+          "masks": {
+            "IM": true,
+            "DM": true,
+            "ZM": true,
+            "OM": true,
+            "UM": true,
+            "PM": true
+          },
+          "flags": {},
+          "extra": {},
+          "is_architectural_default": true
+        },
+        "check": {
+          "unit": "x87",
+          "register": "fctrl",
+          "control_value": 895,
+          "rounding_direction": "nearest",
+          "source_value": 3.5,
+          "expected_integer": 4,
+          "actual_integer": 4,
+          "matches": true,
+          "detail": "Decoded round-to-nearest-even would round 3.5 to 4; observed integer is 4."
+        }
+      },
+      "notes": []
+    },
+    {
+      "schema": "pygdbmi.rounding-observation/v1",
+      "observation_id": "live-module-validation:stop-0002",
+      "stop_index": 2,
+      "session_id": "live-module-validation",
+      "gdb_pid": 5332,
+      "stop": {
+        "observation_id": "live-module-validation:stop-0002",
+        "stop_index": 2,
+        "session_id": "live-module-validation",
+        "event": {
+          "type": "notify",
+          "message": "stopped",
+          "payload": {
+            "reason": "breakpoint-hit",
+            "disp": "keep",
+            "bkptno": "2",
+            "frame": {
+              "addr": "0x0000000000100035",
+              "func": "??",
+              "args": [],
+              "arch": "i386:x86-64"
+            },
+            "thread-id": "1",
+            "stopped-threads": "all"
+          },
+          "token": null,
+          "stream": "stdout"
+        },
+        "reason": "breakpoint-hit",
+        "breakpoint_number": "2",
+        "address": 1048629,
+        "address_text": "0x0000000000100035",
+        "function": "??",
+        "arch": "i386:x86-64",
+        "thread_id": "1",
+        "stopped_threads": "all",
+        "source": "mi-stopped",
+        "captured_at": "2026-12-09T05:53:19.746127Z"
+      },
+      "outputs": [
+        {
+          "target": {
+            "name": "rounded_value",
+            "address": 1048645,
+            "size": 4,
+            "role": "output",
+            "byte_order": "little",
+            "signed": true,
+            "unit": "x87",
+            "encoding": null
+          },
+          "status": "ok",
+          "bytes_hex": "03000000",
+          "unsigned_value": 3,
+          "signed_value": 3,
+          "floating_value": null,
+          "error": null,
+          "command": "-data-read-memory-bytes 0x100045 4",
+          "payload": {
+            "memory": [
+              {
+                "begin": "0x0000000000100045",
+                "offset": "0x0000000000000000",
+                "end": "0x0000000000100049",
+                "contents": "03000000"
+              }
+            ]
+          }
+        }
+      ],
+      "inputs": [
+        {
+          "target": {
+            "name": "source_value",
+            "address": 1048635,
+            "size": 8,
+            "role": "output",
+            "byte_order": "little",
+            "signed": false,
+            "unit": null,
+            "encoding": "ieee754-double"
+          },
+          "status": "ok",
+          "bytes_hex": "0000000000000c40",
+          "unsigned_value": 4615063718147915776,
+          "signed_value": 4615063718147915776,
+          "floating_value": 3.5,
+          "error": null,
+          "command": "-data-read-memory-bytes 0x10003b 8",
+          "payload": {
+            "memory": [
+              {
+                "begin": "0x000000000010003b",
+                "offset": "0x0000000000000000",
+                "end": "0x0000000000100043",
+                "contents": "0000000000000c40"
+              }
+            ]
+          }
+        }
+      ],
+      "controls": [
+        {
+          "spec": {
+            "unit": "x87",
+            "register": "fctrl",
+            "expression": "$fctrl",
+            "strategy": "auto"
+          },
+          "status": "ok",
+          "value": 1919,
+          "raw_text": "1919",
+          "method": "evaluate-expression",
+          "control": {
+            "unit": "x87",
+            "register": "fctrl",
+            "value": 1919,
+            "rounding_code": 1,
+            "rounding_mode": "round-down",
+            "rounding_direction": "down",
+            "precision_code": 3,
+            "precision": "extended-64-bit",
+            "masks": {
+              "IM": true,
+              "DM": true,
+              "ZM": true,
+              "OM": true,
+              "UM": true,
+              "PM": true
+            },
+            "flags": {},
+            "extra": {},
+            "is_architectural_default": false
+          },
+          "error": null,
+          "command": "-data-evaluate-expression $fctrl",
+          "payload": {
+            "value": "1919"
+          },
+          "attempts": [
+            {
+              "method": "evaluate-expression",
+              "command": "-data-evaluate-expression $fctrl",
+              "requested": "$fctrl",
+              "value": 1919
+            }
+          ]
+        },
+        {
+          "spec": {
+            "unit": "sse",
+            "register": "mxcsr",
+            "expression": "$mxcsr",
+            "strategy": "auto"
+          },
+          "status": "ok",
+          "value": 8064,
+          "raw_text": "0x1f80",
+          "method": "register-value",
+          "control": {
+            "unit": "sse",
+            "register": "mxcsr",
+            "value": 8064,
+            "rounding_code": 0,
+            "rounding_mode": "round-to-nearest-even",
+            "rounding_direction": "nearest",
+            "precision_code": null,
+            "precision": null,
+            "masks": {
+              "IM": true,
+              "DM": true,
+              "ZM": true,
+              "OM": true,
+              "UM": true,
+              "PM": true
+            },
+            "flags": {
+              "IE": false,
+              "DE": false,
+              "ZE": false,
+              "OE": false,
+              "UE": false,
+              "PE": false
+            },
+            "extra": {
+              "denormals_are_zero": false,
+              "flush_to_zero": false
+            },
+            "is_architectural_default": true
+          },
+          "error": null,
+          "command": "-data-list-register-values x 180",
+          "payload": {
+            "register-values": [
+              {
+                "number": "180",
+                "value": "0x1f80"
+              }
+            ]
+          },
+          "attempts": [
+            {
+              "method": "evaluate-expression",
+              "command": "-data-evaluate-expression $mxcsr",
+              "requested": "$mxcsr",
+              "raw_value_text": "[ IM DM ZM OM UM PM ]",
+              "parse": "value is not an integer register representation"
+            },
+            {
+              "method": "register-value",
+              "command": "-data-list-register-values x 180",
+              "requested": "mxcsr",
+              "value": 8064
+            }
+          ]
+        }
+      ],
+      "attribution": {
+        "status": "unique",
+        "basis": [
+          "Output target 'rounded_value' is scoped to x87.",
+          "Fresh x87 read from fctrl at this stop: 0x77f (1919), rounding=down."
+        ],
+        "limitations": [],
+        "applicable_unit": "x87",
+        "applicable_register": "fctrl",
+        "control": {
+          "unit": "x87",
+          "register": "fctrl",
+          "value": 1919,
+          "rounding_code": 1,
+          "rounding_mode": "round-down",
+          "rounding_direction": "down",
+          "precision_code": 3,
+          "precision": "extended-64-bit",
+          "masks": {
+            "IM": true,
+            "DM": true,
+            "ZM": true,
+            "OM": true,
+            "UM": true,
+            "PM": true
+          },
+          "flags": {},
+          "extra": {},
+          "is_architectural_default": false
+        },
+        "check": {
+          "unit": "x87",
+          "register": "fctrl",
+          "control_value": 1919,
+          "rounding_direction": "down",
+          "source_value": 3.5,
+          "expected_integer": 3,
+          "actual_integer": 3,
+          "matches": true,
+          "detail": "Decoded round-down would round 3.5 to 3; observed integer is 3."
+        }
+      },
+      "notes": []
+    }
+  ],
+  "case_id": "rounding-provenance",
+  "gdb_pid": 5332,
+  "controller_command": [
+    "F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\debugger\\ucrt64\\bin\\gdb.exe",
+    "-nx",
+    "--quiet",
+    "--interpreter=mi3"
+  ],
+  "defaults": {
+    "x87": {
+      "register": "fctrl",
+      "default_value": 895,
+      "default_hex": "0x37f",
+      "source": "x87 hardware/fninit architectural default",
+      "is_live_evidence": false
+    },
+    "sse": {
+      "register": "mxcsr",
+      "default_value": 8064,
+      "default_hex": "0x1f80",
+      "source": "SSE hardware/reset architectural default",
+      "is_live_evidence": false
+    }
+  }
+}

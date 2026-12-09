@@ -1,0 +1,1 @@
+{"argv": ["F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\llvm\\llvm-mingw-20261202-ucrt-x86_64\\bin\\clang.exe", "--target=i386-unknown-elf", "-c", "capture.S", "-o", "capture.o"], "cwd": "F:\\GSB\\workspaces\\lowlevel-formal-20261209-uid76102\\76117\\scratch-rounding-baseline", "exit_code": 0, "elapsed_seconds": 0.156}

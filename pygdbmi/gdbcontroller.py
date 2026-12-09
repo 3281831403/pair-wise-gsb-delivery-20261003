@@ -6,11 +6,13 @@ structured output.
 import logging
 import shutil
 import subprocess
-from typing import Dict, List, Optional, Union
+import time
+from typing import Any, Dict, List, Optional, Union
 
 from pygdbmi.constants import (
     DEFAULT_GDB_TIMEOUT_SEC,
     DEFAULT_TIME_TO_CHECK_FOR_ADDITIONAL_OUTPUT_SEC,
+    GdbTimeoutError,
 )
 from pygdbmi.IoManager import IoManager
 
@@ -125,6 +127,98 @@ class GdbController:
         return self.io_manager.write(
             mi_cmd_to_write, timeout_sec, raise_error_on_timeout, read_response
         )
+
+    def wait_for_stop(
+        self,
+        timeout_sec: float = DEFAULT_GDB_TIMEOUT_SEC,
+        poll_timeout_sec: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Continue the inferior and return the next MI ``stopped`` event.
+
+        This is a small synchronous helper for scripts that drive breakpoints
+        one stop at a time. It does not add breakpoints or change inferior
+        state beyond issuing ``-exec-continue``.
+        """
+        responses = self.write("-exec-continue", timeout_sec=timeout_sec)
+        deadline = time.monotonic() + timeout_sec
+
+        while True:
+            stopped = next(
+                (
+                    response
+                    for response in responses
+                    if response.get("type") == "notify"
+                    and response.get("message") == "stopped"
+                ),
+                None,
+            )
+            if stopped is not None:
+                return stopped
+
+            remaining_sec = deadline - time.monotonic()
+            if remaining_sec <= 0:
+                raise GdbTimeoutError(
+                    "GDB did not report a stopped inferior before timeout"
+                )
+
+            responses.extend(
+                self.get_gdb_response(
+                    timeout_sec=min(poll_timeout_sec, remaining_sec),
+                    raise_error_on_timeout=False,
+                )
+            )
+
+    def read_memory_bytes(
+        self,
+        address: int,
+        size: int,
+        timeout_sec: float = DEFAULT_GDB_TIMEOUT_SEC,
+    ) -> bytes:
+        """Read exactly ``size`` bytes from ``address`` at the current stop."""
+        if size <= 0:
+            raise ValueError("size must be positive")
+
+        command = f"-data-read-memory-bytes 0x{address:x} {size}"
+        responses = self.write(command, timeout_sec=timeout_sec)
+        result = next(
+            (
+                response
+                for response in responses
+                if response.get("type") == "result"
+                and response.get("message") == "done"
+            ),
+            None,
+        )
+        if result is None:
+            error = next(
+                (
+                    response
+                    for response in responses
+                    if response.get("message") == "error"
+                    or response.get("type") == "error"
+                ),
+                None,
+            )
+            error_payload = (error or {}).get("payload")
+            error_message = (
+                error_payload.get("msg")
+                if isinstance(error_payload, dict)
+                else error_payload
+            )
+            raise RuntimeError(
+                f"Could not read {size} bytes at 0x{address:x}: "
+                f"{error_message or 'no successful MI response'}"
+            )
+
+        memory_chunks = (result.get("payload") or {}).get("memory") or []
+        data = b"".join(
+            bytes.fromhex(chunk.get("contents", "")) for chunk in memory_chunks
+        )
+        if len(data) != size:
+            raise RuntimeError(
+                f"Requested {size} bytes at 0x{address:x}; received {len(data)}"
+            )
+        return data
 
     def exit(self) -> None:
         """Terminate gdb process"""

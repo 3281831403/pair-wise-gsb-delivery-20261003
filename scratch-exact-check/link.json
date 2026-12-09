@@ -1,0 +1,1 @@
+{"argv": ["F:\\GSB\\batches\\lowlevel-formal-20261209\\tools\\llvm\\llvm-mingw-20261202-ucrt-x86_64\\bin\\ld.lld.exe", "-m", "elf_i386", "-T", "capture.ld", "capture.o", "-o", "capture.elf"], "cwd": "F:\\GSB\\workspaces\\lowlevel-formal-20261209-uid76102\\76117\\scratch-exact-check", "exit_code": 0, "elapsed_seconds": 0.14}

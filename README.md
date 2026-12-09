@@ -101,6 +101,38 @@ pprint(response)
 
 But how do you get the gdb output into Python in the first place? If you want, `pygdbmi` also has a class to control gdb as subprocess. You can write commands, and get structured output back:
 
+### Per-stop floating-point provenance
+
+`pygdbmi.floating_point.FloatingPointDiagnostics` is an opt-in, read-only
+helper for cases where identical input bytes produce different integer
+conversion results across stops. It reads only the selected output/input
+memory cells and FP control sources at each stopped event, records the MI stop
+and raw register response, decodes x87 `FCTRL` and SSE `MXCSR` rounding
+modes, and keeps every observation tied to its own stop.
+
+```python
+from pygdbmi.floating_point import (
+    ControlSpec,
+    FloatingPointDiagnostics,
+    MemoryTarget,
+)
+
+diagnostics = FloatingPointDiagnostics(
+    gdbmi,
+    case_id="rounding-provenance",
+    output_targets=[MemoryTarget("rounded_value", 0x100045, 4, signed=True, unit="x87")],
+    input_targets=[MemoryTarget("source_value", 0x10003B, 8, encoding="ieee754-double")],
+    control_specs=[ControlSpec.x87(), ControlSpec.sse()],
+)
+report = diagnostics.collect_sequence(2)
+print(report.to_json(indent=2))
+```
+
+A missing control register produces a `control_unavailable` attribution while
+retaining the output bytes; when both x87 and SSE controls are readable but
+the conversion unit is not established, the report uses
+`ambiguous_units` and preserves both states.
+
 ```python
 from pygdbmi.gdbcontroller import GdbController
 from pprint import pprint

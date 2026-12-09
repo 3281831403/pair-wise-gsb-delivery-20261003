@@ -1,0 +1,6 @@
+0010000c T _start
+00100043 d downward
+00100045 D rounded_value
+00100023 T snapshot_a
+00100035 T snapshot_b
+0010003b D source_value
