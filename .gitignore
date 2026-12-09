@@ -9,6 +9,9 @@ htmlcov/
 
 .test_env/
 tests/profile*.png
+tests/_lean_scratch/
+.lean_scratch/
+.pytest-tmp/
 
 docs/build/
 

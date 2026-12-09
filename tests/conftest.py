@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from pathlib import Path
 import pytest
 
 from leanclient import LeanLSPClient
@@ -17,6 +18,31 @@ from fixtures import (
     get_random_fast_mathlib_files,
     get_random_mathlib_files,
 )
+
+
+@pytest.fixture
+def workdir_factory():
+    """Create writable per-test scratch directories inside the workspace.
+
+    The sandbox default temp root may deny directory scans/writes, so Lean
+    scratch work is kept under ``tests/_lean_scratch`` which is always writable.
+    """
+    root = Path(__file__).resolve().parent / "_lean_scratch"
+    root.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+
+    def _make() -> Path:
+        path = root / f"case-{uuid.uuid4().hex}"
+        path.mkdir(parents=True, exist_ok=True)
+        created.append(path)
+        return path
+
+    yield _make
+
+    import shutil
+
+    for path in created:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 # ============================================================================
