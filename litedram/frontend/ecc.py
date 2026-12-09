@@ -151,24 +151,49 @@ class LiteDRAMNativePortECC(Module, AutoCSR):
             ecc_rdata.source.connect(port_from.rdata)
         ]
 
+        # Read acceptance and fragment diagnostics -------------------------------------------------
+        # A read word belongs to the interval in which the ECC input handshake accepts it. The
+        # source buffer can hold the decoded word while the user receiver is stalled; counting the
+        # valid level directly would count that held word on every cycle. The fragment vectors are
+        # captured on the acceptance edge, together with the buffered data, so the returned word
+        # keeps its own classification when `enable` changes while it is waiting.
+        rdata_accept      = Signal()
+        sec_event         = Signal()
+        ded_event         = Signal()
+        self.fragment_sec = Signal(burst_cycles, reset_less=True)
+        self.fragment_ded = Signal(burst_cycles, reset_less=True)
+        self.comb += [
+            rdata_accept.eq(ecc_rdata.sink.valid & ecc_rdata.sink.ready),
+            sec_event.eq(rdata_accept & (ecc_rdata.sec != 0)),
+            ded_event.eq(rdata_accept & (ecc_rdata.ded != 0)),
+        ]
+        self.sync += [
+            If(rdata_accept,
+                self.fragment_sec.eq(ecc_rdata.sec),
+                self.fragment_ded.eq(ecc_rdata.ded),
+            )
+        ]
+
         # Errors count -----------------------------------------------------------------------------
         sec_errors = self.sec_errors.status
         ded_errors = self.ded_errors.status
         self.sync += [
             If(self.clear.wr_stb,
-                sec_errors.eq(0),
-                ded_errors.eq(0),
-                sec_detected.eq(0),
-                ded_detected.eq(0),
+                # A clear and an acceptance in the same cycle start the new interval with the new
+                # accepted word; an old held result is not counted again.
+                sec_errors.eq(Mux(sec_event, 1, 0)),
+                ded_errors.eq(Mux(ded_event, 1, 0)),
+                sec_detected.eq(sec_event),
+                ded_detected.eq(ded_event),
             ).Else(
                 If(sec_errors != (2**len(sec_errors) - 1),
-                    If(ecc_rdata.sec != 0,
+                    If(sec_event,
                         sec_detected.eq(1),
                         sec_errors.eq(sec_errors + 1)
                     )
                 ),
                 If(ded_errors != (2**len(ded_errors) - 1),
-                    If(ecc_rdata.ded != 0,
+                    If(ded_event,
                         ded_detected.eq(1),
                         ded_errors.eq(ded_errors + 1)
                     )

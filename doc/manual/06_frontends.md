@@ -273,6 +273,15 @@ codeword, to test the correction. `with_we_error_detection` adds `we_errors`, wh
 enables. The generator `ecc` option of a port builds this frontend; on an AXI port it also turns on
 read-modify-write.
 
+The read counters attribute each returned user word to the ECC input handshake that accepts it, so a
+word held in the output buffer while the user port is not ready is counted once rather than on every
+cycle of the stall. A physical word with several corrected fragments makes `sec_errors` count that
+word once when at least one fragment is corrected; a word containing both corrected and uncorrectable
+fragments increments both `sec_errors` and `ded_errors`, while the per-fragment `sec`/`ded`
+diagnostics identify the fragments. A write to `clear` starts a new counting interval; an acceptance
+in the same cycle is counted in that interval. Toggling `enable` while an accepted word is buffered
+does not change the classification or output of that waiting word.
+
 ## In the code {#fe-code}
 
 | Class | File |
