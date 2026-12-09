@@ -104,12 +104,6 @@ class TestValidationErrors(BaseTestCase):
             r"Number of integer bits \(4\) plus number of fractional bits \(5\) must be equal to the width of the component \(8\).",
         )
 
-    def test_signed_counter(self) -> None:
-        self.assert_validate_error(
-            "signed_counter.rdl",
-            "The property is_signed=true is not supported for counter fields.",
-        )
-
     def test_signed_enum(self) -> None:
         self.assert_validate_error(
             "signed_enum.rdl",

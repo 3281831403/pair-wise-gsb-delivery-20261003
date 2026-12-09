@@ -77,6 +77,39 @@ class FieldLogic:
         path = get_indexed_path(self.top_node, field)
         return f"field_storage.{path}.value"
 
+    def is_signed_counter(self, field: 'FieldNode') -> bool:
+        """
+        Returns True if the counter field interprets its storage as a signed
+        two's complement value.
+        """
+        return bool(field.get_property("is_signed"))
+
+    def get_signed(self, expr: Union[SVInt, str]) -> str:
+        """
+        Wrap an expression so it is interpreted as a signed value.
+        """
+        return f"$signed({expr})"
+
+    def get_zero_extended(self, expr: str, width: int) -> str:
+        """
+        Zero-extend an unsigned magnitude (e.g. a dynamic counter step input)
+        to the working width, keeping it a positive value.
+        """
+        return f"({width})'({expr})"
+
+    def get_signed_value(self, raw_value: int, width: int, field_width: int) -> str:
+        """
+        Render a field-width two's-complement constant as a sized signed
+        literal one bit wider than the field. Negative field patterns are
+        re-expressed using their extended-width value, so the resulting literal
+        always carries the correct sign bit while remaining a positive decimal
+        number (no negative literal is emitted).
+        """
+        value = raw_value & ((1 << field_width) - 1)
+        if value >= (1 << (field_width - 1)):
+            value += 1 << field_width
+        return f"{width}'sd{value}"
+
     def get_next_q_identifier(self, field: 'FieldNode') -> str:
         """
         Returns the Verilog string that represents the storage register element
@@ -110,17 +143,30 @@ class FieldLogic:
         """
         Return the string that represents the field's increment value
         """
+        signed = self.is_signed_counter(field)
         incrvalue = field.get_property('incrvalue')
         if incrvalue is not None:
+            if signed:
+                if isinstance(incrvalue, int):
+                    return self.get_signed_value(incrvalue, field.width + 1, field.width)
+                # A referenced signal carries an unsigned step magnitude
+                return self.get_zero_extended(
+                    str(self.exp.dereferencer.get_value(incrvalue)), field.width + 1)
             return self.exp.dereferencer.get_value(incrvalue, field.width)
         if field.get_property('incrwidth'):
-            return self.exp.hwif.get_implied_prop_input_identifier(field, "incrvalue")
+            value = self.exp.hwif.get_implied_prop_input_identifier(field, "incrvalue")
+            return self.get_zero_extended(value, field.width + 1) if signed else value
         return "1'b1"
 
     def get_counter_incrsaturate_value(self, field: 'FieldNode') -> Union[SVInt, str]:
+        signed = self.is_signed_counter(field)
         prop_value = field.get_property('incrsaturate')
         if prop_value is True:
+            if signed:
+                return self.get_signed_value(2**(field.width - 1) - 1, field.width + 1, field.width)
             return self.exp.dereferencer.get_value(2**field.width - 1, field.width)
+        if signed:
+            return self.get_signed_value(prop_value, field.width + 1, field.width)
         return self.exp.dereferencer.get_value(prop_value, field.width)
 
     def counter_incrsaturates(self, field: 'FieldNode') -> bool:
@@ -130,10 +176,15 @@ class FieldLogic:
         return field.get_property('incrsaturate') is not False
 
     def get_counter_incrthreshold_value(self, field: 'FieldNode') -> Union[SVInt, str]:
+        signed = self.is_signed_counter(field)
         prop_value = field.get_property('incrthreshold')
         if isinstance(prop_value, bool):
             # No explicit value set. use max
+            if signed:
+                return self.get_signed_value(2**(field.width - 1) - 1, field.width + 1, field.width)
             return self.exp.dereferencer.get_value(2**field.width - 1, field.width)
+        if signed:
+            return self.get_signed_value(prop_value, field.width + 1, field.width)
         return self.exp.dereferencer.get_value(prop_value, field.width)
 
     def get_counter_decr_strobe(self, field: 'FieldNode') -> str:
@@ -151,17 +202,30 @@ class FieldLogic:
         """
         Return the string that represents the field's decrement value
         """
+        signed = self.is_signed_counter(field)
         decrvalue = field.get_property('decrvalue')
         if decrvalue is not None:
+            if signed:
+                if isinstance(decrvalue, int):
+                    return self.get_signed_value(decrvalue, field.width + 1, field.width)
+                # A referenced signal carries an unsigned step magnitude
+                return self.get_zero_extended(
+                    str(self.exp.dereferencer.get_value(decrvalue)), field.width + 1)
             return self.exp.dereferencer.get_value(decrvalue, field.width)
         if field.get_property('decrwidth'):
-            return self.exp.hwif.get_implied_prop_input_identifier(field, "decrvalue")
+            value = self.exp.hwif.get_implied_prop_input_identifier(field, "decrvalue")
+            return self.get_zero_extended(value, field.width + 1) if signed else value
         return "1'b1"
 
     def get_counter_decrsaturate_value(self, field: 'FieldNode') -> Union[SVInt, str]:
+        signed = self.is_signed_counter(field)
         prop_value = field.get_property('decrsaturate')
         if prop_value is True:
+            if signed:
+                return self.get_signed_value(2**(field.width - 1), field.width + 1, field.width)
             return f"{field.width}'d0"
+        if signed:
+            return self.get_signed_value(prop_value, field.width + 1, field.width)
         return self.exp.dereferencer.get_value(prop_value, field.width)
 
     def counter_decrsaturates(self, field: 'FieldNode') -> bool:
@@ -171,10 +235,15 @@ class FieldLogic:
         return field.get_property('decrsaturate') is not False
 
     def get_counter_decrthreshold_value(self, field: 'FieldNode') -> Union[SVInt, str]:
+        signed = self.is_signed_counter(field)
         prop_value = field.get_property('decrthreshold')
         if isinstance(prop_value, bool):
             # No explicit value set. use min
+            if signed:
+                return self.get_signed_value(2**(field.width - 1), field.width + 1, field.width)
             return f"{field.width}'d0"
+        if signed:
+            return self.get_signed_value(prop_value, field.width + 1, field.width)
         return self.exp.dereferencer.get_value(prop_value, field.width)
 
     def get_swacc_identifier(self, field: 'FieldNode') -> str:

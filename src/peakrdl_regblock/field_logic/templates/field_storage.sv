@@ -3,6 +3,16 @@
 always_comb begin
     automatic logic [{{node.width-1}}:0] next_c;
     automatic logic load_next_c;
+    {%- if node.get_property('is_signed') %}
+    automatic logic signed [{{node.width}}:0] signed_incr_cur;
+    automatic logic signed [{{node.width}}:0] signed_incr_result;
+    automatic logic signed [{{node.width}}:0] signed_incr_limit;
+    {%- if node.is_down_counter %}
+    automatic logic signed [{{node.width}}:0] signed_decr_cur;
+    automatic logic signed [{{node.width}}:0] signed_decr_result;
+    automatic logic signed [{{node.width}}:0] signed_decr_limit;
+    {%- endif %}
+    {%- endif %}
     next_c = {{field_logic.get_storage_identifier(node)}};
     load_next_c = '0;
 

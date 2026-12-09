@@ -1,0 +1,61 @@
+addrmap top {
+    field strobe_t {
+        sw=w; hw=r; singlepulse;
+    };
+
+    reg {
+        // Signed saturating up/down counter, range -8..7
+        field {
+            sw=rw; hw=r; counter; is_signed;
+            incrsaturate;
+            decrsaturate;
+            incrthreshold;
+            decrthreshold;
+        } sat[3:0] = 0;
+
+        // Signed non-saturating (wrapping) counter with overflow/underflow
+        field {
+            sw=rw; hw=r; counter; is_signed;
+            overflow;
+            underflow;
+        } wrap[7:4] = 0;
+
+        // Signed counter driven by a dynamic (variable-width) step
+        field {
+            sw=rw; hw=r; counter; is_signed;
+            incrwidth=2;
+            decrwidth=2;
+        } dyn[11:8] = 0;
+
+        // Unsigned neighbor sharing the same register keeps 0..15 semantics
+        field {
+            sw=rw; hw=r; counter;
+            incrsaturate;
+            decrsaturate;
+        } uns[15:12] = 0;
+
+        strobe_t sat_incr[16:16] = 0;
+        strobe_t sat_decr[17:17] = 0;
+        strobe_t wrap_incr[18:18] = 0;
+        strobe_t wrap_decr[19:19] = 0;
+        strobe_t dyn_incr[20:20] = 0;
+        strobe_t dyn_decr[21:21] = 0;
+        strobe_t uns_incr[22:22] = 0;
+        strobe_t uns_decr[23:23] = 0;
+
+        field {
+            sw=rw; hw=na;
+        } dynstep[25:24] = 1;
+
+        sat->incr = sat_incr;
+        sat->decr = sat_decr;
+        wrap->incr = wrap_incr;
+        wrap->decr = wrap_decr;
+        dyn->incr = dyn_incr;
+        dyn->decr = dyn_decr;
+        dyn->incrvalue = dynstep;
+        dyn->decrvalue = dynstep;
+        uns->incr = uns_incr;
+        uns->decr = uns_decr;
+    } r0 @ 0x0;
+};

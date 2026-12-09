@@ -12,13 +12,6 @@ class IsSigned(UDPDefinition):
     default_assignment = True
 
     def validate(self, node: "Node", value: Any) -> None:
-        # "counter" fields can not be signed
-        if value and node.get_property("counter"):
-            self.msg.error(
-                "The property is_signed=true is not supported for counter fields.",
-                node.property_src_ref.get("is_signed", node.inst_src_ref)
-            )
-
         # incompatible with "encode" fields
         if value and node.get_property("encode") is not None:
             self.msg.error(

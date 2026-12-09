@@ -32,8 +32,23 @@ enabled by compiling the following file along with your design:
 Other Rules
 ^^^^^^^^^^^
 
-*   ``is_signed=true`` is mutually exclusive with the ``counter`` property.
 *   ``is_signed=true`` is mutually exclusive with the ``encode`` property.
+
+Signed Counters
+---------------
+A field may combine ``is_signed=true`` with the ``counter`` property. The
+counter's storage is then interpreted as a two's-complement signed value with
+range ``-2**(width-1)`` to ``2**(width-1)-1``.
+
+*   Increment and decrement steps are interpreted as positive magnitudes and are
+    applied to the signed value.
+*   A saturating counter (``incrsaturate``/``decrsaturate``) clamps at the
+    signed maximum/minimum instead of rolling over through the sign bit. A
+    non-saturating counter wraps on two's-complement overflow/underflow and
+    reports it via ``overflow``/``underflow``.
+*   Hardware increment/decrement threshold and saturation outputs use the same
+    signed range as the stored value.
+*   Adjacent unsigned fields are unaffected and retain their own value range.
 
 Examples
 --------
