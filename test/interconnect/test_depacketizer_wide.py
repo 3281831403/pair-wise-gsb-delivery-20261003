@@ -190,7 +190,6 @@ class TestDepacketizerWide(unittest.TestCase):
 
     def test_generated_verilog(self):
         import shutil
-        import tempfile
         import subprocess
         from pathlib import Path
         if not shutil.which('iverilog') or not shutil.which('vvp'):
@@ -247,10 +246,10 @@ initial begin
 end
 endmodule
 '''
-                with tempfile.TemporaryDirectory() as directory:
-                    path = Path(directory)
-                    verilog.convert(dut, ios=ios, name='dut', comb_cycle_policy='error').write(str(path/'dut.v'))
-                    (path/'tb.v').write_text(bench)
-                    for command in [['iverilog', '-g2012', '-s', 'tb', '-o', 'sim', 'dut.v', 'tb.v'], ['vvp', 'sim']]:
-                        result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=20)
-                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                path = Path(__file__).resolve().parents[2] / "scratch_cosim" / f"depacketizer_wide_{width}"
+                path.mkdir(parents=True, exist_ok=True)
+                verilog.convert(dut, ios=ios, name='dut', comb_cycle_policy='error').write(str(path/'dut.v'))
+                (path/'tb.v').write_text(bench)
+                for command in [['iverilog', '-g2012', '-s', 'tb', '-o', 'sim', 'dut.v', 'tb.v'], ['vvp', 'sim']]:
+                    result = subprocess.run(command, cwd=path, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
