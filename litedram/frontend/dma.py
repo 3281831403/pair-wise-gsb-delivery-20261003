@@ -93,14 +93,38 @@ class LiteDRAMDMAReader(Module, AutoCSR):
         fifo = stream.SyncFIFO([("data", port.data_width)], fifo_depth, fifo_buffered)
         self.submodules += fifo
 
+        # Stale response tracking --------------------------------------------------------------
+
+        # Requests already issued to the DRAM controller cannot be retracted when the DMA is
+        # disabled; their responses may still arrive after the DMA has been re-enabled. Count
+        # the reservations outstanding when enable falls and discard that many subsequent
+        # responses instead of delivering them to the new session.
+        enable_d    = Signal(reset=1)
+        flush_count = Signal(max=fifo_depth + 1)
+        discard     = Signal()
+        flush_pop   = Signal()
+        self.sync += enable_d.eq(enable)
+        self.comb += discard.eq(~enable | (flush_count != 0))
+        self.comb += flush_pop.eq(discard & fifo.source.valid)
+        self.sync += [
+            If(enable_d & ~enable,
+                # All outstanding reservations become stale; a same-cycle flush frees one.
+                flush_count.eq(res_fifo.level - flush_pop)
+            ).Elif(flush_pop & (flush_count != 0),
+                flush_count.eq(flush_count - 1)
+            )
+        ]
+
         self.comb += [
             rdata.connect(fifo.sink, omit={"id", "resp", "dest", "user"}),
             fifo.source.connect(source, omit={"valid", "ready", "last"}),
-            If(res_fifo.source.valid,
+            If(res_fifo.source.valid & ~discard,
                 source.valid.eq(fifo.source.valid),
                 source.last.eq(res_fifo.source.last),
             ),
-            fifo.source.ready.eq(source.ready | ~enable), # Flush FIFO/Reservation counter when disabled.
+            # Flush FIFO/Reservation counter when disabled and for late responses of cancelled
+            # requests, so they never become data of the current session.
+            fifo.source.ready.eq(discard | source.ready),
         ]
         self.comb += res_fifo.source.ready.eq(fifo.source.valid & fifo.source.ready)
 

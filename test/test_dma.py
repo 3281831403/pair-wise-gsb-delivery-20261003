@@ -213,6 +213,65 @@ class TestDMA(MemoryTestDataMixin, unittest.TestCase):
         data = self.pattern_test_data["32bit_long_sequential"]
         self.dma_reader_test(data["pattern"], data["expected"], data_width=32, fifo_buffered=True)
 
+    def test_dma_reader_cancelled_response_flush(self):
+        # Verify that responses to requests cancelled by disabling the DMA are discarded and
+        # never delivered to a later session, even when they arrive after re-enabling and
+        # carry the same data as each other. Two stop/re-enable rounds each cancel one issued
+        # request; only the third session's real response must reach the receiver.
+        class DUT(Module):
+            def __init__(self):
+                self.port = LiteDRAMNativeReadPort(address_width=32, data_width=32)
+                self.submodules.dma = LiteDRAMDMAReader(self.port, fifo_depth=4)
+
+        dut      = DUT()
+        received = []
+
+        def issue(address):
+            # Single sink beat: valid is visible for exactly one cycle (sink.ready is
+            # constantly 1 here: cmd.ready is tied to 1 and the FIFOs never fill up).
+            yield dut.dma.sink.valid.eq(1)
+            yield dut.dma.sink.address.eq(address)
+            yield
+            yield dut.dma.sink.valid.eq(0)
+
+        def respond(data):
+            yield dut.port.rdata.valid.eq(1)
+            yield dut.port.rdata.data.eq(data)
+            yield
+            yield dut.port.rdata.valid.eq(0)
+            yield dut.port.rdata.data.eq(0)
+            yield
+
+        def generator():
+            yield dut.port.cmd.ready.eq(1)
+            yield dut.dma.source.ready.eq(1)
+            for _ in range(2):
+                # Issue a request, then disable before its response comes back.
+                yield from issue(0x10)
+                yield dut.dma.enable.eq(0)
+                yield
+                yield
+                # Re-enable; the cancelled request's late response only arrives now.
+                yield dut.dma.enable.eq(1)
+                yield
+                yield from respond(0xcafebabe) # Stale, must be discarded.
+            # Third session: the real request/response.
+            yield from issue(0x20)
+            yield
+            yield from respond(0xdeadc0de)
+            for _ in range(16):
+                yield
+
+        @passive
+        def read_handler():
+            while True:
+                if (yield dut.dma.source.valid) and (yield dut.dma.source.ready):
+                    received.append((yield dut.dma.source.data))
+                yield
+
+        run_simulation(dut, [generator(), read_handler(), timeout_generator(1000)])
+        self.assertEqual(received, [0xdeadc0de])
+
     # AXI with CSR ---------------------------------------------------------------------------------
 
     def dma_axi_csr_dut(self, dma_cls, data_width):
