@@ -6,6 +6,7 @@ dist/
 .pytest_cache/
 htmlcov/
 .ruff_cache/
+/quota-recovery-output/
 
 .test_env/
 tests/profile*.png
