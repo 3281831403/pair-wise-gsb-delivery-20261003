@@ -12,12 +12,17 @@ The functions below provide more complex alternatives.
 """
 
 import numbers
+from typing import NamedTuple
 
 import pyrtl
 from pyrtl import WireVector
 
 
-def prioritized_mux(selects: list[WireVector], vals: list[WireVector]) -> WireVector:
+def prioritized_mux(
+    selects: list[WireVector],
+    vals: list[WireVector],
+    rank: WireVector | int | None = None,
+) -> WireVector:
     """Returns the value in the first wire for which its ``select`` bit is ``1``
 
     If none of the ``selects`` are ``1``, the last ``val`` is returned.
@@ -52,9 +57,16 @@ def prioritized_mux(selects: list[WireVector], vals: list[WireVector]) -> WireVe
     :param selects: A list of :class:`WireVectors<.WireVector>` signaling whether a wire
         should be chosen.
     :param vals: Values to return when the corresponding ``select`` value is ``1``.
+    :param rank: Optional zero-based rank among the asserted ``select`` bits. When
+        omitted, the original highest-priority-first behavior is used. When supplied,
+        the nth asserted port is selected by actual validity order rather than by
+        physical position.
 
     :return: The selected value.
     """
+    if rank is not None:
+        return ranked_prioritized_mux(selects, vals, rank).value
+
     if len(selects) != len(vals):
         msg = "Number of select and val signals must match"
         raise pyrtl.PyrtlError(msg)
@@ -69,6 +81,322 @@ def prioritized_mux(selects: list[WireVector], vals: list[WireVector]) -> WireVe
         truecase=prioritized_mux(selects[:half], vals[:half]),
         falsecase=prioritized_mux(selects[half:], vals[half:]),
     )
+
+
+RANKED_PORT_VALID = 0
+"""Status code returned when a rank identifies an actually eligible port."""
+
+RANKED_PORT_OUT_OF_RANGE = 1
+"""Status code returned when the requested rank exceeds the valid port count."""
+
+
+class RankedPortSelection(NamedTuple):
+    """Result of selecting one port by its zero-based rank among eligible ports.
+
+    :ivar value: The selected port label or measurement value. Invalid selections
+        drive this wire to zero.
+    :ivar position: The physical port index. Invalid selections drive this wire
+        to zero.
+    :ivar valid: One-bit indicator that the requested rank selected an eligible port.
+    :ivar status: Two-bit status, either :data:`RANKED_PORT_VALID` or
+        :data:`RANKED_PORT_OUT_OF_RANGE`.
+    """
+
+    value: WireVector
+    position: WireVector
+    valid: WireVector
+    status: WireVector
+
+
+def _normalized_eligible_bits(eligible):
+    if isinstance(eligible, WireVector):
+        if len(eligible) == 0:
+            msg = "Must have at least one eligible port"
+            raise pyrtl.PyrtlError(msg)
+        return [eligible[index] for index in range(len(eligible))]
+
+    bits = [pyrtl.as_wires(bit) for bit in eligible]
+    if not bits:
+        msg = "Must have at least one eligible port"
+        raise pyrtl.PyrtlError(msg)
+    for bit in bits:
+        if len(bit) != 1:
+            msg = "Each eligible bit must be a one-bit WireVector"
+            raise pyrtl.PyrtlError(msg)
+    return bits
+
+
+class _RankTreeNode:
+    __slots__ = ("start", "end", "count", "left", "right", "index")
+
+    def __init__(self, start, end, count, left=None, right=None, index=None):
+        self.start = start
+        self.end = end
+        self.count = count
+        self.left = left
+        self.right = right
+        self.index = index
+
+
+def _build_rank_tree(bits, start, end):
+    if end - start == 1:
+        return _RankTreeNode(start, end, bits[start], index=start)
+
+    middle = (start + end) // 2
+    left = _build_rank_tree(bits, start, middle)
+    right = _build_rank_tree(bits, middle, end)
+    count_width = max(1, (end - start).bit_length())
+    count = (left.count + right.count).truncate(count_width)
+    return _RankTreeNode(start, end, count, left, right)
+
+
+class RankedPortNetwork:
+    """Shared rank-count tree for a fixed number of rank queries.
+
+    The eligibility bitmap is reduced once into a balanced count tree. Each call to
+    :meth:`query` adds one rank-routing and value-selection tree, so several fixed
+    query ports share the expensive bitmap reduction instead of instantiating a
+    complete selector for every possible rank.
+    """
+
+    def __init__(self, eligible, values=None):
+        self.eligible = _normalized_eligible_bits(eligible)
+        self.port_count = len(self.eligible)
+        self.position_bits = max(1, (self.port_count - 1).bit_length())
+
+        if values is None:
+            self.value_bits = self.position_bits
+            self.values = [
+                pyrtl.Const(index, self.position_bits)
+                for index in range(self.port_count)
+            ]
+        else:
+            value_list = list(values)
+            if len(value_list) != self.port_count:
+                msg = "Number of eligible bits and values must match"
+                raise pyrtl.PyrtlError(msg)
+            normalized_values = [pyrtl.as_wires(value) for value in value_list]
+            self.value_bits = max(value.bitwidth for value in normalized_values)
+            self.values = [
+                pyrtl.as_wires(value, self.value_bits)
+                for value in normalized_values
+            ]
+
+        self.root = _build_rank_tree(self.eligible, 0, self.port_count)
+
+    def _query_tree(self, node, rank):
+        if node.index is not None:
+            rank_is_zero = rank == pyrtl.Const(0, bitwidth=len(rank))
+            match = node.count & rank_is_zero
+            return (
+                self.values[node.index],
+                pyrtl.Const(node.index, self.position_bits),
+                match,
+            )
+
+        residual_rank = (rank - node.left.count).truncate(len(rank))
+        go_left = rank < node.left.count
+        left_value, left_position, left_match = self._query_tree(node.left, rank)
+        right_value, right_position, right_match = self._query_tree(
+            node.right, residual_rank
+        )
+        return (
+            pyrtl.select(go_left, left_value, right_value),
+            pyrtl.select(go_left, left_position, right_position),
+            pyrtl.select(go_left, left_match, right_match),
+        )
+
+    def query(self, rank) -> RankedPortSelection:
+        """Return the zero-based rank selection for the current shared bitmap."""
+        rank_wire = pyrtl.as_wires(rank)
+        value, position, valid = self._query_tree(self.root, rank_wire)
+        status = pyrtl.select(
+            valid,
+            pyrtl.Const(RANKED_PORT_VALID, bitwidth=2),
+            pyrtl.Const(RANKED_PORT_OUT_OF_RANGE, bitwidth=2),
+        )
+        return RankedPortSelection(
+            value=pyrtl.select(
+                valid, value, pyrtl.Const(0, bitwidth=self.value_bits)
+            ),
+            position=pyrtl.select(
+                valid, position, pyrtl.Const(0, bitwidth=self.position_bits)
+            ),
+            valid=valid,
+            status=status,
+        )
+
+
+def ranked_prioritized_mux(
+    eligible: WireVector | list[WireVector],
+    values: list[WireVector],
+    rank: WireVector | int,
+) -> RankedPortSelection:
+    """Select the port at ``rank`` among the currently eligible ports.
+
+    Rank is zero-based and follows physical port order. Empty slots and masked ports
+    do not consume a rank. For example, eligibility bits at physical ports
+    ``0, 4, 8, 11`` give rank ``2`` to physical port ``8``; rank ``4`` is out of
+    range and reports ``valid=0``.
+
+    .. doctest only::
+
+        >>> import pyrtl
+        >>> pyrtl.reset_working_block()
+        >>> eligible = pyrtl.Input(12, "eligible")
+        >>> want = pyrtl.Input(4, "want")
+        >>> result = ranked_prioritized_mux(
+        ...     [eligible[i] for i in range(12)],
+        ...     [pyrtl.Const(i, 4) for i in range(12)],
+        ...     want,
+        ... )
+        >>> position = pyrtl.Output(4, "position")
+        >>> valid = pyrtl.Output(1, "valid")
+        >>> position <<= result.position
+        >>> valid <<= result.valid
+        >>> sim = pyrtl.Simulation()
+        >>> sim.step({"eligible": 0b100100010001, "want": 2})
+        >>> sim.inspect("position"), sim.inspect("valid")
+        (8, 1)
+        >>> sim.step({"eligible": 0b100100010001, "want": 4})
+        >>> sim.inspect("position"), sim.inspect("valid")
+        (0, 0)
+
+    :param eligible: A bitmap wire or a list of one-bit eligibility signals, ordered
+        by physical port number.
+    :param values: Port labels or data values, one per physical port.
+    :param rank: Zero-based ordinal of the desired eligible port.
+
+    :return: A :class:`RankedPortSelection` with selected value, physical position,
+        validity, and status.
+    """
+    return RankedPortNetwork(eligible, values).query(rank)
+
+
+ranked_mux = ranked_prioritized_mux
+"""Short alias for :func:`ranked_prioritized_mux`."""
+
+
+class RankedPortSnapshot:
+    """Registered bitmap snapshot with a fixed bank of rank queries.
+
+    Assert ``capture`` for one cycle to publish the current eligibility bitmap and
+    optional port values into the snapshot registers. All query outputs then read the
+    same published snapshot until the next capture. Changing the live bitmap after a
+    capture therefore cannot alter results already associated with that snapshot.
+
+    The count tree is shared by all ``query_count`` query ports. Hardware growth is
+    proportional to the number of physical ports and the fixed query count, not to
+    the number of possible rank values.
+    """
+
+    def __init__(
+        self,
+        port_count: int,
+        query_count: int = 2,
+        port_values: list[WireVector] | None = None,
+        *,
+        name_prefix: str = "ranked_port_snapshot",
+        sequence_bits: int = 8,
+    ):
+        if not isinstance(port_count, int) or port_count <= 0:
+            msg = "port_count must be a positive integer"
+            raise pyrtl.PyrtlError(msg)
+        if not isinstance(query_count, int) or query_count <= 0:
+            msg = "query_count must be a positive integer"
+            raise pyrtl.PyrtlError(msg)
+        if sequence_bits <= 0:
+            msg = "sequence_bits must be positive"
+            raise pyrtl.PyrtlError(msg)
+
+        self.port_count = port_count
+        self.query_count = query_count
+        self.position_bits = max(1, (port_count - 1).bit_length())
+        self.rank_bits = max(1, port_count.bit_length())
+        self.name_prefix = name_prefix
+        self.outputs: dict[str, WireVector] = {}
+
+        self.eligible_input = pyrtl.Input(port_count, f"{name_prefix}_eligible")
+        self.capture = pyrtl.Input(1, f"{name_prefix}_capture")
+        self.query_ranks = [
+            pyrtl.Input(self.rank_bits, f"{name_prefix}_rank_{query_index}")
+            for query_index in range(query_count)
+        ]
+
+        self.snapshot_mask = pyrtl.Register(
+            port_count, f"{name_prefix}_mask_register"
+        )
+        self.snapshot_mask.next <<= pyrtl.select(
+            self.capture, self.eligible_input, self.snapshot_mask
+        )
+
+        snapshot_values = None
+        if port_values is not None:
+            value_list = list(port_values)
+            if len(value_list) != port_count:
+                msg = "Number of port_values must match port_count"
+                raise pyrtl.PyrtlError(msg)
+            normalized_values = [pyrtl.as_wires(value) for value in value_list]
+            self.value_bits = max(value.bitwidth for value in normalized_values)
+            normalized_values = [
+                pyrtl.as_wires(value, self.value_bits)
+                for value in normalized_values
+            ]
+            live_values = pyrtl.concat_list(normalized_values)
+            self.snapshot_values = pyrtl.Register(
+                port_count * self.value_bits,
+                f"{name_prefix}_values_register",
+            )
+            self.snapshot_values.next <<= pyrtl.select(
+                self.capture, live_values, self.snapshot_values
+            )
+            snapshot_values = [
+                self.snapshot_values[
+                    index * self.value_bits : (index + 1) * self.value_bits
+                ]
+                for index in range(port_count)
+            ]
+        else:
+            self.value_bits = self.position_bits
+            self.snapshot_values = None
+
+        self.network = RankedPortNetwork(
+            [self.snapshot_mask[index] for index in range(port_count)],
+            snapshot_values,
+        )
+
+        self.selection_results: list[RankedPortSelection] = []
+        for query_index, rank in enumerate(self.query_ranks):
+            result = self.network.query(rank)
+            self.selection_results.append(result)
+            self._add_output(
+                f"position_{query_index}", result.position, self.position_bits
+            )
+            self._add_output(f"value_{query_index}", result.value, self.value_bits)
+            self._add_output(f"valid_{query_index}", result.valid, 1)
+            self._add_output(f"status_{query_index}", result.status, 2)
+            zero_selected = result.valid & (
+                result.value == pyrtl.Const(0, bitwidth=self.value_bits)
+            )
+            self._add_output(f"zero_value_{query_index}", zero_selected, 1)
+
+        self.snapshot_sequence = pyrtl.Register(
+            sequence_bits, f"{name_prefix}_sequence_register"
+        )
+        self.snapshot_sequence.next <<= pyrtl.select(
+            self.capture,
+            self.snapshot_sequence + 1,
+            self.snapshot_sequence,
+        )
+        self._add_output(
+            "snapshot_sequence", self.snapshot_sequence, sequence_bits
+        )
+        self._add_output("snapshot_mask", self.snapshot_mask, port_count)
+
+    def _add_output(self, suffix: str, signal: WireVector, bitwidth: int) -> None:
+        output = pyrtl.Output(bitwidth, f"{self.name_prefix}_{suffix}")
+        output <<= signal
+        self.outputs[suffix] = output
 
 
 def _is_equivalent(w1, w2):
