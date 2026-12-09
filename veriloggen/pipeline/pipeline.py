@@ -44,19 +44,57 @@ def _connect_ready(m, var, ready):
         m.append(prev_assign)
 
 
+def _or_vars(*vars):
+    ret = None
+    for var in vars:
+        if var is None:
+            continue
+        if ret is None:
+            ret = var
+        else:
+            ret = vtypes.OrList(ret, var)
+    if ret is None:
+        return vtypes.Int(0)
+    return ret
+
+
+def _index_width(length):
+    if length <= 1:
+        return 1
+    return (length - 1).bit_length()
+
+
 class Pipeline(vtypes.VeriloggenNode):
     """ Pipeline Generator """
 
-    def __init__(self, m, name, clk, rst, width=32):
+    def __init__(self, m, name, clk, rst, width=32, capacity=8,
+                 tag_width=None, **kwargs):
         self.m = m
         self.name = name
         self.clk = clk
         self.rst = rst
         self.width = width
+        if 'max_entries' in kwargs:
+            capacity = kwargs.pop('max_entries')
+        if 'entries' in kwargs:
+            capacity = kwargs.pop('entries')
+        if 'depth' in kwargs:
+            capacity = kwargs.pop('depth')
+        if kwargs:
+            raise TypeError('Unknown Pipeline option(s): %s' %
+                            ', '.join(sorted(kwargs.keys())))
+        if isinstance(capacity, bool) or not isinstance(capacity, int):
+            raise TypeError('capacity must be int, not %s' %
+                            str(type(capacity)))
+        if capacity < 1:
+            raise ValueError('capacity must be at least 1')
+        self.capacity = capacity
+        self.tag_width = tag_width
 
         self.tmp_count = 0
         self.max_stage_id = 0
         self.vars = []
+        self._tagged_join = None
 
         self.seq = Seq(self.m, self.name, clk, rst, nohook=True)
         self.data_visitor = DataVisitor(self)
@@ -64,12 +102,13 @@ class Pipeline(vtypes.VeriloggenNode):
         self.done = False
 
     # -------------------------------------------------------------------------
-    def input(self, data, valid=None, ready=None, width=None):
+    def input(self, data, valid=None, ready=None, width=None, tag=None):
         if ready is not None and not isinstance(ready, (vtypes.Wire, vtypes.Output)):
             raise TypeError('ready port of PipelineVariable must be Wire., not %s' %
                             str(type(ready)))
         ret = _PipelineVariable(self, 0, data, valid, ready,
-                                _PipelineInterface(data, valid, ready))
+                                _PipelineInterface(data, valid, ready),
+                                tag=tag)
         self.vars.append(ret)
         return ret
 
@@ -78,6 +117,9 @@ class Pipeline(vtypes.VeriloggenNode):
     def stage(self, data, initval=0, width=None, preg=None):
         if width is None:
             width = self.width
+        tagged_join = self._tagged_join_operands(data)
+        if tagged_join is not None:
+            return self._make_tagged_join(*tagged_join)
         stage_id, raw_data, raw_valid, raw_ready = self.data_visitor.visit(
             data)
         tmp_data, tmp_valid, tmp_ready = self._make_tmp(raw_data, raw_valid, raw_ready,
@@ -94,6 +136,261 @@ class Pipeline(vtypes.VeriloggenNode):
         if next_stage_id is not None and next_stage_id > self.max_stage_id:
             self.max_stage_id = next_stage_id
 
+        return ret
+
+    # -------------------------------------------------------------------------
+    def _tagged_join_operands(self, node):
+        if not isinstance(node, vtypes._BinaryOperator):
+            return None
+        left = node.left
+        right = node.right
+        if not isinstance(left, _PipelineVariable):
+            return None
+        if not isinstance(right, _PipelineVariable):
+            return None
+        if left.tag is None or right.tag is None:
+            return None
+        return left, right, type(node)
+
+    # -------------------------------------------------------------------------
+    def _make_tagged_join(self, left, right, op):
+        if self._tagged_join is not None:
+            raise ValueError('Only one tagged rendezvous is supported '
+                             'per Pipeline.')
+
+        tag_width = self.tag_width
+        if tag_width is None:
+            tag_width = max(vtypes.get_width(left.tag),
+                            vtypes.get_width(right.tag))
+
+        data_width = max(self.width,
+                         vtypes.get_width(left.data),
+                         vtypes.get_width(right.data))
+        index_width = _index_width(self.capacity)
+        count_width = (self.capacity + 1).bit_length()
+        prefix = '_'.join(['', self.name, 'tagged'])
+
+        slot_full = self.m.Reg(prefix + '_slot_full', 1, self.capacity,
+                               initval=0)
+        slot_matched = self.m.Reg(prefix + '_slot_matched', 1,
+                                  self.capacity, initval=0)
+        slot_l_pending = self.m.Reg(prefix + '_slot_l_pending', 1,
+                                    self.capacity, initval=0)
+        slot_r_pending = self.m.Reg(prefix + '_slot_r_pending', 1,
+                                    self.capacity, initval=0)
+        slot_tag = self.m.Reg(prefix + '_slot_tag', tag_width,
+                              self.capacity, initval=0)
+        slot_ldata = self.m.Reg(prefix + '_slot_ldata', data_width,
+                                self.capacity, initval=0)
+        slot_rdata = self.m.Reg(prefix + '_slot_rdata', data_width,
+                                self.capacity, initval=0)
+
+        count = self.m.Reg(prefix + '_count', count_width, initval=0)
+        alloc_ptr = self.m.Reg(prefix + '_alloc_ptr', index_width, initval=0)
+        out_ptr = self.m.Reg(prefix + '_out_ptr', index_width, initval=0)
+        out_ready = self.m.Wire(prefix + '_out_ready')
+
+        lvalid = vtypes.Int(1) if left.valid is None else left.valid
+        rvalid = vtypes.Int(1) if right.valid is None else right.valid
+
+        ldup = self.m.Wire(prefix + '_l_dup')
+        rdup = self.m.Wire(prefix + '_r_dup')
+
+        lmatch = [
+            vtypes.Ands(slot_r_pending[i], slot_tag[i] == left.tag)
+            for i in range(self.capacity)]
+        rmatch = [
+            vtypes.Ands(slot_l_pending[i], slot_tag[i] == right.tag)
+            for i in range(self.capacity)]
+        lmatch_any = self.m.Wire(prefix + '_l_match_any')
+        rmatch_any = self.m.Wire(prefix + '_r_match_any')
+
+        direct_candidate = self.m.Wire(prefix + '_direct_candidate')
+        lstore_need = self.m.Wire(prefix + '_l_store_need')
+        rstore_need = self.m.Wire(prefix + '_r_store_need')
+        needed = self.m.Wire(prefix + '_needed', 2)
+        cap_ok = self.m.Wire(prefix + '_cap_ok')
+
+        lready = self.m.Wire(prefix + '_l_ready')
+        rready = self.m.Wire(prefix + '_r_ready')
+        laccept = self.m.Wire(prefix + '_l_accept')
+        raccept = self.m.Wire(prefix + '_r_accept')
+
+        direct_accept = self.m.Wire(prefix + '_direct_accept')
+        lstore = self.m.Wire(prefix + '_l_store')
+        rstore = self.m.Wire(prefix + '_r_store')
+        alloc_inc = self.m.Wire(prefix + '_alloc_inc', 2)
+        out_take = self.m.Wire(prefix + '_out_take')
+
+        self.m.Assign(ldup(_or_vars(*[
+            vtypes.Ands(slot_l_pending[i], slot_tag[i] == left.tag)
+            for i in range(self.capacity)])))
+        self.m.Assign(rdup(_or_vars(*[
+            vtypes.Ands(slot_r_pending[i], slot_tag[i] == right.tag)
+            for i in range(self.capacity)])))
+        self.m.Assign(lmatch_any(_or_vars(*lmatch)))
+        self.m.Assign(rmatch_any(_or_vars(*rmatch)))
+
+        self.m.Assign(direct_candidate(vtypes.AndList(
+            lvalid, rvalid, left.tag == right.tag,
+            vtypes.Not(lmatch_any), vtypes.Not(rmatch_any),
+            vtypes.Not(ldup), vtypes.Not(rdup))))
+        self.m.Assign(lstore_need(vtypes.AndList(
+            lvalid, vtypes.Not(ldup), vtypes.Not(lmatch_any))))
+        self.m.Assign(rstore_need(vtypes.AndList(
+            rvalid, vtypes.Not(rdup), vtypes.Not(rmatch_any))))
+        self.m.Assign(needed(vtypes.Cond(
+            direct_candidate, vtypes.Int(1),
+            lstore_need + rstore_need)))
+        self.m.Assign(cap_ok(count + needed <= vtypes.Int(self.capacity)))
+
+        self.m.Assign(lready(vtypes.AndList(
+            vtypes.Not(ldup),
+            vtypes.OrList(lmatch_any, cap_ok))))
+        self.m.Assign(rready(vtypes.AndList(
+            vtypes.Not(rdup),
+            vtypes.OrList(rmatch_any, cap_ok))))
+        self.m.Assign(laccept(vtypes.AndList(lvalid, lready)))
+        self.m.Assign(raccept(vtypes.AndList(rvalid, rready)))
+
+        self.m.Assign(direct_accept(vtypes.AndList(
+            laccept, raccept, direct_candidate)))
+        self.m.Assign(lstore(vtypes.AndList(
+            laccept, vtypes.Not(lmatch_any),
+            vtypes.Not(direct_candidate))))
+        self.m.Assign(rstore(vtypes.AndList(
+            raccept, vtypes.Not(rmatch_any),
+            vtypes.Not(direct_candidate))))
+
+        head_full = slot_full[out_ptr]
+        head_matched = slot_matched[out_ptr]
+        self.m.Assign(out_take(vtypes.AndList(
+            count != 0, head_full, head_matched, out_ready)))
+        out_valid = vtypes.AndList(head_full, head_matched)
+        out_data = op(slot_ldata[out_ptr], slot_rdata[out_ptr])
+        out_tag = slot_tag[out_ptr]
+
+        self.m.Assign(alloc_inc(vtypes.Cond(
+            direct_accept, vtypes.Int(1),
+            lstore + rstore)))
+
+        def advance(value, amount):
+            return vtypes.Cond(
+                value + amount < vtypes.Int(self.capacity),
+                value + amount,
+                value + amount - vtypes.Int(self.capacity))
+
+        alloc_next = advance(alloc_ptr, alloc_inc)
+        out_next = vtypes.Cond(
+            out_take, advance(out_ptr, vtypes.Int(1)), out_ptr)
+        count_next = count + alloc_inc - vtypes.Cond(
+            out_take, vtypes.Int(1), vtypes.Int(0))
+
+        next_alloc = advance(alloc_ptr, vtypes.Int(1))
+
+        reset = []
+        for i in range(self.capacity):
+            reset.extend([
+                slot_full[i](0),
+                slot_matched[i](0),
+                slot_l_pending[i](0),
+                slot_r_pending[i](0),
+                slot_tag[i](0),
+                slot_ldata[i](0),
+                slot_rdata[i](0),
+            ])
+        reset.extend([
+            count(0),
+            alloc_ptr(0),
+            out_ptr(0),
+        ])
+
+        body = []
+        body.append(vtypes.If(out_take)(
+            slot_full[out_ptr](0),
+            slot_matched[out_ptr](0),
+        ))
+
+        for i in range(self.capacity):
+            body.append(vtypes.If(vtypes.AndList(laccept, lmatch[i]))(
+                slot_ldata[i](left.data),
+                slot_l_pending[i](0),
+                slot_r_pending[i](0),
+                slot_matched[i](1),
+                slot_full[i](1),
+            ))
+            body.append(vtypes.If(vtypes.AndList(raccept, rmatch[i]))(
+                slot_rdata[i](right.data),
+                slot_l_pending[i](0),
+                slot_r_pending[i](0),
+                slot_matched[i](1),
+                slot_full[i](1),
+            ))
+
+        body.append(vtypes.If(direct_accept)(
+            slot_full[alloc_ptr](1),
+            slot_matched[alloc_ptr](1),
+            slot_l_pending[alloc_ptr](0),
+            slot_r_pending[alloc_ptr](0),
+            slot_tag[alloc_ptr](left.tag),
+            slot_ldata[alloc_ptr](left.data),
+            slot_rdata[alloc_ptr](right.data),
+        ))
+
+        body.append(vtypes.If(vtypes.AndList(lstore, rstore))(
+            slot_full[alloc_ptr](1),
+            slot_matched[alloc_ptr](0),
+            slot_l_pending[alloc_ptr](1),
+            slot_r_pending[alloc_ptr](0),
+            slot_tag[alloc_ptr](left.tag),
+            slot_ldata[alloc_ptr](left.data),
+            slot_full[next_alloc](1),
+            slot_matched[next_alloc](0),
+            slot_l_pending[next_alloc](0),
+            slot_r_pending[next_alloc](1),
+            slot_tag[next_alloc](right.tag),
+            slot_rdata[next_alloc](right.data),
+        ))
+        body.append(vtypes.If(vtypes.AndList(
+                lstore, vtypes.Not(rstore)))(
+            slot_full[alloc_ptr](1),
+            slot_matched[alloc_ptr](0),
+            slot_l_pending[alloc_ptr](1),
+            slot_r_pending[alloc_ptr](0),
+            slot_tag[alloc_ptr](left.tag),
+            slot_ldata[alloc_ptr](left.data),
+        ))
+        body.append(vtypes.If(vtypes.AndList(
+                vtypes.Not(lstore), rstore))(
+            slot_full[alloc_ptr](1),
+            slot_matched[alloc_ptr](0),
+            slot_l_pending[alloc_ptr](0),
+            slot_r_pending[alloc_ptr](1),
+            slot_tag[alloc_ptr](right.tag),
+            slot_rdata[alloc_ptr](right.data),
+        ))
+
+        body.extend([
+            count(count_next),
+            alloc_ptr(alloc_next),
+            out_ptr(out_next),
+        ])
+
+        self.m.Always(vtypes.Posedge(self.clk))(
+            vtypes.If(self.rst)(
+                reset,
+            )(
+                body,
+            ))
+
+        _connect_ready(self.m, left.ready, lready)
+        _connect_ready(self.m, right.ready, rready)
+
+        ret = _PipelineVariable(self, None, out_data, out_valid, out_ready,
+                                (left, right, op),
+                                tag=out_tag)
+        self.vars.append(ret)
+        self._tagged_join = ret
         return ret
 
     # -------------------------------------------------------------------------
@@ -329,11 +626,12 @@ class Pipeline(vtypes.VeriloggenNode):
 
 class _PipelineInterface(object):
 
-    def __init__(self, data, valid=None, ready=None, output=False):
+    def __init__(self, data, valid=None, ready=None, output=False, tag=None):
         self.data = data
         self.valid = valid
         self.ready = ready
         self.output = output
+        self.tag = tag
 
     def __str__(self):
         args = [self.data, self.valid, self.ready]
@@ -349,12 +647,14 @@ class _PipelineNumeric(vtypes._Numeric):
 class _PipelineVariable(_PipelineNumeric):
 
     def __init__(self, df, stage_id, data, valid=None, ready=None,
-                 src_data=None, ops=None, resetcond=None, initval=None, oplabel=None):
+                 src_data=None, ops=None, resetcond=None, initval=None,
+                 oplabel=None, tag=None):
         self.df = df
         self.stage_id = stage_id
         self.data = data
         self.valid = valid
         self.ready = ready
+        self.tag = tag
         self.output_vars = None
         self.src_data = src_data
         self.dst_data = None
@@ -395,11 +695,41 @@ class _PipelineVariable(_PipelineNumeric):
 
         return p
 
-    def output(self, data, valid=None, ready=None):
-        self.output_vars = (data, valid, ready)
+    def output(self, data, valid=None, ready=None, tag=None):
+        self.output_vars = (data, valid, ready, tag)
 
     def make_output(self):
-        data, valid, ready = self.output_vars
+        data, valid, ready, tag = self.output_vars
+
+        if self.tag is not None:
+            if not isinstance(data, (vtypes.Wire, vtypes.Output)):
+                raise TypeError('Data signal must be Wire, not %s' %
+                                str(type(data)))
+            self.df.m.Assign(data(self.data))
+
+            my_valid = vtypes.Int(1) if self.valid is None else self.valid
+            if valid is None:
+                pass
+            elif not isinstance(valid, (vtypes.Wire, vtypes.Output)):
+                raise TypeError('Valid signal must be Wire, not %s' %
+                                str(type(valid)))
+            else:
+                self.df.m.Assign(valid(my_valid))
+
+            if tag is None:
+                pass
+            elif not isinstance(tag, (vtypes.Wire, vtypes.Output)):
+                raise TypeError('Tag signal must be Wire, not %s' %
+                                str(type(tag)))
+            else:
+                self.df.m.Assign(tag(self.tag))
+
+            if ready is None:
+                ready = vtypes.Int(1)
+            _connect_ready(self.df.m, self.ready, ready)
+            self.dst_data = _PipelineInterface(
+                data, valid, ready, tag=tag, output=True)
+            return
 
         # Inserting delayed registers
         ovar = self
