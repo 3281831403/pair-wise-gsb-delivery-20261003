@@ -7,9 +7,8 @@
 from migen import *
 from migen.genlib.cdc import MultiReg
 
-from litex.soc.interconnect.packet import PacketFIFO
-
 from litepcie.common import *
+from litepcie.fifo import ClockDomainCrossing, PacketFIFO, SyncFIFO
 from litepcie.tlp.common import max_payload_size
 
 # Helpers ------------------------------------------------------------------------------------------
@@ -106,7 +105,7 @@ class PHYTXDatapath(Module):
         else:
             pipe_valid = stream.PipeValid(phy_layout(core_data_width))
             pipe_valid = ClockDomainsRenamer(clock_domain)(pipe_valid)
-            cdc        = stream.ClockDomainCrossing(
+            cdc        = ClockDomainCrossing(
                 layout          = phy_layout(core_data_width),
                 cd_from         = clock_domain,
                 cd_to           = "pcie",
@@ -207,7 +206,7 @@ class PHYRXDatapath(Module):
             pipe_ready = ClockDomainsRenamer("pcie")(pipe_ready)
             converter  = stream.StrideConverter(phy_layout(pcie_data_width), phy_layout(core_data_width))
             converter  = ClockDomainsRenamer("pcie")(converter)
-            cdc        = stream.ClockDomainCrossing(
+            cdc        = ClockDomainCrossing(
                 layout          = phy_layout(core_data_width),
                 cd_from         = "pcie",
                 cd_to           = clock_domain,
@@ -262,7 +261,7 @@ class LTSSMTracer(Module, AutoCSR):
         # We also don't use an AsyncFIFO because the pcie clock domain is held in reset most of the
         # LTSSM initial negotiation defeating the point of this module.
 
-        fifo = stream.SyncFIFO([("new", 6), ("old", 6), ("ovfl", 1)], 128)
+        fifo = SyncFIFO([("new", 6), ("old", 6), ("ovfl", 1)], 128)
         self.submodules += fifo
 
         ltssm_cur = Signal(6)

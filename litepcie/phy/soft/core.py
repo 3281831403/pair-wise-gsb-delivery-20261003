@@ -21,6 +21,7 @@ from litepcie.phy.common import PHYTXDatapath, PHYRXDatapath, LTSSMTracer
 
 from litepcie.phy.soft.pipe       import PCIePhysicalLayer
 from litepcie.phy.soft.dll.core   import DataLinkLayer
+from litepcie.fifo       import ClockDomainCrossing
 from litepcie.phy.soft.tl.core    import SoftTransactionLayer
 from litepcie.phy.soft.tl.wide   import WideTransactionLayer, WideTXAdapter, WideRXAdapter
 from litepcie.phy.soft.lanes     import PCIeMultiLanePhysicalLayer
@@ -193,7 +194,7 @@ class SoftPCIEPHY(LiteXModule, AutoCSR):
         ]
 
         # MSI --------------------------------------------------------------------------------------
-        self.msi_cdc = msi_cdc = stream.ClockDomainCrossing(msi_layout(), cd_from=cd, cd_to="pcie")
+        self.msi_cdc = msi_cdc = ClockDomainCrossing(msi_layout(), cd_from=cd, cd_to="pcie")
         self.comb += [
             self.msi.connect(msi_cdc.sink),
             msi_cdc.source.connect(tl.msi),

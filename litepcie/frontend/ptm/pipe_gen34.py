@@ -21,6 +21,7 @@ from litex.gen import LiteXModule, Reduce
 from litex.soc.interconnect import stream
 
 from litepcie.frontend.ptm.pipe import PTM_RESPONSE_LAYOUT, add_ptm_cdc_constraints
+from litepcie.fifo import ClockDomainCrossing, SyncFIFO
 
 
 # 128b/130b Scrambler ----------------------------------------------------------------------------
@@ -216,7 +217,7 @@ class PCIePTM128b130bMatcher(LiteXModule):
             master_time.eq(Reduce("OR", times)),
             link_delay.eq(Reduce("OR", delays)),
         ]
-        fifo = stream.SyncFIFO(PTM_RESPONSE_LAYOUT, depth=8, buffered=True)
+        fifo = SyncFIFO(PTM_RESPONSE_LAYOUT, depth=8, buffered=True)
         self.fifo = fifo
         self.comb += [
             fifo.sink.valid.eq(scan_d & Reduce("OR", [match_bits[i] for i in range(len(match_bits))])),
@@ -251,7 +252,7 @@ class PCIePTM128b130bReceiver(LiteXModule):
         self.sync += overflow_d.eq(self.overflow)
         for index in range(nlanes):
             lane = PCIe128b130bLaneReceiver(data_width)
-            fifo = ResetInserter()(stream.SyncFIFO([("data", 128)], depth=8))
+            fifo = ResetInserter()(SyncFIFO([("data", 128)], depth=8))
             self.submodules += lane, fifo
             self.comb += [
                 lane.valid.eq(self.valid & self.lane_valid[index]),
@@ -390,6 +391,6 @@ class USPPCIePTMGen34Sniffer(LiteXModule):
             receiver.header.eq(raw_ctrl[3*nlanes:5*nlanes]),
             receiver.link_up.eq(link_up & (ltssm == 0x10) & (width == (nlanes.bit_length()-1))),
         ]
-        self.cdc = cdc = stream.ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
+        self.cdc = cdc = ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
             cd_from="sniffer", cd_to="sys")
         self.comb += [receiver.source.connect(cdc.sink), cdc.source.connect(self.source)]

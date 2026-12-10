@@ -20,10 +20,10 @@ from migen.genlib.cdc import MultiReg
 from litex.gen import *
 
 from litex.soc.interconnect import stream
-from litex.soc.interconnect.stream import AsyncFIFO
 from litex.soc.cores.code_8b10b import Encoder, Decoder
 
 from litepcie.phy.soft.datapath   import RXErrorSubstitution
+from litepcie.fifo       import AsyncFIFO
 from litepcie.phy.soft.serdes.base import PCIeSerDes
 
 # PCIe SerDes Model --------------------------------------------------------------------------------

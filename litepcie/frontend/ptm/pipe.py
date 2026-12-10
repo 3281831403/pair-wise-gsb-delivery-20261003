@@ -19,6 +19,8 @@ from migen.genlib.resetsync import AsyncResetSynchronizer
 from litex.gen import LiteXModule, Reduce
 from litex.soc.interconnect import stream
 
+from litepcie.fifo import ClockDomainCrossing, SyncFIFO
+
 COM, SKP, STP, END, EDB = 0xbc, 0x1c, 0xfb, 0xfd, 0xfe
 PTM_RESPONSE_LAYOUT = [("message_code", 8), ("master_time", 64), ("link_delay", 32)]
 
@@ -207,7 +209,7 @@ class PCIePTMSymbolReceiver(LiteXModule):
         # Track the header offset alongside age, so the alignment shifter
         # does not also carry an age-subtraction path in the same cycle.
         self.comb += aligned_packet.eq(window >> Cat(C(0, 3), offset))
-        fifo = stream.SyncFIFO(PTM_RESPONSE_LAYOUT, depth=8, buffered=True)
+        fifo = SyncFIFO(PTM_RESPONSE_LAYOUT, depth=8, buffered=True)
         self.fifo = fifo
         self.comb += fifo.source.connect(self.source)
         valid_d, start_d, bad_end_d, good_end_d, complete_d = [Signal() for _ in range(5)]
@@ -484,7 +486,7 @@ class S7PCIePTMMultiLaneSniffer(LiteXModule):
             receiver.link_up.eq(link_up & (ltssm == 0x10) &
                 ((reversed_lanes == 0) | (reversed_lanes == full_reversal))),
         ]
-        self.cdc = cdc = stream.ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
+        self.cdc = cdc = ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
             cd_from="sniffer", cd_to="sys")
         self.comb += [receiver.source.connect(cdc.sink), cdc.source.connect(self.source)]
 
@@ -572,6 +574,6 @@ class USPPCIePTMGen2Sniffer(LiteXModule):
             receiver.lane_valid.eq(raw_ctrl[2*nlanes:3*nlanes]),
             receiver.lanes.eq(1 << width), receiver.link_up.eq(link_up & (ltssm == 0x10)),
         ]
-        self.cdc = cdc = stream.ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
+        self.cdc = cdc = ClockDomainCrossing(PTM_RESPONSE_LAYOUT,
             cd_from="sniffer", cd_to="sys")
         self.comb += [receiver.source.connect(cdc.sink), cdc.source.connect(self.source)]

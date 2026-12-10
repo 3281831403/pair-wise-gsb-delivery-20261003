@@ -14,6 +14,8 @@ from litex.gen import *
 
 from litex.soc.interconnect import stream
 
+from litepcie.fifo import SyncFIFO
+
 # Packet Buffer ------------------------------------------------------------------------------------
 
 class PacketBuffer(LiteXModule):
@@ -39,7 +41,7 @@ class PacketBuffer(LiteXModule):
         self.specials += mem, wr_port, rd_port
 
         # Descriptors of the committed packets.
-        self.descs = descs = stream.SyncFIFO([("length", adr_width + 1)] + dws_layout + param_layout, packets, buffered=True)
+        self.descs = descs = SyncFIFO([("length", adr_width + 1)] + dws_layout + param_layout, packets, buffered=True)
         if ndw > 1:
             self.comb += [
                 descs.sink.dws.eq(sink.dws),

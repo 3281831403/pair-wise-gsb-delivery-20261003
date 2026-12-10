@@ -12,6 +12,8 @@ from litepcie.common      import *
 from litepcie.core.common import *
 from litepcie.tlp.common  import *
 
+from litepcie.fifo        import SyncFIFO # Simulator-safe; after the star imports.
+
 # Helpers ------------------------------------------------------------------------------------------
 
 def get_completion_buffer_depth(data_width, max_request_size_bytes=max_request_size, buffered=False):

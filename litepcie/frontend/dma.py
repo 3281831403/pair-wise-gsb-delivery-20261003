@@ -15,6 +15,8 @@ from litex.soc.interconnect.csr import *
 from litepcie.common     import *
 from litepcie.tlp.common import *
 
+from litepcie.fifo       import SyncFIFO # Simulator-safe; after the star imports.
+
 # Constants/Layouts --------------------------------------------------------------------------------
 
 def descriptor_layout(address_width=32, with_user_id=False):
@@ -173,7 +175,7 @@ class LitePCIeDMAScatterGather(LiteXModule):
 
         # Table (FIFO) -----------------------------------------------------------------------------
         # Buffered: synchronous read with an output register (Block RAM) instead of distributed RAM.
-        table = stream.SyncFIFO(descriptor_layout(address_width=address_width), depth, buffered=buffered)
+        table = SyncFIFO(descriptor_layout(address_width=address_width), depth, buffered=buffered)
         table = ResetInserter()(table)
         self.submodules += table
         self.comb += table.reset.eq(self.reset.storage & self.reset.wr_stb)
@@ -659,7 +661,7 @@ class LitePCIeDMAWriter(LiteXModule):
 
         # Data FIFO --------------------------------------------------------------------------------
         data_fifo_depth = 4*max_words_per_request
-        data_fifo = stream.SyncFIFO([("data", endpoint.phy.data_width)], data_fifo_depth, buffered=True)
+        data_fifo = SyncFIFO([("data", endpoint.phy.data_width)], data_fifo_depth, buffered=True)
         self.data_fifo = ResetInserter()(data_fifo)
         # By default, accept incoming stream when disabled.
         self.comb += self.data_conv.source.ready.eq(1)

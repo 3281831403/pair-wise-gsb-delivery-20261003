@@ -17,6 +17,7 @@ from litex.gen import *
 
 from litex.soc.interconnect import stream
 
+from litepcie.fifo             import AsyncFIFO
 from litepcie.phy.soft.serdes.s7       import S7PCIeSerDes, S7DRPSequencer
 from litepcie.phy.soft.serdes.clocking import S7PCIeClocking
 
@@ -223,7 +224,7 @@ class USPPCIeSerDes(S7PCIeSerDes):
         self.specials += MultiReg(rs.pll_sel, raw_g3, "pcie_g3")
         getattr(self.sync, tx_cd).__iadd__(gt.tx_raw.eq(lane.raw_tx))
         self.comb += gt.tx_raw_enable.eq(rs.pll_sel)
-        rx_cdc = ClockDomainsRenamer({"write": rx_cd, "read": "pcie_g3"})(stream.AsyncFIFO([("data", 40)], 8, buffered=True))
+        rx_cdc = ClockDomainsRenamer({"write": rx_cd, "read": "pcie_g3"})(AsyncFIFO([("data", 40)], 8, buffered=True))
         setattr(self, f"raw_rx_cdc{i}", rx_cdc)
         self.comb += [
             rx_cdc.sink.valid.eq(1),

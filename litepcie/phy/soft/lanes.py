@@ -32,6 +32,7 @@ from litex.soc.interconnect import stream
 
 from litepcie.phy.soft.common       import COM, EIOS, lane_layout
 from litepcie.phy.soft.dll.wide     import RXPhaseAligner, RXPhaseAlignerX1
+from litepcie.fifo         import AsyncFIFO, SyncFIFO
 from litepcie.phy.soft.ltssm        import PCIeLTSSM
 from litepcie.phy.soft.ordered_sets import TSGenerator, TSChecker, OrderedSetDetector, ts_layout
 from litepcie.phy.soft.pipe         import EIOS_WORD
@@ -81,7 +82,7 @@ class RXLaneDeskew(LiteXModule):
                     shift.eq(3)
                 )
             )
-            fifo = stream.SyncFIFO(lane_layout(4), depth, buffered=True)
+            fifo = SyncFIFO(lane_layout(4), depth, buffered=True)
             self.submodules += fifo
             fifos.append(fifo)
             symbols = Signal(bits_for(4*depth + 3))
@@ -326,7 +327,7 @@ class PCIeMultiLanePhysicalLayer(LiteXModule):
         ]
 
         self.tx_fifo = tx_fifo = ClockDomainsRenamer({"write": "pcie_link", "read": "pcie_pipe"})(
-            stream.AsyncFIFO(lane_layout(4*ndw), tx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4*ndw), tx_depth, buffered=True))
         self.comb += sink.connect(tx_fifo.sink)
 
         # EIOS before Electrical Idle.
@@ -466,7 +467,7 @@ class PCIeMultiLanePhysicalLayer(LiteXModule):
         # Received Training Sequences of Lane 0 to the LTSSM.
         rx_ts_layout = [field for field in ts_layout if field[0] != "n_fts"]
         self.ts_fifo = ts_fifo = ClockDomainsRenamer({"write": "pcie_pipe", "read": "pcie_link"})(
-            stream.AsyncFIFO(rx_ts_layout + [("inverted", 1)], 4, buffered=True))
+            AsyncFIFO(rx_ts_layout + [("inverted", 1)], 4, buffered=True))
         self.comb += [
             ts_fifo.sink.valid.eq(ts_chk.detected),
             ts_fifo.sink.inverted.eq(0), # Polarity handled above.
@@ -585,7 +586,7 @@ class PCIeMultiLanePhysicalLayer(LiteXModule):
             )
         ]
         self.rx_fifo = rx_fifo = ClockDomainsRenamer({"write": "pcie_pipe", "read": "pcie_link"})(
-            stream.AsyncFIFO(lane_layout(4*ndw), rx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4*ndw), rx_depth, buffered=True))
         self.comb += [
             rx_fifo.sink.valid.eq(beat_ok & levels["rx_data_enable"]),
             rx_fifo.sink.data.eq(beat_data),
@@ -771,11 +772,11 @@ class Gen3Lanes(LiteXModule):
 
         # Clock domain crossings to "pcie_link".
         self.tx_fifo = tx_fifo = ClockDomainsRenamer({"write": "pcie_link", "read": "pcie_g3"})(
-            stream.AsyncFIFO(lane_layout(4*ndw), tx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4*ndw), tx_depth, buffered=True))
         self.rx_fifo = rx_fifo = ClockDomainsRenamer({"write": "pcie_g3", "read": "pcie_link"})(
-            stream.AsyncFIFO(lane_layout(4*ndw), rx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4*ndw), rx_depth, buffered=True))
         self.ts_fifo = ts_fifo = ClockDomainsRenamer({"write": "pcie_g3", "read": "pcie_link"})(
-            stream.AsyncFIFO(rx_ts_layout, 4, buffered=True))
+            AsyncFIFO(rx_ts_layout, 4, buffered=True))
         # Registered both ways (timing, the ready of the FIFO to the Data Link Layer's replay buffer).
         self.tx_buffer = tx_buffer = ClockDomainsRenamer("pcie_link")(
             stream.Buffer(lane_layout(4*ndw), pipe_valid=True, pipe_ready=True))
@@ -921,5 +922,3 @@ class Gen3Lanes(LiteXModule):
                 eqs[i].rx.eq(rx_ts),
                 eqs[i].request_preset.eq(eq_request_preset),
             ]
-
-

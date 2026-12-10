@@ -18,6 +18,8 @@ from litex.gen import *
 
 from litex.soc.interconnect import stream
 
+from litepcie.fifo import SyncFIFO
+
 # Sync Headers (H1H0).
 SYNC_DATA = 0b10
 SYNC_OS   = 0b01
@@ -723,7 +725,7 @@ class Gen3RXFramer(LiteXModule):
         # First-aligned TLP beats.
         beat_layout = [("valid_", ndw), ("first_", ndw), ("last_", ndw), ("edb", ndw), ("abort", 1),
                        ("data", 32*ndw), ("seq", 12*ndw)]
-        self.fifo = fifo = stream.SyncFIFO(beat_layout, fifo_depth, buffered=True)
+        self.fifo = fifo = SyncFIFO(beat_layout, fifo_depth, buffered=True)
         self.repacker = repacker = TLPRepacker(ndw)
         tlp_any = Signal()
         missed  = Signal()
@@ -1346,7 +1348,7 @@ class Gen3LinkRX(LiteXModule):
 
         fifos = []
         for block in self.blocks:
-            fifo = stream.SyncFIFO(block_layout(), depth, buffered=True)
+            fifo = SyncFIFO(block_layout(), depth, buffered=True)
             self.submodules += fifo
             self.comb += block.connect(fifo.sink)
             fifos.append(fifo)

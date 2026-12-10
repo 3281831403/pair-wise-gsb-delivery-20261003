@@ -26,6 +26,7 @@ from litex.soc.interconnect import stream
 
 from litepcie.phy.soft.common    import COM, SKP, ERR, SKP_OS, lane_layout
 from litepcie.phy.soft.coding    import RX8b10bChecker
+from litepcie.fifo      import AsyncFIFO
 from litepcie.phy.soft.scrambler import Scrambler, Descrambler
 
 # Helpers ------------------------------------------------------------------------------------------
@@ -342,7 +343,7 @@ class RXLaneDatapath(LiteXModule):
         self.skp_remover  = skp_remover  = ClockDomainsRenamer(cd_from)(RXSKPRemover())
         self.buffer       = buffer       = ClockDomainsRenamer(cd_from)(stream.Buffer(lane_layout(4), pipe_ready=True))
         self.cdc          = cdc          = ClockDomainsRenamer({"write": cd_from, "read": cd_to})(
-            stream.AsyncFIFO(lane_layout(4), depth, buffered=True))
+            AsyncFIFO(lane_layout(4), depth, buffered=True))
 
         scrambling_enable = Signal(reset=1)
         self.specials += MultiReg(self.scrambling_enable, scrambling_enable, cd_from)

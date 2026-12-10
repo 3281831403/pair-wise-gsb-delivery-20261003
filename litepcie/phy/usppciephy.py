@@ -17,6 +17,7 @@ from litex.soc.interconnect.csr import *
 
 from litepcie.common import *
 from litepcie.phy.common import *
+from litepcie.fifo import ClockDomainCrossing
 from litepcie.phy.axis_adapters import MAxisCQAdapter, MAxisRCAdapter, SAxisCCAdapter, SAxisRQAdapter
 from litepcie.phy.xilinx_tuser import cq_tuser_full_to_raw_expr, rc_tuser_full_to_raw_expr
 
@@ -190,7 +191,7 @@ class USPPCIEPHY(LiteXModule):
             if cd == "pcie":
                 cfg_msi = self.msi
             else:
-                self.msi_cdc = msi_cdc = stream.ClockDomainCrossing(
+                self.msi_cdc = msi_cdc = ClockDomainCrossing(
                     layout          = msi_layout(),
                     cd_from         = cd,
                     cd_to           = "pcie",

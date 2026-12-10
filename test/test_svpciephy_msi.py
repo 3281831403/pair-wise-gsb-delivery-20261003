@@ -17,8 +17,8 @@ import unittest
 from migen import *
 
 from litex.gen import *
-from litex.soc.interconnect import stream
 
+from litepcie.fifo import SyncFIFO
 from litepcie.common import msi_layout
 from litepcie.phy.svpciephy import _MSIRequest
 
@@ -27,7 +27,7 @@ from litepcie.phy.svpciephy import _MSIRequest
 class _MSIRequestTB(LiteXModule):
     """The PHY's MSI path: a FIFO in front of the request, as the clock domain crossing is."""
     def __init__(self, direct=False):
-        self.fifo = fifo = stream.SyncFIFO(msi_layout(), 4)
+        self.fifo = fifo = SyncFIFO(msi_layout(), 4)
         self.sink = fifo.sink
         if direct:
             # The request driven straight from the FIFO, as it was before _MSIRequest.

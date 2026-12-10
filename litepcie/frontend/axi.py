@@ -11,6 +11,7 @@ from litex.gen import *
 from litex.soc.interconnect import axi, stream
 
 from litepcie.common       import *
+from litepcie.fifo         import SyncFIFO
 from litepcie.frontend.dma import descriptor_layout, LitePCIeDMAWriter, LitePCIeDMAReader
 
 # LitePCIeAXISlave ---------------------------------------------------------------------------------
@@ -38,7 +39,7 @@ class LitePCIeAXISlave(LiteXModule):
             endpoint = endpoint,
             port     = port_wr,
             with_table = False)
-        self.fifo_wr = fifo_wr = stream.SyncFIFO(descriptor_layout(), 16)
+        self.fifo_wr = fifo_wr = SyncFIFO(descriptor_layout(), 16)
         self.conv_wr = conv_wr = stream.Converter(nbits_from=data_width, nbits_to=endpoint.phy.data_width)
 
         # Flow
@@ -92,7 +93,7 @@ class LitePCIeAXISlave(LiteXModule):
             endpoint = endpoint,
             port     = port_rd,
             with_table = False)
-        self.fifo_rd = fifo_rd = stream.SyncFIFO(descriptor_layout(), 16)
+        self.fifo_rd = fifo_rd = SyncFIFO(descriptor_layout(), 16)
         self.conv_rd = conv_rd = stream.Converter(nbits_from=endpoint.phy.data_width, nbits_to=data_width)
 
         # Flow
@@ -134,4 +135,3 @@ class LitePCIeAXISlave(LiteXModule):
                 )
             )
         )
-

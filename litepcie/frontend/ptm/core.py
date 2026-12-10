@@ -15,6 +15,7 @@ from litex.soc.interconnect.csr    import *
 from litex.soc.interconnect import stream
 
 from litepcie.common import phy_layout
+from litepcie.fifo   import ClockDomainCrossing
 
 # PTM Constants ------------------------------------------------------------------------------------
 
@@ -229,7 +230,7 @@ class PTMRequester(LiteXModule):
             self.cd_time.clk.eq(self.time_clk),
             self.cd_time.rst.eq(self.time_rst),
         ]
-        time_cdc = stream.ClockDomainCrossing([("time", 64)],
+        time_cdc = ClockDomainCrossing([("time", 64)],
             cd_from  = "ptm_requester_time",
             cd_to    = "sys",
         )

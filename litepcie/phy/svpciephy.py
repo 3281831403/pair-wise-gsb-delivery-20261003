@@ -49,9 +49,11 @@ from litex.gen import *
 
 from litex.soc.interconnect import stream
 from litex.soc.interconnect.csr import *
-from litex.soc.interconnect.avalon import Native2AvalonST, AvalonST2Native
 
+from litepcie.avalon_st import Native2AvalonST, AvalonST2Native
 from litepcie.common import *
+
+from litepcie.fifo import AsyncFIFO
 
 # Quartus / Qsys Discovery -------------------------------------------------------------------------
 
@@ -807,7 +809,7 @@ class SVPCIEPHY(LiteXModule):
         else:
             tx_buffer = stream.Buffer(phy_layout(data_width))
             tx_buffer = ClockDomainsRenamer(cd)(tx_buffer)
-            tx_cdc    = stream.AsyncFIFO(phy_layout(data_width), 32)
+            tx_cdc    = AsyncFIFO(phy_layout(data_width), 32)
             tx_cdc    = ClockDomainsRenamer({"write": cd, "read": "pcie"})(tx_cdc)
             self.submodules += tx_buffer, tx_cdc
             self.comb += [
@@ -820,7 +822,7 @@ class SVPCIEPHY(LiteXModule):
         if cd == "pcie":
             rx_st = self.source
         else:
-            rx_cdc    = stream.AsyncFIFO(phy_layout(data_width), 32)
+            rx_cdc    = AsyncFIFO(phy_layout(data_width), 32)
             rx_cdc    = ClockDomainsRenamer({"write": "pcie", "read": cd})(rx_cdc)
             rx_buffer = stream.Buffer(phy_layout(data_width))
             rx_buffer = ClockDomainsRenamer(cd)(rx_buffer)
@@ -835,7 +837,7 @@ class SVPCIEPHY(LiteXModule):
         if cd == "pcie":
             cfg_msi = self.msi
         else:
-            msi_cdc = stream.AsyncFIFO(msi_layout(), 4)
+            msi_cdc = AsyncFIFO(msi_layout(), 4)
             msi_cdc = ClockDomainsRenamer({"write": cd, "read": "pcie"})(msi_cdc)
             self.submodules += msi_cdc
             self.comb += self.msi.connect(msi_cdc.sink)

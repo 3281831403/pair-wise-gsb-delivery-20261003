@@ -14,6 +14,7 @@ from litex.gen import *
 from litex.soc.interconnect import stream
 
 from litepcie.common     import phy_layout
+from litepcie.fifo       import AsyncFIFO, ClockDomainCrossing, SyncFIFO
 from litepcie.tlp.common import fmt_type_dict
 
 from litepcie.tlp.depacketizer import LitePCIeTLPDepacketizer
@@ -278,7 +279,7 @@ class RawDatapath(LiteXModule):
         self.converter = converter
 
         # Clock domain crossing
-        cdc = stream.AsyncFIFO([("data", 32), ("ctrl", 4)], 8, buffered=True)
+        cdc = AsyncFIFO([("data", 32), ("ctrl", 4)], 8, buffered=True)
         cdc = ClockDomainsRenamer({"write": clock_domain, "read": "sys"})(cdc)
         self.cdc = cdc
 
@@ -444,7 +445,7 @@ class TLPFilterFormater(LiteXModule):
         self.comb += sink.ready.eq(1)
 
         # Data-FIFO (For eventual source unavailability absorbtion).
-        self.fifo = fifo = stream.SyncFIFO(phy_layout(32), depth=4, buffered=True)
+        self.fifo = fifo = SyncFIFO(phy_layout(32), depth=4, buffered=True)
 
         # Data-Width Converter: 32-bit to 64-bit.
         self.conv = conv = stream.StrideConverter(
@@ -547,7 +548,7 @@ class PCIePTMSniffer(LiteXModule):
         self.comb += self.tlp_filter_formater.source.connect(self.tlp_depacketizer.sink)
 
         # TLP CDC.
-        self.cdc = cdc = stream.ClockDomainCrossing(
+        self.cdc = cdc = ClockDomainCrossing(
             layout  = self.source.description,
             cd_from = "sniffer",
             cd_to   = "sys",

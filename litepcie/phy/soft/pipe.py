@@ -23,6 +23,7 @@ from litex.soc.interconnect import stream
 
 from litepcie.phy.soft.common       import EIOS, lane_layout
 from litepcie.phy.soft.datapath     import ordered_set_words
+from litepcie.fifo         import AsyncFIFO
 from litepcie.phy.soft.ordered_sets import TSGenerator, TSChecker, OrderedSetDetector, ts_layout
 from litepcie.phy.soft.ltssm        import PCIeLTSSM
 
@@ -137,7 +138,7 @@ class PCIePhysicalLayer(LiteXModule):
         ]
 
         self.tx_fifo = tx_fifo = ClockDomainsRenamer({"write": "pcie_link", "read": "pcie_pipe"})(
-            stream.AsyncFIFO(lane_layout(4), tx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4), tx_depth, buffered=True))
         self.comb += sink.connect(tx_fifo.sink)
 
         # EIOS before Electrical Idle.
@@ -189,7 +190,7 @@ class PCIePhysicalLayer(LiteXModule):
         # Received Training Sequences to the LTSSM.
         rx_ts_layout = [field for field in ts_layout if field[0] != "n_fts"]
         self.ts_fifo = ts_fifo = ClockDomainsRenamer({"write": "pcie_pipe", "read": "pcie_link"})(
-            stream.AsyncFIFO(rx_ts_layout + [("inverted", 1)], 4, buffered=True))
+            AsyncFIFO(rx_ts_layout + [("inverted", 1)], 4, buffered=True))
         self.comb += [
             ts_fifo.sink.valid.eq(ts_chk.detected),
             ts_fifo.sink.inverted.eq(ts_chk.inverted),
@@ -214,7 +215,7 @@ class PCIePhysicalLayer(LiteXModule):
 
         # Received Symbols to the Data Link Layer (L0, no back-pressure).
         self.rx_fifo = rx_fifo = ClockDomainsRenamer({"write": "pcie_pipe", "read": "pcie_link"})(
-            stream.AsyncFIFO(lane_layout(4), rx_depth, buffered=True))
+            AsyncFIFO(lane_layout(4), rx_depth, buffered=True))
         self.comb += [
             rx_fifo.sink.valid.eq(lane.source.valid & levels["rx_data_enable"]),
             rx_fifo.sink.data.eq(lane.source.data),

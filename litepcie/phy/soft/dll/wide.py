@@ -25,6 +25,7 @@ from litepcie.phy.soft.dll.buffer       import PacketBuffer
 from litepcie.phy.soft.dll.crc          import crc_next, crc_xor, crc_rewind_equations, crc_value, LCRC_POLYNOM, LCRC_INIT
 from litepcie.phy.soft.dll.flow_control import tlp_credits
 from litepcie.phy.soft.dll.retry        import ReplayBuffer
+from litepcie.fifo             import SyncFIFO
 
 # Layouts ------------------------------------------------------------------------------------------
 
@@ -306,7 +307,7 @@ class WideRXFramer(LiteXModule):
         # An abort stays in order with the data, and is also how a full FIFO is reported.
         beat_layout = [("valid_", ndw), ("first_", ndw), ("last_", ndw), ("edb", ndw), ("abort", 1),
                        ("data", 32*ndw), ("seq", 12*ndw)]
-        self.fifo = fifo = stream.SyncFIFO(beat_layout, fifo_depth, buffered=True)
+        self.fifo = fifo = SyncFIFO(beat_layout, fifo_depth, buffered=True)
         self.repacker = repacker = TLPRepacker(ndw)
         tlp_any = Signal()
         abort   = Signal()

@@ -30,6 +30,7 @@ from litex.soc.interconnect import stream
 from litex.gen import *
 
 from litepcie.phy.soft.datapath        import RXErrorSubstitution
+from litepcie.fifo             import AsyncFIFO
 from litepcie.phy.soft.serdes.base     import PCIeSerDes
 from litepcie.phy.soft.serdes.clocking import S7PCIeClocking
 
@@ -465,7 +466,7 @@ class S7PCIeSerDes(PCIeSerDes):
             if gen3:
                 # From "pcie_pipe" to the transmit clock (the same at 2.5/5.0 GT/s).
                 tx_cdc = ClockDomainsRenamer({"write": "pcie_pipe", "read": tx_cd})(
-                    stream.AsyncFIFO(gt.sink.description.payload_layout, 8, buffered=True))
+                    AsyncFIFO(gt.sink.description.payload_layout, 8, buffered=True))
                 self.submodules += tx_cdc
                 self.comb += tx_cdc.source.connect(gt.sink)
                 xcvr_sink = tx_cdc.sink

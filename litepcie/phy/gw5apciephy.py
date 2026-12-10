@@ -18,6 +18,7 @@ from litex.soc.interconnect.csr import *
 
 from litepcie.common import *
 from litepcie.phy.common import *
+from litepcie.fifo import ClockDomainCrossing
 
 # GW5APCIEPHY --------------------------------------------------------------------------------------
 
@@ -150,7 +151,7 @@ class GW5APCIEPHY(LiteXModule):
         if cd == "pcie":
             cfg_msi = self.msi
         else:
-            self.msi_cdc = msi_cdc = stream.ClockDomainCrossing(
+            self.msi_cdc = msi_cdc = ClockDomainCrossing(
                 layout          = msi_layout(),
                 cd_from         = cd,
                 cd_to           = "pcie",

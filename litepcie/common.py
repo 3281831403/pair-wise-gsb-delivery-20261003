@@ -12,6 +12,16 @@ from litex.soc.interconnect import stream
 from litex.soc.interconnect.stream import *
 from litex.soc.interconnect.packet import *
 
+# Simulator-safe FIFOs: override the upstream names re-exported above. The Migen simulator cannot
+# model their write-only memory ports, so modules importing these names through ``litepcie.common``
+# get the compatible implementations from ``litepcie.fifo``.
+from litepcie.fifo import (
+    SyncFIFO,
+    AsyncFIFO,
+    ClockDomainCrossing,
+    PacketFIFO,
+)
+
 # Constants/Helpers --------------------------------------------------------------------------------
 
 KB = 1024
