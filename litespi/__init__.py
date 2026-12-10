@@ -13,7 +13,7 @@ from litex.soc.interconnect import stream
 from litespi.common import *
 from litespi.crossbar import LiteSPICrossbar
 from litespi.core.master import LiteSPIMaster
-from litespi.core.mmap import LiteSPIMMAP
+from litespi.core.mmap import AddressMode, LiteSPIMMAP, normalize_address_modes
 from litespi.flash_model import LiteSPINORFlashModel
 from litespi.phy.generic import LiteSPIPHY
 
@@ -70,7 +70,8 @@ class LiteSPI(LiteXModule):
     def __init__(self, phy, clock_domain="sys",
         with_mmap=True, mmap_endianness="big",
         with_master=True, master_tx_fifo_depth=1, master_rx_fifo_depth=1, master_with_irq=False,
-        with_csr=True, with_mmap_write=False, mmap_cs_mask=1, **kwargs):
+        with_csr=True, with_mmap_write=False, mmap_cs_mask=1,
+        mmap_address_modes=None, mmap_address_boundary=None, **kwargs):
 
         cs_width=len(phy.cs)
 
@@ -87,7 +88,9 @@ class LiteSPI(LiteXModule):
                                                       with_csr=with_csr,
                                                       with_write=with_mmap_write,
                                                       cs_width=cs_width,
-                                                      cs_mask=mmap_cs_mask)
+                                                      cs_mask=mmap_cs_mask,
+                                                      address_modes=mmap_address_modes,
+                                                      address_boundary=mmap_address_boundary)
             port_mmap = crossbar.get_port(mmap.cs, mmap.request)
             self.bus = mmap.bus
             self.comb += [

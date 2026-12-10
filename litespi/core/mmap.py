@@ -5,6 +5,8 @@
 # Copyright (c) 2024 Matthias Breithaupt <m.breithaupt@vogl-electronic.com>
 # SPDX-License-Identifier: BSD-2-Clause
 
+from collections import namedtuple
+
 from migen import *
 
 from litex.gen import *
@@ -38,6 +40,154 @@ def get_opcode_widths(opcode):
         32 if "4B" in cfg.name else 24,
     )
 
+
+AddressMode = namedtuple("AddressMode", [
+    "name",
+    "addr_bits",
+    "read_opcode",
+    "cmd_width",
+    "addr_width",
+    "data_width",
+    "start_address",
+    "end_address",
+    "switch_opcode",
+    "switch_width",
+])
+
+
+def _address_mode_mapping(raw):
+    if isinstance(raw, AddressMode):
+        return raw._asdict()
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, (tuple, list)):
+        if len(raw) == 2 and isinstance(raw[0], int) and hasattr(raw[1], "code"):
+            return {"addr_bits": raw[0], "read_opcode": raw[1]}
+        if len(raw) == 2 and hasattr(raw[0], "code") and isinstance(raw[1], int):
+            return {"read_opcode": raw[0], "addr_bits": raw[1]}
+        if len(raw) == 3 and isinstance(raw[0], int) and isinstance(raw[1], int) and hasattr(raw[2], "code"):
+            return {"start_address": raw[0], "addr_bits": raw[1], "read_opcode": raw[2]}
+        if len(raw) == 3 and isinstance(raw[0], int) and hasattr(raw[1], "code") and isinstance(raw[2], int):
+            return {"addr_bits": raw[0], "read_opcode": raw[1], "end_address": raw[2]}
+        return {}
+    return {
+        name: getattr(raw, name)
+        for name in (
+            "name", "addr_bits", "address_bits", "read_opcode", "opcode",
+            "cmd_width", "addr_width", "data_width", "start_address", "start",
+            "end_address", "end", "limit", "max_address", "boundary",
+            "switch_opcode", "mode_switch_opcode", "switch_width",
+        )
+        if hasattr(raw, name)
+    }
+
+
+def normalize_address_modes(flash, address_modes=None, address_boundary=None):
+    """Normalize the legal read address modes of a flash module.
+
+    A single mode is derived from ``flash.read_opcode`` and preserves the historical
+    LiteSPI behavior.  A device with two explicit address modes can provide a sequence
+    of :class:`AddressMode` or mapping descriptors, ordered from the low address region
+    to the high address region.
+    """
+    raw_modes = address_modes
+    if raw_modes is None:
+        for attribute in ("address_modes", "read_address_modes", "address_mode_configs"):
+            raw_modes = getattr(flash, attribute, None)
+            if raw_modes is not None:
+                break
+
+    if raw_modes is None:
+        widths = getattr(flash, "address_widths", None) or getattr(flash, "address_mode_widths", None)
+        if widths is not None:
+            opcodes = (
+                getattr(flash, "address_read_opcodes", None)
+                or getattr(flash, "read_address_opcodes", None)
+            )
+            raw_modes = [
+                {
+                    "addr_bits": width,
+                    "read_opcode": opcodes[index] if opcodes is not None else flash.read_opcode,
+                }
+                for index, width in enumerate(widths)
+            ]
+
+    if raw_modes is None:
+        opcode = flash.read_opcode
+        cmd_width, addr_width, data_width, addr_bits = get_opcode_widths(opcode)
+        return (AddressMode(
+            name="default",
+            addr_bits=addr_bits,
+            read_opcode=opcode,
+            cmd_width=cmd_width,
+            addr_width=addr_width,
+            data_width=data_width,
+            start_address=0,
+            end_address=1 << addr_bits,
+            switch_opcode=None,
+            switch_width=1,
+        ),)
+
+    if isinstance(raw_modes, (AddressMode, dict)) or hasattr(raw_modes, "code"):
+        raw_modes = [raw_modes]
+    elif isinstance(raw_modes, (tuple, list)) and raw_modes and isinstance(raw_modes[0], int):
+        raw_modes = [{"addr_bits": width, "read_opcode": flash.read_opcode} for width in raw_modes]
+
+    boundary = address_boundary
+    if boundary is None:
+        boundary = getattr(flash, "address_mode_boundary", None)
+
+    modes = []
+    for index, raw_mode in enumerate(raw_modes):
+        data = _address_mode_mapping(raw_mode)
+        opcode = data.get("read_opcode", data.get("opcode", flash.read_opcode))
+        cmd_width, addr_width, data_width, opcode_addr_bits = get_opcode_widths(opcode)
+
+        addr_bits = int(data.get("addr_bits", data.get("address_bits", opcode_addr_bits)))
+        cmd_width = int(data.get("cmd_width", cmd_width))
+        addr_width = int(data.get("addr_width", addr_width))
+        data_width = int(data.get("data_width", data_width))
+        switch_opcode = data.get("switch_opcode", data.get("mode_switch_opcode"))
+        switch_width = int(data.get("switch_width", data.get("switch_cmd_width", 1)))
+
+        start_address = data.get("start_address", data.get("start"))
+        if start_address is None and "boundary" in data:
+            start_address = data["boundary"]
+        end_address = data.get(
+            "end_address",
+            data.get("end", data.get("limit", data.get("max_address"))),
+        )
+
+        if addr_bits not in (24, 32) or addr_bits % addr_width != 0:
+            raise ValueError(f"Invalid address mode {index}: {addr_bits} bits at {addr_width} lines")
+        if cmd_width not in (1, 2, 4, 8) or addr_width not in (1, 2, 4, 8) or data_width not in (1, 2, 4, 8):
+            raise ValueError(f"Invalid phase width in address mode {index}")
+        if switch_width not in (1, 2, 4, 8):
+            raise ValueError(f"Invalid address-mode switch width in mode {index}")
+
+        modes.append(AddressMode(
+            name=str(data.get("name", f"mode{index}")),
+            addr_bits=addr_bits,
+            read_opcode=opcode,
+            cmd_width=cmd_width,
+            addr_width=addr_width,
+            data_width=data_width,
+            start_address=None if start_address is None else int(start_address),
+            end_address=None if end_address is None else int(end_address),
+            switch_opcode=switch_opcode,
+            switch_width=switch_width,
+        ))
+
+    if boundary is not None and len(modes) == 2:
+        low_mode, high_mode = modes
+        if low_mode.end_address is None:
+            low_mode = low_mode._replace(end_address=int(boundary))
+        if high_mode.start_address is None:
+            high_mode = high_mode._replace(start_address=int(boundary))
+        modes = [low_mode, high_mode]
+
+    return tuple(modes)
+
 class LiteSPIMMAP(LiteXModule):
     """Memory-mapped SPI Flash controller.
 
@@ -66,6 +216,17 @@ class LiteSPIMMAP(LiteXModule):
         and the status register is polled (RDSR, 0x05, until WIP reads 0) after it, before the next
         MMAP command and when the write burst ends. True (RAM) sends the program commands alone.
 
+    address_modes : sequence of AddressMode or mappings, optional
+        Explicit legal read address modes of a device with distinct low- and high-address
+        regions. Modes are ordered from the low region to the high region and may select
+        different read opcodes/phase widths or a stateful switch opcode. When omitted, the
+        single mode derived from ``flash.read_opcode`` is used and requests beyond its address
+        width receive a Wishbone error instead of wrapping to a low address.
+
+    address_boundary : int, optional
+        Byte address where the second of two descriptor modes starts when their ranges are not
+        given explicitly.
+
     Attributes
     ----------
     source : Endpoint(spi_core2phy_layout), out
@@ -86,12 +247,84 @@ class LiteSPIMMAP(LiteXModule):
     write_config : CSRStorage
         Optional register holding configuration bits for the write mode.
     """
-    def __init__(self, flash, clock_domain="sys", endianness="big", with_csr=True, with_write=False, cs_width=1, cs_mask=1):
+    def __init__(self, flash, clock_domain="sys", endianness="big", with_csr=True, with_write=False, cs_width=1, cs_mask=1,
+                 address_modes=None, address_boundary=None):
         self.source = source = stream.Endpoint(spi_core2phy_layout)
         self.sink   = sink   = stream.Endpoint(spi_phy2core_layout)
         self.bus    = bus    = wishbone.Interface(mode="rw" if with_write else "r")
         self.cs              = Signal(cs_width)
         self.request = cs    = Signal()
+
+        # Explicit low/high address modes.  The default is the single mode derived from
+        # ``flash.read_opcode``, so existing single-mode modules keep their exact behavior.
+        self.address_modes = address_modes = normalize_address_modes(
+            flash, address_modes=address_modes, address_boundary=address_boundary)
+        address_mode_count = len(address_modes)
+
+        # The request mode is latched for one complete read; burst_mode records the mode of
+        # the CS-borne continuous read.  chip_mode tracks a stateful device mode selected by
+        # an optional switch command.  All three are O(log(number of modes)) bits, independent
+        # of the flash capacity.
+        address_mode_bits = max(1, (address_mode_count - 1).bit_length())
+        self.read_mode = read_mode = Signal(address_mode_bits, reset=0)
+        self.burst_address_mode = burst_mode = Signal(address_mode_bits, reset=0)
+        self.chip_address_mode = chip_mode = Signal(address_mode_bits, reset=0)
+
+        request_byte_address = Cat(Constant(0, 2), bus.adr)
+        mode_matches = []
+        for mode in address_modes:
+            mode_match = Constant(1)
+            if mode.start_address is not None:
+                mode_match = mode_match & (request_byte_address >= mode.start_address)
+            if mode.end_address is not None and mode.end_address < (1 << len(request_byte_address)):
+                mode_match = mode_match & (request_byte_address < mode.end_address)
+            if mode.addr_bits < len(request_byte_address):
+                mode_match = mode_match & (request_byte_address < (1 << mode.addr_bits))
+            mode_matches.append(mode_match)
+
+        selected_mode_expr = Constant(0)
+        for mode_index in range(address_mode_count - 1, -1, -1):
+            selected_mode_expr = Mux(mode_matches[mode_index], mode_index, selected_mode_expr)
+        self.selected_address_mode = selected_mode = Signal.like(read_mode)
+        self.read_address_supported = read_supported = Signal()
+        supported_expression = mode_matches[0]
+        for mode_match in mode_matches[1:]:
+            supported_expression = supported_expression | mode_match
+        self.comb += [
+            selected_mode.eq(selected_mode_expr),
+            read_supported.eq(supported_expression),
+        ]
+
+        read_cmd_code   = Signal(8)
+        read_cmd_width  = Signal(4)
+        read_cmd_mask   = Signal(8)
+        read_addr_bits  = Signal(len(source.len))
+        read_addr_width = Signal(4)
+        read_addr_mask  = Signal(8)
+        read_data_width = Signal(4)
+        mode_switch_code    = Signal(8)
+        mode_switch_width   = Signal(4)
+        mode_switch_mask    = Signal(8)
+        target_switch_required = Signal()
+        self.comb += Case(read_mode, {
+            mode_index: [
+                read_cmd_code.eq(mode.read_opcode.code),
+                read_cmd_width.eq(mode.cmd_width),
+                read_cmd_mask.eq(cmd_oe_mask[mode.cmd_width]),
+                read_addr_bits.eq(mode.addr_bits),
+                read_addr_width.eq(mode.addr_width),
+                read_addr_mask.eq(addr_oe_mask[mode.addr_width]),
+                read_data_width.eq(mode.data_width),
+                mode_switch_code.eq(mode.switch_opcode.code if mode.switch_opcode is not None else 0),
+                mode_switch_width.eq(mode.switch_width),
+                mode_switch_mask.eq(cmd_oe_mask[mode.switch_width]),
+            ]
+            for mode_index, mode in enumerate(address_modes)
+        }).makedefault(0)
+        self.comb += Case(selected_mode, {
+            mode_index: target_switch_required.eq(mode.switch_opcode is not None)
+            for mode_index, mode in enumerate(address_modes)
+        }).makedefault(0)
 
         # Burst Control.
         burst_cs      = Signal()
@@ -115,11 +348,20 @@ class LiteSPIMMAP(LiteXModule):
         spi_dummy_len   = Signal(len(source.len))
         if self._default_dummy_bits > max_dummy_bits:
             raise ValueError(f"MMAP dummy bits ({self._default_dummy_bits}) above the transfer length limit ({max_dummy_bits}).")
-        self.comb += If(spi_dummy_bits > max_dummy_bits,
-            spi_dummy_len.eq(max_dummy_bits),
-        ).Else(
-            spi_dummy_len.eq(spi_dummy_bits),
-        )
+        # Clamp against the address width of the mode currently being read.  The length field
+        # itself is only six bits, while the CSR can hold eight.
+        dummy_max_bits = [
+            ((2**len(source.len) - 1)//mode.addr_width)*mode.addr_width
+            for mode in address_modes
+        ]
+        self.comb += Case(read_mode, {
+            mode_index: If(spi_dummy_bits > dummy_max,
+                spi_dummy_len.eq(dummy_max),
+            ).Else(
+                spi_dummy_len.eq(spi_dummy_bits),
+            )
+            for mode_index, dummy_max in enumerate(dummy_max_bits)
+        }).makedefault(0)
 
         if with_csr:
             self.dummy_bits = dummy_bits = CSRStorage(8, reset=self._default_dummy_bits)
@@ -182,17 +424,65 @@ class LiteSPIMMAP(LiteXModule):
                 NextValue(byte_count, 0),
                 # On Bus Read access...
                 If(~bus.we,
-                    # If CS is still active, Bus address matches previous Burst address and previous access was reading:
-                    # Just continue the current Burst.
-                    If(burst_cs & (bus.adr == burst_adr) & ~write,
-                        NextState("BURST-REQ")
-                    # Otherwise initialize a new Burst.
+                    If(read_supported,
+                        NextValue(read_mode, selected_mode),
+                        # A data-only continuation is legal only for the same address mode and the
+                        # exact next word. A mode boundary starts a new command so the real high
+                        # address and mode width are sent on the wire.
+                        If(burst_cs & (bus.adr == burst_adr) &
+                           (burst_mode == selected_mode) & ~write,
+                            NextState("BURST-REQ")
+                        # Otherwise initialize a new Burst, optionally after selecting the mode.
+                        ).Else(
+                            cs.eq(0),
+                            If(target_switch_required & (chip_mode != selected_mode),
+                                NextState("MODE-CMD")
+                            ).Else(
+                                NextState("BURST-CMD")
+                            ),
+                        ),
                     ).Else(
-                        cs.eq(0),
-                        NextState("BURST-CMD")
+                        NextState("READ-ERROR"),
                     ),
                 )
             )
+        )
+
+        # A read outside every declared address mode is rejected at the request boundary.  It
+        # never starts SPI traffic and therefore cannot return an aliased low-address word.
+        fsm.act("READ-ERROR",
+            cs.eq(0),
+            bus.ack.eq(1),
+            bus.err.eq(1),
+            NextState("IDLE"),
+        )
+
+        # Optional stateful address-mode selection.  This sequence is run only when the selected
+        # region differs from the mode already known to be active on the chip; consecutive reads
+        # in one region use the ordinary command/data burst path.
+        fsm.act("MODE-CMD",
+            cs.eq(1),
+            source.valid.eq(1),
+            source.data.eq(mode_switch_code),
+            source.len.eq(cmd_bits),
+            source.width.eq(mode_switch_width),
+            source.mask.eq(mode_switch_mask),
+            If(source.ready,
+                NextState("MODE-RET"),
+            )
+        )
+        fsm.act("MODE-RET",
+            cs.eq(1),
+            sink.ready.eq(1),
+            If(sink.valid,
+                NextState("MODE-END"),
+            )
+        )
+        fsm.act("MODE-END",
+            # Release CS for the PHY/chip minimum separation before the read command.
+            cs.eq(0),
+            NextValue(chip_mode, read_mode),
+            NextState("BURST-CMD"),
         )
 
         if flash_write:
@@ -274,10 +564,10 @@ class LiteSPIMMAP(LiteXModule):
         fsm.act("BURST-CMD",
             cs.eq(1),
             source.valid.eq(1),
-            source.data.eq(flash.read_opcode.code), # send command.
+            source.data.eq(read_cmd_code), # send command.
             source.len.eq(cmd_bits),
-            source.width.eq(flash.cmd_width),
-            source.mask.eq(cmd_oe_mask[flash.cmd_width]),
+            source.width.eq(read_cmd_width),
+            source.mask.eq(read_cmd_mask),
             NextValue(burst_adr, bus.adr),
             If(source.ready,
                 NextState("CMD-RET"),
@@ -304,12 +594,13 @@ class LiteSPIMMAP(LiteXModule):
         fsm.act("BURST-ADDR",
             cs.eq(1),
             source.valid.eq(1),
-            source.width.eq(flash.addr_width),
-            source.mask.eq(addr_oe_mask[flash.addr_width]),
+            source.width.eq(read_addr_width),
+            source.mask.eq(read_addr_mask),
             source.data.eq(Cat(byte_count, bus.adr)), # send address.
-            source.len.eq(flash.addr_bits),
+            source.len.eq(read_addr_bits),
             NextValue(burst_cs, 1),
             NextValue(burst_adr, bus.adr),
+            NextValue(burst_mode, read_mode),
             If(source.ready,
                 NextState("ADDR-RET"),
             )
@@ -346,7 +637,7 @@ class LiteSPIMMAP(LiteXModule):
         fsm.act("DUMMY",
             cs.eq(1),
             source.valid.eq(1),
-            source.width.eq(flash.addr_width),
+            source.width.eq(read_addr_width),
             source.mask.eq(0),
             source.data.eq(dummy),
             source.len.eq(spi_dummy_len),
@@ -366,7 +657,7 @@ class LiteSPIMMAP(LiteXModule):
         fsm.act("BURST-REQ",
             cs.eq(1),
             source.valid.eq(1),
-            source.width.eq(flash.bus_width),
+            source.width.eq(read_data_width),
             source.len.eq(data_bits),
             source.mask.eq(0),
             If(source.ready,

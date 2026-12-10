@@ -52,8 +52,61 @@ phase is skipped when the dummy register is 0.
 
 The address phase sends only the low `addr_bits` bits. With a 3-byte read command, the MMAP
 reaches the first 16 MiB of the chip, and a larger region shows that part again above 16 MiB.
-The MMAP never sends the enter 4-byte mode command: a chip above 16 MiB needs a `_4B` read command
-([Inside a SPI NOR flash](#flash-primer)).
+For the default single-mode configuration the MMAP never sends the enter 4-byte mode command: a
+chip above 16 MiB normally uses a `_4B` read command
+([Inside a SPI NOR flash](#flash-primer)). Devices that explicitly provide two address modes are
+described below.
+
+### Two legal address modes {#mmap-address-modes}
+
+A device can use one address width in its low region and another in its high region (for example
+24 bits below `0x1000000` bytes and 32 bits above it). Describe both modes with
+`address_modes`, ordered from low to high:
+
+```python
+from litespi.core.mmap import AddressMode
+from litespi.opcodes import SpiNorFlashOpCodes as Codes
+
+address_modes = (
+    AddressMode(
+        name="low", addr_bits=24, read_opcode=Codes.READ_1_1_1,
+        cmd_width=1, addr_width=1, data_width=1,
+        start_address=0, end_address=0x1000000,
+        switch_opcode=None, switch_width=1,
+    ),
+    AddressMode(
+        name="high", addr_bits=32, read_opcode=Codes.READ_1_1_1_4B,
+        cmd_width=1, addr_width=1, data_width=1,
+        start_address=0x1000000, end_address=0x100000000,
+        switch_opcode=None, switch_width=1,
+    ),
+)
+
+mmap = LiteSPIMMAP(flash=flash, address_modes=address_modes)
+```
+
+The same sequence can be provided by a module class through its `address_modes` attribute, or by the
+`mmap_address_modes` argument of `LiteSPI`. Dictionary and `(addr_bits, read_opcode)` descriptors
+are also accepted. If no descriptor is given, the single mode derived from `flash.read_opcode` is
+used and existing module behavior is unchanged.
+
+The MMAP compares the byte address represented by the 32-bit Wishbone word address (`bus.adr << 2`)
+with the mode ranges. A request outside every legal mode terminates with `ack` and `err` in the
+`READ-ERROR` state and starts no SPI transfer; it never reads an aliased low address.
+
+For a supported crossing, the controller keeps the actual requested address and request order. It
+remembers the mode of the CS-borne burst: an exact next word in the same mode still follows the
+existing data-only fast path, while a mode change starts a new command with the selected opcode,
+address width and high address bits. Consecutive reads in the low region therefore pay the ordinary
+one-command cost and do not repeat mode setup per word.
+
+If a mode is stateful and requires a switch command (for example EN4B/EX4B), set
+`switch_opcode` on the destination mode. The controller sends that command in its own CS period
+only when the known chip mode differs, tracks the selected mode, and then starts the read command.
+Returning to the low region performs the reverse switch once; cancellation or PHY backpressure does
+not leave the mode bookkeeping half-updated because a started serial sequence is allowed to drain
+before the FSM returns to `IDLE`. The added state is a few mode-index registers and comparators,
+not a table indexed by flash capacity.
 
 ## Bursts {#mmap-burst}
 
