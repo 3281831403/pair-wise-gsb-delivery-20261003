@@ -77,7 +77,12 @@ def _printexpr(ns, node):
                 if s1 and not s2:
                     r2 = "$signed({1'd0, " + r2 + "})"
             r = r1 + " " + node.op + " " + r2
-            s = s1 or s2
+            if node.op in ["<<<", ">>>"]:
+                s = s1
+            elif node.op in ["<", "<=", "==", "!=", ">", ">="]:
+                s = False
+            else:
+                s = s1 or s2
         elif arity == 3:
             assert node.op == "m"
             r2, s2 = _printexpr(ns, node.operands[1])
@@ -96,18 +101,19 @@ def _printexpr(ns, node):
         if isinstance(node.value, Signal) \
           and len(node.value) == 1 \
           and node.start == 0 and node.stop == 1:
-              return _printexpr(ns, node.value)
+              r, _ = _printexpr(ns, node.value)
+              return r, False
 
         if node.start + 1 == node.stop:
             sr = "[" + str(node.start) + "]"
         else:
             sr = "[" + str(node.stop-1) + ":" + str(node.start) + "]"
-        r, s = _printexpr(ns, node.value)
-        return r + sr, s
+        r, _ = _printexpr(ns, node.value)
+        return r + sr, False
     elif isinstance(node, _Part):
         sr = "[" + _printexpr(ns, node.offset)[0] + "+:" + str(node.width) + "]"
-        r, s = _printexpr(ns, node.value)
-        return r + sr, s
+        r, _ = _printexpr(ns, node.value)
+        return r + sr, False
     elif isinstance(node, Cat):
         l = [_printexpr(ns, v)[0] for v in reversed(node.l)]
         return "{" + ", ".join(l) + "}", False

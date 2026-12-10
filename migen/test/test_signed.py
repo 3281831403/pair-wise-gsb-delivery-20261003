@@ -1,6 +1,7 @@
 import unittest
 
 from migen import *
+from migen.fhdl import verilog
 from migen.test.support import SimCase
 
 
@@ -40,3 +41,30 @@ class SignedCase(SimCase, unittest.TestCase):
                                 r, asign, a, op, bsign, b, r0))
                 yield
         self.run_with(gen())
+
+
+class SignedSelectionCase(unittest.TestCase):
+    def test_selections_are_unsigned(self):
+        a = Signal((8, True), name_override="a")
+        b = Signal((4, True), name_override="b")
+        lt = Signal(name_override="lt")
+        ge = Signal(name_override="ge")
+
+        m = Module()
+        m.comb += [
+            lt.eq(a[:4] < b),
+            ge.eq(a.part(0, 4) >= b),
+        ]
+        src = verilog.convert(m, ios={a, b, lt, ge}, name="top").main_source
+        self.assertIn("$signed({1'd0, a[3:0]}) < b", src)
+        self.assertIn("$signed({1'd0, a[1'd0+:4]}) >= b", src)
+
+    def test_single_bit_slice_is_unsigned(self):
+        a = Signal((1, True), name_override="a")
+        b = Signal((1, True), name_override="b")
+        lt = Signal(name_override="lt")
+
+        m = Module()
+        m.comb += lt.eq(a[:] < b)
+        src = verilog.convert(m, ios={a, b, lt}, name="top").main_source
+        self.assertIn("$signed({1'd0, a}) < b", src)
