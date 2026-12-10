@@ -111,6 +111,17 @@ boundaries keep that period whether it is a power of two or not.
 A periodic SYSREF reloads the counter at each edge. Its period must be a multiple of the LMFC
 period, so that each edge reloads the value the counter already has.
 
+The counter also watches the reference. While `synced`, an edge is only accepted when the
+counter stands at the expected reload point (within `window` clocks) and one learned
+reference period has passed since the previous edge, so a late or stray edge cannot steal
+the round. A missing edge never stops the grid: the boundaries keep their period, `missed`
+is flagged and the saturating `missed_count` increments. After `miss_limit` consecutive
+misses `synced` is withdrawn (`lost`) — the grid keeps running, but the data is known to be
+unaligned — until a new edge re-acquires it (`realigned`) within one multiframe period. An
+accepted edge that only nudges the phase of a clean round flags `adjusted`. The event flags
+are sticky until `clear`, and the round-bounding counters saturate at `max_period`, so the
+report stays bounded and reviewable however long the run.
+
 The figure below shows the counter in a JESD204B link: SYSREF sets its phase, and the boundaries
 then pace the start of the ILAS on the TX side.
 

@@ -124,28 +124,127 @@ class LiteJESD204BRXCDC(Module):
 # Local Multiframe Clock ---------------------------------------------------------------------------
 
 class LMFC(Module):
-    def __init__(self, lmfc_cycles, load=0):
+    """Local multiframe (204B) / extended multiblock (204C) clock counter.
+
+    `zero` strobes the time grid, once every `lmfc_cycles` link clocks, and never stops: a
+    missing reference edge never removes a usable period. A rising edge on `jref` (SYSREF)
+    opens a round: while unsynchronized any edge is accepted and reloads the counter with
+    `load`; while synchronized an edge is only accepted when the actual boundary (counter at
+    the expected reload point, within `window` clocks) and the round state (one learned
+    reference period since the previous edge, within twice `window`) agree it belongs to the
+    round, so a late or stray edge cannot steal it. The round length is learned once per
+    acquisition between the first two accepted edges and kept in saturating counters, so
+    waiting longer never grows the logic bounding the round; `max_period` must exceed the
+    reference period.
+
+    An expected edge that does not come raises `missed` and increments the saturating
+    `missed_count`; after `miss_limit` consecutive misses `synced` is withdrawn (`lost`),
+    the grid keeps running, and a later edge re-acquires it (`realigned`) within one
+    multiframe period. An in-round edge that only nudges the phase raises `adjusted`. The
+    event flags are sticky until `clear`, so an established event stays reviewable and the
+    report storage does not grow with the run length. A fully periodic reference with the
+    same load gives the original zero sequence.
+    """
+    def __init__(self, lmfc_cycles, load=0, window=1, miss_limit=4, max_period=2**16):
         load = (lmfc_cycles + load)%lmfc_cycles
         assert load >= 0
+        assert 2*(window + 1) <= lmfc_cycles
+        assert miss_limit >= 1
+        assert max_period > (2*window + 1)
         self.load  = Signal(max=lmfc_cycles, reset=load)
         self.jref  = Signal()
         self.count = Signal(max=lmfc_cycles, reset_less=True)
         self.zero  = Signal(reset_less=True)
 
+        self.clear        = Signal()
+        self.synced       = Signal()
+        self.missed_count = Signal(max=miss_limit + 1)
+        self.missed       = Signal()
+        self.realigned    = Signal()
+        self.adjusted     = Signal()
+        self.lost         = Signal()
+
         # # #
 
         _jref   = Signal(reset_less=True)
         _jref_d = Signal(reset_less=True)
+        edge    = Signal()
+
+        # Round bounding: clocks since the last accepted edge (wait) and the learned
+        # reference period, both saturating at max_period.
+        wait   = Signal(max=max_period + 1)
+        period = Signal(max=max_period + 1)
+
+        # Counter position relative to the expected reload point (load - 1, where a periodic
+        # edge lands), modulo lmfc_cycles.
+        expect    = Signal(max=lmfc_cycles)
+        offset    = Signal(max=2*lmfc_cycles)
+        delta     = Signal(max=lmfc_cycles)
+        in_window = Signal()
+        in_round  = Signal()
+        accepted  = Signal()
+        miss      = Signal()
+        self.comb += [
+            edge.eq(_jref & ~_jref_d),
+            expect.eq(Mux(self.load == 0, lmfc_cycles - 1, self.load - 1)),
+            offset.eq(self.count + (lmfc_cycles - expect)),
+            delta.eq(Mux(offset >= lmfc_cycles, offset - lmfc_cycles, offset)),
+            in_window.eq((delta <= window) | (delta >= (lmfc_cycles - window))),
+            in_round.eq((period == 0) |
+                ((wait + 2*window >= period) & (wait <= (period + 2*window)))),
+            accepted.eq(edge & (~self.synced | (in_window & in_round))),
+            miss.eq(self.synced & (period != 0) & (wait == (period + 2*window + 1))),
+        ]
+
         self.sync += [
             _jref.eq(self.jref),
             _jref_d.eq(_jref),
-            If(_jref & ~_jref_d,
+            If(self.clear,
+                self.missed.eq(0),
+                self.realigned.eq(0),
+                self.adjusted.eq(0),
+                self.lost.eq(0),
+            ),
+            If(accepted,
                 self.count.eq(self.load)
             ).Elif(self.count == (lmfc_cycles - 1),
                 self.count.eq(0)
             ).Else(
                 self.count.eq(self.count + 1)
-            )
+            ),
+            If(accepted,
+                wait.eq(0)
+            ).Elif(miss,
+                wait.eq(wait - period)
+            ).Elif(wait < max_period,
+                wait.eq(wait + 1)
+            ),
+            If(accepted,
+                self.synced.eq(1),
+                self.missed_count.eq(0),
+                If(self.synced,
+                    If(period == 0,
+                        period.eq(wait)
+                    ),
+                    If(self.missed_count != 0,
+                        self.realigned.eq(1)
+                    ).Else(
+                        self.adjusted.eq(1)
+                    )
+                ).Else(
+                    period.eq(0),
+                    self.realigned.eq(1)
+                )
+            ).Elif(miss,
+                self.missed.eq(1),
+                If(self.missed_count == (miss_limit - 1),
+                    self.synced.eq(0),
+                    self.lost.eq(1),
+                    self.missed_count.eq(miss_limit),
+                ).Else(
+                    self.missed_count.eq(self.missed_count + 1),
+                )
+            ),
         ]
         self.comb += self.zero.eq(self.count == 0)
 
