@@ -66,6 +66,7 @@ Standard library changes
 
 .. currentmodule:: amaranth.lib
 
+* Added: :class:`stream.Monitor` for non-intrusive, lossy stream observation.
 * Added: :py:`payload_init=` argument in :class:`amaranth.lib.stream.Signature`.
 * Added: :meth:`enum.EnumView.matches`. (`RFC 71`_)
 * Added: :class:`data.Field`, :class:`data.Layout` and :class:`data.Const` are hashable.

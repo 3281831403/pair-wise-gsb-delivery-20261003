@@ -1,6 +1,8 @@
 from amaranth.hdl import *
-from amaranth.lib import stream, wiring, fifo
+from amaranth.back import rtlil
+from amaranth.lib import stream, wiring, fifo, data
 from amaranth.lib.wiring import In, Out
+from amaranth.sim import Simulator
 
 from .utils import *
 
@@ -138,3 +140,115 @@ class FIFOStreamCompatTestCase(FHDLTestCase):
         self.assertIs(w.payload, queue.w_data)
         self.assertIs(w.valid, queue.w_en)
         self.assertIs(w.ready, queue.w_rdy)
+
+
+class MonitorTestCase(FHDLTestCase):
+    def test_main_path_not_blocked(self):
+        dut = stream.Monitor(8, depth=2)
+        main = []
+        tap = []
+
+        async def testbench(ctx):
+            ctx.set(dut.o_stream.ready, 1)
+            ctx.set(dut.monitor.ready, 0)
+            for value in [1, 2, 3, 4, 5]:
+                ctx.set(dut.i_stream.valid, 1)
+                ctx.set(dut.i_stream.payload, value)
+                await ctx.tick()
+                main.append(ctx.get(dut.o_stream.payload))
+            ctx.set(dut.i_stream.valid, 0)
+
+            self.assertEqual(main, [1, 2, 3, 4, 5])
+            self.assertEqual(ctx.get(dut.captured), 2)
+            self.assertEqual(ctx.get(dut.overflow), 1)
+            self.assertEqual(ctx.get(dut.overflows), 3)
+
+            ctx.set(dut.monitor.ready, 1)
+            for _ in range(3):
+                if ctx.get(dut.monitor.valid):
+                    tap.append(ctx.get(dut.monitor.payload))
+                await ctx.tick()
+            self.assertEqual(tap, [1, 2])
+
+        sim = Simulator(dut)
+        sim.add_clock(Period(MHz=1))
+        sim.add_testbench(testbench)
+        sim.run()
+
+    def test_payload_and_boundaries_preserved(self):
+        layout = data.StructLayout({
+            "data": unsigned(8),
+            "last": 1,
+        })
+        dut = stream.Monitor(layout, depth=2)
+        main = []
+        tap = []
+
+        async def testbench(ctx):
+            ctx.set(dut.o_stream.ready, 1)
+            ctx.set(dut.monitor.ready, 0)
+            words = [(0xaa, 1), (0xaa, 0), (0xaa, 1), (0xbb, 0), (0xbb, 1)]
+            for value, last in words:
+                ctx.set(dut.i_stream.valid, 1)
+                ctx.set(dut.i_stream.payload.data, value)
+                ctx.set(dut.i_stream.payload.last, last)
+                await ctx.tick()
+                main.append((ctx.get(dut.o_stream.payload.data),
+                             ctx.get(dut.o_stream.payload.last)))
+            ctx.set(dut.i_stream.valid, 0)
+
+            self.assertEqual(main, words)
+            self.assertEqual(ctx.get(dut.packets), 3)
+            self.assertEqual(ctx.get(dut.overflow), 1)
+
+            ctx.set(dut.monitor.ready, 1)
+            for index in range(3):
+                if ctx.get(dut.monitor.valid):
+                    tap.append((ctx.get(dut.monitor.payload.data),
+                                ctx.get(dut.monitor.payload.last),
+                                ctx.get(dut.monitor.index)))
+                await ctx.tick()
+            self.assertEqual(tap, [
+                (0xaa, 1, 0),
+                (0xaa, 0, 1),
+            ])
+
+        sim = Simulator(dut)
+        sim.add_clock(Period(MHz=1))
+        sim.add_testbench(testbench)
+        sim.run()
+
+    def test_disable_keeps_stored_samples(self):
+        dut = stream.Monitor(8, depth=2)
+        tap = []
+
+        async def testbench(ctx):
+            ctx.set(dut.o_stream.ready, 1)
+            ctx.set(dut.monitor.ready, 0)
+            for value in [1, 2, 3]:
+                ctx.set(dut.i_stream.valid, 1)
+                ctx.set(dut.i_stream.payload, value)
+                await ctx.tick()
+            ctx.set(dut.enable, 0)
+            ctx.set(dut.i_stream.payload, 4)
+            await ctx.tick()
+            ctx.set(dut.i_stream.valid, 0)
+
+            self.assertEqual(ctx.get(dut.captured), 2)
+
+            ctx.set(dut.monitor.ready, 1)
+            for _ in range(3):
+                if ctx.get(dut.monitor.valid):
+                    tap.append(ctx.get(dut.monitor.payload))
+                await ctx.tick()
+            self.assertEqual(tap, [1, 2])
+
+        sim = Simulator(dut)
+        sim.add_clock(Period(MHz=1))
+        sim.add_testbench(testbench)
+        sim.run()
+
+    def test_conversion_widths(self):
+        for width, depth in [(8, 0), (8, 2), (32, 3), (256, 2)]:
+            dut = stream.Monitor(width, depth=depth)
+            rtlil.convert(dut)

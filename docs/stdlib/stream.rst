@@ -414,3 +414,5 @@ Components that communicate using streams must not only use a :class:`stream.Int
 .. autoclass:: Signature
 
 .. autoclass:: Interface
+
+.. autoclass:: Monitor
