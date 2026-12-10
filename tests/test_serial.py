@@ -416,6 +416,116 @@ class AsyncSerialTXTestCase(TestCase):
         with sim.write_vcd(vcd_file="test.vcd"):
             sim.run()
 
+    def test_dynamic_divisor_keeps_started_frame_rate(self):
+        old_divisor = 8
+        new_divisor = 5
+        dut = AsyncSerialTX(divisor=old_divisor, divisor_bits=8)
+        expected_bits = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]
+
+        async def testbench(ctx):
+            ctx.set(dut.divisor, old_divisor)
+            ctx.set(dut.data, 0x55)
+            ctx.set(dut.ack, 1)
+            edges = []
+            previous = ctx.get(dut.o)
+
+            for cycle in range(180):
+                if cycle == 20:
+                    ctx.set(dut.divisor, new_divisor)
+                await ctx.tick()
+                if cycle == 0:
+                    ctx.set(dut.ack, 0)
+
+                current = ctx.get(dut.o)
+                if current != previous:
+                    edges.append((cycle + 1, previous, current))
+                    previous = current
+
+            self.assertEqual([edge[2] for edge in edges], expected_bits)
+            self.assertEqual(
+                [edge[0] - earlier[0] for earlier, edge in zip(edges, edges[1:])],
+                [old_divisor] * (len(expected_bits) - 1),
+            )
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        sim.run()
+
+    def test_dynamic_divisor_preserves_switch_boundary(self):
+        old_divisor = 8
+        new_divisor = 5
+        dut = AsyncSerialTX(divisor=old_divisor, divisor_bits=8)
+
+        async def testbench(ctx):
+            ctx.set(dut.divisor, old_divisor)
+            ctx.set(dut.data, 0x00)
+            ctx.set(dut.ack, 1)
+            edges = []
+            previous = ctx.get(dut.o)
+
+            for cycle in range(220):
+                if cycle == 30:
+                    ctx.set(dut.divisor, new_divisor)
+                await ctx.tick()
+
+                current = ctx.get(dut.o)
+                if current != previous:
+                    edges.append((cycle + 1, previous, current))
+                    previous = current
+
+            gaps = [edge[0] - earlier[0] for earlier, edge in zip(edges, edges[1:])]
+            self.assertEqual(
+                [edge[2] for edge in edges[:7]],
+                [0, 1, 0, 1, 0, 1, 0],
+            )
+            self.assertEqual(
+                gaps[:4],
+                [9 * old_divisor, old_divisor + 1, 9 * new_divisor, new_divisor + 1],
+            )
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        sim.run()
+
+    def test_config_change_after_idle_uses_next_frame_rate(self):
+        old_divisor = 8
+        new_divisor = 5
+        dut = AsyncSerialTX(divisor=old_divisor, divisor_bits=8)
+        expected_bits = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]
+
+        async def testbench(ctx):
+            ctx.set(dut.divisor, old_divisor)
+            ctx.set(dut.data, 0x55)
+            ctx.set(dut.ack, 1)
+            edges = []
+            previous = ctx.get(dut.o)
+
+            for cycle in range(220):
+                if cycle == 100:
+                    ctx.set(dut.divisor, new_divisor)
+                if cycle == 120:
+                    ctx.set(dut.ack, 1)
+                await ctx.tick()
+                if cycle in (0, 120):
+                    ctx.set(dut.ack, 0)
+
+                current = ctx.get(dut.o)
+                if current != previous:
+                    edges.append((cycle + 1, previous, current))
+                    previous = current
+
+            gaps = [edge[0] - earlier[0] for earlier, edge in zip(edges, edges[1:])]
+            self.assertEqual([edge[2] for edge in edges], expected_bits * 2)
+            self.assertEqual(gaps[:len(expected_bits) - 1], [old_divisor] * 9)
+            self.assertEqual(gaps[-len(expected_bits) + 1:], [new_divisor] * 9)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        sim.run()
+
 
 class AsyncSerialSignatureTestCase(TestCase):
     def test_simple(self):
@@ -568,3 +678,35 @@ class AsyncSerialTestCase(TestCase):
         sim.add_testbench(testbench)
         with sim.write_vcd(vcd_file="test.vcd"):
             sim.run()
+
+    def test_dynamic_divisor_switch_identical_loopback(self):
+        m = Module()
+        m.submodules.dut = dut = AsyncSerial(divisor=8, divisor_bits=8, data_bits=8)
+
+        m.d.comb += dut.rx.i.eq(dut.tx.o)
+
+        async def testbench(ctx):
+            ctx.set(dut.divisor, 8)
+            ctx.set(dut.tx.data, 0x00)
+            ctx.set(dut.tx.ack, 1)
+            ctx.set(dut.rx.ack, 1)
+            received = []
+
+            for cycle in range(320):
+                if cycle == 30:
+                    ctx.set(dut.divisor, 5)
+                await ctx.tick()
+
+                if ctx.get(dut.rx.rdy):
+                    self.assertEqual(ctx.get(dut.rx.err.overflow), 0)
+                    self.assertEqual(ctx.get(dut.rx.err.frame), 0)
+                    self.assertEqual(ctx.get(dut.rx.err.parity), 0)
+                    received.append(ctx.get(dut.rx.data))
+
+            self.assertGreaterEqual(len(received), 3)
+            self.assertEqual(received, [0] * len(received))
+
+        sim = Simulator(m)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        sim.run()

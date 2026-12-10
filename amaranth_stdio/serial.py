@@ -180,6 +180,7 @@ class AsyncSerialRX(wiring.Component):
         m = Module()
 
         timer = Signal.like(self.divisor)
+        frame_divisor = Signal.like(self.divisor)
         shreg = Signal(_FrameLayout(len(self.data), self.signature.parity))
         bitno = Signal(range(len(shreg.as_value())))
 
@@ -191,6 +192,7 @@ class AsyncSerialRX(wiring.Component):
                 with m.If(~self.i):
                     m.d.sync += [
                         bitno.eq(len(shreg.as_value()) - 1),
+                        frame_divisor.eq(self.divisor),
                         timer.eq(self.divisor >> 1),
                     ]
                     m.next = "BUSY"
@@ -202,7 +204,7 @@ class AsyncSerialRX(wiring.Component):
                     m.d.sync += [
                         shreg.eq(Cat(shreg.as_value()[1:], self.i)),
                         bitno.eq(bitno - 1),
-                        timer.eq(self.divisor - 1),
+                        timer.eq(frame_divisor - 1),
                     ]
                     with m.If(bitno == 0):
                         m.next = "DONE"
@@ -354,6 +356,8 @@ class AsyncSerialTX(wiring.Component):
         m = Module()
 
         timer = Signal.like(self.divisor)
+        frame_divisor = Signal.like(self.divisor)
+        boundary_wait = Signal()
         shreg = Signal(_FrameLayout(len(self.data), self.signature.parity))
         bitno = Signal(range(len(shreg.as_value())))
 
@@ -363,6 +367,7 @@ class AsyncSerialTX(wiring.Component):
         with m.FSM():
             with m.State("IDLE"):
                 m.d.comb += self.rdy.eq(1)
+                m.d.sync += boundary_wait.eq(0)
                 with m.If(self.ack):
                     m.d.sync += [
                         shreg.start .eq(0),
@@ -370,20 +375,34 @@ class AsyncSerialTX(wiring.Component):
                         shreg.parity.eq(self.signature.parity._compute_bit(self.data)),
                         shreg.stop  .eq(1),
                         bitno.eq(len(shreg.as_value()) - 1),
-                        timer.eq(self.divisor - 1),
                     ]
+                    with m.If(boundary_wait):
+                        m.d.sync += timer.eq(frame_divisor - 1)
+                    with m.Else():
+                        m.d.sync += [
+                            frame_divisor.eq(self.divisor),
+                            timer.eq(self.divisor - 1),
+                        ]
                     m.next = "BUSY"
 
             with m.State("BUSY"):
                 with m.If(timer != 0):
                     m.d.sync += timer.eq(timer - 1)
                 with m.Else():
+                    first_bit = bitno == (len(shreg.as_value()) - 1)
                     m.d.sync += [
                         Cat(self.o, shreg).eq(shreg),
                         bitno.eq(bitno - 1),
-                        timer.eq(self.divisor - 1),
                     ]
+                    with m.If(first_bit):
+                        m.d.sync += [
+                            frame_divisor.eq(self.divisor),
+                            timer.eq(self.divisor - 1),
+                        ]
+                    with m.Else():
+                        m.d.sync += timer.eq(frame_divisor - 1)
                     with m.If(bitno == 0):
+                        m.d.sync += boundary_wait.eq(1)
                         m.next = "IDLE"
 
         return m
