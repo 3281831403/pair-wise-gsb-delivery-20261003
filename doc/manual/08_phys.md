@@ -431,6 +431,18 @@ asynchronous FIFO. It returns the burst at the fixed read latency. A read whose 
 FIFO at that cycle sets an error register, which stays set until software writes 1 to it
 (`_read_error`).
 
+The byte lanes also keep a read observation. `_read_status` holds the last normal read word and
+`_read_count` counts the normal read words, independently of their data. A response selected by
+the request-derived read valid setting (bit 27 of `_settings`, a mode/status response) is kept in
+`_read_mode`, apart from the normal data, and counted by `_read_mode_count`. A read that produces
+no payload is counted by `_read_none_count`. `_read_kind` gives the kind of the last response
+(0 no payload, 1 normal payload, 2 mode/status). The status paths cross to `sys` with a two-stage
+synchronizer, so reading them takes at most two system cycles and does not stall the AFI path.
+With `with_trace`, a 16-entry window stores the raw FIFO behavior and classifies each entry as
+mode, payload or no payload; `_trace_overflow` reports a trigger lost while the window was busy
+or complete. The trace is read at the index in `_settings`, and reading it does not cost AFI
+beats.
+
 With `on_the_fly`, the PHY sets A12 on the column commands, which selects a burst of 8 when the
 mode register leaves the burst length to the command.
 

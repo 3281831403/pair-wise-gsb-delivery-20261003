@@ -49,6 +49,7 @@ class CycloneVDDRPHY(LiteXModule):
         max_write_latency = 7,
         oct               = None,
         io_backend        = CycloneVDDR3Lane,
+        with_trace        = False,
         ip_name           = None,
         lane_name         = None,
         mem_clk_freq      = None,
@@ -392,10 +393,13 @@ class CycloneVDDRPHY(LiteXModule):
             io_mem_dqs_n                = pads.dqs_n,
             o_mem_odt                   = pads.odt,
         )
-        self.io_backend = io_backend(
+        lane_kwargs = dict(
             ip_name          = ip_name,
             lane_name        = lane_name,
             mem_clk_freq     = mem_clk_freq,
             default_settings = default_settings,
             **io_ports,
         )
+        if with_trace:
+            lane_kwargs["with_trace"] = True
+        self.io_backend = io_backend(**lane_kwargs)

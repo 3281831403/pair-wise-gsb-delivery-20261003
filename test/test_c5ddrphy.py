@@ -367,6 +367,27 @@ class TestCycloneVDDRPHY(unittest.TestCase):
         names = {s.name_override for s in list_targets(phy.get_fragment())}
         self.assertIn("ddr3_lane_captured_valid", names)
 
+    def test_read_observation(self):
+        # Normal reads, mode responses and missing payloads have separate observations, and the
+        # trace keeps the existing settings bits/capacity.
+        phy  = CycloneVDDRPHY(get_pads(), cl=6, cwl=5, sys_clk_freq=75e6,
+            with_trace=True, **LANE_ARGS)
+        lane = phy.io_backend
+        self.assertEqual(lane._read_status.size,       32)
+        self.assertEqual(lane._read_count.size,        16)
+        self.assertEqual(lane._read_mode.size,         32)
+        self.assertEqual(lane._read_mode_count.size,   16)
+        self.assertEqual(lane._read_none_count.size,   16)
+        self.assertEqual(lane._read_kind.size,          2)
+        self.assertEqual(lane._trace_flags.size,        8)
+        self.assertEqual(lane._trace_overflow.size,     1)
+        self.assertEqual(lane._settings.fields.req_valid.offset,     27)
+        self.assertEqual(lane._settings.fields.req_valid.size,        1)
+        self.assertEqual(lane._settings.fields.capture_delay.offset, 16)
+        self.assertEqual(lane._settings.fields.capture_delay.size,    5)
+        self.assertEqual(lane._settings.fields.trace_index.offset,   21)
+        self.assertEqual(lane._settings.fields.trace_index.size,      4)
+
     def test_board_arguments_required(self):
         for name in ("sys_clk_freq", "ip_name", "lane_name", "default_settings"):
             with self.subTest(name=name):

@@ -84,7 +84,8 @@ class CycloneVDDR3Lane(LiteXModule):
                 ("trace_index",   21, 4, "Trace entry read back."),
                 ("trace_wr",      25, 1, "Trigger the trace on a write command."),
                 ("gate_extend",   26, 1, "Extend the shared read gate by one AFI cycle."),
-                ("req_valid",     27, 1, "Derive the read valid from the request only."),
+                ("req_valid",     27, 1, "Derive the read valid from the request only "
+                                        "(mode/status response)."),
                 ("mask_bypass",   28, 1, "Bypass the masking of the padding slots."),
                 ("dqs_invert",    29, 1, "Invert the DQS slot shift."),
                 ("oct_disable",   30, 1, "Disable the dynamic OCT."),
@@ -106,14 +107,30 @@ class CycloneVDDR3Lane(LiteXModule):
             CSRField("lane_msb", offset=29, size=1,  description="Lane index [2] (target 3)."),
             CSRField("toggle",   offset=30, size=1,  description="Command toggle."),
         ])
-        self._read_status = CSRStatus(32, description="Last captured four-byte AFI read word.")
-        self._read_count  = CSRStatus(16, description="Number of captured AFI read words.")
+        self._read_status = CSRStatus(32,
+            description="Last captured normal read word (lane 0). Mode responses and missing "
+                        "payloads leave it unchanged.")
+        self._read_count  = CSRStatus(16,
+            description="Number of captured normal read words (independent of their data).")
+        self._read_mode   = CSRStatus(32,
+            description="Last captured mode response (lane 0), kept apart from normal read data.")
+        self._read_mode_count = CSRStatus(16,
+            description="Number of captured mode responses.")
+        self._read_none_count = CSRStatus(16,
+            description="Number of read requests that produced no payload.")
+        self._read_kind = CSRStatus(2,
+            description="Kind of the last captured response: 0 no payload, 1 normal payload, "
+                        "2 mode/status.")
         if with_trace:
             self._trace_arm       = CSR()
             self._trace_word      = CSRStatus(32,
                 description="Raw FIFO data at the selected trace cycle.")
-            self._trace_flags     = CSRStatus(5,
-                description="Request, gate, raw valid, capture, trace complete.")
+            self._trace_flags     = CSRStatus(8,
+                description="Request, gate, raw valid, capture, mode, payload, no payload, "
+                            "trace complete.")
+            self._trace_overflow  = CSRStatus(1,
+                description="A trigger was lost because the trace window was busy or complete "
+                            "(sticky until the trace is armed again).")
             self._trace_afi_write = CSRStatus(32,
                 description="Write payload entering the lane.")
             self._trace_pad_write = CSRStatus(32,
@@ -633,6 +650,11 @@ class CycloneVDDR3Lane(LiteXModule):
         # raw valid output can remain asserted between reads.
         self.capture_delay = ClockDomainsRenamer("afi")(TappedDelayLine(read_request, ntaps=31))
         capture = Array([read_request, *self.capture_delay.taps])[settings[16:21]]
+        # The request-derived valid setting describes the request, not the cycle in which the LFIFO
+        # happens to return its data. Delay it with the request so that a change of the setting
+        # cannot reclassify a response that is already in flight.
+        self.mode_delay = ClockDomainsRenamer("afi")(TappedDelayLine(settings[27], ntaps=31))
+        request_mode = Array([settings[27], *self.mode_delay.taps])[settings[16:21]]
         # The controller-facing valid is derived from the request, while the hard LFIFO schedules
         # the pad FIFO reads independently. Cross the full-rate to half-rate boundary before
         # reducing the per-lane valid bits. Keep the data and its qualifier in lockstep.
@@ -646,21 +668,68 @@ class CycloneVDDR3Lane(LiteXModule):
         captured_request      = Signal()
         captured_request_mode = Signal()
         last_read             = Signal(32)
+        last_mode             = Signal(32)
         read_count            = Signal(16)
-        capture_valid = captured_request & (
-            captured_request_mode | (captured_valid == (1 << lanes) - 1))
+        mode_count            = Signal(16)
+        none_count            = Signal(16)
+        read_kind             = Signal(2)
+        captured_full         = Signal()
+        captured_payload      = Signal()
+        captured_mode         = Signal()
+        captured_none         = Signal()
+        capture_valid         = Signal()
+        self.comb += [
+            captured_full.eq(captured_valid == (1 << lanes) - 1),
+            captured_payload.eq(captured_request & ~captured_request_mode &  captured_full),
+            captured_mode.eq(   captured_request &  captured_request_mode),
+            captured_none.eq(   captured_request & ~captured_request_mode & ~captured_full),
+            # A mode response completes like a request-derived read, but it is a status and must
+            # not be counted or published as normal data.
+            capture_valid.eq(captured_payload | captured_mode),
+        ]
         self.sync.afi += [
             captured_data.eq(read_data),
             captured_lane0.eq(read_words[0]),
             captured_valid.eq(lane_valid),
             captured_request.eq(capture),
-            captured_request_mode.eq(settings[27]),
+            captured_request_mode.eq(request_mode),
             ports["o_afi_rdata"].eq(captured_data),
             ports["o_afi_rdata_valid"].eq(Replicate(capture_valid, 2)),
-            If(capture_valid,
+            If(captured_payload,
                 last_read.eq(captured_lane0),
                 read_count.eq(read_count + 1),
+                read_kind.eq(1),
             ),
+            If(captured_mode,
+                last_mode.eq(captured_lane0),
+                mode_count.eq(mode_count + 1),
+                read_kind.eq(2),
+            ),
+            If(captured_none,
+                none_count.eq(none_count + 1),
+                read_kind.eq(0),
+            ),
+        ]
+        # Expose the lane's read observations for simulation and debug.
+        self.read_words    = read_words
+        self.lane_valid    = lane_valid
+        self.read_request  = read_request
+        self.last_read     = last_read
+        self.last_mode     = last_mode
+        self.read_count    = read_count
+        self.mode_count    = mode_count
+        self.none_count    = none_count
+        self.read_kind     = read_kind
+        self.captured_payload = captured_payload
+        self.captured_mode    = captured_mode
+        self.captured_none    = captured_none
+        self.read_mode_cdc = BusSynchronizer(66, "afi", "sys")
+        self.comb += [
+            self.read_mode_cdc.i.eq(Cat(last_mode, mode_count, none_count, read_kind)),
+            self._read_mode.status.eq(      self.read_mode_cdc.o[ 0:32]),
+            self._read_mode_count.status.eq(self.read_mode_cdc.o[32:48]),
+            self._read_none_count.status.eq(self.read_mode_cdc.o[48:64]),
+            self._read_kind.status.eq(      self.read_mode_cdc.o[64:66]),
         ]
         if not with_trace:
             self.read_status_cdc = BusSynchronizer(48, "afi", "sys")
@@ -678,7 +747,7 @@ class CycloneVDDR3Lane(LiteXModule):
         self.comb += self.trace_arm_cdc.i.eq(self._trace_arm.wr_stb)
         self.trace_fsm = trace_fsm = ClockDomainsRenamer("afi")(FSM(reset_state="IDLE"))
         trace_index = Signal(4)
-        trace       = Memory(146, 16)
+        trace       = Memory(149, 16)
         trace_write = trace.get_port(write_capable=True, clock_domain="afi")
         trace_read  = trace.get_port(clock_domain="afi")
         self.specials += trace, trace_write, trace_read
@@ -694,14 +763,39 @@ class CycloneVDDR3Lane(LiteXModule):
               for name in ("cs_n", "ras_n", "cas_n", "we_n", "cke", "odt", "ba")),
             active_addr)
         write_data, data, write_oe, oe, dqs, mask = trace_lane
+        # Classify at the same boundary as the trace sample. The registered classification used
+        # for the read status is one cycle behind the raw capture and would mislabel the entry.
+        trace_mode    = Signal()
+        trace_payload = Signal()
+        trace_none    = Signal()
+        self.comb += [
+            trace_mode.eq(   capture &  request_mode),
+            trace_payload.eq(capture & ~request_mode &  read_valid),
+            trace_none.eq(   capture & ~request_mode & ~read_valid),
+        ]
         trace_sample = Cat(read_words[0], read_request, read_gate, read_valid, capture,
+                           trace_mode, trace_payload, trace_none,
                            write_data, data, write_command, write_oe, oe, dqs, mask,
                            ports["o_afi_rdata_valid"], command)
         trigger = Mux(settings[31], activate_command != 0,
             Mux(settings[25], write_command != 0, read_request))
+        # A high level can span the two AFI beats of a burst; count a lost trigger only on a new
+        # edge while the trace window is already capturing or complete.
+        trigger_d     = Signal()
+        trigger_new   = Signal()
+        trace_overflow = Signal()
         self.comb += [
             trace_write.dat_w.eq(trace_sample),
             trace_read.adr.eq(settings[21:25]),
+            trigger_new.eq(trigger & ~trigger_d),
+        ]
+        self.sync.afi += [
+            trigger_d.eq(trigger),
+            If(self.trace_arm_cdc.o,
+                trace_overflow.eq(0),
+            ).Elif(trigger_new & ~trace_fsm.ongoing("IDLE") & ~trace_fsm.ongoing("ARMED"),
+                trace_overflow.eq(1),
+            ),
         ]
         trace_fsm.act("IDLE",
             If(self.trace_arm_cdc.o,
@@ -730,22 +824,25 @@ class CycloneVDDR3Lane(LiteXModule):
             )
         )
         trace_entry = trace_read.dat_r
+        self.trace_overflow = trace_overflow
 
-        self.read_status_cdc = BusSynchronizer(195, "afi", "sys")
+        self.read_status_cdc = BusSynchronizer(199, "afi", "sys")
         self.comb += [
             self.read_status_cdc.i.eq(Cat(
                 last_read,
                 read_count,
-                trace_entry[:36],
+                trace_entry[:39],
                 trace_fsm.ongoing("DONE"),
-                trace_entry[36:],
+                trace_overflow,
+                trace_entry[39:],
             )),
             self._read_status.status.eq(    self.read_status_cdc.o[  0: 32]),
             self._read_count.status.eq(     self.read_status_cdc.o[ 32: 48]),
             self._trace_word.status.eq(     self.read_status_cdc.o[ 48: 80]),
-            self._trace_flags.status.eq(    self.read_status_cdc.o[ 80: 85]),
-            self._trace_afi_write.status.eq(self.read_status_cdc.o[ 85:117]),
-            self._trace_pad_write.status.eq(self.read_status_cdc.o[117:149]),
-            self._trace_io_flags.status.eq( self.read_status_cdc.o[149:163]),
-            self._trace_command.status.eq(  self.read_status_cdc.o[163:195]),
+            self._trace_flags.status.eq(    self.read_status_cdc.o[ 80: 88]),
+            self._trace_overflow.status.eq( self.read_status_cdc.o[ 88: 89]),
+            self._trace_afi_write.status.eq(self.read_status_cdc.o[ 89:121]),
+            self._trace_pad_write.status.eq(self.read_status_cdc.o[121:153]),
+            self._trace_io_flags.status.eq( self.read_status_cdc.o[153:167]),
+            self._trace_command.status.eq(  self.read_status_cdc.o[167:199]),
         ]
