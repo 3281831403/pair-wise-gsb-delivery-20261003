@@ -9,3 +9,25 @@ from .test_helpers import (
 from .test_masters import TestMasterCL
 from .test_sinks import TestSinkCL
 from .test_srcs import TestSrcCL
+
+# Timing observation is useful from both the test harness and RTL.
+from pymtl3.stdlib.monitors.wait_monitor import (
+    END_ABORT,
+    END_NORMAL,
+    END_SATURATED,
+    END_TIMEOUT,
+    LatencyCounter,
+    LatencyMonitor,
+    PauseWaitMonitor,
+    SampleWaitMonitor,
+    SessionMonitor,
+    StallMonitor,
+    TransactionTimer,
+    TransactionWaitMonitor,
+    WaitCycleMonitor,
+    WaitMonitor,
+    WaitObserver,
+    WaitTimeCounter,
+    WaitTimeMonitor,
+    WaitTimer,
+)
