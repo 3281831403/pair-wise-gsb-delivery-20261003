@@ -5,6 +5,48 @@ Element-internal unknowns of higher order finite elements can be eliminated from
 
 To enable this option, set the `eliminate_internal` flag for the bilinear-form. This assembles the global Schur-complement system, and stores harmonic extensions, and internal inverses.
 
+Automatic complete solution
+---------------------------
+
+The high-level ``condensed_solve`` helper performs the RHS transformation,
+solves only the external Schur-complement DOFs, and reconstructs all
+element-interior coefficients.  It returns a regular ``GridFunction`` that can
+be evaluated, plotted, or written to VTK in the usual way::
+
+    from ngsolve import H1, Mesh, BilinearForm, LinearForm, SymbolicBFI, SymbolicLFI
+    from ngsolve import grad, x, y, sin, pi, condensed_solve
+    from netgen.geom2d import unit_square
+
+    mesh = Mesh(unit_square.GenerateMesh(maxh=0.2))
+    fes = H1(mesh, order=8, dirichlet="bottom|right|top|left")
+    u, v = fes.TnT()
+
+    a = BilinearForm(fes, symmetric=True, condense=True)
+    a += SymbolicBFI(grad(u) * grad(v))
+    f = LinearForm(fes)
+    f += SymbolicLFI(sin(pi*x) * sin(pi*y) * v)
+    a.Assemble()
+    f.Assemble()
+
+    gfu = condensed_solve(a, f, dirichlet=0.0)
+
+For several loads on the same condensed operator, use ``CondensedSolver``.
+The Schur factorization is reused, while each call gets fresh RHS and
+Dirichlet work vectors; call ``close`` (or use a context manager) to release
+the cached factorization::
+
+    from ngsolve import CondensedSolver
+
+    with CondensedSolver(a) as solver:
+        u1 = solver.solve(f1)
+        u2 = solver.solve(f2)
+
+The condensed matrix remains the active global solve.  The helper does not
+assemble or retain a second full global matrix for reconstruction.
+
+Manual factorization
+--------------------
+
 The user is responsible to transform the right-hand side and the solution vector. An example is as follows:
 
 .. code-block:: python

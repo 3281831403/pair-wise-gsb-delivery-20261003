@@ -94,6 +94,12 @@ from . import solvers
 from . import preconditioners
 from . import timestepping
 from .solve_implementation import Solve
+from .condensation import (
+    CondensedSolver,
+    condensed_solve,
+    solve_condensed,
+    static_condensation_solve,
+)
 
 try:
     from netgen.occ import unit_square, unit_cube
