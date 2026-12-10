@@ -1,0 +1,42 @@
+addrmap partial_write_receipt {
+    default regwidth = 32;
+
+    reg lock_reg {
+        field {
+            sw = rw;
+            hw = na;
+        } group_enable[0:0] = 0;
+    } lock;
+
+    reg data_reg {
+        field {
+            sw = rw;
+            hw = na;
+        } protected_low[3:0] = 4'hA;
+
+        field {
+            sw = rw;
+            hw = na;
+        } open_low[7:4] = 4'h5;
+
+        field {
+            sw = rw;
+            hw = na;
+        } protected_high[11:8] = 4'hB;
+
+        field {
+            sw = rw;
+            hw = na;
+        } open_high[15:12] = 4'h6;
+    } data;
+
+    data.protected_low->swwe = lock.group_enable;
+    data.protected_high->swwe = lock.group_enable;
+
+    reg open_only_reg {
+        field {
+            sw = rw;
+            hw = na;
+        } plain_byte[7:0] = 8'h12;
+    } open_only;
+};

@@ -183,6 +183,13 @@ module {{ds.module_name}}
 
     {{field_logic.get_implementation()|indent}}
 
+{% if write_receipt.has_records %}
+    //--------------------------------------------------------------------------
+    // Per-field write receipts
+    //--------------------------------------------------------------------------
+    {{write_receipt.get_implementation()|indent}}
+{% endif %}
+
 {%- if ds.has_paritycheck %}
 
     //--------------------------------------------------------------------------

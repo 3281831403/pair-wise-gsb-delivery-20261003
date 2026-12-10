@@ -20,6 +20,7 @@ from .write_buffering import WriteBuffering
 from .read_buffering import ReadBuffering
 from .external_acks import ExternalWriteAckGenerator, ExternalReadAckGenerator
 from .parity import ParityErrorReduceGenerator
+from .write_receipt import WriteReceipt
 from .sv_int import SVInt
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ class RegblockExporter:
     address_decode: AddressDecode
     field_logic: FieldLogic
     readback: Readback
+    write_receipt: WriteReceipt
     write_buffering: WriteBuffering
     read_buffering: ReadBuffering
     dereferencer: Dereferencer
@@ -127,7 +129,13 @@ class RegblockExporter:
             If overriden to True: If an illegal access is performed to a read-only or write-only
             register, the CPUIF response signal shows an error. For example: APB.PSLVERR = 1'b1,
             AXI4LITE.*RESP = 2'b10.
+        write_receipt_ports: bool
+            If True, expose per-controlled-field write receipt records as module output ports.
+            The receipt logic is generated whenever swwe/swwel-controlled fields are present;
+            this option only promotes those observation records to the module interface.
         """
+        write_receipt_ports = kwargs.pop("write_receipt_ports", False)
+
         # If it is the root node, skip to top addrmap
         if isinstance(node, RootNode):
             top_node = node.top
@@ -161,6 +169,7 @@ class RegblockExporter:
         ext_write_acks = ExternalWriteAckGenerator(self)
         ext_read_acks = ExternalReadAckGenerator(self)
         parity = ParityErrorReduceGenerator(self)
+        self.write_receipt = WriteReceipt(self, ports=write_receipt_ports)
 
         # Validate that there are no unsupported constructs
         DesignValidator(self).do_validate()
@@ -182,6 +191,7 @@ class RegblockExporter:
             "ext_write_acks": ext_write_acks,
             "ext_read_acks": ext_read_acks,
             "parity": parity,
+            "write_receipt": self.write_receipt,
             "get_always_ff_event": self.dereferencer.get_always_ff_event,
             "ds": self.ds,
             "kwf": kwf,
@@ -239,6 +249,9 @@ class RegblockExporter:
 
         if self.hwif.has_input_struct or self.hwif.has_output_struct:
             groups.append(self.hwif.port_declaration)
+
+        if self.write_receipt.has_records and self.write_receipt.ports:
+            groups.append(self.write_receipt.get_port_declaration())
 
         return ",\n\n".join(groups)
 
