@@ -200,6 +200,11 @@ _output/tests/plain_cli.stdin.html: tests/plain_cli.rst | _output/tests/
 	echo "Check nat." | $(PYTHON) -m "alectryon" --no-header --copy-assets none --frontend coq --backend webpage - > $@
 tests_targets += _output/tests/plain_cli.stdin.html
 
+# Coq+reST → HTML
+_output/tests/quota_reads.html: tests/quota_reads.v
+	$(alectryon) --coq-driver sertop $<
+tests_targets += _output/tests/quota_reads.html
+
 # IO → HTML
 _output/tests/recording.v.html: tests/recording.v.io.json
 	$(alectryon) $< --no-header
