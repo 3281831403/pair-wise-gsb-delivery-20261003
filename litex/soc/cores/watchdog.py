@@ -24,6 +24,9 @@ class Watchdog(LiteXModule):
     software must then feed or disable it in time. The BIOS does neither: the timeout has to cover
     the BIOS boot (memtest, serial/network boot, time at the console) and the firmware startup,
     or the SoC resets in a loop.
+
+    A feed reloads the countdown while it is still running. Once expired, a later feed cannot hide
+    the timeout or cancel the reset; disabling and re-enabling starts a new countdown.
     """
 
     def __init__(self, width=32, crg_rst=None, reset_delay=0, halted=None, initial_cycles=0):
@@ -67,20 +70,35 @@ class Watchdog(LiteXModule):
         self.ev.wdt  = EventSourceProcess(edge="rising")
         self.ev.finalize()
 
+        control_enable = self._control.storage[8]
+        enable_d       = Signal()
+        rearm          = control_enable & ~enable_d & (remaining.status == 0)
         self.sync += [
+            enable_d.eq(control_enable),
             If(self.feed, 
+                remaining.status.eq(cycles.storage)
+            ).Elif(rearm,
+                # Re-arm instead of re-using a timeout left over from a previous enable.
                 remaining.status.eq(cycles.storage)
             ).Elif(self.enable,
                 If(remaining.status != 0,
                     remaining.status.eq(remaining.status - 1)
-                ),
-                self.execute.eq(remaining.status == 0),
-            )
+                )
+            ),
+            If(~self.enable,
+                self.execute.eq(0),
+            ).Elif(~self.feed,
+                If(rearm,
+                    self.execute.eq(0),
+                ).Else(
+                    self.execute.eq(remaining.status == 0),
+                )
+            ),
         ]
 
-        self.comb += If(self.enable, self.ev.wdt.trigger.eq(self.execute))
+        self.comb += self.ev.wdt.trigger.eq(self.enable & self.execute)
 
         if isinstance(crg_rst, Signal):
             self.reset_timer = WaitTimer(reset_delay)
             self.comb += self.reset_timer.wait.eq(self.enable & self.execute & self.reset_mode)
-            self.comb += If(self.reset_timer.done, crg_rst.eq(1))
+            self.comb += crg_rst.eq(self.reset_timer.wait & self.reset_timer.done)

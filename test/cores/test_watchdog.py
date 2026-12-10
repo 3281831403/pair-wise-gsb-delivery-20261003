@@ -95,6 +95,85 @@ class TestWatchdog(unittest.TestCase):
                 yield
         run_simulation(dut, gen())
 
+    def test_feed_on_last_tick_does_not_expire(self):
+        crg_rst = Signal()
+        dut = Watchdog(width=16, crg_rst=crg_rst, reset_delay=0)
+        cycles_val = 12
+
+        def gen():
+            yield from dut._cycles.write(cycles_val)
+            yield from dut._control.write(ENABLE | RESET | FEED)
+
+            # Wait for the last count and feed it before execute can assert.
+            timeout = 0
+            while (yield dut._remaining.status) != 1:
+                timeout += 1
+                self.assertLess(timeout, cycles_val + 32, "countdown did not reach 1")
+                yield
+            yield from dut._control.write(ENABLE | RESET | FEED)
+
+            for _ in range(cycles_val):
+                self.assertEqual((yield dut.execute), 0)
+                self.assertEqual((yield dut.ev.wdt.pending), 0)
+                self.assertEqual((yield crg_rst), 0)
+                yield
+        run_simulation(dut, gen())
+
+    def test_late_feed_does_not_cancel_timeout(self):
+        crg_rst = Signal()
+        dut = Watchdog(width=16, crg_rst=crg_rst, reset_delay=3)
+        cycles_val = 8
+
+        def gen():
+            yield from dut._cycles.write(cycles_val)
+            yield from dut._control.write(ENABLE | RESET | FEED)
+
+            timeout = 0
+            while (yield dut.execute) == 0:
+                timeout += 1
+                self.assertLess(timeout, cycles_val + 32, "execute never asserted")
+                yield
+
+            # Feeding after the timeout reloads the count but must not hide/cancel it.
+            yield from dut._control.write(ENABLE | RESET | FEED)
+            self.assertEqual((yield dut.execute), 1)
+
+            timeout = 0
+            while (yield crg_rst) == 0:
+                timeout += 1
+                self.assertLess(timeout, 16, "late feed canceled the reset")
+                yield
+        run_simulation(dut, gen())
+
+    def test_disable_reenable_does_not_reuse_timeout(self):
+        crg_rst = Signal()
+        reset_delay = 2
+        dut = Watchdog(width=16, crg_rst=crg_rst, reset_delay=reset_delay)
+        cycles_val = 8
+
+        def gen():
+            yield from dut._cycles.write(cycles_val)
+            yield from dut._control.write(ENABLE | RESET | FEED)
+
+            timeout = 0
+            while (yield dut.execute) == 0:
+                timeout += 1
+                self.assertLess(timeout, cycles_val + 32, "execute never asserted")
+                yield
+
+            # Disabling acknowledges/drops the old timeout...
+            yield from dut._control.write(RESET)
+            yield
+            self.assertEqual((yield dut.execute), 0)
+
+            # ...and re-enabling starts a new countdown instead of reusing it.
+            yield from dut._control.write(ENABLE | RESET)
+            for _ in range(reset_delay + 1):
+                self.assertEqual((yield dut.execute), 0)
+                self.assertEqual((yield crg_rst), 0)
+                yield
+        run_simulation(dut, gen())
+
     def test_initial_cycles_starts_at_reset(self):
         cycles_val = 20
         dut = Watchdog(width=16, initial_cycles=cycles_val)
