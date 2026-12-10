@@ -52,3 +52,271 @@ property fracwidth {
     type = longint unsigned;
     component = field;
 };
+
+/* Singlepulse command queue aliases */
+property buffer_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property buffer_singlepulse {
+    component = reg | field;
+    type = boolean;
+};
+property buffer_write_queue {
+    component = reg | field;
+    type = boolean;
+};
+property buffered_singlepulse {
+    component = reg | field;
+    type = boolean;
+};
+property buffered_write_queue {
+    component = reg | field;
+    type = boolean;
+};
+property cmd_buffer {
+    component = reg | field;
+    type = boolean;
+};
+property cmd_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property cmd_queue {
+    component = reg | field;
+    type = boolean;
+};
+property command_buffer {
+    component = reg | field;
+    type = boolean;
+};
+property command_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property command_queue {
+    component = reg | field;
+    type = boolean;
+};
+property pulse_buffer {
+    component = reg | field;
+    type = boolean;
+};
+property pulse_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property pulse_queue {
+    component = reg | field;
+    type = boolean;
+};
+property queue_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property queue_singlepulse {
+    component = reg | field;
+    type = boolean;
+};
+property queued_singlepulse {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_buffer {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_buffered {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_fifo {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_handshake {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_queue {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_queue_cancel {
+    component = reg | field;
+    type = boolean;
+};
+property singlepulse_ready_valid {
+    component = reg | field;
+    type = boolean;
+};
+property sp_buffer {
+    component = reg | field;
+    type = boolean;
+};
+property sp_queue {
+    component = reg | field;
+    type = boolean;
+};
+property wbuffer_fifo {
+    component = reg | field;
+    type = boolean;
+};
+property wbuffer_queue {
+    component = reg | field;
+    type = boolean;
+};
+property write_buffer_fifo {
+    component = reg | field;
+    type = boolean;
+};
+property write_buffer_queue {
+    component = reg | field;
+    type = boolean;
+};
+
+/* Singlepulse command queue depths */
+property buffer_writes_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property buffer_writes_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property buffer_writes_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property cmd_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property cmd_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property cmd_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property cmd_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property command_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property command_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property command_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property command_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property pulse_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property pulse_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property pulse_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property pulse_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_buffer_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_fifo_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_fifo_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property singlepulse_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property sp_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property sp_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property wbuffer_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property wbuffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property wbuffer_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property wbuffer_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property wbuffer_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property write_buffer_capacity {
+    component = reg | field;
+    type = longint unsigned;
+};
+property write_buffer_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property write_buffer_queue_depth {
+    component = reg | field;
+    type = longint unsigned;
+};
+property write_buffer_queue_size {
+    component = reg | field;
+    type = longint unsigned;
+};
+property write_buffer_size {
+    component = reg | field;
+    type = longint unsigned;
+};

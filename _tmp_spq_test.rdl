@@ -1,0 +1,17 @@
+addrmap top {
+    default regwidth = 32;
+    default accesswidth = 32;
+
+    reg {
+        field {
+            sw = w;
+            hw = r;
+            singlepulse;
+            singlepulse_queue_depth = 2;
+        } cmd = 0;
+    } cmd_reg;
+
+    reg {
+        field { sw = rw; hw = r; } scratch = 0;
+    } other_reg;
+};

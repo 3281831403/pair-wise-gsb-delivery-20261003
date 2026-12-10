@@ -7,6 +7,12 @@ from ..struct_generator import RDLFlatStructGenerator
 from ..identifier_filter import kw_filter as kwf
 from ..sv_int import SVInt
 from ..utils import clog2
+from ..singlepulse_queue import (
+    CANCEL_INPUT_NAMES,
+    READY_INPUT_NAMES,
+    STATUS_OUTPUT_NAMES,
+    VALID_OUTPUT_NAMES,
+)
 
 if TYPE_CHECKING:
     from systemrdl.node import Node, SignalNode, AddressableNode, RegfileNode
@@ -183,6 +189,12 @@ class InputStructGenerator_Hier(HWIFStructGenerator):
                 # Implies a corresponding decrvalue input
                 self.add_member('decrvalue', width)
 
+        if self.hwif.exp.singlepulse_queue.is_queued(node):
+            for name in READY_INPUT_NAMES:
+                self.add_member(name)
+            for name in CANCEL_INPUT_NAMES:
+                self.add_member(name)
+
     def exit_Field(self, node: 'FieldNode') -> None:
         self.pop_struct()
 
@@ -296,6 +308,19 @@ class OutputStructGenerator_Hier(HWIFStructGenerator):
             self.add_member('incrthreshold')
         if node.get_property('decrthreshold') is not False: # (explicitly not False. Not 0)
             self.add_member('decrthreshold')
+
+        if self.hwif.exp.singlepulse_queue.is_queued(node):
+            for name in VALID_OUTPUT_NAMES:
+                self.add_member(name)
+            for name in STATUS_OUTPUT_NAMES:
+                if name == "count":
+                    self.add_member(
+                        name, self.hwif.exp.singlepulse_queue.get_count_width(node)
+                    )
+                elif name == "data":
+                    self.add_member(name, node.width)
+                else:
+                    self.add_member(name)
 
     def exit_Field(self, node: 'FieldNode') -> None:
         self.pop_struct()

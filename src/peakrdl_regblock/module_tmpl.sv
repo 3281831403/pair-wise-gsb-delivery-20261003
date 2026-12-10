@@ -174,6 +174,22 @@ module {{ds.module_name}}
 
     {{write_buffering.get_implementation()|indent}}
 {%- endif %}
+
+{%- if ds.has_singlepulse_queues %}
+
+    //--------------------------------------------------------------------------
+    // Singlepulse command queues
+    //--------------------------------------------------------------------------
+    logic spq_overflow;
+
+    {{singlepulse_queue.get_storage_struct()|indent}}
+
+    {{singlepulse_queue.get_combo_struct()|indent}}
+
+    {{singlepulse_queue.get_implementation()|indent}}
+
+    {{singlepulse_queue.get_overflow_implementation()|indent}}
+{%- endif %}
     //--------------------------------------------------------------------------
     // Field logic
     //--------------------------------------------------------------------------
@@ -224,12 +240,10 @@ module {{ds.module_name}}
 {%- else %}
     assign cpuif_wr_ack = decoded_req & decoded_req_is_wr;
 {%- endif %}
-    // Writes are always granted with no error response
-    {%- if ds.err_if_bad_addr or ds.err_if_bad_rw %}
-    assign cpuif_wr_err = decoded_err;
-    {%- else %}
-    assign cpuif_wr_err = '0;
-    {%- endif %}
+    // Writes are granted unless the access is invalid or a command queue
+    // cannot accept the new command.
+    assign cpuif_wr_err = {% if ds.err_if_bad_addr or ds.err_if_bad_rw %}decoded_err{% else %}'0{% endif %}
+                         {%- if ds.has_singlepulse_queues %} | spq_overflow{% endif %};
 
     //--------------------------------------------------------------------------
     // Readback

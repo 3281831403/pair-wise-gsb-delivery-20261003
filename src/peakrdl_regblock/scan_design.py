@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, Optional
 from systemrdl.walker import RDLListener, RDLWalker, WalkerAction
 from systemrdl.node import SignalNode, RegNode
 
+from .singlepulse_queue import get_singlepulse_queue_depth
+
 if TYPE_CHECKING:
     from systemrdl.node import Node, FieldNode, AddressableNode, AddrmapNode
     from .exporter import DesignState
@@ -102,6 +104,9 @@ class DesignScanner(RDLListener):
             self.ds.in_hier_signal_paths.add(path)
 
     def enter_Field(self, node: 'FieldNode') -> None:
+        if get_singlepulse_queue_depth(node) > 1:
+            self.ds.has_singlepulse_queues = True
+
         if node.is_sw_writable and (node.msb < node.lsb):
             self.ds.has_writable_msb0_fields = True
 

@@ -55,6 +55,9 @@ class Dereferencer:
             return SVInt(obj, width)
 
         if isinstance(obj, FieldNode):
+            if self.exp.singlepulse_queue.is_queued(obj):
+                return self.exp.singlepulse_queue.get_value_expression(obj)
+
             if obj.implements_storage:
                 return self.field_logic.get_storage_identifier(obj)
 

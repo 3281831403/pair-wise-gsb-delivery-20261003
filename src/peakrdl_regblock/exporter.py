@@ -18,6 +18,7 @@ from .cpuif.apb4 import APB4_Cpuif
 from .hwif import Hwif
 from .write_buffering import WriteBuffering
 from .read_buffering import ReadBuffering
+from .singlepulse_queue import SinglepulseQueue
 from .external_acks import ExternalWriteAckGenerator, ExternalReadAckGenerator
 from .parity import ParityErrorReduceGenerator
 from .sv_int import SVInt
@@ -34,6 +35,7 @@ class RegblockExporter:
     readback: Readback
     write_buffering: WriteBuffering
     read_buffering: ReadBuffering
+    singlepulse_queue: SinglepulseQueue
     dereferencer: Dereferencer
     ds: 'DesignState'
 
@@ -157,6 +159,7 @@ class RegblockExporter:
         self.field_logic = FieldLogic(self)
         self.write_buffering = WriteBuffering(self)
         self.read_buffering = ReadBuffering(self)
+        self.singlepulse_queue = SinglepulseQueue(self)
         self.dereferencer = Dereferencer(self)
         ext_write_acks = ExternalWriteAckGenerator(self)
         ext_read_acks = ExternalReadAckGenerator(self)
@@ -174,6 +177,7 @@ class RegblockExporter:
             "get_module_port_list": self.get_module_port_list,
             "write_buffering": self.write_buffering,
             "read_buffering": self.read_buffering,
+            "singlepulse_queue": self.singlepulse_queue,
             "get_resetsignal": self.dereferencer.get_resetsignal,
             "default_resetsignal_name": self.dereferencer.default_resetsignal_name,
             "address_decode": self.address_decode,
@@ -291,6 +295,7 @@ class DesignState:
         self.has_writable_msb0_fields = False
         self.has_buffered_write_regs = False
         self.has_buffered_read_regs = False
+        self.has_singlepulse_queues = False
 
         self.has_external_block = False
         self.has_external_addressable = False
@@ -302,6 +307,12 @@ class DesignState:
 
         # Scan the design to fill in above variables
         DesignScanner(self).do_scan()
+
+        if self.has_singlepulse_queues:
+            # Queue-enabled fields expose additional hardware-interface
+            # members. Use per-instance typedefs so that unqueued instances of
+            # the same RDL field type cannot accidentally share that shape.
+            self.reuse_hwif_typedefs = False
 
         if self.cpuif_data_width == 0:
             # Scanner did not find any registers in the design being exported,
