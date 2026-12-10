@@ -105,6 +105,24 @@ DDR3-1600 at 1:4, as the share of cycles with a RD or WR on the DFI:
 | 64 / 32 (default) | 85% |
 | 128 / 64 | 92% |
 
+### Bounded-service (deadline) requests
+
+A bank machine can mark its current RD or WR as a timed request by driving `timed` and a remaining
+service budget `time_left` (in `sys_clk` cycles, `deadline_bits` wide) on its command stream. The
+multiplexer latches the budget when the request appears and counts it down on every cycle the
+request is still waiting. Untimed requests (`timed` = 0, the default) keep the legacy arbitration,
+so existing traffic is unchanged.
+
+The per-direction minimum remaining budget is exposed on `read_time_left`/`write_time_left`. When a
+timed request of the opposite direction can no longer absorb the read-to-write or write-to-read
+turnaround, the multiplexer leaves the current group early instead of waiting for `read_time` or
+`write_time`: every deadline that is physically reachable is then met, while ordinary mixed traffic
+is still served in groups and a single backlogged direction never pays a turnaround. A request whose
+budget reaches zero before it can be served pulses `timed_expired` once, which reports an
+over-commitment deterministically (for example while a refresh or an in-flight turnaround blocks the
+bus). A request accepted on the cycle its budget reaches zero is being served and is not reported
+expired.
+
 ### Turnarounds {#ctrl-turnarounds}
 
 The read to write turnaround keeps the write data off the bus until the last read burst has left

@@ -178,13 +178,25 @@ class CmdRequestRWDriver:
         col = self.col | (1 << 10) if auto_precharge else self.col
         yield from self._drive(valid=1, is_read=1, cas=1, a=col, ba=self.bank)
 
+    def timed_write(self, time_left):
+        # Mark the write as a bounded-service request with a remaining budget in cycles.
+        yield from self.write()
+        yield self.req.timed.eq(1)
+        yield self.req.time_left.eq(time_left)
+
+    def timed_read(self, time_left):
+        # Mark the read as a bounded-service request with a remaining budget in cycles.
+        yield from self.read()
+        yield self.req.timed.eq(1)
+        yield self.req.time_left.eq(time_left)
+
     def nop(self):
         yield from self._drive()
 
     def _drive(self, **kwargs):
         signals = ["a", "ba", "cas", "ras", "we"]
         if self.rw_layout:
-            signals += ["is_cmd", "is_read", "is_write"]
+            signals += ["is_cmd", "is_read", "is_write", "timed", "time_left"]
         if self.ep_layout:
             signals += ["valid", "first", "last"]
         for s in signals:

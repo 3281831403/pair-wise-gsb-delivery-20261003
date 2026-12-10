@@ -53,6 +53,7 @@ class MultiplexerDUT(Module):
         read_time      = 32,
         write_time     = 16,
         with_bandwidth = False,
+        deadline_bits  = 8,
     )
     default_phy_settings = dict(
         nphases      = 2,
@@ -701,3 +702,243 @@ class TestMultiplexer(unittest.TestCase):
                         self.assertEqual(phase_snap.wrdata_en, 1)
                     if cmd == "r":
                         self.assertEqual(phase_snap.rddata_en, 1)
+
+
+class TestTimedRequests(unittest.TestCase):
+    # Bounded-service (deadline) requests: the Multiplexer counts down a per-request budget while it
+    # is waiting, starts a direction switch as soon as the budget cannot cover the turnaround, pulses
+    # `timed_expired` once for an over-commitment, and keeps the legacy batching/arbitration for the
+    # default (untimed) traffic.
+    def setUp(self):
+        dut = MultiplexerDUT(controller_settings=dict(read_time=32, write_time=32, deadline_bits=8))
+        self.rtw = get_read_to_write_cycles(dut.settings.phy)
+
+    def simulate(self, controller_settings, producer, cycles):
+        dut = MultiplexerDUT(controller_settings=controller_settings)
+        trace = []
+
+        @passive
+        def driver(dut):
+            # setup() runs any multi-cycle initialization, then body() yields once per cycle and
+            # drives the requests concurrently with the sampling below.
+            setup_fn, body_fn = producer(dut, trace)
+            yield from setup_fn()
+            yield from body_fn()
+
+        def main(dut):
+            mux = dut.multiplexer
+            for cycle in range(cycles):
+                state = yield from dut.fsm_state()
+                trace.append({
+                    "cycle":        cycle,
+                    "state":        state if isinstance(state, str) else "ANON",
+                    "read_left":    (yield mux.read_time_left),
+                    "write_left":   (yield mux.write_time_left),
+                    "expired":      (yield mux.timed_expired),
+                    "bm3_ready":    (yield dut.bank_machines[3].cmd.ready),
+                })
+                yield
+
+        run_simulation(dut, [main(dut), driver(dut), timeout_generator(cycles + 20)])
+        return trace
+
+    def drive_timed_write(self, dut, n, budget):
+        # Single-cycle drive of a timed write on bank machine `n` (no nested generator).
+        cmd = dut.bank_machines[n].cmd
+        yield cmd.valid.eq(1)
+        yield cmd.is_write.eq(1)
+        yield cmd.is_read.eq(0)
+        yield cmd.is_cmd.eq(0)
+        yield cmd.cas.eq(1)
+        yield cmd.we.eq(1)
+        yield cmd.ras.eq(0)
+        yield cmd.a.eq(n)
+        yield cmd.ba.eq(n)
+        yield cmd.timed.eq(1)
+        yield cmd.time_left.eq(budget)
+
+    def drive_write(self, dut, n):
+        cmd = dut.bank_machines[n].cmd
+        yield cmd.valid.eq(1)
+        yield cmd.is_write.eq(1)
+        yield cmd.is_read.eq(0)
+        yield cmd.is_cmd.eq(0)
+        yield cmd.cas.eq(1)
+        yield cmd.we.eq(1)
+        yield cmd.ras.eq(0)
+        yield cmd.a.eq(n)
+        yield cmd.ba.eq(n)
+        yield cmd.timed.eq(0)
+
+    def continuous_reads_with_timed_write(self, budget):
+        # Two read bank machines keep reads available; a timed write is injected at cycle 10.
+        def producer(dut, trace):
+            def setup():
+                yield from dut.bm_drivers[2].read()
+                yield from dut.bm_drivers[4].read()
+            def body():
+                for cycle in range(60):
+                    if cycle == 10:
+                        yield from self.drive_timed_write(dut, 3, budget)
+                    ready = yield dut.bank_machines[3].cmd.ready
+                    if ready:
+                        yield from dut.bm_drivers[3].nop()
+                    yield
+            return setup, body
+        return producer
+
+    def test_serviceable_deadline_met_without_expiration(self):
+        # A budget larger than the read-to-write distance is always served and never expires.
+        budget = self.rtw + 4
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8),
+                              self.continuous_reads_with_timed_write(budget), 40)
+        self.assertEqual([t["cycle"] for t in trace if t["expired"]], [])
+        self.assertIn(True, [bool(t["bm3_ready"]) for t in trace])
+        # The write is accepted while some budget remains (service bound honored): the budget is
+        # counted down at the end of the accept cycle, so the previous cycle still shows >= 1.
+        accepted = next(i for i, t in enumerate(trace) if t["bm3_ready"])
+        self.assertGreaterEqual(trace[accepted - 1]["write_left"], 1)
+
+    def test_urgent_write_preempts_long_read_group(self):
+        # A tight, still serviceable budget forces the RTW switch well before read_time (32).
+        budget = self.rtw + 1
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8),
+                              self.continuous_reads_with_timed_write(budget), 40)
+        rtw = next(t["cycle"] for t in trace if t["state"] == "RTW")
+        self.assertLess(rtw, 32)
+        self.assertEqual([t["cycle"] for t in trace if t["expired"]], [])
+
+    def test_unserviceable_deadline_expires_once(self):
+        # A budget shorter than the turnaround physically cannot be met: a single expiration pulse.
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8),
+                              self.continuous_reads_with_timed_write(1), 40)
+        expired = [t["cycle"] for t in trace if t["expired"]]
+        self.assertEqual(len(expired), 1)
+
+    def test_relaxed_deadline_keeps_read_batching(self):
+        # With a generous budget the read group is held until the read anti-starvation window: the
+        # physical turnaround is not paid earlier, preserving throughput on mixed traffic.
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8),
+                              self.continuous_reads_with_timed_write(30), 40)
+        rtw = next(t["cycle"] for t in trace if t["state"] == "RTW")
+        # Reads run from the first cycles; the switch is driven by the 32-cycle window, not urgency.
+        self.assertGreaterEqual(rtw, 30)
+
+    def test_no_switch_without_opposite_request(self):
+        # Only one direction backlogged: no turnaround is inserted even with a timed request present.
+        def producer(dut, trace):
+            def setup():
+                yield from dut.bm_drivers[2].timed_read(30)
+            def body():
+                for _ in range(24):
+                    yield
+            return setup, body
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8), producer, 24)
+        states = {t["state"] for t in trace}
+        self.assertNotIn("RTW", states)
+        self.assertNotIn("WTR", states)
+        self.assertNotIn("WRITE", states)
+
+    def test_untimed_traffic_uses_legacy_arbitration(self):
+        # An untimed write (timed=0) is not tracked: write_time_left stays at the idle maximum and
+        # no expiration is ever raised, while the ordinary read/write arbitration still runs.
+        def producer(dut, trace):
+            def setup():
+                yield from dut.bm_drivers[2].read()
+                yield from dut.bm_drivers[4].read()
+            def body():
+                for cycle in range(40):
+                    if cycle == 10:
+                        yield from self.drive_write(dut, 3)
+                    ready = yield dut.bank_machines[3].cmd.ready
+                    if ready:
+                        yield from dut.bm_drivers[3].nop()
+                    yield
+            return setup, body
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8), producer, 40)
+        idle_max = 2**8 - 1
+        self.assertTrue(all(t["write_left"] in (0, idle_max) for t in trace))
+        self.assertEqual([t["cycle"] for t in trace if t["expired"]], [])
+
+    def test_deadline_disabled_by_default(self):
+        # With deadline_bits=0 the deadline logic is inert and expiration never fires.
+        def producer(dut, trace):
+            def setup():
+                yield from dut.bm_drivers[2].read()
+                yield from dut.bm_drivers[4].read()
+            def body():
+                for cycle in range(30):
+                    if cycle == 10:
+                        yield from self.drive_write(dut, 3)
+                    yield
+            return setup, body
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=0), producer, 30)
+        self.assertEqual([t["cycle"] for t in trace if t["expired"]], [])
+
+    def test_timed_request_survives_refresh(self):
+        # A timed write waiting while a refresh is granted is still served afterwards: it is not
+        # dropped by the direction change through REFRESH, and its budget keeps counting down.
+        def producer(dut, trace):
+            def setup():
+                yield from dut.bm_drivers[2].read()
+                yield from dut.bm_drivers[3].timed_write(60)
+                # Wait until the FSM reaches WRITE (the pending timed write).
+                while True:
+                    state = yield from dut.fsm_state()
+                    if state == "WRITE":
+                        break
+                    yield
+                # Request the refresh and grant it from every bank machine.
+                yield from dut.refresh_driver.refresh()
+                for bm in dut.bank_machines:
+                    yield bm.refresh_gnt.eq(1)
+                while True:
+                    state = yield from dut.fsm_state()
+                    if state == "REFRESH":
+                        break
+                    yield
+                # End the refresh sequence deterministically.
+                yield dut.refresher.cmd.last.eq(1)
+                yield
+                yield dut.refresher.cmd.last.eq(0)
+                yield dut.refresher.cmd.valid.eq(0)
+                yield
+            def body():
+                for _ in range(40):
+                    ready = yield dut.bank_machines[3].cmd.ready
+                    if ready:
+                        yield from dut.bm_drivers[3].nop()
+                    yield
+            return setup, body
+        trace = self.simulate(dict(read_time=32, write_time=32, deadline_bits=8), producer, 60)
+        # The queued write is eventually accepted and is never reported expired.
+        self.assertIn(True, [bool(t["bm3_ready"]) for t in trace])
+        self.assertEqual([t["cycle"] for t in trace if t["expired"]], [])
+
+    def test_batching_keeps_turnaround_bounded(self):
+        # Continuous mixed traffic is served in groups: over a long window the number of paid
+        # turnarounds stays small and most cycles issue a CAS, so the deadline feature does not
+        # fragment the traffic into alternating read/write bubbles.
+        dut = MultiplexerDUT(controller_settings=dict(read_time=32, write_time=16, deadline_bits=8))
+        stats = {"cas": 0, "turnarounds": 0, "prev": None}
+
+        def main(dut):
+            yield from dut.bm_drivers[2].read()
+            yield from dut.bm_drivers[4].read()
+            yield from dut.bm_drivers[5].write()
+            yield from dut.bm_drivers[6].write()
+            for _ in range(200):
+                if (yield dut.multiplexer.choose_req.accept()):
+                    stats["cas"] += 1
+                state = yield from dut.fsm_state()
+                if state in ("RTW", "WTR") and stats["prev"] not in ("RTW", "WTR"):
+                    stats["turnarounds"] += 1
+                stats["prev"] = state
+                yield
+
+        run_simulation(dut, [main(dut), timeout_generator(240)])
+        # A turnaround only every read_time/write_time window: far fewer than one per request.
+        self.assertLessEqual(stats["turnarounds"], 8)
+        # The large majority of cycles still produce a column command (high sustained throughput).
+        self.assertGreater(stats["cas"], 150)
+

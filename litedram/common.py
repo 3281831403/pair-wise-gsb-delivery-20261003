@@ -303,7 +303,7 @@ def data_layout(data_width):
         ("rdata",       data_width, DIR_S_TO_M)
     ]
 
-def cmd_request_layout(a, ba):
+def cmd_request_layout(a, ba, deadline_bits=8):
     return [
         ("a",     a),
         ("ba",   ba),
@@ -312,11 +312,17 @@ def cmd_request_layout(a, ba):
         ("we",    1)
     ]
 
-def cmd_request_rw_layout(a, ba):
-    return cmd_request_layout(a, ba) + [
+def cmd_request_rw_layout(a, ba, deadline_bits=8):
+    return cmd_request_layout(a, ba, deadline_bits) + [
         ("is_cmd", 1),
         ("is_read", 1),
-        ("is_write", 1)
+        ("is_write", 1),
+        # Bounded-service (deadline) requests: `timed` marks a read/write that has a service
+        # deadline and `time_left` is its remaining service budget in sys_clk cycles, counted down
+        # by the Multiplexer while the request is waiting. Both default to 0, so requests that do
+        # not drive them keep the legacy, unbounded arbitration behavior.
+        ("timed", 1),
+        ("time_left", deadline_bits),
     ]
 
 

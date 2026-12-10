@@ -39,6 +39,14 @@ class ControllerSettings(Settings):
         read_time           = 64,
         write_time          = 32,
 
+        # Bounded-service requests (deadlines): width in sys_clk cycles of the per-request service
+        # budget carried by timed requests (`timed`/`time_left` on the bank machine command streams).
+        # A timed request that is still waiting when its budget reaches 0 is reported as expired
+        # (Multiplexer.timed_expired) and the multiplexer starts a direction switch as soon as the
+        # remaining budget can no longer cover the read/write turnaround, so a serviceable deadline
+        # is always met. 0 disables the deadline logic and keeps the legacy arbitration unchanged.
+        deadline_bits       = 8,
+
         # Bandwidth.
         with_bandwidth      = False,          # Enable bandwidth calculation and monitoring.
 

@@ -81,7 +81,7 @@ class _CommandChooser(Module):
             cmd.valid.eq(choices[arbiter.grant])
         ]
 
-        for name in ["a", "ba", "is_read", "is_write", "is_cmd"]:
+        for name in ["a", "ba", "is_read", "is_write", "is_cmd", "timed", "time_left"]:
             choices = Array(getattr(req, name) for req in requests)
             self.comb += getattr(cmd, name).eq(choices[arbiter.grant])
 
@@ -378,6 +378,94 @@ class Multiplexer(Module, AutoCSR):
             write_available.eq(reduce(or_, writes))
         ]
 
+        # Bounded-service (deadline) requests ------------------------------------------------------
+        # Each bank machine command stream can mark its current read/write with `timed` and a
+        # remaining service budget `time_left` (in sys_clk cycles). The budget is latched when the
+        # request first appears and counted down on every cycle it is still waiting: a request that
+        # is issued leaves the stream, an untimed request (timed=0) is not tracked. A request whose
+        # budget reaches 0 before it is issued expires: timed_expired is pulsed so software/tests
+        # have a deterministic observation of an over-commitment, while the direction switch logic
+        # below guarantees every request that can still be served meets its deadline.
+        deadline_bits = getattr(settings, "deadline_bits", 0)
+        self.timed_expired = Signal()
+        # Per-direction minimum remaining budget over the timed requests currently waiting.
+        self.read_time_left  = Signal(deadline_bits) if deadline_bits else Signal()
+        self.write_time_left = Signal(deadline_bits) if deadline_bits else Signal()
+        # A timed request of the given direction is about to miss its deadline if it is present and
+        # its remaining budget cannot cover the direction switch that has to happen first.
+        read_urgent  = Signal()
+        write_urgent = Signal()
+        if deadline_bits:
+            read_budgets  = []
+            write_budgets = []
+            expired       = []
+            for req in requests:
+                # The budget is meaningful only while the request is present and marked timed.
+                active = req.valid & req.timed & (req.is_read | req.is_write)
+                # A request accepted on this cycle is being served: it must not be reported expired.
+                waiting = active & ~req.ready
+                budget = Signal(deadline_bits, reset_less=True)
+                armed  = Signal()
+                prev_budget = Signal(deadline_bits, reset_less=True)
+                self.sync += [
+                    If(~waiting,
+                        armed.eq(0)
+                    ).Else(
+                        armed.eq(1),
+                        If(~armed,
+                            budget.eq(req.time_left)
+                        ).Elif(budget != 0,
+                            budget.eq(budget - 1)
+                        )
+                    ),
+                    # Previous budget for the 1 -> 0 expiration edge (updated after budget).
+                    prev_budget.eq(budget),
+                ]
+                # Combinatorial budget for the current cycle: the input budget on the cycle the
+                # request first appears (before the register is loaded), the registered one after.
+                cur_budget = Signal(deadline_bits)
+                self.comb += cur_budget.eq(Mux(armed, budget, req.time_left))
+                # Expires once, on the cycle the countdown first reaches zero (prev > 0, now 0).
+                expired.append(armed & waiting & (budget == 0) & (prev_budget != 0))
+                # Index 0 (request not of this direction) contributes the maximum so it does not
+                # lower the minimum; index 1 contributes the request's own budget.
+                read_budgets.append(Array([2**deadline_bits - 1, cur_budget])[req.is_read])
+                write_budgets.append(Array([2**deadline_bits - 1, cur_budget])[req.is_write])
+
+            def min_reduce(values):
+                result = values[0]
+                for value in values[1:]:
+                    result = Mux(value < result, value, result)
+                return result
+
+            # Minimum over the requests of that direction only: requests of the other direction
+            # contribute the maximum value, so they never lower the minimum.
+            read_min  = min_reduce(read_budgets)
+            write_min = min_reduce(write_budgets)
+            timed_reads  = [req.valid & req.timed & req.is_read  for req in requests]
+            timed_writes = [req.valid & req.timed & req.is_write for req in requests]
+            any_timed_read  = reduce(or_, timed_reads)
+            any_timed_write = reduce(or_, timed_writes)
+            self.comb += [
+                self.read_time_left.eq(read_min),
+                self.write_time_left.eq(write_min),
+                self.timed_expired.eq(reduce(or_, expired)),
+            ]
+            # Cycles needed to reach the other direction: the WRITE state is entered
+            # get_read_to_write_cycles() after the last READ, the READ state after tWTR (+ write
+            # latency + tCCD) after the last WRITE. From the cycle the switch starts, the opposite
+            # request is accepted `distance + 1` cycles later (the switch cycle itself counts), so a
+            # request whose remaining budget is at or below that can no longer be served in time and
+            # the switch must start on this cycle; a budget strictly larger is always met.
+            rtw_cycles = get_read_to_write_cycles(settings.phy)
+            wtr_cycles = settings.timing.tWTR + write_latency + \
+                (settings.timing.tCCD if settings.timing.tCCD is not None else 0)
+            self.comb += [
+                write_urgent.eq(any_timed_write & (write_min <= rtw_cycles + 1)),
+                read_urgent.eq(any_timed_read & (read_min <= wtr_cycles + 1)),
+            ]
+        # When the deadline logic is disabled the signals stay at their reset value (0).
+
         # Streaming (RPC: Address Streaming) -------------------------------------------------------
         if rpc:
             # Defaults from the settings, changeable by software (ex: writes streamed only while
@@ -431,7 +519,9 @@ class Multiplexer(Module, AutoCSR):
             max_time = Signal()
             if timeout:
                 t = timeout - 1
-                time = Signal(max=t+1)
+                # Start loaded with the window so max_time is only raised after `timeout` cycles in
+                # the direction, not from the reset value 0 (which would trip the timeout at once).
+                time = Signal(max=t+1, reset=t)
                 self.comb += max_time.eq(time == 0)
                 self.sync += If(~en,
                         time.eq(t)
@@ -499,8 +589,10 @@ class Multiplexer(Module, AutoCSR):
             ),
             steerer_sel(steerer, access="read"),
             If(write_available,
-                # TODO: switch only after several cycles of ~read_available?
-                If(~read_available | max_read_time,
+                # Leave the read group when reads run out, the read anti-starvation window elapses,
+                # or a timed write can no longer absorb the read-to-write turnaround. Staying on
+                # reads while only writes are pending is avoided, so a single direction never spins.
+                If(~read_available | max_read_time | write_urgent,
                     NextState("RTW")
                 )
             ),
@@ -521,7 +613,9 @@ class Multiplexer(Module, AutoCSR):
             ),
             steerer_sel(steerer, access="write"),
             If(read_available,
-                If(~write_available | max_write_time,
+                # Symmetric to READ: switch on an empty write group, the write anti-starvation
+                # window, or a timed read whose budget cannot cover the write-to-read turnaround.
+                If(~write_available | max_write_time | read_urgent,
                     NextState("WTR")
                 )
             ),
