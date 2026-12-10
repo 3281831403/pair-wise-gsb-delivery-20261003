@@ -119,12 +119,15 @@ class ResultBuffers(Component):
     Ports:
         in_j, in_valid_j: A result from column ``j`` this clock
         out_valid, out_data: A row of results (every buffer's oldest), this clock
+        drain_enable: Hold the oldest row instead of popping it (defaults to enabled): a
+            downstream stage that needs a clock to classify a row can stall the pop while
+            the buffers keep its row and accept everything they still have room for
         credit_j: Buffer ``j`` has room for a result
         busy: Some buffer holds results
         error: Sticky: a result arrived at a full buffer
     """
 
-    def __init__(self, lanes: int, depth: int, element_bits: int):
+    def __init__(self, lanes: int, depth: int, element_bits: int, *, drain_gate: bool = False):
         self.lanes, self.depth, self.element_bits = lanes, depth, element_bits
         ports = {
             "out_valid": Out(1),
@@ -132,6 +135,9 @@ class ResultBuffers(Component):
             "busy": Out(1),
             "error": Out(1),
         }
+        self.drain_gate = drain_gate
+        if drain_gate:
+            ports["drain_enable"] = In(1)
         for j in range(lanes):
             ports[f"in_{j}"] = In(signed(element_bits))
             ports[f"in_valid_{j}"] = In(1)
@@ -148,19 +154,22 @@ class ResultBuffers(Component):
 
         row_ready = Signal()
         m.d.comb += row_ready.eq(Cat(*[f.r_rdy for f in fifos]).all())
+        draining = self.drain_enable if self.drain_gate else 1
 
         for j, fifo in enumerate(fifos):
             m.submodules[f"column_{j}"] = fifo
             m.d.comb += [
                 fifo.w_data.eq(getattr(self, f"in_{j}")),
                 fifo.w_en.eq(getattr(self, f"in_valid_{j}")),
-                fifo.r_en.eq(row_ready),
+                fifo.r_en.eq(row_ready & draining),
                 getattr(self, f"credit_{j}").eq(fifo.w_rdy),
             ]
             with m.If(getattr(self, f"in_valid_{j}") & ~fifo.w_rdy):
                 m.d.sync += error.eq(1)
 
         m.d.comb += [
+            # A row is presented whenever every column holds one; draining only decides
+            # whether it is popped this clock, so a stalled row stays visible downstream.
             self.out_valid.eq(row_ready),
             self.out_data.eq(Cat(*[f.r_data for f in fifos])),
             self.busy.eq(Cat(*[f.r_rdy for f in fifos]).any()),

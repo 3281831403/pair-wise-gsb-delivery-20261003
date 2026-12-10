@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Result-path ownership, the three result states and backpressure** (`controller/result_path.py`).
+  A result row can no longer be classified by its data alone: each written row names the
+  registered tile and block it belongs to (`row_tile_id`, `row_block`, `row_index`), and the
+  path keeps legal all-zero rows, rows with no registered work, and registered-but-unfinished
+  tiles distinct.
+  - **Three states.** `row_pending` names every registered tile whose last row is not in yet;
+    `row_missing` narrows it to a tile whose first row has already appeared but that is still
+    unfinished (a tile merely waiting for its first row is normal in-flight work). A tile is
+    retired only once its exact row count is written, so a missing block is never mistaken for
+    a finished legal all-zero tile. Both settle within two system clocks. `L1Error` gains
+    `MISSING_RESULT` (9) for this non-sticky status.
+  - **Spurious rows isolated.** A row with no registered owner (or past the head tile's count)
+    is held in a one-row isolation register and dropped: it is never written to the Combiner
+    and never touches the descriptor queue, so it cannot enter a block's legal output or take a
+    later block's row position. Owned rows bypass the register, so conflict-free input keeps
+    its full line rate and a spurious row adds no fixed empty beat.
+  - **Backpressure and capacity.** `ResultBuffers` gains an optional `drain_enable`
+    (`memory/stream_buffer.py`); the result path stalls a row it cannot own while the L1
+    buffers keep their in-flight capacity. `row_full`/`row_capacity` and `tile_full`/
+    `tile_capacity` expose the result and descriptor capacities, so an over-capacity arrival is
+    seen as a buffer overflow rather than a silently dropped row.
+
 - **Run tracing for a tile, and the differential harness** (#18, part; kpu-gen's
   `kpu_gen.trace` and `tests/fuzz`, branes-ai/embodied-ai-soc-generator #27, #45, #83, #84,
   #85).

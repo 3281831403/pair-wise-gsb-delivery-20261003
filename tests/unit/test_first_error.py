@@ -299,7 +299,8 @@ def test_every_l1_buffer_has_its_kind():
     assert names == ["a_buf", "b_buf", "w_buf", "north", "south"]
     assert sorted(kinds) == sorted(set(L1Error) - {L1Error.SIGNAL_NO_RESULT,
                                                     L1Error.RESULT_WITHOUT_COMMAND,
-                                                    L1Error.NORTH_COLLISION})  # fmt: skip
+                                           L1Error.NORTH_COLLISION,
+                                           L1Error.MISSING_RESULT})  # fmt: skip
 
 
 @pytest.mark.parametrize("first", range(1, 6), ids=lambda i: L1Error(i + 3).name)

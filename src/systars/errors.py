@@ -58,6 +58,7 @@ class L1Error(IntEnum):
     W_LOAD_WITHOUT_CREDIT = 6  # a weight (WS/IS shadow) buffer
     NORTH_RESULT_OVERFLOW = 7  # an OS result buffer written full
     SOUTH_RESULT_OVERFLOW = 8  # a WS/IS result buffer written full
+    MISSING_RESULT = 9  # a registered, started result tile is still unfinished (ResultPath.row_missing)
 
 
 class L2Error(IntEnum):
