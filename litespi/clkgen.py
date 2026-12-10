@@ -186,13 +186,32 @@ class LiteSPIClkGen(LiteXModule):
         cnt             = Signal(div_width)
         en_int          = Signal()
         clk             = Signal()
-        half            = Signal(div_width)
+        half            = Signal(div_width, reset=1)
+        # A transfer owns the clock generator between ``start`` and the deassertion of ``en``.
+        # Registered so the boundary is unambiguous when a new ``start`` immediately follows the
+        # previous transfer and a delayed sample strobe could otherwise leak across it.
+        active          = Signal()
 
-        self.comb += half.eq((div + 1) >> 1)
+        # Latch the divisor at the transaction boundary: while idle, track the requested value;
+        # once active, keep the half-period frozen for the complete transfer.
+        self.sync += If(~active, half.eq(Mux(div == 0, 1, (div + 1) >> 1)))
 
+        # Self-running clock generation (``en`` asserted without a ``start``) is also owned as
+        # active. The combinational ``~start`` gate below still suppresses every strobe on the
+        # (re)initialization cycle so a back-to-back ``start`` cannot leak an edge across CS.
+        self.sync += If(start | en | en_int,
+            active.eq(1),
+        ).Else(
+            active.eq(0),
+        )
+
+        # Edge strobes are only valid for a clock edge owned by the current transfer: never while
+        # stopped, never on the ``start`` cycle (the clock is (re)initialized there), so an idle
+        # polarity change or a stale hint from the previous transfer cannot be reported as an edge.
+        edge = active & ~start & (cnt <= 1)
         self.comb += [
-            posedge.eq((en | en_int) & ~clk & (cnt <= 1)),
-            negedge.eq(clk & (cnt <= 1)),
+            posedge.eq(edge & ~clk),
+            negedge.eq(edge &  clk),
         ]
 
         # Delayed edge to account for IO register delays.
@@ -220,6 +239,9 @@ class LiteSPIClkGen(LiteXModule):
                 clk.eq(0),
                 cnt.eq(half),
             ).Else(
+                # Hold the idle level while stopped. Only follow the programmed idle polarity
+                # (CPOL) here; the ``active`` gate on the edge strobes guarantees this level
+                # change never reports a posedge/negedge or produces a data sample.
                 clk.eq(mode[1]),
                 cnt.eq(half),
             )
