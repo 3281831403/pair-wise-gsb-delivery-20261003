@@ -3,9 +3,9 @@ from amaranth import *
 from amaranth.lib import memory
 from amaranth.sim import *
 
-from ..arch.opcode import Instr
+from ..arch.opcode import Instr, JRAL, R0, R1
 from ..gateware.core import CoreFSM
-from .smoke import SmokeTestCase
+from .smoke import SmokeTestCase, simulation_test
 
 
 class CoreTestbench(Elaboratable):
@@ -52,10 +52,8 @@ class CoreSmokeTestCase(SmokeTestCase, unittest.TestCase):
         with sim.write_vcd(f"{case.__name__}.vcd", f"{case.__name__}.gtkw", traces=traces):
             sim.run()
 
-    def execute(self, code, regs=[], data=[], extr=[], flags="", limit=None):
+    def prepare(self, code, regs=[], data=[], extr=[], flags=""):
         code = Instr.assemble(code)
-        if limit is None:
-            limit = len(code)
         yield self.tb.sync.rst.eq(1)
         yield
         yield self.tb.sync.rst.eq(0)
@@ -66,10 +64,28 @@ class CoreSmokeTestCase(SmokeTestCase, unittest.TestCase):
             yield self.tb.ext[addr].eq(word)
         for flag in flags:
             yield self.tb.dut.r_f[flag].eq(1)
+
+    def execute(self, code, regs=[], data=[], extr=[], flags="", limit=None):
+        if limit is None:
+            limit = len(Instr.assemble(code))
+        yield from self.prepare(code, regs=regs, data=data, extr=extr, flags=flags)
         for cycle in range(limit):
             while not (yield self.tb.dut.o_done):
                 yield
             yield
+
+    def execute_to_done(self, code, regs=[], data=[], extr=[], flags=""):
+        yield from self.prepare(code, regs=regs, data=data, extr=extr, flags=flags)
+        while not (yield self.tb.dut.o_done):
+            yield
+
+    @simulation_test
+    def test_redirect_bus_target(self):
+        yield from self.execute_to_done(
+            regs=[0x1234, 0],
+            code=[JRAL(R1, R0)])
+        yield from self.assertPC(0x1234)
+        self.assertEqual((yield self.tb.dut.o_bus_addr), 0x1234, msg="bus address")
 
     def assertF(self, flags):
         for flag in "zscv":

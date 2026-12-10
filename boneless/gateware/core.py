@@ -285,6 +285,16 @@ class CoreFSM(wiring.Component):
             with m.Case(m_dec.SI.MSB):
                 m.d.comb += m_alsru.i_h.eq(m_alsru.r_o[-1])
 
+        # A control transfer is only visible on the bus once its target has been selected.  Until
+        # then, the arbiter may still be presenting the address of a table entry or return value
+        # that participated in computing the target.  Report the selected target as soon as the
+        # instruction completes so that the address bus and the program counter agree.
+        with m.If(self.o_done & m_dec.o_st_pc):
+            m.d.comb += [
+                self.o_pc.eq(m_alsru.o_o),
+                self.o_bus_addr.eq(m_alsru.o_o),
+            ]
+
         m.submodules.shift = m_shift = self.m_shift
         m.d.comb += [
             m_shift.i_shamt.eq(self.s_b),

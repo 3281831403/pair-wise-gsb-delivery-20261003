@@ -82,6 +82,20 @@ class AssemblerTestCase(unittest.TestCase):
              int(J(128)),
              *[0] * 128])
 
+    def test_instr_rel_wrap(self):
+        self.assertAssembles(
+            [L("start"),
+             [0] * 0xfffc,
+             J("start")],
+            [*[0] * 0xfffc,
+             int(J(3))])
+        self.assertAssembles(
+            [J("start"),
+             [0] * 0xfffc,
+             L("start")],
+            [int(J(-4)),
+             *[0] * 0xfffc])
+
     def test_instr_rel_pathological(self):
         j_count = 16
         self.assertAssembles(

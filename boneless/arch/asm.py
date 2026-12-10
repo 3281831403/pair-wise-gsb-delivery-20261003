@@ -105,6 +105,10 @@ def assemble(input, *, instr_cls):
                 # Each time we shrink a chunk, we need to move all labels after this chunk lower,
                 # or else relative forward offsets after this point may increase.
                 result -= fwd_adjust
+            # PC is 16 bits wide and all relative transfers wrap.  Normalize the relocation to a
+            # signed 16-bit displacement so labels on the other side of the address wrap use the
+            # same target as the CPU will.
+            result = ((result + 0x8000) & 0xffff) - 0x8000
         else:
             result = None
         return result
@@ -232,7 +236,7 @@ def disassemble(input, *, instr_cls, labels=False, as_text=False):
         for index, instr in enumerate(output):
             if isinstance(instr, instr_cls):
                 for op_name in instr.pc_rel_ops:
-                    label_at = addr_f[index + 1] + getattr(instr, op_name).value
+                    label_at = (addr_f[index + 1] + getattr(instr, op_name).value) & 0xffff
                     if label_at in range(addr_f[-1]):
                         labels_at.add(label_at)
                         setattr(instr, op_name, f"L{label_at}")
