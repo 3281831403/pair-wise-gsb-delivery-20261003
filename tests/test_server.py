@@ -47,7 +47,13 @@ from lean_interact.project import (
     TempRequireProject,
 )
 from lean_interact.server import DEFAULT_TIMEOUT, AutoLeanServer, LeanServer
-from lean_interact.sessioncache import PickleSessionCache, PickleSessionState, ReplaySessionCache, ReplaySessionState
+from lean_interact.sessioncache import (
+    UNMATERIALIZED_STATE,
+    PickleSessionCache,
+    PickleSessionState,
+    ReplaySessionCache,
+    ReplaySessionState,
+)
 from lean_interact.utils import get_total_memory_usage
 
 
@@ -427,10 +433,10 @@ lean_exe "dummy" where
         self.assertEqual(env_id, -1)
         server.restart()
         server_key = replay_cache._get_server_key(server)
-        self.assertIsNone(replay_cache._cache[env_id].repl_ids.get(server_key))
+        self.assertIs(replay_cache._cache[env_id].repl_ids.get(server_key), UNMATERIALIZED_STATE)
         result = server.run(Command(cmd="def y := x + 1", env=env_id), verbose=True)
         self.assertIsInstance(result, CommandResponse)
-        self.assertIsNotNone(replay_cache._cache[env_id].repl_ids.get(server_key))
+        self.assertIsNot(replay_cache._cache[env_id].repl_ids.get(server_key), UNMATERIALIZED_STATE)
 
     def test_replay_session_cache_shared_across_servers(self):
         replay_cache = ReplaySessionCache()
@@ -462,6 +468,164 @@ lean_exe "dummy" where
         server.restart()
         cache_key = replay_cache._get_server_key(server)
         self.assertIsNotNone(replay_cache._cache[env_id].repl_ids.get(cache_key))
+
+    def test_session_cache_distinguishes_unmaterialized_from_zero(self):
+        # The REPL uses 0 as a valid initial id; the cache must not treat 0 as "missing".
+        replay_cache = ReplaySessionCache()
+        config = LeanREPLConfig(verbose=True)
+        server = AutoLeanServer(config=config, session_cache=replay_cache)
+        try:
+            server_key = replay_cache._get_server_key(server)
+            state = ReplaySessionState(
+                session_id=-1, is_proof_state=False, request=Command(cmd="#eval 1")
+            )
+            replay_cache._cache[-1] = state
+
+            # No entry yet: explicitly unmaterialized.
+            self.assertFalse(replay_cache._is_materialized(state, server))
+            self.assertIs(replay_cache._get_server_repl_id(state, server), UNMATERIALIZED_STATE)
+
+            # A concrete REPL id of 0 is a materialized, usable state.
+            replay_cache._set_state_repl_id(state, server, 0)
+            self.assertTrue(replay_cache._is_materialized(state, server))
+            self.assertEqual(replay_cache._get_state_repl_id(state, server), 0)
+            self.assertEqual(replay_cache.get_repl_id(-1, server), 0)
+
+            # Reloading marks the slot as unmaterialized again without confusing it with id 0.
+            replay_cache.reload(server, timeout_per_state=DEFAULT_TIMEOUT)
+            self.assertIs(state.repl_ids.get(server_key), UNMATERIALIZED_STATE)
+            self.assertFalse(replay_cache._is_materialized(state, server))
+        finally:
+            server.kill()
+
+    def test_session_cache_zero_id_is_not_replayed_twice(self):
+        # Regression: a state materialized to REPL id 0 used to be replayed on every reuse.
+        replay_cache = ReplaySessionCache()
+        config = LeanREPLConfig(verbose=True)
+        seed = AutoLeanServer(config=config, session_cache=replay_cache)
+        try:
+            result = seed.run(Command(cmd="#eval 1"), add_to_session_cache=True, verbose=True)
+            assert isinstance(result, CommandResponse)
+            env_id = result.env
+        finally:
+            seed.kill()
+
+        server = AutoLeanServer(config=config, session_cache=replay_cache)
+        try:
+            materialized: list[int] = []
+            original_materialize = ReplaySessionCache._materialize_state
+
+            def spy_materialize(self_cache, lean_server, state, **kwargs):
+                materialized.append(state.session_id)
+                return original_materialize(self_cache, lean_server, state, **kwargs)
+
+            with unittest.mock.patch.object(
+                ReplaySessionCache, "_materialize_state", autospec=True, side_effect=spy_materialize
+            ):
+                for index in range(3):
+                    response = server.run(Command(cmd=f"def z{index} := {index}", env=env_id), verbose=True)
+                    self.assertNotIsInstance(response, LeanError)
+
+            # Only the first reuse should replay the cached `#eval 1` request.
+            self.assertEqual(materialized, [env_id])
+        finally:
+            server.kill()
+
+    def test_session_cache_zero_state_survives_restart(self):
+        replay_cache = ReplaySessionCache()
+        server = AutoLeanServer(config=LeanREPLConfig(verbose=True), session_cache=replay_cache)
+        try:
+            result = server.run(Command(cmd="#eval 1"), add_to_session_cache=True, verbose=True)
+            assert isinstance(result, CommandResponse)
+            env_id = result.env
+            server_key = replay_cache._get_server_key(server)
+            self.assertEqual(replay_cache._cache[env_id].repl_ids.get(server_key), 0)
+
+            server.restart()
+            self.assertIs(replay_cache._cache[env_id].repl_ids.get(server_key), UNMATERIALIZED_STATE)
+
+            follow_up = server.run(Command(cmd="def after_restart := 1", env=env_id), verbose=True)
+            self.assertNotIsInstance(follow_up, LeanError)
+            self.assertEqual(replay_cache._cache[env_id].repl_ids.get(server_key), 0)
+        finally:
+            server.kill()
+
+    def test_session_cache_proof_state_zero_distinguishable(self):
+        # A proof state materialized to id 0 must remain distinct from an unmaterialized slot.
+        replay_cache = ReplaySessionCache()
+        server = AutoLeanServer(config=LeanREPLConfig(verbose=True), session_cache=replay_cache)
+        try:
+            server_key = replay_cache._get_server_key(server)
+            proof_state = ReplaySessionState(
+                session_id=-3,
+                is_proof_state=True,
+                request=ProofStep(proof_state=0, tactic="skip"),
+            )
+            replay_cache._cache[-3] = proof_state
+            replay_cache._set_state_repl_id(proof_state, server, 0)
+
+            self.assertTrue(replay_cache._is_materialized(proof_state, server))
+            self.assertEqual(replay_cache.get_repl_id(-3, server), 0)
+
+            replay_cache.reload(server, timeout_per_state=DEFAULT_TIMEOUT)
+            self.assertIs(proof_state.repl_ids.get(server_key), UNMATERIALIZED_STATE)
+            self.assertFalse(replay_cache._is_materialized(proof_state, server))
+        finally:
+            server.kill()
+
+    def test_pickle_session_cache_distinguishes_unmaterialized_from_zero(self):
+        # The on-disk pickle cache must keep the same 0-vs-missing distinction.
+        with tempfile.TemporaryDirectory() as working_dir:
+            pickle_cache = PickleSessionCache(working_dir=working_dir)
+            server = AutoLeanServer(
+                config=LeanREPLConfig(verbose=True), session_cache=pickle_cache
+            )
+            try:
+                server_key = pickle_cache._get_server_key(server)
+                state = PickleSessionState(
+                    session_id=-1, is_proof_state=False, pickle_file=""
+                )
+                pickle_cache._cache[-1] = state
+
+                self.assertFalse(pickle_cache._is_materialized(state, server))
+                self.assertIs(pickle_cache._get_server_repl_id(state, server), UNMATERIALIZED_STATE)
+
+                pickle_cache._set_state_repl_id(state, server, 0)
+                self.assertTrue(pickle_cache._is_materialized(state, server))
+                self.assertEqual(pickle_cache._get_state_repl_id(state, server), 0)
+                self.assertIsNotNone(state.repl_ids.get(server_key))
+                self.assertEqual(state.repl_ids.get(server_key), 0)
+            finally:
+                server.kill()
+
+    def test_session_cache_independent_states_keep_independent_provenance(self):
+        # Two records holding the same REPL id (0) must not share materialization status.
+        replay_cache = ReplaySessionCache()
+        config = LeanREPLConfig(verbose=True)
+        server1 = AutoLeanServer(config=config, session_cache=replay_cache)
+        server2 = AutoLeanServer(config=config, session_cache=replay_cache)
+        try:
+            first = ReplaySessionState(session_id=-1, is_proof_state=False, request=Command(cmd="#eval 1"))
+            second = ReplaySessionState(session_id=-2, is_proof_state=False, request=Command(cmd="#eval 2"))
+            replay_cache._cache[-1] = first
+            replay_cache._cache[-2] = second
+
+            replay_cache._set_state_repl_id(first, server1, 0)
+            # server1 has `first` materialized to 0, but `second` is still missing on it.
+            self.assertTrue(replay_cache._is_materialized(first, server1))
+            self.assertFalse(replay_cache._is_materialized(second, server1))
+            # A fresh server has neither record materialized.
+            self.assertFalse(replay_cache._is_materialized(first, server2))
+            self.assertFalse(replay_cache._is_materialized(second, server2))
+
+            key1 = replay_cache._get_server_key(server1)
+            key2 = replay_cache._get_server_key(server2)
+            self.assertEqual(first.repl_ids[key1], 0)
+            self.assertIs(replay_cache._get_server_repl_id(second, server1), UNMATERIALIZED_STATE)
+            self.assertIs(replay_cache._get_server_repl_id(first, server2), UNMATERIALIZED_STATE)
+        finally:
+            server1.kill()
+            server2.kill()
 
     def test_replay_session_cache_thread_safe_shared_state(self):
         replay_cache = ReplaySessionCache()

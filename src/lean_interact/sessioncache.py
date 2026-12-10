@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from threading import RLock
-from typing import TYPE_CHECKING, Iterator, cast
+from typing import TYPE_CHECKING, Final, Iterator, cast
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
@@ -56,12 +56,22 @@ from lean_interact.interface import (
 
 ReplayableRequest = Command | FileCommand | ProofStep | UnpickleEnvironment | UnpickleProofState
 
+#: Sentinel marking that a session state has not been materialized yet on a given Lean server.
+#: A dedicated sentinel (rather than ``None``) is required because the Lean REPL legitimately
+#: uses ``0`` as a valid environment / proof state id (e.g. the initial environment), which must
+#: not be confused with a missing, not yet replayed state.
+UNMATERIALIZED_STATE: Final[object] = object()
+
+#: A concrete REPL id is a non-negative integer; :data:`UNMATERIALIZED_STATE` marks a missing
+#: (not yet replayed) slot on a given server.
+ReplIdOrSentinel = int | object
+
 
 @dataclass(kw_only=True)
 class SessionState:
     session_id: int
     is_proof_state: bool
-    repl_ids: dict[str, int | None] = field(default_factory=dict)
+    repl_ids: dict[str, ReplIdOrSentinel] = field(default_factory=dict)
 
 
 class BaseSessionCache(ABC):
@@ -138,6 +148,23 @@ class BaseSessionCache(ABC):
     @abstractmethod
     def get_repl_id(self, session_state_id: int, lean_server: "LeanServer") -> int | None: ...
 
+    def _get_server_repl_id(
+        self, state: SessionState, lean_server: "LeanServer"
+    ) -> ReplIdOrSentinel:
+        """Return the stored REPL id for ``state`` on ``lean_server``.
+
+        Returns :data:`UNMATERIALIZED_STATE` (never ``None``) when the state is not available
+        on the server yet, so a legitimate REPL id of ``0`` remains distinguishable.
+        """
+        with self._lock:
+            return state.repl_ids.get(
+                self._get_server_key(lean_server), UNMATERIALIZED_STATE
+            )
+
+    def _is_materialized(self, state: SessionState, lean_server: "LeanServer") -> bool:
+        """Check whether ``state`` already has a concrete REPL id on ``lean_server``."""
+        return self._get_server_repl_id(state, lean_server) is not UNMATERIALIZED_STATE
+
     def _get_server_key(self, lean_server: "LeanServer") -> str:
         with self._lock:
             key = self._server_keys.get(lean_server)
@@ -170,12 +197,14 @@ class ReplaySessionCache(BaseSessionCache):
         self._lazy = lazy
 
     def _get_state_repl_id(self, state: SessionState, lean_server: "LeanServer") -> int | None:
-        with self._lock:
-            return state.repl_ids.get(self._get_server_key(lean_server))
+        repl_id = self._get_server_repl_id(state, lean_server)
+        return None if repl_id is UNMATERIALIZED_STATE else repl_id
 
     def _set_state_repl_id(self, state: SessionState, lean_server: "LeanServer", repl_id: int | None) -> None:
         with self._lock:
-            state.repl_ids[self._get_server_key(lean_server)] = repl_id
+            state.repl_ids[self._get_server_key(lean_server)] = (
+                UNMATERIALIZED_STATE if repl_id is None else repl_id
+            )
 
     def _materialize_state(
         self,
@@ -186,7 +215,7 @@ class ReplaySessionCache(BaseSessionCache):
         verbose: bool = False,
     ) -> None:
         with self._lock:
-            if self._get_state_repl_id(state, lean_server) is not None:
+            if self._is_materialized(state, lean_server):
                 return
             server_key = self._get_server_key(lean_server)
             if server_key in state._materializing_servers:
@@ -259,7 +288,8 @@ class ReplaySessionCache(BaseSessionCache):
         with self._lock:
             states = list(self._cache.values())
         for state in states:
-            self._set_state_repl_id(state, lean_server, None)
+            with self._lock:
+                state.repl_ids[self._get_server_key(lean_server)] = UNMATERIALIZED_STATE
             if not self._lazy:
                 self._materialize_state(
                     lean_server,
@@ -294,11 +324,10 @@ class ReplaySessionCache(BaseSessionCache):
 
     def get_repl_id(self, session_state_id: int, lean_server: "LeanServer") -> int | None:
         state = self.__getitem__(session_state_id)
-        repl_id = self._get_state_repl_id(state, lean_server)
-        if repl_id is None:
+        if not self._is_materialized(state, lean_server):
             self._materialize_state(lean_server, state)
-            repl_id = self._get_state_repl_id(state, lean_server)
-        return repl_id
+        repl_id = self._get_server_repl_id(state, lean_server)
+        return None if repl_id is UNMATERIALIZED_STATE else repl_id
 
 
 @dataclass(kw_only=True)
@@ -322,11 +351,13 @@ class PickleSessionCache(BaseSessionCache):
 
     def _set_state_repl_id(self, state: SessionState, lean_server: "LeanServer", repl_id: int | None) -> None:
         with self._lock:
-            state.repl_ids[self._get_server_key(lean_server)] = repl_id
+            state.repl_ids[self._get_server_key(lean_server)] = (
+                UNMATERIALIZED_STATE if repl_id is None else repl_id
+            )
 
     def _get_state_repl_id(self, state: SessionState, lean_server: "LeanServer") -> int | None:
-        with self._lock:
-            return state.repl_ids.get(self._get_server_key(lean_server))
+        repl_id = self._get_server_repl_id(state, lean_server)
+        return None if repl_id is UNMATERIALIZED_STATE else repl_id
 
     def add(
         self, lean_server: "LeanServer", request: BaseREPLQuery, response: BaseREPLResponse, verbose: bool = False

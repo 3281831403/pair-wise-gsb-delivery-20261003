@@ -130,7 +130,7 @@ class LeanServerPool:
                 try:
                     # pylint: disable=protected-access
                     state = self.session_cache._cache.get(required_session_id)
-                    if state and self.session_cache._get_state_repl_id(state, w) is not None:
+                    if state and self.session_cache._is_materialized(state, w):
                         chosen_worker = w
                         self._free_workers.pop(i)
                         break
