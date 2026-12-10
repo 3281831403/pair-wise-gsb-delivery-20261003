@@ -60,6 +60,12 @@ class LiteSPI(LiteXModule):
         When using "csr" with a flash chip, make sure to erase the corresponding pages of the flash beforehand
         using the LiteSPI master. It is also recommended to disable mmap writing once it is not required anymore.
 
+    with_mmap_cache : bool
+        Retain a small number of MMAP read words in the core. Disabled by default.
+
+    mmap_cache_depth : int
+        Number of cache entries when ``with_mmap_cache`` is enabled.
+
     Attributes
     ----------
     bus : Interface(), out
@@ -70,9 +76,23 @@ class LiteSPI(LiteXModule):
     def __init__(self, phy, clock_domain="sys",
         with_mmap=True, mmap_endianness="big",
         with_master=True, master_tx_fifo_depth=1, master_rx_fifo_depth=1, master_with_irq=False,
-        with_csr=True, with_mmap_write=False, mmap_cs_mask=1, **kwargs):
+        with_csr=True, with_mmap_write=False, mmap_cs_mask=1,
+        with_mmap_cache=False, with_mmap_read_cache=False,
+        mmap_cache_depth=None, mmap_cache_entries=None, mmap_cache_size=None,
+        mmap_cache_block_words=None, mmap_cache_line_words=None, mmap_cache_words=None,
+        mmap_cache_line_size=None, mmap_cache_block_size=None,
+        **kwargs):
 
         cs_width=len(phy.cs)
+
+        # Accept the MMAP cache options without the mmap_ prefix as well.
+        with_mmap_cache     = with_mmap_cache or with_mmap_read_cache or kwargs.pop("with_cache", False)
+        mmap_cache_depth    = mmap_cache_depth or mmap_cache_entries or kwargs.pop("cache_depth", None) or kwargs.pop("cache_entries", None)
+        mmap_cache_size     = mmap_cache_size or kwargs.pop("cache_size", None)
+        mmap_cache_block_words = mmap_cache_block_words or mmap_cache_line_words or mmap_cache_words or \
+                                 kwargs.pop("cache_block_words", None) or kwargs.pop("cache_line_words", None)
+        mmap_cache_line_size  = mmap_cache_line_size  or kwargs.pop("cache_line_size", None)
+        mmap_cache_block_size = mmap_cache_block_size or kwargs.pop("cache_block_size", None)
 
         self.crossbar = crossbar = LiteSPICrossbar(clock_domain, cs_width)
         if clock_domain != "sys":
@@ -87,7 +107,14 @@ class LiteSPI(LiteXModule):
                                                       with_csr=with_csr,
                                                       with_write=with_mmap_write,
                                                       cs_width=cs_width,
-                                                      cs_mask=mmap_cs_mask)
+                                                      cs_mask=mmap_cs_mask,
+                                                      with_cache=with_mmap_cache,
+                                                      cache_depth=mmap_cache_depth,
+                                                      cache_entries=mmap_cache_entries,
+                                                      cache_size=mmap_cache_size,
+                                                      cache_block_words=mmap_cache_block_words,
+                                                      cache_line_size=mmap_cache_line_size,
+                                                      cache_block_size=mmap_cache_block_size)
             port_mmap = crossbar.get_port(mmap.cs, mmap.request)
             self.bus = mmap.bus
             self.comb += [

@@ -32,6 +32,7 @@ PHY:
 Core:
   - Dynamic Crossbar.
   - MMAP read accesses.
+  - Optional small MMAP read cache.
   - CSR-based read/write accesses.
 
 [> Documentation

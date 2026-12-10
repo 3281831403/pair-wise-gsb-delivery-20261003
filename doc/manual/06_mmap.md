@@ -15,7 +15,7 @@ Its commands are explained in [SPI memories in a nutshell](#spi-primer).
 | Phases | Opcode, address (24 or 32 bits), dummy (optional), data |
 | Bursts | Reads at consecutive addresses share one command while CS stays low |
 | End of a burst | Another address, a write, or 256 idle `sys` cycles |
-| Prefetch, cache | None inside the MMAP: the next word is clocked only when the bus asks for it |
+| Prefetch, cache | No prefetch. Optional read cache (`with_mmap_cache`), disabled by default |
 | Byte order | `mmap_endianness`, set to the CPU endianness by `add_spi_flash` |
 | Writes | `with_mmap_write`: `False` (default), `True` (SPI RAM), `"csr"` (flash, under software control) |
 | Registers | `mmap_clk_divisor`, `mmap_dummy_bits`, `mmap_write_config` |
@@ -224,9 +224,22 @@ first. This sequence is checked in simulation against the flash model, not yet o
 
 ## Caches in front of the MMAP {#mmap-cache}
 
-The MMAP has no prefetch, read buffer or cache. Code executed from flash relies on the caches of
-the CPU: an instruction cache refills a line with reads at consecutive addresses, which the MMAP
-serves as one burst. `add_spi_flash` adds no cache of its own.
+The MMAP has no prefetch. It can keep a small read cache of 32-bit words (`with_mmap_cache`,
+`mmap_cache_depth`) for a working set that does not fit in the CPU cache, or for a control loop
+that alternates between two small regions. A cache hit completes the Wishbone read without an
+opcode, address or data transfer. A miss uses the normal read path and fills one word.
+
+The cache is fully associative over its entries. `mmap_cache_block_words` groups consecutive
+words into a line tag; each word of a line is validated independently, so a word first read later
+does not evict the other words of the line. A write drops the cached word at the written address
+before the program command starts. Other words of the line and other lines remain valid; a
+partial byte write drops the whole 32-bit word, since it must not be merged with the old cached
+value. The next read of the written word therefore misses and returns the programmed content.
+
+Outside the MMAP, code executed from flash relies on the caches of the CPU: an instruction cache
+refills a line with reads at consecutive addresses, which the MMAP serves as one burst.
+`add_spi_flash` adds no cache of its own; pass `with_mmap_cache` and `mmap_cache_depth` to enable
+the core's cache.
 
 `add_spi_ram` places a LiteX Wishbone L2 cache (`l2_cache_size`, 8192 bytes by default) between
 the bus and the MMAP, since SPI RAM takes both reads and writes ([Integration in a LiteX
