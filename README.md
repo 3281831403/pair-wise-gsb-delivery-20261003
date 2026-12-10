@@ -749,6 +749,11 @@ class TestBasic(TestBase):
 ```
 Use `.OpenVcd()` and `.DumpVcd()` methods if waveform dump is needed.
 
+`TimeInc()` advances the physical simulation timeline. If an actual input change is evaluated
+without an intervening time advance, the simulation model inserts at most one observation tick so
+the change is not lost at an existing VCD timestamp. A repeated `DumpVcd()` without a new
+observation is ignored.
+
 
 ## High-level helpers
 

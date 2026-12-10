@@ -4,7 +4,7 @@ from io import TextIOBase
 from pathlib import Path
 import subprocess
 import tempfile
-from typing import List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from gateforge.core import CompileCtx
 from gateforge.verilator_cpp import CreateCppFile
@@ -35,6 +35,13 @@ class SimulationModel:
         self.moduleName = moduleName
         self.buildDir = buildDir
         self.portNames = portNames
+        self._time = 0
+        self._logicalTime = 0
+        self._lastEvalTime: Optional[int] = None
+        self._lastVcdTime: Optional[int] = None
+        self._vcdOpen = False
+        self._portReaders: List[Tuple[Callable[[], int], List[Optional[int]], List[bool]]] = \
+            list()
         self._lib = ctypes.CDLL(str(self.buildDir / "obj" / f"V{moduleName}"))
 
         self._lib.Construct.restype = ctypes.c_void_p
@@ -63,14 +70,21 @@ class SimulationModel:
 
             cSetter = getattr(self._lib, f"GateForge_Set_{portName}")
             cSetter.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong]
+            lastEvalValue: List[Optional[int]] = [None]
+            dirty: List[bool] = [False]
 
-            def getter(_self, cGetter=cGetter):
+            def readValue(cGetter=cGetter):
                 return cGetter(self._ctx)
 
-            def setter(_self, value, cSetter=cSetter):
+            def getter(_self, readValue=readValue):
+                return readValue()
+
+            def setter(_self, value, cSetter=cSetter, dirty=dirty):
                 cSetter(self._ctx, value)
+                dirty[0] = True
 
             setattr(Ports, portName, property(getter, setter))
+            self._portReaders.append((readValue, lastEvalValue, dirty))
 
         return Ports()
 
@@ -78,6 +92,13 @@ class SimulationModel:
     def _CheckCtx(self):
         if self._ctx is None:
             raise Exception("Using closed context")
+
+
+    def _AdvanceTime(self, time: int):
+        if time <= self._time:
+            return
+        self._lib.TimeInc(self._ctx, time - self._time)
+        self._time = time
 
 
     def Close(self):
@@ -93,31 +114,69 @@ class SimulationModel:
         self._CheckCtx()
         self._lib.Destruct(self._ctx)
         self._ctx = self._lib.Construct()
+        self._time = 0
+        self._logicalTime = 0
+        self._lastEvalTime = None
+        self._lastVcdTime = None
+        self._vcdOpen = False
+        for _, lastEvalValue, dirty in self._portReaders:
+            lastEvalValue[0] = None
+            dirty[0] = False
 
 
     def Eval(self):
         self._CheckCtx()
+        inputsChanged = False
+        for readValue, lastEvalValue, dirty in self._portReaders:
+            if not dirty[0]:
+                continue
+            value = readValue()
+            dirty[0] = False
+            if lastEvalValue[0] is None or lastEvalValue[0] != value:
+                inputsChanged = True
+            lastEvalValue[0] = value
+        sameEvalTime = inputsChanged and self._vcdOpen and \
+            self._lastEvalTime is not None and self._time <= self._lastEvalTime
+        sameVcdTime = inputsChanged and self._vcdOpen and \
+            self._lastVcdTime is not None and self._time <= self._lastVcdTime
+        if sameEvalTime or sameVcdTime:
+            self._AdvanceTime(self._time + 1)
         self._lib.Eval(self._ctx)
+        self._lastEvalTime = self._time
 
 
     def TimeInc(self, add: int):
         self._CheckCtx()
-        self._lib.TimeInc(self._ctx, add)
+        if add < 0:
+            raise ValueError("Simulation time increment cannot be negative")
+        # Keep the requested physical timeline independent from the extra time steps which may
+        # be inserted for distinct waveform observation points.
+        self._logicalTime += add
+        self._AdvanceTime(max(self._logicalTime, self._time))
 
 
     def OpenVcd(self, path):
         self._CheckCtx()
+        self._lastVcdTime = None
+        self._vcdOpen = True
         self._lib.OpenVcd(self._ctx, str(path).encode())
 
 
     def CloseVcd(self):
         self._CheckCtx()
         self._lib.CloseVcd(self._ctx)
+        self._lastVcdTime = None
+        self._vcdOpen = False
 
 
     def DumpVcd(self):
         self._CheckCtx()
+        if not self._vcdOpen:
+            return
+        if self._lastVcdTime is not None and self._time <= self._lastVcdTime:
+            return
         self._lib.DumpVcd(self._ctx)
+        self._lastVcdTime = self._time
 
 
 class Verilator:
