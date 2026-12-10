@@ -45,7 +45,9 @@ class RXFramer(LiteXModule):
     sink: received lane words (any word phase, no SKP Ordered Sets). tlp: TLP DW words (TLP and
     LCRC, first/last), dllp/dllp_valid: received DLLPs (48 bits, CRC not checked here). error pulses
     on framing errors (unexpected K Symbol, TLP not a DW multiple), the packet is dropped (tlp_abort
-    pulses when a TLP already started was dropped).
+    pulses when a TLP already started was dropped). The frame_* outputs expose the passive
+    ControlFrameObserver: sticky state, start/done/abort pulses, fixed-width counters and the last
+    raw DLLP held after completion.
     """
     def __init__(self):
         self.sink       = sink = stream.Endpoint(lane_layout(4))
@@ -56,6 +58,26 @@ class RXFramer(LiteXModule):
         self.tlp_abort  = Signal()   # o (Pulse)
 
         # # #
+
+        # Fixed-capacity frame observation tap. The observer keeps no symbol history and no
+        # timeout state: a stalled input only leaves the current parser phase visible.
+        self.frame_observer = frame_observer = ControlFrameObserver(4)
+        self.frame_state         = frame_observer.state
+        self.frame_parser_state  = frame_observer.parser_state
+        self.frame_start         = frame_observer.start
+        self.frame_done          = frame_observer.done
+        self.frame_abort         = frame_observer.abort
+        self.start_count         = frame_observer.start_count
+        self.frame_count         = frame_observer.frame_count
+        self.control_frame_count = frame_observer.control_frame_count
+        self.abort_count         = frame_observer.abort_count
+        self.control_frame       = frame_observer.last_control_frame
+        self.control_frame_valid = frame_observer.control_frame_valid
+        self.comb += [
+            frame_observer.sink.valid.eq(sink.valid),
+            frame_observer.sink.data.eq(sink.data),
+            frame_observer.sink.ctrl.eq(sink.ctrl),
+        ]
 
         # Lookahead: the word being processed is the previous one, Symbol 0 of the current one is
         # the Symbol after its last Symbol.
@@ -223,6 +245,259 @@ class RXFramer(LiteXModule):
             tlp.seq.eq(seq),
             tlp.edb.eq(edb_r),
         ]
+
+# Frame Observer -----------------------------------------------------------------------------------
+
+FRAME_OBS_IDLE     = 0
+FRAME_OBS_START    = 1
+FRAME_OBS_IN_FRAME = 2
+FRAME_OBS_ABORT    = 3
+FRAME_OBS_DONE     = 4
+
+FRAME_PARSER_IDLE     = 0
+FRAME_PARSER_SEQ_HI   = 1
+FRAME_PARSER_SEQ_LO   = 2
+FRAME_PARSER_TLP      = 3
+FRAME_PARSER_DLLP     = 4
+FRAME_PARSER_DLLP_END = 5
+
+class ControlFrameObserver(LiteXModule):
+    """Context-aware observer for lane boundary codes.
+
+    The observer is a passive tap on one 4-Symbol lane word per cycle. It distinguishes a real
+    start/end/abort from an input beat that has not arrived yet: while ``sink.valid`` is low in
+    the middle of a frame, ``parser_state`` remains active and ``waiting`` is asserted without
+    advancing any counter or storing history. The sticky ``state`` output holds the last real
+    business event (start, in-frame, abort or complete). Completed DLLPs are captured raw, with
+    their original bytes and K codes unchanged, and remain readable until the next DLLP completes.
+    """
+    def __init__(self, nsymbols=4, count_width=32):
+        self.sink = sink = stream.Endpoint(lane_layout(nsymbols))
+
+        self.state               = Signal(3, reset=FRAME_OBS_IDLE)    # o: sticky observation state.
+        self.parser_state        = Signal(3, reset=FRAME_PARSER_IDLE)  # o: Symbol FSM phase.
+        self.input_present       = Signal()                           # o: Current beat is valid.
+        self.waiting             = Signal()                           # o: Frame active, beat missing.
+        self.start               = Signal()                           # o (Pulse): Start boundary.
+        self.done                = Signal()                           # o (Pulse): True END boundary.
+        self.abort               = Signal()                           # o (Pulse): Real framing failure.
+        self.start_count         = Signal(count_width)                # o: STP/SDP starts.
+        self.frame_count         = Signal(count_width)                # o: Completed frames.
+        self.control_frame_count = Signal(count_width)                # o: Completed DLLPs.
+        self.abort_count         = Signal(count_width)                # o: Aborted frames.
+        self.kind                = Signal()                           # o: 0=STP/TLP, 1=SDP/DLLP.
+        self.last_code           = Signal(8)                          # o: Last boundary/K code.
+        self.last_code_k         = Signal()                           # o: Last code was a K Symbol.
+        self.control_frame       = Signal(48)                         # o: DLLP being captured.
+        self.control_frame_valid = Signal()                           # o (Pulse): DLLP completed.
+        self.last_control_frame  = Signal(48)                         # o: Last completed raw DLLP.
+
+        # # #
+
+        self.comb += sink.ready.eq(1)
+        self.comb += [
+            self.input_present.eq(sink.valid),
+            self.waiting.eq((self.parser_state != FRAME_PARSER_IDLE) & ~sink.valid),
+        ]
+
+        parser_c = self.parser_state
+        state_c  = self.state
+        kind_c   = self.kind
+        index    = Signal(3, reset=0)
+        index_c  = index
+        dllp_c   = self.control_frame
+        code_c   = self.last_code
+        code_k_c = self.last_code_k
+
+        start_events     = []
+        done_events      = []
+        abort_events     = []
+        dllp_done_events = []
+        dllp_done_value  = Signal(48)
+        self.comb += dllp_done_value.eq(0)
+
+        for i in range(nsymbols):
+            symbol_data = sink.data[8*i:8*(i+1)]
+            symbol_k    = sink.ctrl[i]
+            is_stp = symbol_k & (symbol_data == STP.value)
+            is_sdp = symbol_k & (symbol_data == SDP.value)
+            is_end = symbol_k & (symbol_data == END.value)
+            is_edb = symbol_k & (symbol_data == EDB.value)
+
+            parser_n     = Signal(3)
+            state_n      = Signal(3)
+            kind_n       = Signal()
+            index_n      = Signal(3)
+            dllp_n       = Signal(48)
+            code_n       = Signal(8)
+            code_k_n     = Signal()
+            start_ev     = Signal()
+            done_ev      = Signal()
+            abort_ev     = Signal()
+            dllp_done_ev = Signal()
+            start_events.append(start_ev)
+            done_events.append(done_ev)
+            abort_events.append(abort_ev)
+            dllp_done_events.append(dllp_done_ev)
+
+            self.comb += [
+                parser_n.eq(parser_c),
+                state_n.eq(state_c),
+                kind_n.eq(kind_c),
+                index_n.eq(index_c),
+                dllp_n.eq(dllp_c),
+                code_n.eq(code_c),
+                code_k_n.eq(code_k_c),
+                start_ev.eq(0),
+                done_ev.eq(0),
+                abort_ev.eq(0),
+                dllp_done_ev.eq(0),
+                Case(parser_c, {
+                    FRAME_PARSER_IDLE: [
+                        If(is_stp,
+                            parser_n.eq(FRAME_PARSER_SEQ_HI),
+                            state_n.eq(FRAME_OBS_START),
+                            kind_n.eq(0),
+                            start_ev.eq(1),
+                            code_n.eq(STP.value),
+                            code_k_n.eq(1),
+                        ).Elif(is_sdp,
+                            parser_n.eq(FRAME_PARSER_DLLP),
+                            state_n.eq(FRAME_OBS_START),
+                            kind_n.eq(1),
+                            index_n.eq(0),
+                            start_ev.eq(1),
+                            code_n.eq(SDP.value),
+                            code_k_n.eq(1),
+                        ),
+                    ],
+                    FRAME_PARSER_SEQ_HI: [
+                        If(symbol_k,
+                            parser_n.eq(FRAME_PARSER_IDLE),
+                            state_n.eq(FRAME_OBS_ABORT),
+                            abort_ev.eq(1),
+                            code_n.eq(symbol_data),
+                            code_k_n.eq(1),
+                        ).Else(
+                            parser_n.eq(FRAME_PARSER_SEQ_LO),
+                            state_n.eq(FRAME_OBS_IN_FRAME),
+                        ),
+                    ],
+                    FRAME_PARSER_SEQ_LO: [
+                        If(symbol_k,
+                            parser_n.eq(FRAME_PARSER_IDLE),
+                            state_n.eq(FRAME_OBS_ABORT),
+                            abort_ev.eq(1),
+                            code_n.eq(symbol_data),
+                            code_k_n.eq(1),
+                        ).Else(
+                            parser_n.eq(FRAME_PARSER_TLP),
+                            state_n.eq(FRAME_OBS_IN_FRAME),
+                        ),
+                    ],
+                    FRAME_PARSER_TLP: [
+                        If(symbol_k,
+                            If(is_end | is_edb,
+                                parser_n.eq(FRAME_PARSER_IDLE),
+                                state_n.eq(FRAME_OBS_DONE),
+                                done_ev.eq(1),
+                                code_n.eq(symbol_data),
+                                code_k_n.eq(1),
+                            ).Else(
+                                parser_n.eq(FRAME_PARSER_IDLE),
+                                state_n.eq(FRAME_OBS_ABORT),
+                                abort_ev.eq(1),
+                                code_n.eq(symbol_data),
+                                code_k_n.eq(1),
+                            ),
+                        ).Else(
+                            state_n.eq(FRAME_OBS_IN_FRAME),
+                        ),
+                    ],
+                    FRAME_PARSER_DLLP: [
+                        If(symbol_k,
+                            parser_n.eq(FRAME_PARSER_IDLE),
+                            state_n.eq(FRAME_OBS_ABORT),
+                            abort_ev.eq(1),
+                            code_n.eq(symbol_data),
+                            code_k_n.eq(1),
+                        ).Else(
+                            Case(index_c, {
+                                j: dllp_n[8*j:8*(j+1)].eq(symbol_data)
+                                for j in range(6)
+                            }),
+                            index_n.eq(index_c + 1),
+                            state_n.eq(FRAME_OBS_IN_FRAME),
+                            If(index_c == 5,
+                                parser_n.eq(FRAME_PARSER_DLLP_END),
+                            ),
+                        ),
+                    ],
+                    FRAME_PARSER_DLLP_END: [
+                        If(is_end,
+                            parser_n.eq(FRAME_PARSER_IDLE),
+                            state_n.eq(FRAME_OBS_DONE),
+                            done_ev.eq(1),
+                            dllp_done_ev.eq(1),
+                            dllp_done_value.eq(dllp_c),
+                            code_n.eq(END.value),
+                            code_k_n.eq(1),
+                        ).Else(
+                            parser_n.eq(FRAME_PARSER_IDLE),
+                            state_n.eq(FRAME_OBS_ABORT),
+                            abort_ev.eq(1),
+                            code_n.eq(symbol_data),
+                            code_k_n.eq(1),
+                        ),
+                    ],
+                }),
+            ]
+
+            parser_c = parser_n
+            state_c  = state_n
+            kind_c   = kind_n
+            index_c  = index_n
+            dllp_c   = dllp_n
+            code_c   = code_n
+            code_k_c = code_k_n
+
+        start_event     = Reduce("OR", start_events)
+        done_event      = Reduce("OR", done_events)
+        abort_event     = Reduce("OR", abort_events)
+        dllp_done_event = Reduce("OR", dllp_done_events)
+
+        self.sync += [
+            self.start.eq(sink.valid & start_event),
+            self.done.eq(sink.valid & done_event),
+            self.abort.eq(sink.valid & abort_event),
+            self.control_frame_valid.eq(sink.valid & dllp_done_event),
+        ]
+        self.sync += If(sink.valid, [
+            self.parser_state.eq(parser_c),
+            self.state.eq(state_c),
+            self.kind.eq(kind_c),
+            self.last_code.eq(code_c),
+            self.last_code_k.eq(code_k_c),
+            self.control_frame.eq(dllp_c),
+            index.eq(index_c),
+            If(start_event,
+                self.start_count.eq(self.start_count + 1),
+            ),
+            If(done_event,
+                self.frame_count.eq(self.frame_count + 1),
+            ),
+            If(abort_event,
+                self.abort_count.eq(self.abort_count + 1),
+            ),
+            If(dllp_done_event,
+                self.last_control_frame.eq(dllp_done_value),
+                self.control_frame_count.eq(self.control_frame_count + 1),
+            ),
+        ])
+
+FrameObserver         = ControlFrameObserver
+ControlFrameMonitor   = ControlFrameObserver
+FrameBoundaryMonitor  = ControlFrameObserver
 
 # Word Repacker ------------------------------------------------------------------------------------
 
