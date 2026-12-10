@@ -1,0 +1,14 @@
+[options]
+mode prove
+depth 24
+
+[engines]
+smtbmc z3
+
+[files]
+quality_sample_channel_formal.sv
+../rtl/quality_sample_channel.v
+
+[script]
+read_verilog -sv quality_sample_channel_formal.sv quality_sample_channel.v
+prep -top quality_sample_channel_formal

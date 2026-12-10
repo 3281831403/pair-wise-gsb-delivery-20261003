@@ -1,0 +1,5 @@
+build/
+formal/quality_sample_channel/
+*.vcd
+*.vvp
+*.log
