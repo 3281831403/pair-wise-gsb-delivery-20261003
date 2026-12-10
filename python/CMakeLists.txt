@@ -14,10 +14,10 @@ if(NETGEN_USE_PYTHON)
     install (FILES
             __expr.py internal.py __console.py webgui.py
             __init__.py utils.py eigenvalues.py meshes.py
-            krylovspace.py nonlinearsolvers.py bvp.py preconditioners.py timing.py TensorProductTools.py
+            krylovspace.py local_field_update.py local_window_update.py nonlinearsolvers.py bvp.py preconditioners.py timing.py TensorProductTools.py
             ngs2petsc.py ngscxx.py directsolvers.py timestepping.py
             _scikit_build_core_dependencies.py solve_implementation.py lazy_solve.py
-            ngscuda.py
+            ngscuda.py window_update.py
             DESTINATION ${NGSOLVE_INSTALL_DIR_PYTHON}/ngsolve
             COMPONENT ngsolve
             )

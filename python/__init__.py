@@ -119,6 +119,42 @@ start argument if no start argument is provided."""
 
 from .timing import Timing
 
+from .local_window_update import (
+    WindowUpdate,
+    WindowUpdateError,
+    LocalFieldUpdater,
+    local_field_transaction,
+    update_local_fields,
+    update_windows,
+    safe_update_windows,
+    apply_window_updates,
+    commit_window_updates,
+    observe_windows,
+    snapshot_windows,
+    window_observations,
+    install_local_window_update_methods,
+)
+from . import window_update
+from .local_window_update import (
+    WindowTransaction,
+    WindowUpdater,
+    SafeWindowUpdater,
+    safe_update,
+    update_local_windows,
+    update_overlapping_windows,
+    update_window_views,
+    apply_local_corrections,
+)
+
+install_local_window_update_methods()
+
+UpdateLocalFields = update_local_fields
+UpdateWindows = update_windows
+SafeUpdateWindows = safe_update_windows
+CommitWindowUpdates = commit_window_updates
+WindowUpdateManager = LocalFieldUpdater
+LocalWindowUpdater = LocalFieldUpdater
+
 # add flags docu to docstring
 def _add_flags_doc(module):
     all_classes = module.__dict__

@@ -165,3 +165,19 @@ def printonce (*args):
         
 
 def dt(u): return u.dt
+
+
+from .local_window_update import (  # noqa: E402
+    LocalFieldUpdater,
+    WindowUpdate,
+    WindowUpdateError,
+    observe_windows,
+    snapshot_windows,
+    update_local_fields,
+    update_local_windows,
+    update_overlapping_windows,
+    update_window_views,
+    update_windows,
+    safe_update,
+    safe_update_windows,
+)
