@@ -295,16 +295,21 @@ With `with_csr=True`, the PHY adds two registers ([PHY registers](#reg-sata-phy)
 
 | Register | Field | Meaning |
 |----------|--------------|------------------------------------------------------------|
-| `enable` | Bit 0 | 1 at reset; 0 holds the transceiver in reset |
+| `enable` | Bit 0 | 1 at reset; 0 holds the transceiver in reset and forces the controller into a quiet disabled state |
 | `status` | `ready` | Transceiver and controller ready: the link is up |
 | `status` | `tx_ready` | TX reset sequence done |
 | `status` | `rx_ready` | RX reset sequence done |
 | `status` | `ctrl_ready` | Controller in READY after the 5 ms stability time |
 | `status` | `link_up` | Debounced link state of the link monitor |
 
-Clearing then setting `enable` restarts the transceiver. The controller sees the ALIGN primitives
-stop, returns to RESET and runs a full OOB sequence. The BIOS `sata_init` command and the
-`test_init.py` script clear and set `enable`, then poll `status`
+Clearing `enable` immediately silences the controller: it stops issuing new COMINIT/COMWAKE
+requests (the in-progress attempt is abandoned) and holds the transceiver in electrical idle, so
+the link goes quiet within a couple of system cycles even while a recovery timeout is pending.
+Setting `enable` again starts a brand new OOB round from RESET; the disabled interval freezes every
+retry/align timer, so the new round never inherits a previous deadline and repeated toggles
+accumulate no wait. An ordinary idle-driven recovery is unchanged and only happens while enabled;
+an established link is left untouched as long as `enable` stays high. The BIOS `sata_init` command
+and the `test_init.py` script clear and set `enable`, then poll `status`
 ([Getting started](#getting-started)). With the five fields set, `status` reads `0x1f`.
 
 ## Limitations {#phy-limitations}

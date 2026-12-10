@@ -233,15 +233,15 @@ class ECP5LiteSATAPHYCtrl(LiteSATAPHYCtrl):
                 valid_non_align = valid_non_align | (sink.data == value)
 
         # Override only the ECP5 handoff states; the generic controller remains unchanged.
-        fsm.actions["AWAIT-NO-COMWAKE"] = [
+        self.replace_guarded_state("AWAIT-NO-COMWAKE", [
             self.tx_idle.eq(1),
             trx.rx_cdrhold.eq(1),
             nocomwake_timer.wait.eq(1),
             If(~trx.rx_comwake_stb | nocomwake_timer.done,
                 NextState("AWAIT-ALIGN")
             )
-        ]
-        fsm.actions["AWAIT-ALIGN"] = [
+        ])
+        self.replace_guarded_state("AWAIT-ALIGN", [
             # Keep the CDR tracking the device's ALIGN stream.
             source.data.eq(0x4a4a4a4a),  # D10.2
             source.charisk.eq(0b0000),
@@ -252,8 +252,8 @@ class ECP5LiteSATAPHYCtrl(LiteSATAPHYCtrl):
                 NextValue(align_count, 2),
                 NextState("SEND-ALIGN")
             )
-        ]
-        fsm.actions["SEND-ALIGN"] = [
+        ])
+        self.replace_guarded_state("SEND-ALIGN", [
             self.align_timer.wait.eq(1),
             align_accept_timer.wait.eq(1),
             source.data.eq(primitives["ALIGN"]),
@@ -272,7 +272,7 @@ class ECP5LiteSATAPHYCtrl(LiteSATAPHYCtrl):
                     NextValue(align_count, 2)
                 )
             )
-        ]
+        ])
 
 # ECP5LiteSATAPHY ----------------------------------------------------------------------------------
 

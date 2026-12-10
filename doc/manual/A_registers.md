@@ -35,7 +35,7 @@ Bank `sata_phy`.
 
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
-| `enable` | `0x0000` | 1 | rw | PHY enable: 0 holds the transceiver initialization in reset, 1 lets it run and the OOB sequence start. Reset `0x1`. |
+| `enable` | `0x0000` | 1 | rw | PHY enable: 0 holds the transceiver initialization in reset and forces the controller into a quiet disabled state (no new OOB request, the current training attempt is abandoned); 1 starts a fresh OOB round. Reset `0x1`. |
 | `status` | `0x0004` | 5 | ro | PHY status. |
 
 Fields of `status`:

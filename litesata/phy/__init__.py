@@ -99,6 +99,7 @@ class LiteSATAPHY(LiteXModule):
         # Control.
         # --------
         self.ctrl = ctrl_cls(self.phy, self.crg, clk_freq)
+        self.comb += self.ctrl.enable.eq(self.enable)
 
         # Datapath.
         # ---------
