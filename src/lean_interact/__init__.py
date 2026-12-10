@@ -8,6 +8,20 @@ from lean_interact.interface import (
     UnpickleEnvironment,
     UnpickleProofState,
 )
+from lean_interact.joint import (
+    EVIDENCE_VERSION,
+    MAX_EVIDENCE_BYTES,
+    EvidenceLimitError,
+    JointReceiver,
+    JointResult,
+    JointStep,
+    LaneDeclaration,
+    LaneResult,
+    LaneSpec,
+    joint_receive,
+    read_lane_declarations,
+    run_joint,
+)
 from lean_interact.pool import LeanServerPool
 from lean_interact.project import (
     GitProject,
@@ -38,4 +52,16 @@ __all__ = [
     "PickleProofState",
     "UnpickleEnvironment",
     "UnpickleProofState",
+    "JointReceiver",
+    "JointResult",
+    "JointStep",
+    "LaneSpec",
+    "LaneResult",
+    "LaneDeclaration",
+    "EvidenceLimitError",
+    "MAX_EVIDENCE_BYTES",
+    "EVIDENCE_VERSION",
+    "run_joint",
+    "joint_receive",
+    "read_lane_declarations",
 ]

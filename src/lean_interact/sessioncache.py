@@ -24,6 +24,7 @@ Examples:
 """
 
 import hashlib
+import json
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -44,8 +45,10 @@ from lean_interact.interface import (
     BaseREPLResponse,
     Command,
     CommandResponse,
+    DeclarationInfo,
     FileCommand,
     LeanError,
+    Message,
     PickleEnvironment,
     PickleProofState,
     ProofStep,
@@ -57,11 +60,86 @@ from lean_interact.interface import (
 ReplayableRequest = Command | FileCommand | ProofStep | UnpickleEnvironment | UnpickleProofState
 
 
+class SessionConfigMismatchError(RuntimeError):
+    """Raised when a cached state is requested from a different Lean configuration."""
+
+
+def config_fingerprint(config: object | None) -> str | None:
+    """Return a stable identity for the parts of a config that affect elaboration.
+
+    The fingerprint deliberately excludes presentation and resource-management
+    settings (``verbose``, cache directories, memory limits). Two servers with
+    equivalent Lean/project/elaboration settings therefore share cached states,
+    while a change to the Lean project or elaboration flags does not silently
+    reinterpret an accepted declaration in another configuration.
+    """
+    if config is None:
+        return None
+
+    def _path(value: object | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            return str(Path(str(value)).resolve())
+        except (OSError, RuntimeError):
+            return str(value)
+
+    payload = {
+        "lean_version": getattr(config, "lean_version", None),
+        "working_dir": _path(getattr(config, "working_dir", None)),
+        "repl_dir": _path(getattr(config, "_cache_repl_dir", None)),
+        "repl_rev": getattr(config, "repl_rev", None),
+        "repl_git": getattr(config, "repl_git", None),
+        "lake_path": _path(getattr(config, "lake_path", None)),
+        "incremental": bool(getattr(config, "enable_incremental_optimization", False)),
+        "parallel": bool(getattr(config, "enable_parallel_elaboration", False)),
+        "project": type(getattr(config, "project", None)).__name__,
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _request_parent_id(request: BaseREPLQuery) -> int | None:
+    """Return the cached parent referenced by a request, if any."""
+    for attribute in ("env", "proof_state"):
+        value = getattr(request, attribute, None)
+        if isinstance(value, int) and value < 0:
+            return value
+    return None
+
+
+def response_status(response: BaseREPLResponse | LeanError) -> str:
+    """Classify a response without conflating an incomplete proof with an error."""
+    if isinstance(response, LeanError):
+        return "Error"
+    if isinstance(response, ProofStepResponse):
+        return response.proof_status
+    if isinstance(response, CommandResponse):
+        if response.has_errors():
+            return "Error"
+        if response.sorries or any(
+            message.data == "declaration uses 'sorry'" or message.data == "declaration uses `sorry`"
+            for message in response.messages
+        ):
+            return "Incomplete"
+    return "Completed"
+
+
 @dataclass(kw_only=True)
 class SessionState:
     session_id: int
     is_proof_state: bool
     repl_ids: dict[str, int | None] = field(default_factory=dict)
+    config_key: str | None = None
+    """Identity of the Lean configuration in which the state was produced."""
+    parent_session_id: int | None = None
+    """Cached parent state, if this state was produced by a branch."""
+    source_id: str | None = None
+    """Opaque provenance token; equal final values never imply equal sources."""
+    declarations: list[DeclarationInfo] = field(default_factory=list)
+    """Declarations accepted while producing this state."""
+    status: str | None = None
+    """Proof/command status associated with the state."""
 
 
 class BaseSessionCache(ABC):
@@ -146,6 +224,37 @@ class BaseSessionCache(ABC):
                 self._server_keys[lean_server] = key
             return key
 
+    def _get_server_config_key(self, lean_server: "LeanServer") -> str | None:
+        return config_fingerprint(getattr(lean_server, "config", None))
+
+    def _bind_or_check_config(self, state: SessionState, lean_server: "LeanServer") -> None:
+        """Bind a legacy state to this config or reject a cross-config replay."""
+        current = self._get_server_config_key(lean_server)
+        if current is None:
+            return
+        if state.config_key is None:
+            state.config_key = current
+            return
+        if state.config_key != current:
+            raise SessionConfigMismatchError(
+                "The cached session state "
+                f"{state.session_id} belongs to a different Lean configuration "
+                f"({state.config_key}) and cannot be replayed in this configuration "
+                f"({current})."
+            )
+
+    @staticmethod
+    def _state_declarations(response: BaseREPLResponse | LeanError) -> list[DeclarationInfo]:
+        if isinstance(response, CommandResponse):
+            return list(response.declarations)
+        return []
+
+    @staticmethod
+    def _state_messages(response: BaseREPLResponse | LeanError) -> list[Message]:
+        if isinstance(response, LeanError):
+            return []
+        return list(response.messages)
+
 
 @dataclass(kw_only=True)
 class ReplaySessionState(SessionState):
@@ -185,6 +294,7 @@ class ReplaySessionCache(BaseSessionCache):
         timeout: int | float | None = None,
         verbose: bool = False,
     ) -> None:
+        self._bind_or_check_config(state, lean_server)
         with self._lock:
             if self._get_state_repl_id(state, lean_server) is not None:
                 return
@@ -242,6 +352,11 @@ class ReplaySessionCache(BaseSessionCache):
                 session_id=session_id,
                 is_proof_state=is_proof_state,
                 request=request_copy,
+                config_key=self._get_server_config_key(lean_server),
+                parent_session_id=_request_parent_id(request_copy),
+                source_id=uuid4().hex,
+                declarations=self._state_declarations(response),
+                status=response_status(response),
             )
         self._set_state_repl_id(self._cache[session_id], lean_server, repl_id)
         return session_id
@@ -300,6 +415,97 @@ class ReplaySessionCache(BaseSessionCache):
             repl_id = self._get_state_repl_id(state, lean_server)
         return repl_id
 
+    def lineage(self, session_state_id: int) -> list[SessionState]:
+        """Return the cached parent chain ending at ``session_state_id``.
+
+        The first item is the branch's root state and the last item is the
+        requested state. This makes an old initial value visible even when two
+        branches currently evaluate to the same final state.
+        """
+        chain: list[SessionState] = []
+        seen: set[int] = set()
+        current: int | None = session_state_id
+        while current is not None and current in self:
+            if current in seen:
+                raise ValueError(f"Cycle detected in session cache lineage at state {current}.")
+            seen.add(current)
+            state = self[current]
+            chain.append(state)
+            current = state.parent_session_id
+        chain.reverse()
+        return chain
+
+    def snapshot(self) -> list[dict]:
+        """Serialize states, declarations, and provenance to JSON-safe data.
+
+        The snapshot intentionally contains no REPL process ids. A fresh local
+        session can therefore inspect the accepted declarations and their
+        applicability conditions before deciding whether to replay anything.
+        """
+        with self._lock:
+            states = sorted(self._cache.values(), key=lambda state: state.session_id)
+            return [
+                {
+                    "session_id": state.session_id,
+                    "is_proof_state": state.is_proof_state,
+                    "config_key": state.config_key,
+                    "parent_session_id": state.parent_session_id,
+                    "source_id": state.source_id,
+                    "status": state.status,
+                    "request_type": type(state.request).__name__,
+                    "request": state.request.model_dump(mode="json", by_alias=True, exclude_none=True),
+                    "declarations": [
+                        declaration.model_dump(mode="json", by_alias=True, exclude_none=True)
+                        for declaration in state.declarations
+                    ],
+                }
+                for state in states
+            ]
+
+    def load_snapshot(self, snapshot: list[dict], *, replace: bool = True) -> None:
+        """Load a snapshot produced by :meth:`snapshot` into this cache.
+
+        Loading is declarative: it restores requests and declarations, but
+        leaves REPL materialization lazy. Configuration checks still apply when
+        a state is later requested.
+        """
+        request_types: dict[str, type[BaseREPLQuery]] = {
+            "Command": Command,
+            "FileCommand": FileCommand,
+            "ProofStep": ProofStep,
+            "UnpickleEnvironment": UnpickleEnvironment,
+            "UnpickleProofState": UnpickleProofState,
+        }
+        restored: dict[int, ReplaySessionState] = {}
+        with self._lock:
+            for item in snapshot:
+                request_type = item.get("request_type")
+                request_cls = request_types.get(str(request_type))
+                if request_cls is None:
+                    raise ValueError(f"Unsupported cached request type: {request_type!r}.")
+                request = request_cls.model_validate(item["request"])
+                declarations = [
+                    DeclarationInfo.model_validate(declaration) for declaration in item.get("declarations", [])
+                ]
+                state = ReplaySessionState(
+                    session_id=int(item["session_id"]),
+                    is_proof_state=bool(item["is_proof_state"]),
+                    request=request,
+                    config_key=item.get("config_key"),
+                    parent_session_id=item.get("parent_session_id"),
+                    source_id=item.get("source_id"),
+                    declarations=declarations,
+                    status=item.get("status"),
+                )
+                restored[state.session_id] = state
+            if replace:
+                self._cache = restored
+            else:
+                self._cache.update(restored)
+            if restored:
+                self._state_counter = min(restored) - 1
+            return None
+
 
 @dataclass(kw_only=True)
 class PickleSessionState(SessionState):
@@ -331,6 +537,7 @@ class PickleSessionCache(BaseSessionCache):
     def add(
         self, lean_server: "LeanServer", request: BaseREPLQuery, response: BaseREPLResponse, verbose: bool = False
     ) -> int:
+        parent_session_id = _request_parent_id(request)
         with self._lock:
             self._state_counter -= 1
             session_id = self._state_counter
@@ -367,6 +574,11 @@ class PickleSessionCache(BaseSessionCache):
                     session_id=session_id,
                     pickle_file=str(pickle_file),
                     is_proof_state=is_proof_state,
+                    config_key=self._get_server_config_key(lean_server),
+                    parent_session_id=parent_session_id,
+                    source_id=uuid4().hex,
+                    declarations=self._state_declarations(response),
+                    status=response_status(response),
                 )
             self._set_state_repl_id(self._cache[session_id], lean_server, repl_id)
         return session_id
@@ -384,6 +596,7 @@ class PickleSessionCache(BaseSessionCache):
         with self._lock:
             state_snapshot = list(self._cache.values())
         for state_data in state_snapshot:
+            self._bind_or_check_config(state_data, lean_server)
             # Use file lock when accessing the pickle file to prevent cache invalidation
             # from multiple concurrent processes
             with FileLock(
