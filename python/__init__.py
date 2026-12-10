@@ -89,6 +89,16 @@ from .solve import Draw, \
     SetVisualization
 from .utils import x, y, z, dx, ds, grad, Grad, curl, div, Deviator, PyId, PyTrace, \
     PyDet, PyCross, PyCof, PyInv, PySym, PySkew, OuterProduct, PrivateSpace, Normalize, printonce
+from .shape_response import (
+    ShapeResponseService,
+    ShapeResponseCache,
+    ShapeOptimizationState,
+    MixedShapeResponse,
+    ShapeGeometrySnapshot,
+    ShapeGeometryKey,
+    ShapeTrialRejected,
+    shape_mixed_response,
+)
 
 from . import solvers
 from . import preconditioners
