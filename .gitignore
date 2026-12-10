@@ -5,3 +5,8 @@ __pycache__/
 .mypy_cache/
 tmp/
 dist/
+build_iv/
+build_smoke/
+build_smoke2/
+*.vvp
+*.vcd
