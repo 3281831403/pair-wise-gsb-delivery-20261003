@@ -90,6 +90,20 @@ class WriteBuffer(wiring.Component):
         fe_write = self.fe.request_valid & self.fe.write_strobe.any()
         fifo_read = Signal()
         fifo_write = Signal()
+        # Whether a flush is in progress. While flushing, the FIFO has to be drained before
+        # the flush request gets forwarded to the backend.
+        flushing = Signal()
+
+        with m.If(self.fe.flush):
+            m.d.sync += flushing.eq(1)
+        with m.Elif(flushing & (level == 0) & self.be.flush_done):
+            # The FIFO is empty and the backend finished its own flush
+            m.d.sync += flushing.eq(0)
+
+        # Forward the flush to the backend only once the buffered writes have been drained.
+        # The backend's flush_done is passed straight through while the flush is being handled.
+        m.d.comb += self.be.flush.eq(self.fe.flush | (flushing & (level == 0)))
+        m.d.comb += self.fe.flush_done.eq(flushing & (level == 0) & self.be.flush_done)
 
         with m.If(~outstanding_be_read_response | self.be.read_data_valid):
             # Accept new requests when we're not awaiting a response from the BE
