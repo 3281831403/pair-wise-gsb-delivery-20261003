@@ -302,6 +302,7 @@ All operators use internal FloPoCo format. Port widths are `fmt.width` bits.
 | `IntFFTLevelDIT2` | [`int_fft_level_dit2.py`](../src/amaranth_fp/complex/int_fft_level_dit2.py) | DIT-2 FFT level | varies |
 | `IntTwiddleMultiplier` | [`int_twiddle_multiplier.py`](../src/amaranth_fp/complex/int_twiddle_multiplier.py) | Integer twiddle factor multiplier | 2 |
 | `IntTwiddleMultAlt` | [`int_twiddle_mult_alt.py`](../src/amaranth_fp/complex/int_twiddle_mult_alt.py) | Alternative twiddle multiplier | 2 |
+| `DualButterflyPairResponder` | [`pair_response.py`](../src/amaranth_fp/complex/pair_response.py) | Pair-tagged dual-lane butterfly response channel with independent handshakes and completion counters | 1 |
 
 ---
 
@@ -485,6 +486,8 @@ Logarithmic Number System: `sign(1) | log_value(width-1)` in fixed-point.
 | `RoundingUnit` | [`rounding.py`](../src/amaranth_fp/building_blocks/rounding.py) | IEEE 754 RNE rounding (guard/round/sticky) | 0 (comb) |
 | `OneHotDecoder` | [`one_hot_decoder.py`](../src/amaranth_fp/building_blocks/one_hot_decoder.py) | One-hot decoder | 0 (comb) |
 | `ThermometerDecoder` | [`thermometer_decoder.py`](../src/amaranth_fp/building_blocks/thermometer_decoder.py) | Thermometer code decoder | 0 (comb) |
+| `PairLaneFIFO` | [`pair_response.py`](../src/amaranth_fp/building_blocks/pair_response.py) | Fixed-depth tagged FIFO for one independent butterfly response lane | 1 |
+| `DualButterflyPairResponder` | [`pair_response.py`](../src/amaranth_fp/building_blocks/pair_response.py) | Dual independent read ports with shared pair IDs, scales, counters, and bounded in-flight storage | 1 |
 
 Additional operators in `amaranth_fp.operators`:
 
