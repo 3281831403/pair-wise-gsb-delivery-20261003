@@ -134,6 +134,8 @@ Bank `ethphy_10baset`.
 |----------------------------|-------------|--------|---------|----------------------------------------|
 | `status` | `0x0000` | 2 | ro | See the fields below. |
 | `crg_reset` | `0x0004` | 1 | rw | PHY reset. Reset `0x0`. |
+| `link_control` | `0x0008` | 1 | rw | Clear the 10BASE-T link diagnostic counters and sticky activity bits. Reset `0x0`. |
+| `link_` `diagnostics` | `0x000c` | 32 | ro | See the fields below. |
 
 Fields of `status`:
 
@@ -141,6 +143,18 @@ Fields of `status`:
 |------------------------|---------|------------------------------------------------------|
 | `link_up` | 0 | Link up (frames/link pulses received). |
 | `inverted` | 1 | Receive pair polarity inverted. |
+
+Fields of `link_diagnostics`:
+
+| Field | Bits | Description |
+|------------------------|---------|------------------------------------------------------|
+| `burst_active` | 0 | A receive burst is currently active before end-of-burst classification. |
+| `quiet` | 1 | The receiver has returned to the idle/quiet burst state. |
+| `activity_seen` | 2 | A qualified NLP or data frame has been received since the last clear. |
+| `link_pulse_seen` | 3 | A valid Normal Link Pulse has been received since the last clear. |
+| `frame_seen` | 4 | A data frame start (SFD) has been received since the last clear. |
+| `link_pulse_` `duration` | 15:8 | Duration of the last valid Normal Link Pulse, in RX clock cycles. |
+| `link_pulse_` `count` | 31:16 | Number of valid Normal Link Pulses since the last clear (saturating). |
 
 ## 1000BASE-X PHY {#reg-ethphy-basex}
 

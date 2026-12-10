@@ -63,6 +63,8 @@ def line_waveform(events):
             level(0, event[1])
         elif event[0] == "nlp":
             level(1, 100)
+        elif event[0] == "noise":
+            level(1, event[1])
         elif event[0] == "frame":
             for bit in frame_bits(event[1]):
                 level(1 - bit, 50)
@@ -190,8 +192,8 @@ class TestBASETTX(unittest.TestCase):
 class TestBASETRX(unittest.TestCase):
     def run_rx(self, samples, clk_freq, nframes):
         dut    = LiteEthPHY10BASETRX(clk_freq)
-        frames = []
-        stats  = {"link_pulses": 0, "inverted": None}
+        frames    = []
+        stats     = {"link_pulses": 0, "inverted": None, "durations": []}
         def stimulus():
             for sample in samples:
                 yield dut.i.eq(sample)
@@ -201,8 +203,11 @@ class TestBASETRX(unittest.TestCase):
         @passive
         def pulses():
             while True:
-                stats["link_pulses"] += (yield dut.link_pulse)
-                stats["inverted"]     = (yield dut.inverted)
+                pulse = (yield dut.link_pulse)
+                stats["link_pulses"] += pulse
+                if pulse:
+                    stats["durations"].append((yield dut.link_pulse_duration))
+                stats["inverted"] = (yield dut.inverted)
                 yield
         run_simulation(dut, [stimulus(), monitor(), pulses()])
         return frames, stats
@@ -240,6 +245,42 @@ class TestBASETRX(unittest.TestCase):
 
     def test_inverted(self):
         self.check(100e6, inverted=True)
+
+    def test_short_glitches_do_not_count_as_link_pulses(self):
+        for width in range(1, 9):
+            samples = [0] * 100 + [1] * width + [0] * 120
+            frames, stats = self.run_rx(samples, 100e6, 0)
+            self.assertEqual(frames, [])
+            self.assertEqual(stats["link_pulses"], 0, msg=width)
+            self.assertEqual(stats["durations"], [])
+
+    def test_link_pulse_count_and_duration(self):
+        samples = [0] * 100
+        for _ in range(2):
+            samples += [1] * 10 + [0] * 120
+        frames, stats = self.run_rx(samples, 100e6, 0)
+        self.assertEqual(frames, [])
+        self.assertEqual(stats["link_pulses"], 2)
+        self.assertEqual(stats["durations"], [10, 10])
+
+    def test_noise_and_frame_start_do_not_replace_real_pulses(self):
+        events = [
+            ("idle", 2000), ("noise", 20), ("idle", 1000),
+            ("nlp",), ("idle", 2000),
+            ("frame", PREAMBLE + [0x12, 0x34], 300), ("idle", 9600),
+            ("noise", 30), ("idle", 1000),
+            ("nlp",), ("idle", 2000),
+        ]
+        segments = line_waveform(events)
+        for phase in (0.0, 0.37, 0.71):
+            with self.subTest(phase=phase):
+                samples = sample_waveform(segments, 1e9/100e6,
+                    phase=phase*1e9/100e6, seed=int(phase*100))
+                frames, stats = self.run_rx(samples, 100e6, 1)
+                self.assertEqual(frames, [[0xd5, 0x12, 0x34]])
+                self.assertEqual(stats["link_pulses"], 2)
+                self.assertEqual(len(stats["durations"]), 2)
+
 
 # MAC Loopback -------------------------------------------------------------------------------------
 

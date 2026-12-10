@@ -36,6 +36,90 @@
     "offset": 4,
     "reset": 0,
     "size": 1
+   },
+   {
+    "access": "rw",
+    "description": "Clear the 10BASE-T link diagnostic counters and sticky activity bits.",
+    "fields": [
+     {
+      "description": "Clear the 10BASE-T link diagnostic counters and sticky activity bits.",
+      "name": "clear",
+      "offset": 0,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     }
+    ],
+    "name": "link_control",
+    "offset": 8,
+    "reset": 0,
+    "size": 1
+   },
+   {
+    "access": "ro",
+    "description": "",
+    "fields": [
+     {
+      "description": "A receive burst is currently active before end-of-burst classification.",
+      "name": "burst_active",
+      "offset": 0,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The receiver has returned to the idle/quiet burst state.",
+      "name": "quiet",
+      "offset": 1,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "A qualified NLP or data frame has been received since the last clear.",
+      "name": "activity_seen",
+      "offset": 2,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "A valid Normal Link Pulse has been received since the last clear.",
+      "name": "link_pulse_seen",
+      "offset": 3,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "A data frame start (SFD) has been received since the last clear.",
+      "name": "frame_seen",
+      "offset": 4,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "Duration of the last valid Normal Link Pulse, in RX clock cycles.",
+      "name": "link_pulse_duration",
+      "offset": 8,
+      "reset": 0,
+      "size": 8,
+      "values": []
+     },
+     {
+      "description": "Number of valid Normal Link Pulses since the last clear (saturating).",
+      "name": "link_pulse_count",
+      "offset": 16,
+      "reset": 0,
+      "size": 16,
+      "values": []
+     }
+    ],
+    "name": "link_diagnostics",
+    "offset": 12,
+    "reset": null,
+    "size": 32
    }
   ]
  },
