@@ -51,6 +51,12 @@ Pseudo-Random Numbers
 .. automodule:: pyrtl.rtllib.prngs
    :members:
 
+Dual Read Table
+---------------
+
+.. automodule:: pyrtl.rtllib.dualread
+   :members:
+
 AES-128
 -------
 
