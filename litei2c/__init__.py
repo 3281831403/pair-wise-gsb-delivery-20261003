@@ -16,6 +16,19 @@ from litex.soc.interconnect.csr import *
 from litei2c.common import *
 from litei2c.crossbar import LiteI2CCrossbar
 from litei2c.core.master import LiteI2CMaster
+from litei2c.monitor import (
+    LiteI2CMonitor, LiteI2CBusMonitor, LiteI2CObserver, LiteI2CSniffer, LiteI2CAnalyzer,
+    I2CMonitor, I2CBusMonitor, I2CBusObserver, BusMonitor, Monitor, i2c_monitor_layout,
+    MONITOR_TYPE_START, MONITOR_TYPE_ADDRESS, MONITOR_TYPE_DATA, MONITOR_TYPE_STOP,
+    MONITOR_TYPE_MISSED, MONITOR_TYPE_TRUNCATED,
+    MONITOR_EVENT_START, MONITOR_EVENT_ADDRESS, MONITOR_EVENT_DATA, MONITOR_EVENT_STOP,
+    MONITOR_EVENT_MISSED, MONITOR_EVENT_TRUNCATED,
+    MONITOR_STATE_IDLE, MONITOR_STATE_START, MONITOR_STATE_ADDRESS, MONITOR_STATE_DATA,
+    MONITOR_STATE_STOP,
+    MONITOR_IDLE, MONITOR_START, MONITOR_ADDRESS, MONITOR_DATA, MONITOR_PARTIAL, MONITOR_STOP,
+    EVENT_START, EVENT_ADDRESS, EVENT_DATA, EVENT_STOP, EVENT_MISSED, EVENT_TRUNCATED,
+    STATE_IDLE, STATE_START, STATE_ADDRESS, STATE_DATA, STATE_STOP,
+)
 from litei2c.phy.generic import LiteI2CPHYCore
 
 
@@ -60,11 +73,27 @@ class LiteI2C(LiteXModule):
 
     with_irq : bool
         Adds the ``LiteI2CMaster`` ``ev`` interrupt (RX FIFO not empty), exposed as ``self.ev``.
+
+    with_monitor : bool
+        Adds a passive ``LiteI2CMonitor`` on the SCL/SDA inputs, exposed as ``self.monitor``.
+        The monitor never drives the pads and does not change the bus waveform.
+
+    monitor_depth : int
+        Fixed capture window of the monitor, in records.
     """
     autocsr_exclude = {"ev"}
 
     def __init__(self, sys_clk_freq, phy=None, pads=None, clock_domain="sys",
-        with_master=True, i2c_master_tx_fifo_depth=1, i2c_master_rx_fifo_depth=1, with_irq = False):
+        with_master=True, i2c_master_tx_fifo_depth=1, i2c_master_rx_fifo_depth=1, with_irq = False,
+        with_monitor=False, monitor_depth=32, **kwargs):
+
+        for alias in ("with_bus_monitor", "with_i2c_monitor", "with_i2c_bus_monitor",
+                      "with_observer", "with_sniffer", "monitor"):
+            if alias in kwargs:
+                with_monitor = kwargs.pop(alias)
+        for alias in ("monitor_window", "monitor_max_events", "monitor_depth", "depth", "window"):
+            if alias in kwargs:
+                monitor_depth = kwargs.pop(alias)
 
         if phy is None:
             if pads is None:
@@ -103,6 +132,31 @@ class LiteI2C(LiteXModule):
                 crossbar.master.source.connect(phy.sink),
                 phy.source.connect(crossbar.master.sink),
             ]
+
+        if with_monitor:
+            if hasattr(phy, "clkgen") and hasattr(phy, "sda_i"):
+                # Tap the levels already sampled by the PHY (split pads and tristate pads both
+                # reach the monitor through these signals).
+                self.monitor = LiteI2CMonitor(
+                    scl         = phy.clkgen.scl_i,
+                    sda         = phy.sda_i,
+                    clock_domain = "sys",
+                    depth       = monitor_depth,
+                    synchronize = (clock_domain != "sys"),
+                    with_irq    = with_irq,
+                )
+            elif pads is not None:
+                self.monitor = LiteI2CMonitor(
+                    pads         = pads,
+                    clock_domain = "sys",
+                    depth        = monitor_depth,
+                    synchronize  = (clock_domain != "sys"),
+                    with_irq     = with_irq,
+                )
+            else:
+                raise ValueError("with_monitor needs a PHY with SCL/SDA inputs or pads.")
+            if with_irq and not hasattr(self, "ev"):
+                self.ev = self.monitor.ev
 
     def add_i2c_device(self, i2c_device):
         port = self.crossbar.get_port(i2c_device.active)

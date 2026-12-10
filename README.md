@@ -32,6 +32,8 @@ PHY:
 Core:
   - Dynamic Crossbar.
   - CSR-based read/write accesses.
+  - Optional passive bus monitor (`with_monitor=True`): decodes START, address, data, ACK/NACK and
+    STOP from the pins, with a fixed capture window and an explicit truncation flag.
 
 <!-- [> Getting started
 ------------------

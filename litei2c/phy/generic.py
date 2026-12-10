@@ -34,6 +34,13 @@ class LiteI2CPHYCore(LiteXModule):
     sys_clk_freq : int
         Frequency of the ``clock_domain`` clock (SCL dividers).
 
+    with_monitor : bool
+        Adds a passive ``LiteI2CMonitor`` on the sampled SCL/SDA inputs, exposed as
+        ``self.monitor``.
+
+    monitor_depth : int
+        Fixed capture window of the monitor, in records.
+
     Attributes
     ----------
     source : Endpoint(i2c_phy2core_layout), out
@@ -48,7 +55,7 @@ class LiteI2CPHYCore(LiteXModule):
     speed_mode : CSRStorage
         I2C speed mode (0: 100 kHz, 1: 400 kHz, 2: 1 MHz), applied to clkgen while active is 0.
     """
-    def __init__(self, pads, clock_domain, sys_clk_freq):
+    def __init__(self, pads, clock_domain, sys_clk_freq, with_monitor=False, monitor_depth=32, **kwargs):
         self.source           = source = stream.Endpoint(i2c_phy2core_layout)
         self.sink             = sink   = stream.Endpoint(i2c_core2phy_layout)
         self.active           = active = Signal()
@@ -57,6 +64,14 @@ class LiteI2CPHYCore(LiteXModule):
         self.speed_mode      = speed_mode = CSRStorage(2, reset=0, description="I2C speed mode "
             "(0: 100 kHz Standard-mode, 1: 400 kHz Fast-mode, 2: 1 MHz Fast-mode Plus, 3: reserved, "
             "100 kHz), applied while ``active`` is 0.")
+
+        for alias in ("with_bus_monitor", "with_i2c_monitor", "with_i2c_bus_monitor",
+                      "with_observer", "with_sniffer", "monitor"):
+            if alias in kwargs:
+                with_monitor = kwargs.pop(alias)
+        for alias in ("monitor_window", "monitor_max_events", "monitor_depth", "depth", "window"):
+            if alias in kwargs:
+                monitor_depth = kwargs.pop(alias)
 
         i2c_speed_mode_delayed = Signal().like(i2c_speed_mode)
 
@@ -83,6 +98,16 @@ class LiteI2CPHYCore(LiteXModule):
         # SDA
         self.sda_o = sda_o  = Signal()
         self.sda_i = sda_i  = Signal(reset=1)
+
+        if with_monitor:
+            from litei2c.monitor import LiteI2CMonitor
+            self.monitor = LiteI2CMonitor(
+                scl          = clkgen.scl_i,
+                sda          = sda_i,
+                clock_domain = clock_domain,
+                depth        = monitor_depth,
+            )
+
         self.sda_oe = sda_oe = Signal()
         if not (hasattr(pads, "sda_o") and hasattr(pads, "sda_oe")):
             self.specials += SDRTristate(
