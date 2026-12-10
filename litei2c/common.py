@@ -30,13 +30,21 @@ nack - NACK signal
 bus_error - bus error signal
 unfinished_tx - another tx transfer is expected
 unfinished_rx - another rx transfer is expected
+arb_lost - this element lost arbitration
+arb_stage/arb_bit/arb_byte - arbitration-loss boundary
+arb_count - saturating arbitration-loss count
 """
 i2c_phy2core_layout = [
-    ("data",      32),
-    ("nack",       1),
-    ("bus_error",  1),
-    ("unfinished_tx", 1),
-    ("unfinished_rx", 1)
+    ("data",            32),
+    ("nack",             1),
+    ("bus_error",        1),
+    ("unfinished_tx",    1),
+    ("unfinished_rx",    1),
+    ("arb_lost",         1),
+    ("arb_stage",        3),
+    ("arb_bit",          3),
+    ("arb_byte",         3),
+    ("arb_count",        8),
 ]
 
 # Helpers ------------------------------------------------------------------------------------------

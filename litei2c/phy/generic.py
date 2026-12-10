@@ -9,7 +9,7 @@ from migen import *
 from litex.gen import *
 
 from litei2c.common import *
-from litei2c.clkgen import LiteI2CClkGen
+from litei2c.clkgen import LiteI2CClkGen, freq_to_div
 
 from litex.soc.interconnect import stream
 from litex.soc.interconnect.csr import *
@@ -140,6 +140,49 @@ class LiteI2CPHYCore(LiteXModule):
         arbitration_check = Signal()
         arbitration_lost  = Signal()
         self.comb += arbitration_lost.eq(clkgen.rx & arbitration_check & sda_oe & sda_o & ~sda_i)
+        self.arbitration_lost = arbitration_lost
+
+        # Arbitration diagnostics. A loss is captured in a fixed-size snapshot: a single entry
+        # and a saturating counter. Repeated contention overwrites the snapshot and saturates the
+        # count instead of growing any storage.
+        arb_stage       = Signal(3)
+        arb_bit         = Signal(3)
+        arb_byte        = Signal(3)
+        arb_stage_snap  = Signal(3)
+        arb_bit_snap    = Signal(3)
+        arb_byte_snap   = Signal(3)
+        arb_addr_snap   = Signal(7)
+        arb_data_snap   = Signal(32)
+        arb_valid       = Signal()
+        arb_count       = Signal(8)
+        arb_clear       = Signal()
+
+        # Public fixed-size diagnostic view (also useful for LiteScope probes).
+        self.arbitration_valid   = arb_valid
+        self.arbitration_count   = arb_count
+        self.arbitration_stage   = arb_stage_snap
+        self.arbitration_bit     = arb_bit_snap
+        self.arbitration_byte    = arb_byte_snap
+        self.arbitration_addr    = arb_addr_snap
+        self.arbitration_data    = arb_data_snap
+        self.arbitration_clear   = arb_clear
+        self.arbitration_phase   = arb_stage_snap
+        self.arbitration_state   = arb_stage_snap
+        self.arb_lost            = arbitration_lost
+        self.arb_valid           = arb_valid
+        self.arb_count           = arb_count
+        self.arb_stage           = arb_stage_snap
+        self.arb_bit             = arb_bit_snap
+        self.arb_byte            = arb_byte_snap
+
+        # Bounded bus-release wait after a loss. The wait ends when both lines have stayed high
+        # for two Standard-mode SCL periods; the timeout only covers a bus that never becomes
+        # idle.
+        arb_quarter_cycles = freq_to_div(sys_clk_freq, 100000) + 1
+        arb_idle_cycles    = 8*arb_quarter_cycles
+        arb_wait_cycles    = min(30000, max(1024, 16*arb_quarter_cycles*9))
+        arb_idle_cnt       = Signal(max=arb_idle_cycles + 1)
+        arb_wait_cnt       = Signal(max=arb_wait_cycles + 1)
 
         sync += If(sr_out_load,
             sr_out.eq(sink.data << (len(sink.data) - len_tx_capped * 8)),
@@ -370,9 +413,28 @@ class LiteI2CPHYCore(LiteXModule):
         )
 
         # Arbitration lost: another controller owns the bus. Release SDA and SCL (no STOP, which
-        # would drive SDA low during its transfer) and report the error (nack + bus_error).
+        # would drive SDA low during its transfer), wait for its transfer to end and report the
+        # error (nack + bus_error). Waiting here keeps the losing status from looking like a
+        # completion while the winner is still using the bus.
         fsm.act("ARBITRATION-LOST",
-            NextState("XFER-END"),
+            clkgen.suppress.eq(1),
+            NextValue(arb_idle_cnt, 0),
+            NextValue(arb_wait_cnt, 0),
+            NextState("ARBITRATION-WAIT"),
+        )
+
+        fsm.act("ARBITRATION-WAIT",
+            clkgen.suppress.eq(1),
+            If((arb_idle_cnt == arb_idle_cycles) | (arb_wait_cnt == arb_wait_cycles),
+                NextState("XFER-END"),
+            ).Else(
+                NextValue(arb_wait_cnt, arb_wait_cnt + 1),
+                If(bus_free,
+                    NextValue(arb_idle_cnt, arb_idle_cnt + 1),
+                ).Else(
+                    NextValue(arb_idle_cnt, 0),
+                ),
+            ),
         )
 
         fsm.act("REPEATED-START-1",
@@ -580,6 +642,17 @@ class LiteI2CPHYCore(LiteXModule):
             source.data.eq(sr_in),
             source.nack.eq(nack),
             source.bus_error.eq(bus_error),
+            source.arb_lost.eq(arbitration_error),
+            source.arb_count.eq(arb_count),
+            If(arbitration_error,
+                source.arb_stage.eq(arb_stage_snap),
+                source.arb_bit.eq(arb_bit_snap),
+                source.arb_byte.eq(arb_byte_snap),
+            ).Else(
+                source.arb_stage.eq(0),
+                source.arb_bit.eq(0),
+                source.arb_byte.eq(0),
+            ),
             source.valid.eq(1),
             source.last.eq(1),
             If(source.ready,
@@ -618,6 +691,53 @@ class LiteI2CPHYCore(LiteXModule):
                 NextState("STOP"),
             ),
         )
+
+        # Arbitration-loss position. The loss cycle still runs the state that was transmitting
+        # (ADDR, ADDR-RW, TX, ...), so these combinational values describe the boundary where the
+        # local candidate diverged from the bus before the FSM moves to ARBITRATION-LOST.
+        self.comb += [
+            arb_stage.eq(7),
+            arb_bit.eq(0),
+            arb_byte.eq(bytes_send),
+            If(fsm.ongoing("ADDR"),
+                arb_stage.eq(0),
+                arb_bit.eq(sr_cnt),
+                arb_byte.eq(0),
+            ).Elif(fsm.ongoing("ADDR-RW"),
+                arb_stage.eq(0),
+                arb_bit.eq(7),
+                arb_byte.eq(0),
+            ).Elif(fsm.ongoing("TX"),
+                arb_stage.eq(1),
+                arb_bit.eq(sr_cnt),
+                arb_byte.eq(bytes_send),
+            ).Elif(fsm.ongoing("RX-NACK"),
+                arb_stage.eq(2),
+                arb_bit.eq(8),
+                arb_byte.eq(bytes_recv - 1),
+            ).Elif(fsm.ongoing("REPEATED-START-2"),
+                arb_stage.eq(3),
+                arb_bit.eq(0),
+                arb_byte.eq(bytes_send),
+            ),
+        ]
+
+        sync += [
+            If(arb_clear,
+                arb_valid.eq(0),
+                arb_count.eq(0),
+            ).Elif(arbitration_lost,
+                arb_valid.eq(1),
+                arb_stage_snap.eq(arb_stage),
+                arb_bit_snap.eq(arb_bit),
+                arb_byte_snap.eq(arb_byte),
+                arb_addr_snap.eq(sink.addr),
+                arb_data_snap.eq(sink.data),
+                If(arb_count != 0xff,
+                    arb_count.eq(arb_count + 1),
+                ),
+            ),
+        ]
 
         transfer_starting = Signal()
         self.comb += transfer_starting.eq(fsm.ongoing("WAIT-DATA") & active & sink.valid)

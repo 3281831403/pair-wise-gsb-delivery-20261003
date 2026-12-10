@@ -267,11 +267,100 @@ class TestLiteI2CPHY(unittest.TestCase):
             raise AssertionError("transfer did not complete")
         return statuses[0], driven
 
+    @staticmethod
+    def _run_two_master_data_arbitration(loser_data=0x80, winner_data=0x00):
+        # Two controllers share a wired-AND bus, acknowledge the same address and then send
+        # different first data bytes. The loser must release the bus at once, keep its status
+        # apart from the winner's, and report the byte/bit where it diverged only after the bus
+        # has become idle again.
+        loser_pads  = _I2CPads()
+        winner_pads = _I2CPads()
+        loser       = LiteI2CPHYCore(loser_pads,  clock_domain="sys", sys_clk_freq=1e6)
+        winner      = LiteI2CPHYCore(winner_pads, clock_domain="sys", sys_clk_freq=1e6)
+        loser.submodules.winner = winner
+
+        addr_ack = Signal()
+        tx_ack   = Signal()
+        lost_sig = Signal()
+        loser.comb += [
+            addr_ack.eq(loser.fsm.ongoing("ADDR-ACK") | winner.fsm.ongoing("ADDR-ACK")),
+            tx_ack.eq(loser.fsm.ongoing("TX-ACK") | winner.fsm.ongoing("TX-ACK")),
+            lost_sig.eq(loser.fsm.ongoing("ARBITRATION-LOST")),
+        ]
+
+        statuses = {"loser": [], "winner": []}
+        cycle    = 0
+        driven   = set()
+        lost     = False
+
+        def host(name, dut, data):
+            yield dut.active.eq(1)
+            yield dut.sink.valid.eq(1)
+            yield dut.sink.addr.eq(0x50)
+            yield dut.sink.data.eq(data)
+            yield dut.sink.len_tx.eq(1)
+            yield dut.source.ready.eq(1)
+            for _ in range(32768):
+                if (yield dut.source.valid):
+                    statuses[name].append(dict(
+                        nack          = (yield dut.source.nack),
+                        bus_error     = (yield dut.source.bus_error),
+                        arb_lost      = (yield dut.source.arb_lost),
+                        arb_stage     = (yield dut.source.arb_stage),
+                        arb_bit       = (yield dut.source.arb_bit),
+                        arb_byte      = (yield dut.source.arb_byte),
+                        cycle         = cycle,
+                    ))
+                    break
+                yield
+            yield dut.sink.valid.eq(0)
+
+        def bus():
+            nonlocal cycle, lost
+            for _ in range(32768):
+                cycle += 1
+                scl = int(not (yield loser_pads.scl_oe) and not (yield winner_pads.scl_oe))
+                ack = (yield addr_ack) or (yield tx_ack)
+                sda = int(not ack and not (yield loser_pads.sda_oe) and not (yield winner_pads.sda_oe))
+                yield loser_pads.scl_i.eq(scl)
+                yield winner_pads.scl_i.eq(scl)
+                yield loser_pads.sda_i.eq(sda)
+                yield winner_pads.sda_i.eq(sda)
+                if (yield lost_sig):
+                    lost = True
+                if lost:
+                    if (yield loser_pads.sda_oe):
+                        driven.add("sda")
+                    if (yield loser_pads.scl_oe):
+                        driven.add("scl")
+                if statuses["loser"] and statuses["winner"]:
+                    break
+                yield
+
+        run_simulation(loser, [host("loser", loser, loser_data),
+                               host("winner", winner, winner_data), bus()])
+        if not statuses["loser"] or not statuses["winner"]:
+            raise AssertionError("arbitration did not complete")
+        return statuses["loser"][0], statuses["winner"][0], driven
+
     def test_arbitration_lost_releases_bus(self):
         # The losing controller must not disturb the winning transfer: no STOP, SDA and SCL released.
         (nack, bus_error), driven = self._run_arbitration_loss_on_address()
         self.assertEqual((nack, bus_error), (1, 1))
         self.assertEqual(driven, set())
+
+    def test_two_master_arbitration_reports_boundary_after_winner(self):
+        loser, winner, driven = self._run_two_master_data_arbitration()
+        self.assertEqual(driven, set())
+        self.assertEqual((loser["nack"], loser["bus_error"]), (1, 1))
+        self.assertEqual((loser["arb_lost"], loser["arb_stage"]), (1, 1))
+        self.assertEqual((loser["arb_byte"], loser["arb_bit"]), (0, 0))
+        self.assertEqual((winner["nack"], winner["bus_error"], winner["arb_lost"]), (0, 0, 0))
+        self.assertGreater(loser["cycle"], winner["cycle"])
+
+    def test_two_master_arbitration_captures_last_data_bit(self):
+        loser, _, _ = self._run_two_master_data_arbitration(loser_data=0x01, winner_data=0x00)
+        self.assertEqual((loser["arb_stage"], loser["arb_byte"], loser["arb_bit"]), (1, 0, 7))
 
     def test_address_ack_without_stuck_lines(self):
         self.assertEqual(self._run_address_only_transfer(), 0)

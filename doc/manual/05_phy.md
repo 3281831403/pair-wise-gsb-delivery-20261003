@@ -159,7 +159,7 @@ other source is a bus error.](phy_errors.svg)
 | Target NACK | SDA high at the ACK of the address or a written byte | `nack` | STOP |
 | Bus not free | SCL or SDA low when an element arrives | `nack`, `bus_error` | None |
 | Stretch timeout | SCL low for 25 ms from the middle of the high time | `nack`, `bus_error` | Transaction completes |
-| Arbitration lost | SDA low while the PHY sends a 1 | `nack`, `bus_error` | Bus released, no STOP |
+| Arbitration lost | SDA low while the PHY sends a 1 | `nack`, `bus_error` | Bus released at once, no STOP |
 | Bus not released | SCL or SDA low after the STOP | `nack`, `bus_error` | None |
 
 A NACK on the address is the normal answer of an absent device: an address probe uses it.
@@ -169,11 +169,21 @@ device.
 Arbitration loss is checked during the address, the written bytes, the repeated START and the
 final NACK of a read. When it is detected, the PHY releases SDA and SCL at once and sends no
 STOP, as a controller that loses arbitration must ([I2C in a nutshell](#i2c-primer)). It then
-returns the status element.
+waits while the winning controller keeps using the bus and returns the status element once the
+bus has been idle for two Standard-mode SCL periods (a bounded timeout covers a bus that never
+becomes idle). This keeps the losing status from looking like a completion in the middle of the
+winner's transfer.
+
+The losing status carries `nack` and `bus_error`, with `arb_lost` and the boundary where the
+local candidate diverged: `arb_stage` (address, written data, read ACK, repeated START), `arb_bit`
+and `arb_byte` (both zero-based, the bit counted from the MSB). So two controllers that start
+with the same address but different data can tell which byte and bit failed. The PHY also keeps
+a fixed-size diagnostic snapshot and a saturating loss count for LiteScope or the master
+`arbitration` register; repeated contention overwrites the snapshot instead of growing storage.
 
 Software retries the element later: while the other controller owns the bus, a new element ends
-with a "bus not free" error. A bus with several controllers has no hardware record
-([What it is not](#intro-limits)).
+with a "bus not free" error. A successful element after a loss has its own status (`arb_lost`
+clear) and does not inherit the previous error.
 
 ## Bus recovery {#phy-recovery}
 

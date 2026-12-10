@@ -94,6 +94,8 @@ SI5351 bus (`add_si5351_i2c_probe` in `litex_m2sdr.py`).
 | `phy.sda_oe`, `phy.sda_o` | SDA driven by the PHY; it pulls the line low when `sda_o` is 0 |
 | `phy.sda_i` | SDA level on the pin |
 | `phy.clkgen.tx`, `rx` | Middle of SCL low (SDA changes), middle of SCL high (SDA sampled) |
+| `phy.arbitration_valid`, `stage`, `bit`, `byte` | Last arbitration-loss boundary (fixed-size snapshot) |
+| `phy.arbitration_count` | Saturating number of arbitration losses |
 | `master.source`, `sink` | Elements to the crossbar, statuses back from it |
 
 The names are attributes of the core, `self.<name>` in a SoC that calls `add_i2c_master()`:
@@ -118,7 +120,7 @@ the code; the [status table](#intro-status) gives the validation of each feature
 | Behaviour | Effect | Where |
 |--------------------------------|------------------------------------------------------|---------------------------|
 | Fast-mode SCL below 400 kHz | 384.6 kHz at most, for the 1.3 µs minimum of the SCL low time; lower with a slow SCL rise | `clkgen.py` |
-| Several controllers on one bus | An arbitration loss releases the bus and returns a bus error; not run on hardware | `phy/generic.py` |
+| Several controllers on one bus | An arbitration loss releases the bus at once, waits for it to become idle and returns a bus error with the loss boundary; not run on hardware | `phy/generic.py` |
 | No TX FIFO overflow protection | A write of `master_rxtx` while `tx_ready` is 0 is lost | `core/master.py` |
 | Data of a write status not cleared | It repeats the last bytes received | `phy/generic.py` |
 

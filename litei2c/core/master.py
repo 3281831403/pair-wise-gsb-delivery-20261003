@@ -64,6 +64,13 @@ class LiteI2CMaster(LiteXModule):
             CSRField("tx_unfinished", size=1, offset=16, description="Another tx transfer is expected."),
             CSRField("rx_unfinished", size=1, offset=17, description="Another rx transfer is expected.")
         ])
+        self._arbitration = CSRStatus(fields=[
+            CSRField("valid", size=1, offset=0,  description="The last status element reports an arbitration loss."),
+            CSRField("stage", size=3, offset=8,  description="Arbitration loss stage (0: address, 1: write data, 2: read ACK, 3: repeated START, 7: other)."),
+            CSRField("bit",   size=3, offset=16, description="Bit index at the arbitration loss boundary (MSB first)."),
+            CSRField("byte",  size=3, offset=24, description="Byte index at the arbitration loss boundary."),
+            CSRField("count", size=8, offset=32, description="Saturating count of arbitration losses."),
+        ], description="I2C arbitration loss diagnostics")
 
         # FIFOs.
         self.tx_fifo = tx_fifo = stream.SyncFIFO(i2c_core2phy_layout, depth=tx_fifo_depth)
@@ -95,6 +102,11 @@ class LiteI2CMaster(LiteXModule):
             self._status.fields.tx_unfinished.eq(rx_fifo.source.unfinished_tx),
             self._status.fields.rx_unfinished.eq(rx_fifo.source.unfinished_rx),
             self._rxtx.rd_data.eq(rx_fifo.source.data),
+            self._arbitration.fields.valid.eq(rx_fifo.source.arb_lost),
+            self._arbitration.fields.stage.eq(rx_fifo.source.arb_stage),
+            self._arbitration.fields.bit.eq(rx_fifo.source.arb_bit),
+            self._arbitration.fields.byte.eq(rx_fifo.source.arb_byte),
+            self._arbitration.fields.count.eq(rx_fifo.source.arb_count),
         ]
 
         if with_irq:
