@@ -49,7 +49,7 @@ class LiteScopeAnalyzerDriver:
             return data
         if max_samples < 0:
             raise ValueError("max_samples must be >= 0")
-        limited = DumpData(data.width)
+        limited = DumpData(data.width, rle=data.rle)
         limited.extend(list(data)[:max_samples])
         return limited
 
@@ -66,8 +66,13 @@ class LiteScopeAnalyzerDriver:
         self.build()
         self.group = 0
         self.rle_enabled = False
+        # Encoding of the capture currently held by the driver.  Unlike rle_enabled (the
+        # setting for the next capture), it is latched when the capture is armed.  None means
+        # that no reliable evidence is available for the capture being uploaded.
+        self.capture_rle = None
+        self._rle_configured = False
         self.subsampling = 1
-        self.data = DumpData(self.data_width)
+        self.data = DumpData(self.data_width, rle=None)
 
         self.offset = 0
         self.length = None
@@ -239,6 +244,7 @@ class LiteScopeAnalyzerDriver:
             self.rle_enabled = False
             return
         self.rle_enabled = bool(enable)
+        self._rle_configured = True
         self.rle_enable.write(int(enable))
 
     def run(self, offset=0, length=None):
@@ -253,6 +259,10 @@ class LiteScopeAnalyzerDriver:
         self.length = length
         if self.debug:
             self._log(f"run (offset={offset}, length={length})")
+        # The RLE setting for this capture is fixed here; a later configure_rle() (or another
+        # driver writing rle_enable) must not change how the words already accepted by the
+        # gateware are interpreted.
+        self.capture_rle = bool(self.rle_enabled) if self.with_rle else False
         # Disarm the trigger and reload its terms first: a previous capture leaves the trigger
         # armed with an empty (fully consumed) term memory, whose hit output is a constant
         # level that would otherwise fire the re-armed storage immediately. With the terms
@@ -260,6 +270,11 @@ class LiteScopeAnalyzerDriver:
         self._load_trigger_terms()
         self.storage_offset.write(offset)
         self.storage_length.write(length)
+        # Re-apply the desired RLE setting for this round.  The gateware latches it on the
+        # arming edge, so the value written here is the one that applies to the capture.
+        if self.with_rle and hasattr(self, "rle_enable"):
+            if self.rle_enable.read() != int(self.rle_enabled):
+                self.rle_enable.write(int(self.rle_enabled))
         # Storage arms on the rising edge of enable: clear it first so run() also re-arms
         # after a previous capture on the same driver instance.
         self.storage_enable.write(0)
@@ -267,10 +282,12 @@ class LiteScopeAnalyzerDriver:
         self.trigger_enable.write(1)
 
     def clear(self):
-        self.data = DumpData(self.data_width)
+        self.data = DumpData(self.data_width, rle=None)
         self.offset = 0
         self.length = None
         self.rle_enabled = False
+        self.capture_rle = None
+        self._rle_configured = False
         self.trigger_terms = []
         self.trigger_enable.write(0)
         self.storage_enable.write(0)
@@ -286,6 +303,29 @@ class LiteScopeAnalyzerDriver:
         while not self.done():
             if delay:
                 time.sleep(delay)
+
+    @property
+    def capture_mode(self):
+        if self.capture_rle is None:
+            return None
+        return "rle" if self.capture_rle else "raw"
+
+    def _capture_rle_mode(self):
+        # The driver that armed the capture latched the mode at run().  For a capture read
+        # back after a reconnection, fall back to the gateware evidence (valid/active pair),
+        # and only then to the explicitly configured setting.  None means that no reliable
+        # evidence exists; callers keep that state distinguishable instead of silently
+        # applying the current configuration to an older capture.
+        if self.capture_rle is not None:
+            return self.capture_rle
+        if hasattr(self, "rle_active"):
+            if not hasattr(self, "rle_valid") or self.rle_valid.read():
+                self.capture_rle = bool(self.rle_active.read())
+                return self.capture_rle
+            return None
+        if self.with_rle and self._rle_configured:
+            return bool(self.rle_enabled)
+        return None
 
     def upload(self, max_samples=None):
         # Once done, the storage memory drains into the read path (CDC, width converter) and
@@ -323,13 +363,27 @@ class LiteScopeAnalyzerDriver:
 
         self._progress_end()
         if self.with_rle:
-            if self.rle_enabled:
+            capture_rle = self._capture_rle_mode()
+            known_mode  = capture_rle is not None
+            # With no evidence, keep the default (RLE disabled) data path for compatibility,
+            # but tag the result as unknown instead of claiming that it was a raw capture.
+            effective_rle = bool(self.rle_enabled) if capture_rle is None else capture_rle
+            self.capture_rle = capture_rle
+            storage_data.rle  = capture_rle
+            storage_data.mode = None if capture_rle is None else capture_rle
+            if effective_rle:
                 self.data = storage_data.decode_rle(data_width=self.data_width)
             else:
                 data_mask = 2**self.data_width - 1
-                self.data = DumpData(self.data_width)
+                self.data = DumpData(self.data_width, rle=capture_rle)
                 self.data.extend([d & data_mask for d in storage_data])
+            if known_mode:
+                self.data.rle  = capture_rle
+                self.data.mode = "rle" if capture_rle else "raw"
         else:
+            self.capture_rle = False
+            storage_data.rle  = False
+            storage_data.mode = "raw"
             self.data = storage_data
         self.data = self._limit_samples(self.data, max_samples)
         return self.data

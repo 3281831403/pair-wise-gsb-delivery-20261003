@@ -114,6 +114,13 @@ one sample, a repeat word adds the previous sample `count` times. `upload(max_sa
 the first N decoded samples. With the RLE built but disabled, the driver strips the marker bit and
 returns the raw samples.
 
+The setting is latched when the storage is armed. A write to `rle_enable` during a capture is
+pending for the next capture and does not change the words already stored. `rle_active` gives the
+mode of the stored capture and `rle_valid` says whether that evidence is available; a driver that
+connects after the capture uses them instead of its current setting. When no evidence is
+available, the driver keeps the capture mode unknown rather than guessing, so a raw sample with
+its most significant bit set is not silently expanded as a repeat word.
+
 `configure_rle(True)` raises an error when `analyzer.csv` reports an analyzer without RLE. The
 setting stays until `configure_rle(False)` or `clear()`.
 
@@ -123,6 +130,8 @@ setting stays until `configure_rle(False)` or `clear()`.
 |-------------------------|--------|------------------------------------------------------|
 | `subsampler_value` | rw | N - 1: keep one sample every N cycles, `subsampler_width` bits |
 | `rle_enable` | rw | 1 enables the encoder; write it before arming; only with `with_rle` |
+| `rle_active` | ro | Mode latched at the last arming: 1 if the stored capture is RLE encoded, 0 if raw |
+| `rle_valid` | ro | 1 when `rle_active` is valid for the stored capture; 0 before the first arming |
 
 [Register reference](#registers) gives the addresses.
 

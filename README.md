@@ -81,6 +81,13 @@ used as the RLE marker bit: marker `0` is a raw sample, marker `1` repeats the
 previous sample by the encoded count. The driver expands RLE captures back to
 normal `DumpData`, so dump/export users see logical samples.
 
+The RLE setting is latched when the storage is armed: changing
+`configure_rle()` while a capture runs only affects the next capture. The
+analyzer reports the mode of the stored capture in `rle_active`, with
+`rle_valid` set when that evidence is available. The driver decodes a capture
+with the latched mode, not with the setting current at upload time, so a raw
+sample whose most significant bit is 1 is never mistaken for a repeat word.
+
 Compression depends on signal activity:
 - No repeated samples: no word-count compression; this is the worst case.
 - A run of `N` identical samples stores as:

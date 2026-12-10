@@ -171,14 +171,35 @@ class _RLE(LiteXModule):
 
         self.enable = CSRStorage()
         self.external_enable = Signal(reset=1)
+        self.arm = Signal()
         self.flush = Signal()
+
+        # The mode used for a capture is the one that was effective when the capture was
+        # armed.  Keep it (and its validity) as capture evidence so software can decode the
+        # stored words with the meaning they had when they were recorded, even after a
+        # reconfiguration or a reconnection.  Writes to Enable are only pending for the next
+        # capture: they never change a capture that is already running.
+        self.active = CSRStatus()
+        self.valid  = CSRStatus()
 
         # # #
 
         enable = Signal()
+        capture_enable = Signal()
+        capture_valid  = Signal()
         active_enable = Signal()
         self.specials += MultiReg(self.enable.storage, enable, "scope")
-        self.comb += active_enable.eq(enable & self.external_enable)
+        self.sync.scope += [
+            If(self.arm,
+                capture_enable.eq(enable),
+                capture_valid.eq(1),
+            )
+        ]
+        self.specials += [
+            MultiReg(capture_enable, self.active.status),
+            MultiReg(capture_valid,  self.valid.status),
+        ]
+        self.comb += active_enable.eq(capture_enable & self.external_enable)
 
         count_width  = bits_for(length - 1)
         marker_bit   = storage_width - 1
@@ -294,6 +315,7 @@ class _Mux(LiteXModule):
 class _Storage(LiteXModule):
     def __init__(self, data_width, depth):
         self.sink = sink = stream.Endpoint(core_layout(data_width))
+        self.arm      = Signal()
         self.armed    = Signal()
         self.post_hit = Signal()
         self.flush = Signal()
@@ -327,7 +349,10 @@ class _Storage(LiteXModule):
         ]
         self.specials += MultiReg(arm_req, arm_req_s, "scope")
         self.sync.scope += arm_ack.eq(arm_req_s)
-        self.comb += arm.eq(arm_req_s != arm_ack)
+        self.comb += [
+            arm.eq(arm_req_s != arm_ack),
+            self.arm.eq(arm),
+        ]
 
         length = Signal().like(self.length.storage)
         offset = Signal().like(self.offset.storage)
@@ -503,6 +528,7 @@ class LiteScopeAnalyzer(LiteXModule):
         if with_rle:
             self.comb += [
                 self.rle.external_enable.eq(self.storage.post_hit),
+                self.rle.arm.eq(self.storage.arm),
                 self.rle.flush.eq(self.storage.flush),
             ]
 

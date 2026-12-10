@@ -264,11 +264,12 @@ agents](#host-cli-json) is printed on the standard error when the driver is crea
 | `add_falling_edge_trigger(name)` | Append two terms: 1, then 0 |
 | `configure_trigger(...)` | Same as `add_trigger` |
 | `configure_subsampler(n)` | Keep one sample in `n`; writes `n - 1` |
-| `configure_rle(enable)` | Enable RLE; error if the build has none |
+| `configure_rle(enable)` | Set RLE for the next capture; error if the build has none |
 | `run(offset, length)` | Load the terms, arm storage and trigger |
 | `done()` | Read `storage_done` once |
 | `wait_done(delay)` | Poll `done()` every `delay` s, no timeout |
-| `upload(max_samples)` | Read the words, decode RLE, return samples |
+| `upload(max_samples)` | Read the words, decode with the capture-time mode, return samples |
+| `capture_mode` | `"rle"`, `"raw"` or `None` (no mode evidence) for the stored capture |
 | `save(filename, ...)` | Write a dump; the extension picks the format |
 | `get_instant_value(group, name)` | One-sample capture of one signal |
 | `clear()` | Drop terms and samples, disarm |

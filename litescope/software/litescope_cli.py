@@ -138,6 +138,7 @@ def run_batch(args):
             "dump"      : os.path.abspath(args.dump),
             "samples"   : None if data is None else len(data),
             "offset"    : int(args.offset, 0),
+            "rle"       : getattr(analyzer, "capture_rle", None),
         })
         return result
     finally:

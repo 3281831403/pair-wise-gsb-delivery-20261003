@@ -29,8 +29,13 @@ def get_bits(values, low, high=None):
 
 
 class DumpData(list):
-    def __init__(self, width):
+    def __init__(self, width, rle=None):
         self.width = width
+        # Encoding of the samples that this data came from: True for a run-length encoded
+        # capture, False for a raw capture, None when there is no evidence (for example a
+        # capture taken by another process on a build that does not report its mode).
+        self.rle  = rle
+        self.mode = None if rle is None else ("rle" if rle else "raw")
 
     def __getitem__(self, key):
         if isinstance(key, int):
@@ -58,7 +63,7 @@ class DumpData(list):
         data_mask  = 2**data_width - 1
         rle_mask   = 2**marker_bit - 1
 
-        datas = DumpData(data_width)
+        datas = DumpData(data_width, rle=self.rle)
         last_data = 0
         for data in self:
             rle = data >> marker_bit

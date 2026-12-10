@@ -503,6 +503,86 @@ class TestAnalyzerDriver(unittest.TestCase):
             (0x1234, 4, "fixed"),
         ])
 
+    def test_upload_uses_capture_time_rle_mode(self):
+        # Reconfiguring the RLE between run() and upload() must not change how the words
+        # already stored by the capture are interpreted.
+        mem_data = [
+            0x00000003,
+            0x00000082,
+            0x0000000a,
+            0x00000081,
+        ]
+        driver, regs = self.make_driver(
+            data_width    = 4,
+            storage_width = 8,
+            with_rle      = True,
+            mem_level     = 4,
+            mem_data      = mem_data)
+
+        driver.configure_rle(True)
+        driver.capture_rle = True
+        driver.configure_rle(False) # Next capture, not the one being uploaded.
+        data = driver.upload()
+
+        self.assertEqual(list(data), [3, 3, 3, 10, 10])
+        self.assertTrue(data.rle)
+        self.assertEqual(data.mode, "rle")
+
+    def test_upload_keeps_raw_msb_with_late_rle_enable(self):
+        # A raw sample with its most significant bit set is data, even when the RLE is enabled
+        # after the capture: the capture mode, not the current setting, selects the decoder.
+        driver, regs = self.make_driver(
+            data_width    = 8,
+            storage_width = 9,
+            with_rle      = True,
+            mem_level     = 2,
+            mem_data      = [0x00000080, 0x00000001])
+
+        driver.configure_rle(False)
+        driver.capture_rle = False
+        driver.configure_rle(True)
+        data = driver.upload()
+
+        self.assertEqual(list(data), [0x80, 0x01])
+        self.assertFalse(data.rle)
+        self.assertEqual(data.mode, "raw")
+
+    def test_upload_uses_hardware_capture_mode_after_reconnect(self):
+        driver, regs = self.make_driver(
+            data_width    = 4,
+            storage_width = 5,
+            with_rle      = True,
+            mem_level     = 2,
+            mem_data      = [0x00000003, 0x00000011])
+        regs.d["analyzer_rle_active"] = FakeReg(1)
+        regs.d["analyzer_rle_valid"]  = FakeReg(1)
+
+        # A new driver did not arm this capture; the gateware evidence is authoritative.
+        driver.build()
+        data = driver.upload()
+
+        self.assertEqual(list(data), [3, 3])
+        self.assertTrue(data.rle)
+        self.assertEqual(driver.capture_mode, "rle")
+
+    def test_upload_tags_capture_without_mode_evidence(self):
+        driver, regs = self.make_driver(
+            data_width    = 4,
+            storage_width = 5,
+            with_rle      = True,
+            mem_level     = 2,
+            mem_data      = [0x00000003, 0x00000011])
+        regs.d["analyzer_rle_active"] = FakeReg(0)
+        regs.d["analyzer_rle_valid"]  = FakeReg(0)
+
+        driver.build()
+        data = driver.upload()
+
+        self.assertIsNone(data.rle)
+        self.assertIsNone(data.mode)
+        self.assertIsNone(driver.capture_rle)
+        self.assertIsNone(driver.capture_mode)
+
     def test_upload_limits_decoded_rle_samples(self):
         mem_data = [
             0x00000003,
