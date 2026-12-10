@@ -13,6 +13,58 @@ def _signed(value, bits):
     return value
 
 
+class _Decoded(tuple):
+    """A backward-compatible ``(instruction, length)`` pair with decode state attached."""
+
+    def __new__(cls, instr, length, *, status, token=None, pc=None, value=None):
+        self = super().__new__(cls, (instr, length))
+        self.instr = instr
+        self.length = length
+        self.status = status
+        self.token = token
+        self.pc = pc
+        self.value = value
+        return self
+
+    @property
+    def instruction(self):
+        return self.instr
+
+    @property
+    def state(self):
+        return self.status
+
+    @property
+    def insn(self):
+        return self.instr
+
+    @property
+    def pending(self):
+        from .stream import DecodeStatus
+        return self.status is DecodeStatus.PENDING
+
+    @property
+    def valid(self):
+        from .stream import DecodeStatus
+        return self.status is DecodeStatus.VALID
+
+    @property
+    def empty(self):
+        from .stream import DecodeStatus
+        return self.status is DecodeStatus.EMPTY
+
+    @property
+    def is_zero(self):
+        return self.valid and self.value == 0
+
+    @property
+    def ext13(self):
+        return self.value if self.pending else None
+
+    def __repr__(self):
+        return f"Decoded({self.instr!r}, {self.length}, status={self.status.value!r})"
+
+
 class Reg(mc.Operand):
     format    = "R{:d}"
 
@@ -151,6 +203,10 @@ class Instr(mc.Instr):
     _ext_code  = 0b110_0000000000000
     _ext_mask  = 0b111_0000000000000
 
+    @staticmethod
+    def _signed_immediate(value):
+        return _signed(value, 16)
+
     @property
     def max_length(self):
         if hasattr(self, "imm"):
@@ -182,6 +238,8 @@ class Instr(mc.Instr):
 
     @classmethod
     def decode(cls, stream, index=0):
+        from .stream import DecodeStatus
+
         # If there's an EXTI prefix...
         if stream[index] & cls._ext_mask == cls._ext_code:
             ext_imm = stream[index] & cls._i13_mask
@@ -193,6 +251,42 @@ class Instr(mc.Instr):
                 if hasattr(instr, "imm"):
                     # ... if it takes an immediate at all.
                     instr.imm.value = ext_imm
-                    return instr, 2
+                    return _Decoded(instr, 2, status=DecodeStatus.VALID, value=ext_imm)
+            if len(stream) == index + 1:
+                instr = cls.from_int(stream[index])
+                return _Decoded(instr, 1, status=DecodeStatus.PENDING,
+                                value=stream[index] & cls._i13_mask)
         # Othrewise, decode one opcode as one instruction, as usual.
-        return cls.from_int(stream[index]), 1
+        instr = cls.from_int(stream[index])
+        value = int(instr.imm) if hasattr(instr, "imm") else None
+        return _Decoded(instr, 1, status=DecodeStatus.VALID, value=value)
+
+    @classmethod
+    def decode_result(cls, stream, index=0, *, token=None, pc=None):
+        """Decode one instruction with an explicit empty/pending/valid status."""
+
+        from .stream import InstructionStreamDecoder
+
+        decoder = InstructionStreamDecoder(instr_cls=cls)
+        if index >= len(stream):
+            return decoder.read_empty()
+        if stream[index] & cls._ext_mask == cls._ext_code:
+            result = decoder.push(stream[index], token=token, pc=pc)
+            if result.pending:
+                if index + 1 >= len(stream):
+                    return result
+                return decoder.push(stream[index + 1], token=token, pc=pc)
+            return result
+        return decoder.push(stream[index], token=token, pc=pc)
+
+    @classmethod
+    def decode_all(cls, stream, *, start_pc=None):
+        """Decode a complete stream, preserving an incomplete final prefix as pending."""
+
+        from .stream import InstructionStreamDecoder
+
+        decoder = InstructionStreamDecoder(instr_cls=cls)
+        for index, word in enumerate(stream):
+            pc = None if start_pc is None else start_pc + index
+            decoder.push(word, pc=pc)
+        return decoder.drain(), decoder.finish()

@@ -151,6 +151,7 @@ class InstructionDecoder(wiring.Component):
             "i_insn":  In(16),
 
             "c_fetch": In(1),
+            "c_cancel": In(1),
             "c_cycle": In(1),
 
             "o_imm16": Out(16),
@@ -179,6 +180,7 @@ class InstructionDecoder(wiring.Component):
             "o_si":    Out(self.SI),
 
             "r_exti":  Out(1),
+            "o_pending": Out(1),
         })
 
         def insn_decoder(encoding):
@@ -517,11 +519,15 @@ class InstructionDecoder(wiring.Component):
                     self.o_skip.eq(1),
                 ]
 
-        with m.If(self.c_fetch):
+        with m.If(self.c_cancel):
+            m.d.sync += self.r_exti.eq(0)
+        with m.Elif(self.c_fetch):
             m.d.sync += self.r_exti.eq(m_imm.c_exti)
 
         with m.If(self.r_exti):
             m.d.comb += m_imm.c_width.eq(m_imm.Width.IMM16)
+
+        m.d.comb += self.o_pending.eq(self.r_exti)
 
         return m
 

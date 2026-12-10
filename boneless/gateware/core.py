@@ -318,6 +318,7 @@ class CoreFSM(wiring.Component):
             with m.State("FETCH"):
                 m.d.comb += m_pc.c_inc.eq(1)
                 m.d.comb += m_dec.c_fetch.eq(1)
+                m.d.comb += m_dec.c_cancel.eq(1)
                 m.d.comb += m_arb.c_pc.eq(1)
                 m.d.comb += m_arb.c_en.eq(1)
                 m.next = "LOAD-A"
