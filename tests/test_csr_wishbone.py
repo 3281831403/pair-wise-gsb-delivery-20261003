@@ -227,3 +227,62 @@ class WishboneCSRBridgeTestCase(unittest.TestCase):
         sim.add_testbench(testbench)
         with sim.write_vcd(vcd_file="test.vcd"):
             sim.run()
+
+    def test_aborted_write_does_not_contaminate_next_write(self):
+        reg = _MockRegister(32, name="reg")
+
+        memory_map = MemoryMap(addr_width=10, data_width=8)
+        memory_map.add_resource(reg, name=("reg",), size=4)
+
+        mux = csr.Multiplexer(memory_map)
+        dut = WishboneCSRBridge(mux.bus, data_width=32)
+
+        async def testbench(ctx):
+            ctx.set(reg.data, 0x10203040)
+            ctx.set(dut.wb_bus.cyc, 1)
+            ctx.set(dut.wb_bus.adr, 0)
+            ctx.set(dut.wb_bus.we, 1)
+
+            # Abort a write that selected the two low byte lanes before it can complete.
+            ctx.set(dut.wb_bus.dat_w, 0xaabbccdd)
+            ctx.set(dut.wb_bus.sel, 0b0011)
+            ctx.set(dut.wb_bus.stb, 1)
+            await ctx.tick().repeat(2)
+            ctx.set(dut.wb_bus.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.wb_bus.ack), 0)
+            self.assertEqual(ctx.get(reg.w_count), 0)
+            self.assertEqual(ctx.get(reg.data), 0x10203040)
+
+            # A subsequent access must start from the beginning and apply only its own lanes.
+            ctx.set(dut.wb_bus.dat_w, 0x11223344)
+            ctx.set(dut.wb_bus.sel, 0b1100)
+            ctx.set(dut.wb_bus.stb, 1)
+            await ctx.tick().repeat(5)
+            self.assertEqual(ctx.get(dut.wb_bus.ack), 1)
+            self.assertEqual(ctx.get(reg.w_count), 1)
+            self.assertEqual(ctx.get(reg.data), 0x11223040)
+            ctx.set(dut.wb_bus.stb, 0)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.wb_bus.ack), 0)
+
+            # An unrelated address is still readable with the normal latency.
+            ctx.set(dut.wb_bus.we, 0)
+            ctx.set(dut.wb_bus.adr, 8)
+            ctx.set(dut.wb_bus.sel, 0b1111)
+            ctx.set(dut.wb_bus.stb, 1)
+            await ctx.tick().repeat(5)
+            self.assertEqual(ctx.get(dut.wb_bus.ack), 1)
+            ctx.set(dut.wb_bus.stb, 0)
+            await ctx.tick()
+
+        m = Module()
+        m.submodules.reg = reg
+        m.submodules.mux = mux
+        m.submodules.dut = dut
+
+        sim = Simulator(m)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()

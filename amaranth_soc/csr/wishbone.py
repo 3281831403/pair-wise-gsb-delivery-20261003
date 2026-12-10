@@ -78,6 +78,9 @@ class WishboneCSRBridge(wiring.Component):
 
         cycle = Signal(range(len(wb_bus.sel) + 1))
         m.d.comb += csr_bus.addr.eq(Cat(cycle[:exact_log2(len(wb_bus.sel))], wb_bus.adr))
+        w_abort = getattr(csr_bus, "_w_abort", None)
+        if w_abort is not None:
+            m.d.comb += w_abort.eq(~wb_bus.ack & ~(wb_bus.cyc & wb_bus.stb) & (cycle != 0))
 
         with m.If(wb_bus.cyc & wb_bus.stb):
             with m.Switch(cycle):
@@ -97,6 +100,10 @@ class WishboneCSRBridge(wiring.Component):
                 with m.Default():
                     m.d.sync += wb_bus.dat_r[segment(index)].eq(csr_bus.r_data)
                     m.d.sync += wb_bus.ack.eq(1)
+        with m.Else():
+            # If the initiator withdraws the cycle before it completes, do not resume the
+            # next transaction from the middle of the abandoned one.
+            m.d.sync += cycle.eq(0)
 
         with m.If(wb_bus.ack):
             m.d.sync += cycle.eq(0)

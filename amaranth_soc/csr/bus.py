@@ -248,6 +248,7 @@ class Interface(wiring.PureInterface):
         super().__init__(Signature(addr_width=addr_width, data_width=data_width),
                          path=path, src_loc_at=1 + src_loc_at)
         self._memory_map = None
+        self._w_abort = Signal(name="w_abort")
 
     @property
     def addr_width(self):
@@ -578,6 +579,13 @@ class Multiplexer(wiring.Component):
 
         m.d.comb += self.bus.r_data.eq(r_data_fanin)
 
+        # Keep track of which chunks of the write shadow register have been captured since the
+        # last transaction was aborted. Unselected chunks are taken from the committed register
+        # value when the transaction completes.
+        w_valid = Signal(self._w_shadow.size, name="w_valid")
+        with m.If(self.bus._w_abort):
+            m.d.sync += w_valid.eq(0)
+
         for chunk_offset, w_chunk in self._w_shadow.chunks():
             with m.Switch(self.bus.addr):
                 for reg_range in w_chunk.registers():
@@ -585,6 +593,11 @@ class Multiplexer(wiring.Component):
                     reg        = self.bus.memory_map.decode_address(reg_range.start)
                     reg_offset = chunk_addr - reg_range.start
                     reg_w_data = reg.element.w_data.word_select(reg_offset, self.bus.data_width)
+                    if reg.element.access.readable():
+                        reg_r_data = reg.element.r_data.word_select(reg_offset,
+                                                                    self.bus.data_width)
+                    else:
+                        reg_r_data = w_chunk.data
 
                     if chunk_addr == reg_range.stop - 1:
                         m.d.sync += reg.element.w_stb.eq(0)
@@ -595,8 +608,16 @@ class Multiplexer(wiring.Component):
                             # the CSR bus and into CSR registers.
                             m.d.sync += reg.element.w_stb.eq(self.bus.w_stb)
                         m.d.comb += w_chunk.w_en.eq(self.bus.w_stb)
+                        with m.If(self.bus.w_stb):
+                            if chunk_addr == reg_range.start:
+                                # Starting a fresh transaction at the first chunk also discards
+                                # any chunks left behind by an aborted one.
+                                m.d.sync += w_valid.eq(1 << chunk_offset)
+                            else:
+                                m.d.sync += w_valid.eq(w_valid | (1 << chunk_offset))
 
-                    m.d.comb += reg_w_data.eq(w_chunk.data)
+                    m.d.comb += reg_w_data.eq(
+                        Mux(w_valid[chunk_offset], w_chunk.data, reg_r_data))
 
             with m.If(w_chunk.w_en):
                 m.d.sync += w_chunk.data.eq(self.bus.w_data)
@@ -687,6 +708,7 @@ class Decoder(wiring.Component):
                 with m.Case(sub_pat):
                     m.d.comb += sub_bus.r_stb.eq(self.bus.r_stb)
                     m.d.comb += sub_bus.w_stb.eq(self.bus.w_stb)
+                    m.d.comb += sub_bus._w_abort.eq(self.bus._w_abort)
 
         m.d.comb += self.bus.r_data.eq(r_data_fanin)
 
