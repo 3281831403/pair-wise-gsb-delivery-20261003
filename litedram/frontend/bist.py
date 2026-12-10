@@ -428,11 +428,274 @@ class LiteDRAMBISTGenerator(Module, AutoCSR):
                 self.ticks.status.eq(core.ticks)
             ]
 
+# BISTErrorRecorder --------------------------------------------------------------------------------
+
+def bist_error_layout(addr_width, data_width, seq_width=32, round_width=8):
+    """Layout of one recorded comparison failure.
+
+    Every effective (real) comparison that fails is captured with the exact information the
+    checker had at that moment, in real access order:
+
+    is_first : 1 only for the first failure ever retained (the earliest documented fault), so a
+               caller draining the FIFO can tell which record is the oldest surviving one.
+    sequence : index of the effective comparison within its round (0-based), i.e. the real access
+               order; repeated accesses to the same address get distinct, increasing sequences.
+    round    : round identifier in which the failure happened, so records from two successive
+               runs stay distinguishable even when the previous round has not been drained yet.
+    address  : word address that was read.
+    expected : value the checker expected.
+    actual   : raw value read back. A later, recovered access never overwrites this: the record
+               keeps the value that actually failed.
+    """
+    return [
+        ("is_first", 1),
+        ("sequence", seq_width),
+        ("round",    round_width),
+        ("address",  addr_width),
+        ("expected", data_width),
+        ("actual",   data_width),
+    ]
+
+
+class BISTErrorRecorder(Module):
+    """Order-preserving record of BIST comparison failures.
+
+    The checker reports every mismatch through ``record`` (a stream endpoint whose payload carries
+    the address, expected and actual values), pulsed for exactly one clock cycle per failure. The
+    recorder stores it.
+
+    The recorder keeps:
+
+    * The full, exact number of failures observed (``total_errors``) even when the bounded detail
+      buffer is full, plus the number of failures for the current round (``round_errors``).
+    * A bounded, first-in-first-out detail buffer. When it fills, the newest failures are dropped
+      while the oldest records (and the very first fault) are preserved; ``overflow`` and
+      ``dropped`` let the caller tell which part of the detail data is missing.
+    * The earliest documented fault, also exposed directly through ``first_*`` so it can be
+      reviewed with a single read without draining the FIFO.
+    * A round identifier stamped into every record, so failures from successive runs remain
+      distinguishable while unconsumed records of the previous round are still present.
+
+    Parameters
+    ----------
+    addr_width : int
+        Width, in bits, of the recorded word address.
+    data_width : int
+        Width, in bits, of the expected/actual data words.
+    depth : int
+        Number of detail records that can be retained.
+    seq_width : int
+        Width of the per-round effective-comparison sequence counter.
+    round_width : int
+        Width of the round identifier (wraps modulo 2**round_width).
+
+    Attributes
+    ----------
+    clear : in
+        Synchronously flush every retained record and reset the totals, round counter, overflow
+        state and first-fault snapshot. ``clear`` takes precedence over ``start`` and ``record``
+        in the same cycle, so the relative ordering of clear and starting another round is exact.
+    start : in
+        Begin a new round: the round identifier advances and the per-round sequence/error counters
+        reset. It never touches retained records, totals or the first-fault snapshot; an
+        unconsumed failure is not changed by the same address being read again in the new round.
+    record : sink
+        One payload per failure. Drive ``record.valid`` for one cycle on a mismatch and provide
+        ``address``/``expected``/``actual``. A recovered (matching) access is simply not reported
+        and never replaces a previously stored value.
+    source : source
+        First-in-first-out retained records. Pulse ``source.ready`` to consume the oldest record.
+        Records stay available until consumed or cleared.
+    total_errors : out
+        Number of failures observed since the last clear, including failures whose detail record
+        had to be dropped. Always exact regardless of the buffer capacity.
+    round_errors : out
+        Number of failures observed in the current round (reset by ``start``).
+    round_id : out
+        Identifier of the current round, also stamped into every retained record.
+    comparisons : out
+        Number of effective comparisons observed in the current round (real access order).
+    stored : out
+        Number of detail records currently held in the buffer.
+    overflow : out
+        Sticky: set to 1 as soon as a failure could not be stored because the buffer was full,
+        cleared only by ``clear``.
+    dropped : out
+        Number of failures since the last clear whose detail record was lost to a full buffer.
+    has_first : out
+        1 when a first (earliest) fault snapshot is available.
+    first_sequence / first_round / first_address / first_expected / first_actual : out
+        Snapshot of the earliest documented fault, preserved across rounds and overflow and reset
+        only by ``clear``.
+    """
+    def __init__(self, addr_width, data_width, depth=16, seq_width=32, round_width=8):
+        assert depth >= 1
+        layout      = bist_error_layout(addr_width, data_width, seq_width, round_width)
+        self.layout = layout
+
+        # Control / data interfaces ----------------------------------------------------------------
+        self.clear  = Signal()
+        self.start  = Signal()
+        # Pulse ``compare`` for one cycle on every effective comparison (matching or not), so the
+        # recorded ``sequence`` follows the real access order including successful accesses.
+        self.compare = Signal()
+        self.record = stream.Endpoint([
+            ("address",  addr_width),
+            ("expected", data_width),
+            ("actual",   data_width),
+        ])
+        self.source = stream.Endpoint(layout)
+
+        # Status -----------------------------------------------------------------------------------
+        self.total_errors   = Signal(32)
+        self.round_errors   = Signal(32)
+        self.round_id       = Signal(round_width)
+        self.comparisons    = Signal(seq_width)
+        self.stored         = Signal(max=depth + 1)
+        self.overflow       = Signal()
+        self.dropped        = Signal(32)
+        self.has_first      = Signal()
+        self.first_sequence = Signal(seq_width)
+        self.first_round    = Signal(round_width)
+        self.first_address  = Signal(addr_width)
+        self.first_expected = Signal(data_width)
+        self.first_actual   = Signal(data_width)
+
+        # # #
+
+        # Bounded first-in-first-out detail buffer implemented as a register ring so it has true
+        # first-word-fall-through behavior with no RAM read latency. Writes are accepted only while
+        # there is room: on overflow the newest failure is dropped (and counted) while the oldest
+        # records, hence the earliest fault, are preserved. Clear resets the pointers, which empties
+        # the ring without having to explicitly drain every slot.
+        entries = {name: Array(Signal(width, name=f"err_{name}") for _ in range(depth))
+                   for name, width in layout}
+        produce    = Signal(max=depth)
+        consume    = Signal(max=depth)
+        level      = Signal(max=depth + 1)
+        full       = Signal()
+        empty      = Signal()
+        head_valid = Signal()
+        self.comb += [
+            full.eq(level == depth),
+            empty.eq(level == 0),
+            self.stored.eq(level),
+        ]
+
+        # A mismatch is presented for a single cycle. It is stored only while the ring has room.
+        firing      = Signal()
+        store_event = Signal()
+        drop_event  = Signal()
+        drain_event = Signal()
+        self.comb += [
+            firing.eq(self.record.valid),
+            store_event.eq(firing & ~full),
+            drop_event.eq(firing & full),
+            drain_event.eq(head_valid & self.source.ready),
+            self.record.ready.eq(1),
+        ]
+
+        # "first" marker, captured before has_first is updated this cycle.
+        is_first = Signal()
+        self.comb += is_first.eq(~self.has_first)
+
+        # Head (oldest entry) is driven combinationally from the read pointer.
+        self.comb += [
+            self.source.valid.eq(head_valid),
+            self.source.is_first.eq(entries["is_first"][consume]),
+            self.source.sequence.eq(entries["sequence"][consume]),
+            self.source.round.eq(entries["round"][consume]),
+            self.source.address.eq(entries["address"][consume]),
+            self.source.expected.eq(entries["expected"][consume]),
+            self.source.actual.eq(entries["actual"][consume]),
+        ]
+
+        # Values written into the slot at ``produce`` on an accepted store.
+        slot_values = {
+            "is_first": is_first,
+            "sequence": self.comparisons,
+            "round":    self.round_id,
+            "address":  self.record.address,
+            "expected": self.record.expected,
+            "actual":   self.record.actual,
+        }
+
+        self.sync += [
+            # Clear has the highest priority: empty the ring and reset all accounting. It takes
+            # precedence over ``start``/``record`` asserted in the same cycle.
+            If(self.clear,
+                produce.eq(0),
+                consume.eq(0),
+                level.eq(0),
+                head_valid.eq(0),
+                self.total_errors.eq(0),
+                self.round_errors.eq(0),
+                self.round_id.eq(0),
+                self.comparisons.eq(0),
+                self.overflow.eq(0),
+                self.dropped.eq(0),
+                self.has_first.eq(0),
+            ).Else(
+                # Starting a new round only refreshes round-scoped state; retained history and the
+                # first-fault snapshot are preserved.
+                If(self.start,
+                    self.round_id.eq(self.round_id + 1),
+                    self.round_errors.eq(0),
+                    self.comparisons.eq(0),
+                ),
+                # Store the failure into the ring when there is room.
+                If(store_event,
+                    produce.eq(produce + 1),
+                    level.eq(level + 1),
+                    head_valid.eq(1),
+                    [entries[name][produce].eq(value) for name, value in slot_values.items()],
+                ),
+                # Pop the oldest entry when the caller drains it.
+                If(drain_event,
+                    consume.eq(consume + 1),
+                    If(store_event,
+                        level.eq(level)
+                    ).Else(
+                        level.eq(level - 1),
+                        If(level == 1, head_valid.eq(0)),
+                    ),
+                ),
+                # Every effective comparison (matching or not) advances the real access-order
+                # sequence, so a failure is stamped with its position among all accesses.
+                If(self.compare,
+                    self.comparisons.eq(self.comparisons + 1),
+                ),
+                # A mismatch additionally advances the exact error totals, regardless of whether
+                # the detail record fits in the bounded ring.
+                If(firing,
+                    self.total_errors.eq(self.total_errors + 1),
+                    If(self.start,
+                        self.round_errors.eq(1)
+                    ).Else(
+                        self.round_errors.eq(self.round_errors + 1)
+                    ),
+                    # First-fault snapshot is kept forever (until clear).
+                    If(~self.has_first,
+                        self.has_first.eq(1),
+                        self.first_sequence.eq(self.comparisons),
+                        self.first_round.eq(self.round_id),
+                        self.first_address.eq(self.record.address),
+                        self.first_expected.eq(self.record.expected),
+                        self.first_actual.eq(self.record.actual),
+                    ),
+                    If(drop_event,
+                        self.overflow.eq(1),
+                        self.dropped.eq(self.dropped + 1),
+                    ),
+                ),
+            )
+        ]
+
 # _LiteDRAMBISTChecker -----------------------------------------------------------------------------
 
 @ResetInserter()
 class _LiteDRAMBISTChecker(Module, AutoCSR):
-    def __init__(self, dram_port, fifo_depth=16):
+    def __init__(self, dram_port, fifo_depth=16, recorder_depth=16):
         ashift, awidth = get_ashift_awidth(dram_port)
         self.start       = Signal()
         self.done        = Signal()
@@ -505,8 +768,37 @@ class _LiteDRAMBISTChecker(Module, AutoCSR):
 
         self.comb += dma_sink_addr.eq(self.base[ashift:] + (addr_gen.o & addr_mask))
 
+        # Order-preserving address path. The DMA reader only returns data, so shadow every accepted
+        # read request in a FIFO of the same depth. The address at its head is the one that produced
+        # the word at the head of the DMA result FIFO, giving each effective comparison its real
+        # access order and address.
+        addr_fifo = stream.SyncFIFO([("address", dram_port.address_width)], fifo_depth)
+        self.submodules += addr_fifo
+        self.comb += [
+            addr_fifo.sink.valid.eq(dma.sink.valid & dma.sink.ready),
+            addr_fifo.sink.address.eq(dma_sink_addr),
+        ]
+
+        # Error recorder: full per-failure detail (order, address, expected, raw read-back), exact
+        # totals, overflow accounting and round tagging. A new run starts a fresh round.
+        recorder = BISTErrorRecorder(
+            addr_width = dram_port.address_width,
+            data_width = dram_port.data_width,
+            depth      = recorder_depth,
+        )
+        self.submodules.recorder = recorder
+        self.comb += recorder.start.eq(self.start)
+
         # Data FSM ---------------------------------------------------------------------------------
         data_counter = Signal(dram_port.address_width, reset_less=True)
+
+        expected_data = Signal(dram_port.data_width)
+        self.comb += expected_data.eq(Replicate(
+            data_gen.o,
+            ceil(dram_port.data_width / len(data_gen.o)),
+        )[:dram_port.data_width])
+        mismatch = Signal()
+        self.comb += mismatch.eq(dma.source.valid & (dma.source.data != expected_data))
 
         data_fsm = FSM(reset_state="IDLE")
         self.submodules += data_fsm
@@ -521,13 +813,11 @@ class _LiteDRAMBISTChecker(Module, AutoCSR):
 
         data_fsm.act("RUN",
             dma.source.ready.eq(1),
+            addr_fifo.source.ready.eq(dma.source.valid),
             If(dma.source.valid,
                 data_gen.ce.eq(1),
                 NextValue(data_counter, data_counter + 1),
-                If(dma.source.data != Replicate(
-                                          data_gen.o,
-                                          ceil(dram_port.data_width / len(data_gen.o)),
-                                      )[:dram_port.data_width],
+                If(mismatch,
                     NextValue(self.errors, self.errors + 1)
                 ),
                 If(data_counter == (self.length[ashift:] - 1),
@@ -540,6 +830,16 @@ class _LiteDRAMBISTChecker(Module, AutoCSR):
             self.done.eq(1)
         )
 
+        # Capture every mismatch with the real address and the raw value that failed. A recovered
+        # (matching) access is not reported and never replaces a previously stored record.
+        self.comb += [
+            recorder.compare.eq(dma.source.valid),
+            recorder.record.valid.eq(mismatch),
+            recorder.record.address.eq(addr_fifo.source.address),
+            recorder.record.expected.eq(expected_data),
+            recorder.record.actual.eq(dma.source.data),
+        ]
+
 @ResetInserter()
 class _LiteDRAMPatternChecker(Module, AutoCSR):
     """Read a fixed pattern from DRAM and count the mismatches.
@@ -548,7 +848,7 @@ class _LiteDRAMPatternChecker(Module, AutoCSR):
     `base`/`end`/`length` (in bytes), the address is in `dram_port` words (`dram_port.data_width`
     bits each) and the data is the expected full port word.
     """
-    def __init__(self, dram_port, init=[]):
+    def __init__(self, dram_port, init=[], recorder_depth=16):
         ashift, awidth = get_ashift_awidth(dram_port)
         self.start  = Signal()
         self.done   = Signal()
@@ -619,10 +919,30 @@ class _LiteDRAMPatternChecker(Module, AutoCSR):
             dma_sink_addr.eq(addr_port.dat_r),
         ]
 
+        # Order-preserving address path: shadow each accepted read request so the returned word can
+        # be paired with its real address, independent of the outstanding-request latency.
+        addr_fifo = stream.SyncFIFO([("address", dram_port.address_width)], len(init) or 1)
+        self.submodules += addr_fifo
+        self.comb += [
+            addr_fifo.sink.valid.eq(dma.sink.valid & dma.sink.ready),
+            addr_fifo.sink.address.eq(dma_sink_addr),
+        ]
+
+        # Error recorder with full per-failure detail, exact totals, overflow accounting and rounds.
+        recorder = BISTErrorRecorder(
+            addr_width = dram_port.address_width,
+            data_width = dram_port.data_width,
+            depth      = recorder_depth,
+        )
+        self.submodules.recorder = recorder
+        self.comb += recorder.start.eq(self.start)
+
         # Data FSM ---------------------------------------------------------------------------------
         data_counter = Signal(dram_port.address_width, reset_less=True)
 
         expected_data = Signal.like(dma.source.data)
+        mismatch = Signal()
+        self.comb += mismatch.eq(dma.source.valid & (dma.source.data != expected_data))
         self.comb += [
             data_port.adr.eq(data_counter),
             expected_data.eq(data_port.dat_r),
@@ -641,9 +961,10 @@ class _LiteDRAMPatternChecker(Module, AutoCSR):
 
         data_fsm.act("RUN",
             dma.source.ready.eq(1),
+            addr_fifo.source.ready.eq(dma.source.valid),
             If(dma.source.valid,
                 NextValue(data_counter, data_counter + 1),
-                If(dma.source.data != expected_data,
+                If(mismatch,
                     NextValue(self.errors, self.errors + 1)
                 ),
                 If(data_counter == (len(init) - 1),
@@ -655,6 +976,15 @@ class _LiteDRAMPatternChecker(Module, AutoCSR):
         data_fsm.act("DONE",
             self.done.eq(1)
         )
+
+        # Capture every mismatch with its real address and the raw value that failed.
+        self.comb += [
+            recorder.compare.eq(dma.source.valid),
+            recorder.record.valid.eq(mismatch),
+            recorder.record.address.eq(addr_fifo.source.address),
+            recorder.record.expected.eq(expected_data),
+            recorder.record.actual.eq(dma.source.data),
+        ]
 
 # LiteDRAMBISTChecker ------------------------------------------------------------------------------
 
