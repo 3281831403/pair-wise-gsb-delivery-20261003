@@ -59,6 +59,16 @@ Bank `sdcard_phy`.
 | `datar_timeout` | `0x0014` | 32 | rw | Read timeout in system clock cycles, for each block of a read; it does not count while the PHY stops the card clock for back-pressure. Reset `0x5f5e100`. |
 | `settings` | `0x0018` | 2 | rw | Bus width of the data transfers: `0b00` 1-bit, `0b01` 4-bit, `0b10` 8-bit. A width the data pads do not support (support_4x/support_8x constants) falls back to 1-bit. Reset `0x1`. |
 | `dataw_timeout` | `0x001c` | 32 | rw | Write timeout in system clock cycles, for each block of a write: wait for the CRC status token and the end of the busy. Reset `0x2faf080`. |
+| `read_diag_` `control` | `0x0020` | 6 | rw | Read diagnostic control: enable recording and select a record slot. Reset `0x1`. |
+| `read_diag_clear` | `0x0024` | 1 | wo | Write 1 to clear the four diagnostic records and counters. |
+| `read_diag_` `status` | `0x0028` | 13 | ro | Live read diagnostic status and four-slot recorder state. |
+| `read_diag_` `record_` `sequence` | `0x002c` | 32 | ro | Sequence number of the selected record. |
+| `read_diag_` `record_total` | `0x0030` | 32 | ro | Total cycles accumulated for the selected record. |
+| `read_diag_` `record_card_` `wait` | `0x0034` | 32 | ro | Cycles spent waiting for valid input from the card in the selected record. |
+| `read_diag_` `record_` `downstream_` `wait` | `0x0038` | 32 | ro | Cycles the selected record was blocked by a non-ready downstream consumer. |
+| `read_diag_` `record_` `accepted` | `0x003c` | 16 | ro | Number of accepted non-CRC payload bytes in the selected record. |
+| `read_diag_` `record_tail` | `0x0040` | 24 | ro | Confirmed real payload tail of the selected record. |
+| `read_diag_` `record_status` | `0x0044` | 8 | ro | Terminal status and check state of the selected record. |
 
 Fields of `dataw_status`:
 
@@ -67,6 +77,47 @@ Fields of `dataw_status`:
 | `accepted` | 0 | A block of the last write was accepted (token 010). |
 | `crc_error` | 1 | A block of the last write had a CRC error (token 101). |
 | `write_error` | 2 | A block of the last write had a write error (token 110). |
+
+Fields of `read_diag_control`:
+
+| Field | Bits | Description |
+|------------------------|---------|------------------------------------------------------|
+| `enable` | 0 | Enable passive read timing and tail recording. |
+| `select` | 5:4 | Select one of the four retained diagnostic records. |
+
+Fields of `read_diag_status`:
+
+| Field | Bits | Description |
+|------------------------|---------|------------------------------------------------------|
+| `active` | 0 | A read record is currently being accumulated. |
+| `last_valid` | 1 | The latest finished record received a valid terminal status. |
+| `full` | 2 | All four diagnostic record slots are occupied. |
+| `empty` | 3 | No diagnostic record is retained. |
+| `count` | 6:4 | Number of retained records (0 to 4). |
+| `enable` | 7 | Passive recording is enabled. |
+| `last_timeout` | 8 | The latest record ended with a card read timeout. |
+| `last_crc_error` | 9 | The latest record reported a CRC error. |
+| `last_missing_` `status` | 10 | The latest record ended without a valid status segment. |
+| `card_waiting` | 11 | The live read is waiting for valid card input. |
+| `downstream_` `blocked` | 12 | The live read data is blocked by the downstream consumer. |
+
+Fields of `read_diag_record_tail`:
+
+| Field | Bits | Description |
+|------------------------|---------|------------------------------------------------------|
+| `index` | 15:0 | Index of the last accepted payload byte in the selected record. |
+| `data` | 23:16 | Value of the last accepted payload byte in the selected record. |
+
+Fields of `read_diag_record_status`:
+
+| Field | Bits | Description |
+|------------------------|---------|------------------------------------------------------|
+| `valid` | 0 | The selected record has its own valid terminal status. |
+| `status` | 3:1 | Terminal stream status captured for the selected record. |
+| `crc_error` | 4 | The selected record has a CRC error. |
+| `timeout` | 5 | The selected record is a card timeout. |
+| `missing_status` | 6 | The selected record did not receive a valid status. |
+| `aborted` | 7 | The selected record was aborted before its terminal status. |
 
 ## Core {#reg-sdcard-core}
 
@@ -91,14 +142,14 @@ Bank `sdcard_core`.
 
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
-| `cmd_argument` | `0x0020` | 32 | rw | SDCard Cmd Argument. Reset `0x0`. |
-| `cmd_command` | `0x0024` | 14 | rw | See the fields below. Reset `0x0`. |
-| `cmd_send` | `0x0028` | 1 | rw | Run Cmd/Data transfer. Reset `0x0`. |
-| `cmd_response` | `0x002c` | 128 | ro | SDCard Cmd Response. |
-| `cmd_event` | `0x003c` | 4 | ro | See the fields below. |
-| `data_event` | `0x0040` | 4 | ro | See the fields below. |
-| `block_length` | `0x0044` | 10 | rw | Data transfer Block Length (in bytes). Reset `0x0`. |
-| `block_count` | `0x0048` | 32 | rw | Data transfer Block Count. Reset `0x0`. |
+| `cmd_argument` | `0x0048` | 32 | rw | SDCard Cmd Argument. Reset `0x0`. |
+| `cmd_command` | `0x004c` | 14 | rw | See the fields below. Reset `0x0`. |
+| `cmd_send` | `0x0050` | 1 | rw | Run Cmd/Data transfer. Reset `0x0`. |
+| `cmd_response` | `0x0054` | 128 | ro | SDCard Cmd Response. |
+| `cmd_event` | `0x0064` | 4 | ro | See the fields below. |
+| `data_event` | `0x0068` | 4 | ro | See the fields below. |
+| `block_length` | `0x006c` | 10 | rw | Data transfer Block Length (in bytes). Reset `0x0`. |
+| `block_count` | `0x0070` | 32 | rw | Data transfer Block Count. Reset `0x0`. |
 
 Fields of `cmd_command`:
 
@@ -144,13 +195,13 @@ Bank `sdcard_block2mem`.
 
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
-| `dma_base` | `0x004c` | 64 | rw | DMA Writer base address. Reset `0x0`. |
-| `dma_length` | `0x0054` | 32 | rw | DMA Writer transfer length in bytes. Reset `0x0`. |
-| `dma_enable` | `0x0058` | 1 | rw | DMA Writer enable. Reset `0x0`. |
-| `dma_done` | `0x005c` | 1 | ro | DMA Writer transfer done. |
-| `dma_loop` | `0x0060` | 1 | rw | DMA Writer loop enable. Reset `0x0`. |
-| `dma_offset` | `0x0064` | 32 | ro | DMA Writer current transfer offset. |
-| `dma_error` | `0x0068` | 1 | ro | DMA Writer rejected a non-word-aligned base or length. Cleared when disabled. |
+| `dma_base` | `0x0074` | 64 | rw | DMA Writer base address. Reset `0x0`. |
+| `dma_length` | `0x007c` | 32 | rw | DMA Writer transfer length in bytes. Reset `0x0`. |
+| `dma_enable` | `0x0080` | 1 | rw | DMA Writer enable. Reset `0x0`. |
+| `dma_done` | `0x0084` | 1 | ro | DMA Writer transfer done. |
+| `dma_loop` | `0x0088` | 1 | rw | DMA Writer loop enable. Reset `0x0`. |
+| `dma_offset` | `0x008c` | 32 | ro | DMA Writer current transfer offset. |
+| `dma_error` | `0x0090` | 1 | ro | DMA Writer rejected a non-word-aligned base or length. Cleared when disabled. |
 
 ## Mem2block DMA {#reg-sdcard-mem2block}
 
@@ -164,13 +215,13 @@ Bank `sdcard_mem2block`.
 
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
-| `dma_base` | `0x006c` | 64 | rw | DMA Reader base address. Reset `0x0`. |
-| `dma_length` | `0x0074` | 32 | rw | DMA Reader transfer length in bytes. Reset `0x0`. |
-| `dma_enable` | `0x0078` | 1 | rw | DMA Reader enable. Reset `0x0`. |
-| `dma_done` | `0x007c` | 1 | ro | DMA Reader transfer done. |
-| `dma_loop` | `0x0080` | 1 | rw | DMA Reader loop enable. Reset `0x0`. |
-| `dma_offset` | `0x0084` | 32 | ro | DMA Reader current transfer offset. |
-| `dma_error` | `0x0088` | 1 | ro | DMA Reader rejected a non-word-aligned base or length. Cleared when disabled. |
+| `dma_base` | `0x0094` | 64 | rw | DMA Reader base address. Reset `0x0`. |
+| `dma_length` | `0x009c` | 32 | rw | DMA Reader transfer length in bytes. Reset `0x0`. |
+| `dma_enable` | `0x00a0` | 1 | rw | DMA Reader enable. Reset `0x0`. |
+| `dma_done` | `0x00a4` | 1 | ro | DMA Reader transfer done. |
+| `dma_loop` | `0x00a8` | 1 | rw | DMA Reader loop enable. Reset `0x0`. |
+| `dma_offset` | `0x00ac` | 32 | ro | DMA Reader current transfer offset. |
+| `dma_error` | `0x00b0` | 1 | ro | DMA Reader rejected a non-word-aligned base or length. Cleared when disabled. |
 
 ## Events and interrupt {#reg-sdcard-ev}
 
@@ -191,9 +242,9 @@ Bank `sdcard_ev`.
 
 | Register | Offset | Bits | Access | Description |
 |----------------------------|-------------|--------|---------|----------------------------------------|
-| `status` | `0x008c` | 5 | ro | This register contains the current raw level of the event trigger. Writes to this register have no effect. |
-| `pending` | `0x0090` | 5 | rw | When an event occurs, the corresponding bit will be set in this register. To clear the Event, set the corresponding bit in this register. |
-| `enable` | `0x0094` | 5 | rw | This register enables the corresponding events. Write a ``0`` to this register to disable individual events. Reset `0x0`. |
+| `status` | `0x00b4` | 5 | ro | This register contains the current raw level of the event trigger. Writes to this register have no effect. |
+| `pending` | `0x00b8` | 5 | rw | When an event occurs, the corresponding bit will be set in this register. To clear the Event, set the corresponding bit in this register. |
+| `enable` | `0x00bc` | 5 | rw | This register enables the corresponding events. Write a ``0`` to this register to disable individual events. Reset `0x0`. |
 
 Fields of `status`:
 

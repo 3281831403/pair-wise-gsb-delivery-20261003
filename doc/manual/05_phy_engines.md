@@ -197,6 +197,28 @@ The data reader counts the bytes of a block, data and CRC, on a counter sized fo
 block (1023 bytes) plus the 16 CRC bytes of an 8-bit bus, so every `block_length` can be read on
 every bus width (`test_phydatar_max_block_length` reads a 1023-byte block on 4 lines).
 
+### Read diagnostics {#eng-read-diagnostics}
+
+`SDPHYDATAR` includes a passive `ReadDiagnosticMonitor`. It separates two waits that add the same
+wall-clock time in a replay: cycles in `WAIT` (or in `DATA` without a completed byte handshake)
+are card wait, while cycles where the reader presents valid data and the downstream consumer is
+not ready are downstream blocking. The latter asserts `stop` and freezes the read timeout, so a
+slow storage or DMA consumer is never reported as a card timeout.
+
+The monitor keeps four independent records in a ring. Each record stores its sequence, total,
+card-wait and downstream-wait cycle counts, the number of accepted non-CRC payload bytes, the
+confirmed tail index and value, the terminal stream status, and CRC/timeout/abort flags. A block
+aborted before a terminal status is recorded with `status_valid=0` and a missing-status marker; it
+does not reuse the completion of the previous record. The ring has explicit `full`, `empty` and
+`count` status, and a CSR selection mux reads any of the four slots; a write to the clear strobe
+resets the ring.
+
+The tap only observes the FSM and stream signals: it has no `ready` or `valid` driver and adds no
+handshake wait, so enabled recording keeps the steady-state read throughput of the original path.
+`SDPHY.read_diag` is the CSR front end (`ReadDiagnostics`); `litesdcard/read_diagnostics.py` also
+provides `ReadReplay`, a small Python recorder for cycle-accurate replays that retain the payload
+bytes as well as the timing.
+
 ## Bus width {#eng-widths}
 
 The `settings` register selects the bus width of both data engines with its `data_width` field.
@@ -251,8 +273,9 @@ The BIOS driver never writes them; a driver may change them at any time between 
 
 The command reader reloads its counter once per command, the data engines once per block.
 
-`phy_dataw_timeout` is the last register of the PHY bank, after `phy_settings`: the Linux driver
-writes the bus width at a fixed offset of the PHY registers ([Register reference](#registers)).
+`phy_dataw_timeout` stays at offset `0x1c`, after `phy_settings`; the Linux driver writes the bus
+width at that fixed PHY offset. The read-diagnostic registers are appended after it and are listed
+in the [register reference](#registers).
 
 The command timeout covers the whole response in one budget: the wait for the start bit, the
 response bytes and the busy time of an R1b response. A long busy, such as an erase, needs a larger
@@ -282,8 +305,9 @@ finishes its block, or its own timeout, on its own.
 | Data engines | `litesdcard/phy.py` | `SDPHYDATAW`, `SDPHYDATAR` |
 | Bits to bytes | `litesdcard/phy.py` | `SDPHYR` |
 | CRC16 per line | `litesdcard/crc.py` | `CRC16` |
+| Read diagnostics and replay | `litesdcard/read_diagnostics.py` | `ReadDiagnosticMonitor`, `ReadDiagnostics`, `ReadReplay` |
 | Constants | `litesdcard/common.py` | `SD_PHY_SPEED_*`, status codes |
-| Tests | `test/test_phy.py` | Helper, init, command engines, data engine timeouts |
+| Tests | `test/test_phy.py`, `test/test_read_diagnostics.py` | PHY engines, layout and read timing diagnostics |
 
 The unit tests cover the bit-to-byte helper, the init block and the two command engines. For the
 data engines, `test_phydataw_busy_timeout` checks the write timeout on a card stuck in busy and

@@ -508,6 +508,16 @@ class TestSDPHYCSRLayout(unittest.TestCase):
             "datar_timeout",   # 0x14.
             "settings",        # 0x18.
             "dataw_timeout",   # 0x1c.
+            "read_diag_control",
+            "read_diag_clear",
+            "read_diag_status",
+            "read_diag_record_sequence",
+            "read_diag_record_total",
+            "read_diag_record_card_wait",
+            "read_diag_record_downstream_wait",
+            "read_diag_record_accepted",
+            "read_diag_record_tail",
+            "read_diag_record_status",
         ])
 
 

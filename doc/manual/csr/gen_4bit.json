@@ -12,7 +12,7 @@
     "description": "DMA Writer base address.",
     "fields": [],
     "name": "dma_base",
-    "offset": 76,
+    "offset": 116,
     "reset": 0,
     "size": 64
    },
@@ -21,7 +21,7 @@
     "description": "DMA Writer transfer length in bytes.",
     "fields": [],
     "name": "dma_length",
-    "offset": 84,
+    "offset": 124,
     "reset": 0,
     "size": 32
    },
@@ -30,7 +30,7 @@
     "description": "DMA Writer enable.",
     "fields": [],
     "name": "dma_enable",
-    "offset": 88,
+    "offset": 128,
     "reset": 0,
     "size": 1
    },
@@ -39,7 +39,7 @@
     "description": "DMA Writer transfer done.",
     "fields": [],
     "name": "dma_done",
-    "offset": 92,
+    "offset": 132,
     "reset": null,
     "size": 1
    },
@@ -48,7 +48,7 @@
     "description": "DMA Writer loop enable.",
     "fields": [],
     "name": "dma_loop",
-    "offset": 96,
+    "offset": 136,
     "reset": 0,
     "size": 1
    },
@@ -57,7 +57,7 @@
     "description": "DMA Writer current transfer offset.",
     "fields": [],
     "name": "dma_offset",
-    "offset": 100,
+    "offset": 140,
     "reset": null,
     "size": 32
    },
@@ -66,7 +66,7 @@
     "description": "DMA Writer rejected a non-word-aligned base or length. Cleared when disabled.",
     "fields": [],
     "name": "dma_error",
-    "offset": 104,
+    "offset": 144,
     "reset": null,
     "size": 1
    }
@@ -77,7 +77,7 @@
     "description": "SDCard Cmd Argument.",
     "fields": [],
     "name": "cmd_argument",
-    "offset": 32,
+    "offset": 72,
     "reset": 0,
     "size": 32
    },
@@ -119,7 +119,7 @@
      }
     ],
     "name": "cmd_command",
-    "offset": 36,
+    "offset": 76,
     "reset": 0,
     "size": 14
    },
@@ -128,7 +128,7 @@
     "description": "Run Cmd/Data transfer.",
     "fields": [],
     "name": "cmd_send",
-    "offset": 40,
+    "offset": 80,
     "reset": 0,
     "size": 1
    },
@@ -137,7 +137,7 @@
     "description": "SDCard Cmd Response.",
     "fields": [],
     "name": "cmd_response",
-    "offset": 44,
+    "offset": 84,
     "reset": null,
     "size": 128
    },
@@ -179,7 +179,7 @@
      }
     ],
     "name": "cmd_event",
-    "offset": 60,
+    "offset": 100,
     "reset": null,
     "size": 4
    },
@@ -221,7 +221,7 @@
      }
     ],
     "name": "data_event",
-    "offset": 64,
+    "offset": 104,
     "reset": null,
     "size": 4
    },
@@ -230,7 +230,7 @@
     "description": "Data transfer Block Length (in bytes).",
     "fields": [],
     "name": "block_length",
-    "offset": 68,
+    "offset": 108,
     "reset": 0,
     "size": 10
    },
@@ -239,7 +239,7 @@
     "description": "Data transfer Block Count.",
     "fields": [],
     "name": "block_count",
-    "offset": 72,
+    "offset": 112,
     "reset": 0,
     "size": 32
    }
@@ -291,7 +291,7 @@
      }
     ],
     "name": "status",
-    "offset": 140,
+    "offset": 180,
     "reset": null,
     "size": 5
    },
@@ -341,7 +341,7 @@
      }
     ],
     "name": "pending",
-    "offset": 144,
+    "offset": 184,
     "reset": null,
     "size": 5
    },
@@ -391,7 +391,7 @@
      }
     ],
     "name": "enable",
-    "offset": 148,
+    "offset": 188,
     "reset": 0,
     "size": 5
    }
@@ -402,7 +402,7 @@
     "description": "DMA Reader base address.",
     "fields": [],
     "name": "dma_base",
-    "offset": 108,
+    "offset": 148,
     "reset": 0,
     "size": 64
    },
@@ -411,7 +411,7 @@
     "description": "DMA Reader transfer length in bytes.",
     "fields": [],
     "name": "dma_length",
-    "offset": 116,
+    "offset": 156,
     "reset": 0,
     "size": 32
    },
@@ -420,7 +420,7 @@
     "description": "DMA Reader enable.",
     "fields": [],
     "name": "dma_enable",
-    "offset": 120,
+    "offset": 160,
     "reset": 0,
     "size": 1
    },
@@ -429,7 +429,7 @@
     "description": "DMA Reader transfer done.",
     "fields": [],
     "name": "dma_done",
-    "offset": 124,
+    "offset": 164,
     "reset": null,
     "size": 1
    },
@@ -438,7 +438,7 @@
     "description": "DMA Reader loop enable.",
     "fields": [],
     "name": "dma_loop",
-    "offset": 128,
+    "offset": 168,
     "reset": 0,
     "size": 1
    },
@@ -447,7 +447,7 @@
     "description": "DMA Reader current transfer offset.",
     "fields": [],
     "name": "dma_offset",
-    "offset": 132,
+    "offset": 172,
     "reset": null,
     "size": 32
    },
@@ -456,7 +456,7 @@
     "description": "DMA Reader rejected a non-word-aligned base or length. Cleared when disabled.",
     "fields": [],
     "name": "dma_error",
-    "offset": 136,
+    "offset": 176,
     "reset": null,
     "size": 1
    }
@@ -580,6 +580,285 @@
     "offset": 28,
     "reset": 50000000,
     "size": 32
+   },
+   {
+    "access": "rw",
+    "description": "Read diagnostic control: enable recording and select a record slot.",
+    "fields": [
+     {
+      "description": "Enable passive read timing and tail recording.",
+      "name": "enable",
+      "offset": 0,
+      "reset": 1,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "Select one of the four retained diagnostic records.",
+      "name": "select",
+      "offset": 4,
+      "reset": 0,
+      "size": 2,
+      "values": []
+     }
+    ],
+    "name": "read_diag_control",
+    "offset": 32,
+    "reset": 1,
+    "size": 6
+   },
+   {
+    "access": "wo",
+    "description": "Write 1 to clear the four diagnostic records and counters.",
+    "fields": [],
+    "name": "read_diag_clear",
+    "offset": 36,
+    "reset": null,
+    "size": 1
+   },
+   {
+    "access": "ro",
+    "description": "Live read diagnostic status and four-slot recorder state.",
+    "fields": [
+     {
+      "description": "A read record is currently being accumulated.",
+      "name": "active",
+      "offset": 0,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The latest finished record received a valid terminal status.",
+      "name": "last_valid",
+      "offset": 1,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "All four diagnostic record slots are occupied.",
+      "name": "full",
+      "offset": 2,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "No diagnostic record is retained.",
+      "name": "empty",
+      "offset": 3,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "Number of retained records (0 to 4).",
+      "name": "count",
+      "offset": 4,
+      "reset": 0,
+      "size": 3,
+      "values": []
+     },
+     {
+      "description": "Passive recording is enabled.",
+      "name": "enable",
+      "offset": 7,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The latest record ended with a card read timeout.",
+      "name": "last_timeout",
+      "offset": 8,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The latest record reported a CRC error.",
+      "name": "last_crc_error",
+      "offset": 9,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The latest record ended without a valid status segment.",
+      "name": "last_missing_status",
+      "offset": 10,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The live read is waiting for valid card input.",
+      "name": "card_waiting",
+      "offset": 11,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The live read data is blocked by the downstream consumer.",
+      "name": "downstream_blocked",
+      "offset": 12,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     }
+    ],
+    "name": "read_diag_status",
+    "offset": 40,
+    "reset": null,
+    "size": 13
+   },
+   {
+    "access": "ro",
+    "description": "Sequence number of the selected record.",
+    "fields": [],
+    "name": "read_diag_record_sequence",
+    "offset": 44,
+    "reset": null,
+    "size": 32
+   },
+   {
+    "access": "ro",
+    "description": "Total cycles accumulated for the selected record.",
+    "fields": [],
+    "name": "read_diag_record_total",
+    "offset": 48,
+    "reset": null,
+    "size": 32
+   },
+   {
+    "access": "ro",
+    "description": "Cycles spent waiting for valid input from the card in the selected record.",
+    "fields": [],
+    "name": "read_diag_record_card_wait",
+    "offset": 52,
+    "reset": null,
+    "size": 32
+   },
+   {
+    "access": "ro",
+    "description": "Cycles the selected record was blocked by a non-ready downstream consumer.",
+    "fields": [],
+    "name": "read_diag_record_downstream_wait",
+    "offset": 56,
+    "reset": null,
+    "size": 32
+   },
+   {
+    "access": "ro",
+    "description": "Number of accepted non-CRC payload bytes in the selected record.",
+    "fields": [],
+    "name": "read_diag_record_accepted",
+    "offset": 60,
+    "reset": null,
+    "size": 16
+   },
+   {
+    "access": "ro",
+    "description": "Confirmed real payload tail of the selected record.",
+    "fields": [
+     {
+      "description": "Index of the last accepted payload byte in the selected record.",
+      "name": "index",
+      "offset": 0,
+      "reset": 0,
+      "size": 16,
+      "values": []
+     },
+     {
+      "description": "Value of the last accepted payload byte in the selected record.",
+      "name": "data",
+      "offset": 16,
+      "reset": 0,
+      "size": 8,
+      "values": []
+     }
+    ],
+    "name": "read_diag_record_tail",
+    "offset": 64,
+    "reset": null,
+    "size": 24
+   },
+   {
+    "access": "ro",
+    "description": "Terminal status and check state of the selected record.",
+    "fields": [
+     {
+      "description": "The selected record has its own valid terminal status.",
+      "name": "valid",
+      "offset": 0,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "Terminal stream status captured for the selected record.",
+      "name": "status",
+      "offset": 1,
+      "reset": 0,
+      "size": 3,
+      "values": [
+       [
+        "0b000",
+        "ok"
+       ],
+       [
+        "0b001",
+        "timeout"
+       ],
+       [
+        "0b101",
+        "crc_error"
+       ],
+       [
+        "0b111",
+        "missing_status"
+       ]
+      ]
+     },
+     {
+      "description": "The selected record has a CRC error.",
+      "name": "crc_error",
+      "offset": 4,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The selected record is a card timeout.",
+      "name": "timeout",
+      "offset": 5,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The selected record did not receive a valid status.",
+      "name": "missing_status",
+      "offset": 6,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     },
+     {
+      "description": "The selected record was aborted before its terminal status.",
+      "name": "aborted",
+      "offset": 7,
+      "reset": 0,
+      "size": 1,
+      "values": []
+     }
+    ],
+    "name": "read_diag_record_status",
+    "offset": 68,
+    "reset": null,
+    "size": 8
    }
   ]
  },

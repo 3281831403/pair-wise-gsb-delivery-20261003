@@ -19,6 +19,7 @@ from litex.soc.interconnect import stream
 from litesdcard.crc import CRC16
 
 from litesdcard.common import *
+from litesdcard.read_diagnostics import ReadDiagnosticMonitor, ReadDiagnostics
 
 # Pads ---------------------------------------------------------------------------------------------
 
@@ -743,6 +744,8 @@ class SDPHYDATAR(LiteXModule):
             )
         )
 
+        self.read_diag = ReadDiagnosticMonitor(self)
+
 # SDCard PHY IO ------------------------------------------------------------------------------------
 
 class SDPHYIO(LiteXModule):
@@ -872,6 +875,10 @@ class SDPHY(LiteXModule):
         # card_detect, clocker, init, cmdr, dataw status, datar, settings).
         self.dataw_timeout = CSRStorage(32, reset=int(write_timeout*sys_clk_freq))
         self.comb += dataw.timeout.eq(self.dataw_timeout.storage)
+
+        # The diagnostic CSR bank is appended after the established PHY registers. The monitor is
+        # passive: it observes the DATAR FSM and stream handshakes without changing the path.
+        self.read_diag = ReadDiagnostics(monitor=datar.read_diag)
 
         self.sdpads = sdpads = Record(sdpads_layout)
 

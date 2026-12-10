@@ -75,6 +75,7 @@ system clock cycle, and compare the outputs the same way. The table lists what e
 | `test_phydataw_` `status_multiblock` | `dataw_status` sums the tokens of a 2-block write (CRC error, accepted) and is cleared by the next write |
 | `test_phydatar_` `backpressure_no_timeout` | A 1-bit read with the consumer stalled for three times the read timeout: no timeout, every byte delivered |
 | `test_phydatar_` `max_block_length` | A 1023-byte block on 4 lines: 1023 data and 8 CRC bytes, `last` on the final byte |
+| `test/test_read_diagnostics.py` | Four-slot replay capacity and live summary; equal total time split into card wait and downstream wait; confirmed tail and CRC state; downstream stall is not a card timeout; missing card input times out; four hardware slots fill and clear; abort without status gets its own missing record |
 | `test_csr_layout`, `test_data_width_` `capabilities` | The order of the PHY registers; the `support_4x`/`support_8x` constants and the `settings` reset for 1, 4 and 8 data lines |
 | `test_read_data_` `reception_starts_` `during_cmd_response` | The core asks the PHY for read data before the last response byte, then delivers the data byte |
 | `test_write_block_` `delimiter_512`, `_above_512` | Two write blocks of 512 and of 1023 bytes: `last` on the final byte of each |
@@ -89,7 +90,7 @@ system clock cycle, and compare the outputs the same way. The table lists what e
 `test_phycrc` of `test_phy.py` contains only `pass`: it always passes and checks nothing. The
 gaps are therefore:
 
-- the data reader of the PHY: no test of its CRC16 check or of its timeout;
+- the 4-bit and 8-bit data-reader CRC paths beyond the shared CRC unit, the 4-line maximum-block test and the new 1-bit diagnostic/CRC tests;
 - the write token "write error", and the 4-bit and 8-bit widths of the data writer;
 - the DMA transfers beyond the flush on disable, the Verilog card model of the emulator and the
   BIST frontend.
