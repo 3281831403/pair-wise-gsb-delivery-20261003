@@ -461,6 +461,7 @@ class NormalQueue1EntryRTL( Component ):
   def line_trace( s ):
     return f"{s.enq}({s.full}){s.deq}"
 
+
 #-------------------------------------------------------------------------
 # PipeQueue1EntryRTL
 #-------------------------------------------------------------------------
@@ -540,3 +541,23 @@ class BypassQueue1EntryRTL( Component ):
 
   def line_trace( s ):
     return f"{s.enq}({s.full}){s.deq}"
+
+
+# Keep mailbox classes importable from the traditional queues module.
+from .mailbox import (  # noqa: E402,F401
+    GetPutIfcRTL,
+    GetSwapIfcRTL,
+    LocalMailbox,
+    LocalMailboxCL,
+    LocalMailboxRTL,
+    Mailbox,
+    MailboxCL,
+    Mailbox1EntryRTL,
+    Mailbox1RTL,
+    Mailbox2EntryRTL,
+    Mailbox2RTL,
+    MailboxGetIfcRTL,
+    MailboxRTL,
+    PutGetIfcRTL,
+    TwoEntryMailboxRTL,
+)

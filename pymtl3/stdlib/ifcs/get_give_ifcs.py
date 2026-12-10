@@ -95,6 +95,19 @@ class GiveIfcRTL( CalleeIfcRTL ):
 
     return False
 
+
+class PutGetIfcRTL( GiveIfcRTL ):
+  """Return the old value while accepting its replacement."""
+
+  def construct( s, Type ):
+    super().construct( Type )
+    s.msg = InPort( Type )
+
+
+GetSwapIfcRTL   = PutGetIfcRTL
+GetPutIfcRTL    = PutGetIfcRTL
+MailboxGetIfcRTL = PutGetIfcRTL
+
 class GetIfcFL( CallerIfcFL ):
 
   def connect( s, other, parent ):
