@@ -9,7 +9,16 @@ import functools
 
 from amaranth import Elaboratable
 from amaranth.sim import Simulator
-from amaranth.compat import Module as CompatModule, run_simulation as compat_run_simulation
+
+# ``amaranth.compat`` was removed in Amaranth 0.5.  Keep the legacy
+# compatibility path available when running against older releases, while
+# allowing the package to import on modern Amaranth.
+try:
+    from amaranth.compat import Module as CompatModule
+    from amaranth.compat import run_simulation as compat_run_simulation
+except ModuleNotFoundError:  # pragma: no cover - depends on Amaranth version
+    CompatModule = ()
+    compat_run_simulation = None
 
 from .utils import GatewareTestCase, sync_test_case
 
