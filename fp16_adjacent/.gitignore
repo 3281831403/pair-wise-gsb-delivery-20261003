@@ -1,0 +1,11 @@
+sim/build/
+sim/runtime/
+sim/manual/
+sim/*.vcd
+sim/*.log
+sim/*.out
+sim/gdb_*
+sim/hello.v
+sim/fp16_vectors.tsv
+__pycache__/
+.pytest_cache/
