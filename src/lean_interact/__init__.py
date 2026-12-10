@@ -38,4 +38,39 @@ __all__ = [
     "PickleProofState",
     "UnpickleEnvironment",
     "UnpickleProofState",
+    "DualChannelSession",
+    "PartitionCondition",
+    "PredicateSpec",
+    "LeanProofVerifier",
+    "RecordingProofVerifier",
+    "EvidenceVerificationReport",
+    "context_panel",
+    "render_panel",
+    "save_evidence",
+    "load_evidence",
+    "verify_evidence",
+    "run_demo",
 ]
+
+_DUAL_CHANNEL_EXPORTS = {
+    "DualChannelSession",
+    "PartitionCondition",
+    "PredicateSpec",
+    "LeanProofVerifier",
+    "RecordingProofVerifier",
+    "EvidenceVerificationReport",
+    "context_panel",
+    "render_panel",
+    "save_evidence",
+    "load_evidence",
+    "verify_evidence",
+    "run_demo",
+}
+
+
+def __getattr__(name: str):
+    if name in _DUAL_CHANNEL_EXPORTS:
+        from lean_interact import dual_channel
+
+        return getattr(dual_channel, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

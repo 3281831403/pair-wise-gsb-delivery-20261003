@@ -136,6 +136,7 @@ nav:
       - Tactic Mode: user-guide/tactic-mode.md
       - Performance & Parallelization: user-guide/performance.md
       - Data Extraction: user-guide/data-extraction.md
+      - Dual-Channel Partition: user-guide/dual-channel-partition.md
       - Setting Lean Options: user-guide/set-options.md
       - Examples: user-guide/examples.md
       - Custom Lean Configuration: user-guide/custom-lean-configuration.md
@@ -147,6 +148,7 @@ nav:
       - Interface: api/interface.md
       - Projects: api/project.md
       - Session Cache: api/sessioncache.md
+      - Dual-Channel Partition: api/dual-channel.md
       - Utils: api/utils.md
   - Contributing: contributing.md
   - Changelog: changelog.md

@@ -17,5 +17,10 @@ sandbox*
 # Doc build
 site
 
+# Dual-channel partition evidence and local validation runs
+/dual-channel-evidence/
+/.dual-channel-*/
+/verification-report.json
+
 # MacOS
 .DS_Store
