@@ -67,7 +67,9 @@ odd number of times.
 
 The checker computes the CRC over the FIS and the received CRC together, which gives 0 for a good
 frame. It holds one dword back so that it can drop the CRC dword, and sets `error` on the last FIS
-dword when the result is not 0.
+dword when the result is not 0. If the link aborts the frame before its CRC, the checker drains the
+held data and sets `error` on its last beat; the packet is reported without being accepted as
+complete. The state is one dword deep whatever the frame length.
 
 ## Scrambler {#link-scrambler}
 
@@ -182,12 +184,11 @@ The link layer detects two errors and recovers from neither by itself:
 - **R_ERR on transmission**: the TX state machine returns to IDLE as after R_OK, and does not resend
   the frame. Nothing is reported upwards; the drive reports the result of the command in its status.
 
-The handling of a drive that aborts a frame with SYNC is partial. On transmission, only WTRM returns
-to IDLE on SYNC; a frame in SOF, COPY, HOLDA or EOF runs to its end first. On reception, RDY,
-WAIT_FIRST and COPY have no exit on SYNC, so a frame cut by the drive leaves the RX state machine
-waiting for its EOF. The link then stays stuck: the X_RDY of the next drive frame is ignored and the
-host cannot send. Only a reset of the core recovers it, and nothing resets the core on its own (see
-[Core architecture](#core-pace)).
+The handling of a drive that aborts a frame with SYNC is asymmetric. On transmission, only WTRM
+returns to IDLE on SYNC; a frame in SOF, COPY, HOLDA or EOF runs to its end first. On reception,
+SYNC in WAIT_FIRST or COPY ends the partial frame, drains the held data with the last beat failed,
+answers R_ERR and returns to IDLE, so the X_RDY of the next frame is accepted. HOLD/HOLDA pauses do
+not end a frame: they only stop its data transfer.
 
 The power management primitives (PMREQ_P, PMREQ_S, PMACK, PMNAK) are not defined, and the host
 never asks for a low-power state.

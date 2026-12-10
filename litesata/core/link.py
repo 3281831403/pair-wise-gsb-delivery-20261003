@@ -192,67 +192,144 @@ class LiteSATACRCChecker(Module):
     source : out
         Packets output without CRC and "error" set to 0
         on last when CRC OK / set to 1 when CRC KO.
+    abort : in
+        End the current packet without a CRC. The buffered data is still
+        presented, with "error" set on the last beat, so an interrupted
+        packet cannot be mistaken for a complete one.
     """
     def __init__(self, description):
         self.sink   = sink   = stream.Endpoint(description)
         self.source = source = stream.Endpoint(description)
         self.busy   = Signal()
+        self.abort  = Signal()
+        self.incomplete = Signal()
 
         # # #
 
         crc = LiteSATACRC()
         self.submodules += crc
 
-        error = Signal()
-        fifo  = ResetInserter()(stream.SyncFIFO(description, 2))
-        self.submodules += fifo
+        # One dword is held back to drop the CRC dword and to know whether the
+        # preceding dword is the last data dword. A second slot is only needed
+        # while an aborted packet drains its final data dword.
+        buffered       = Signal()
+        buffered_data  = Signal(32)
+        buffered_error = Signal()
+        flush          = Signal()
+        self.comb += self.busy.eq(buffered | flush)
 
-        fsm = FSM(reset_state="RESET")
-        self.submodules += fsm
+        last = Signal()
+        self.comb += last.eq(sink.valid & sink.last & ~self.abort)
 
-        fifo_in   = Signal()
-        fifo_out  = Signal()
-        fifo_full = Signal()
-
+        normal = Signal()
+        aborted = Signal()
         self.comb += [
-            fifo_full.eq(fifo.level == 1),
-            fifo_in.eq(sink.valid & (~fifo_full | fifo_out)),
-            fifo_out.eq(source.valid & source.ready),
-
-            sink.connect(fifo.sink),
-            fifo.sink.valid.eq(fifo_in),
-            self.sink.ready.eq(fifo_in),
-
-            source.valid.eq(sink.valid & fifo_full),
-            source.last.eq(sink.last),
-            fifo.source.ready.eq(fifo_out),
-            source.payload.eq(fifo.source.payload),
-
-            source.error.eq(sink.error | (crc.error & source.last)),
+            normal.eq(sink.valid & ~self.abort),
+            aborted.eq(sink.valid & self.abort),
+            self.incomplete.eq(flush | (aborted & sink.ready)),
         ]
 
-        fsm.act("RESET",
-            crc.reset.eq(1),
-            fifo.reset.eq(1),
-            NextState("IDLE"),
-        )
-        fsm.act("IDLE",
+        # Normal data dwords are copied through one cycle late so that the last
+        # flag can be attached to the last data dword instead of the CRC dword.
+        # An abort presents the held dword as data too, with a failed last beat.
+        self.comb += [
+            sink.ready.eq(0),
+            source.valid.eq(0),
+            source.last.eq(0),
+            source.error.eq(0),
+        ]
+
+        self.comb += [
             crc.data.eq(sink.data),
-            If(sink.valid & sink.ready,
-                crc.ce.eq(1),
-                NextState("COPY")
-            )
-        )
-        fsm.act("COPY",
-            crc.data.eq(sink.data),
-            If(sink.valid & sink.ready,
-                crc.ce.eq(1),
-                If(sink.last,
-                    NextState("RESET")
+            crc.ce.eq(0),
+            crc.reset.eq(0),
+            If(flush,
+                source.valid.eq(1),
+                source.data.eq(buffered_data),
+                source.last.eq(1),
+                source.error.eq(1),
+            ).Elif(aborted,
+                If(buffered,
+                    source.valid.eq(1),
+                    source.data.eq(buffered_data),
+                    source.last.eq(0),
+                    source.error.eq(buffered_error),
+                    sink.ready.eq(source.ready),
+                    If(source.ready,
+                        crc.reset.eq(1)
+                    )
+                ).Else(
+                    source.valid.eq(1),
+                    source.data.eq(sink.data),
+                    source.last.eq(1),
+                    source.error.eq(1),
+                    sink.ready.eq(source.ready),
+                    If(source.ready,
+                        crc.reset.eq(1)
+                    )
+                )
+            ).Elif(normal,
+                If(last,
+                    If(buffered,
+                        source.valid.eq(1),
+                        source.data.eq(buffered_data),
+                        source.last.eq(1),
+                        source.error.eq(sink.error | crc.error),
+                        sink.ready.eq(source.ready),
+                        If(source.ready,
+                            crc.ce.eq(1),
+                            crc.reset.eq(1)
+                        )
+                    ).Else(
+                        sink.ready.eq(1),
+                        crc.ce.eq(1),
+                        crc.reset.eq(1),
+                    )
+                ).Elif(buffered,
+                    source.valid.eq(1),
+                    source.data.eq(buffered_data),
+                    source.last.eq(0),
+                    source.error.eq(buffered_error),
+                    sink.ready.eq(source.ready),
+                    If(source.ready,
+                        crc.ce.eq(1)
+                    )
+                ).Else(
+                    sink.ready.eq(1),
+                    crc.ce.eq(1),
                 )
             )
-        )
-        self.comb += self.busy.eq(~fsm.ongoing("IDLE"))
+        ]
+
+        self.sync += [
+            If(flush,
+                If(source.ready,
+                    flush.eq(0),
+                    buffered.eq(0)
+                )
+            ).Elif(aborted,
+                If(buffered & source.ready,
+                    buffered_data.eq(sink.data),
+                    buffered_error.eq(sink.error),
+                    flush.eq(1)
+                )
+            ).Elif(normal,
+                If(last,
+                    If(buffered & source.ready,
+                        buffered.eq(0)
+                    )
+                ).Elif(buffered,
+                    If(source.ready,
+                        buffered_data.eq(sink.data),
+                        buffered_error.eq(sink.error)
+                    )
+                ).Else(
+                    buffered.eq(1),
+                    buffered_data.eq(sink.data),
+                    buffered_error.eq(sink.error),
+                )
+            )
+        ]
 
 # Link Scrambling ----------------------------------------------------------------------------------
 
@@ -653,6 +730,7 @@ class LiteSATALinkRX(Module):
         self.source = source = stream.Endpoint(link_description(32))
         self.hold   = Signal()
         self.to_tx  = stream.Endpoint(from_rx)
+        self.aborted = Signal()
 
         # # #
 
@@ -682,11 +760,31 @@ class LiteSATALinkRX(Module):
         self.crc_error = crc_error = Signal()
         self.sync += \
             If(crc.source.valid & crc.source.last & crc.source.ready,
-                crc_error.eq(crc.source.error)
+                If(crc.incomplete,
+                    crc_error.eq(0)
+                ).Else(
+                    crc_error.eq(crc.source.error)
+                )
             )
 
         # FSM
         self.submodules.fsm = fsm = FSM(reset_state="IDLE")
+        abort_handshake = Signal()
+        frame_complete  = Signal()
+        self.comb += [
+            abort_handshake.eq(fsm.ongoing("ABORT") &
+                               pipeline.sink.valid &
+                               pipeline.sink.ready),
+            frame_complete.eq(fsm.ongoing("COPY") &
+                              primitive_valid &
+                              (primitive == primitives["EOF"])),
+        ]
+        self.sync += \
+            If(abort_handshake,
+                self.aborted.eq(1)
+            ).Elif(frame_complete,
+                self.aborted.eq(0)
+            )
         fsm.act("IDLE",
             descrambler.reset.eq(1),
             If(primitive_valid &
@@ -705,12 +803,18 @@ class LiteSATALinkRX(Module):
             insert.eq(primitives["R_IP"]),
             If(data_valid,
                 NextState("COPY")
+            ).Elif(primitive_valid &
+                   (primitive == primitives["SYNC"]),
+                NextState("IDLE")
             )
         )
         fsm.act("COPY",
             pipeline.sink.valid.eq(data_valid),
             insert.eq(primitives["R_IP"]),
-            If(primitive_valid & (primitive != primitives["HOLDA"]),
+            If(primitive_valid &
+               (primitive == primitives["SYNC"]),
+                NextState("ABORT")
+            ).Elif(primitive_valid & (primitive != primitives["HOLDA"]),
                 If(primitive == primitives["HOLD"],
                     insert.eq(primitives["HOLDA"])
                 ).Elif(primitive == primitives["EOF"],
@@ -725,6 +829,16 @@ class LiteSATALinkRX(Module):
         )
         # 1 clock cycle latency
         self.sync += If(data_valid, pipeline.sink.data.eq(sink.data))
+        fsm.act("ABORT",
+            insert.eq(primitives["R_ERR"]),
+            pipeline.sink.valid.eq(1),
+            pipeline.sink.last.eq(1),
+            pipeline.sink.error.eq(1),
+            crc.abort.eq(1),
+            If(pipeline.sink.ready,
+                NextState("IDLE")
+            )
+        )
         fsm.act("WTRM",
             insert.eq(primitives["R_IP"]),
             If(~crc_error,
