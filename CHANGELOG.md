@@ -292,6 +292,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The SRAM read scheduler pairs independent port returns by request.** A and B
+  may return the same `k` a few clocks apart (the two bank groups need not share a
+  read interval); the scheduler keeps each port's value in that request's slot
+  until both are present. A `read_valid` with no outstanding request is ignored,
+  so a pulse from an older interval cannot be taken as a new round's evidence.
+  Retiring a pair and issuing the next request share a clock, keeping the
+  aligned steady state at one `k` per clock. The window is an explicit
+  `capacity` (default: two reads per port pipeline), so storage follows the
+  supported widths and capacity, not run time. New outputs `out_a_valid` and
+  `out_b_valid` expose each port's readiness while the other is late.
+  `tests/unit/test_sram_read_scheduler.py` covers split returns, a later
+  interval change, a stale pulse, same-clock handoff, bounded capacity and an
+  empty run.
+
 - **The tile's bursts never cross a 4 KB boundary** (2026-11-09, #11; port of
   branes-ai/embodied-ai-soc-generator#18). AXI forbids a burst that crosses one, and the
   BlockMover's LOAD and STORE legs could issue them. A streamed burst now ends at the

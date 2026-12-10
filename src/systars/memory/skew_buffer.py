@@ -34,7 +34,7 @@ Memory Timing (250MHz, 4-cycle SRAM):
     Cycle 4+i: Data valid at array input for lane i
 """
 
-from amaranth import Module, Signal, signed, unsigned
+from amaranth import Array, Module, Mux, Signal, signed, unsigned
 from amaranth.lib.wiring import Component, In, Out
 
 from ..config import SystolicConfig
@@ -150,11 +150,18 @@ class SRAMReadScheduler(Component):
       produces the correct wavefront timing
     - Handles SRAM latency by pipelining requests
 
-    Two operating modes:
-    1. Parallel banks: Read all rows/cols simultaneously from separate banks
-    2. Sequential: Read one row/col per cycle, use deeper skew buffers
+    The two read ports are independent: a bank group may return its row for
+    ``k`` a few clocks after the other group returns its row for the same
+    ``k``.  Requests are therefore tagged by their position in the request
+    stream, and each port's returns fill that request's slot.  The result for
+    ``k`` leaves only when both slots are full, in request order.  A port that
+    is late never loses what the other port already returned, and a valid pulse
+    with no outstanding request is ignored rather than paired with a later one.
 
-    This implementation uses parallel banks for maximum throughput.
+    ``capacity`` bounds the requests in flight.  It is an explicit storage
+    budget, not a function of how long the scheduler runs: at most that many A
+    and B results are retained.  When one port is slower than the other, the
+    scheduler stops issuing at that bound until an older request retires.
 
     Timing (4-cycle SRAM, parallel read):
         Cycle 0: Issue read for k=0 (all rows of A, all cols of B)
@@ -182,13 +189,23 @@ class SRAMReadScheduler(Component):
         sp_b_read_data: Scratchpad B read data (packed cols)
         sp_b_read_valid: Scratchpad B data valid
 
-        out_valid: Output to skew buffers is valid
+        out_valid: Both operands for the oldest outstanding k are available
+        out_a_valid: Port A's operand for the oldest outstanding k is available
+        out_b_valid: Port B's operand for the oldest outstanding k is available
         busy: Operation in progress
         done: Operation complete
+        capacity: Requests in flight the scheduler may retain
     """
 
-    def __init__(self, config: SystolicConfig):
+    def __init__(self, config: SystolicConfig, capacity: int | None = None):
         self.config = config
+        if capacity is None:
+            # Enough for the two port pipelines to run apart, while remaining a
+            # small, fixed window rather than growing with the run.
+            capacity = max(2, 2 * max(1, config.spad_read_delay))
+        if capacity < 1:
+            raise ValueError(f"capacity must be positive, got {capacity}")
+        self.capacity = capacity
 
         total_rows = config.grid_rows * config.tile_rows
         total_cols = config.grid_cols * config.tile_cols
@@ -211,6 +228,8 @@ class SRAMReadScheduler(Component):
             "sp_b_read_valid": In(1),
             # Status
             "out_valid": Out(1),
+            "out_a_valid": Out(1),
+            "out_b_valid": Out(1),
             "busy": Out(1),
             "done": Out(1),
             # Current k index (for external use)
@@ -231,108 +250,161 @@ class SRAMReadScheduler(Component):
 
         total_rows = cfg.grid_rows * cfg.tile_rows
         total_cols = cfg.grid_cols * cfg.tile_cols
-        # State
-        STATE_IDLE = 0
-        STATE_ISSUE = 1
-        STATE_OUTPUT = 3
-        STATE_DONE = 4
+        depth = self.capacity
+        index_bits = max(1, (depth - 1).bit_length())
 
-        state = Signal(3, init=STATE_IDLE)
-
-        # Counters
-        k_count = Signal(16)
+        # Counters, in request order.  A request is "k", which is the position in
+        # the stream: `issued` is the next k to ask for, `retired` the next k to
+        # emit, and a_head/b_head the next k each port is expected to return.
+        # They are one bit wider than k_dim so the terminal increment cannot wrap.
+        running = Signal()
         k_limit = Signal(16)
+        issued = Signal(17)
+        retired = Signal(17)
+        a_head = Signal(17)
+        b_head = Signal(17)
 
         # Latched addresses
         a_base = Signal(32)
         b_base = Signal(32)
 
-        # Default outputs
+        # One retained result per request in flight, indexed by k modulo depth.
+        a_data = [Signal(unsigned(cfg.sp_width), name=f"a_slot_{i}") for i in range(depth)]
+        b_data = [Signal(unsigned(cfg.sp_width), name=f"b_slot_{i}") for i in range(depth)]
+        a_ok = [Signal(name=f"a_ok_{i}") for i in range(depth)]
+        b_ok = [Signal(name=f"b_ok_{i}") for i in range(depth)]
+
+        retire_index = Signal(index_bits)
+        a_index = Signal(index_bits)
+        b_index = Signal(index_bits)
         m.d.comb += [
-            self.sp_a_read_req.eq(0),
-            self.sp_a_read_addr.eq(0),
-            self.sp_b_read_req.eq(0),
-            self.sp_b_read_addr.eq(0),
-            self.out_valid.eq(0),
-            self.busy.eq(state != STATE_IDLE),
-            self.done.eq(0),
-            self.current_k.eq(k_count),
+            retire_index.eq(retired % depth),
+            a_index.eq(a_head % depth),
+            b_index.eq(b_head % depth),
         ]
 
-        # Default unpacked outputs to zero
+        # A pulse with no outstanding request is stale: it belongs to an older
+        # run or an older request that was already retired.  Never turn it into
+        # evidence for the next request.
+        a_return = Signal()
+        b_return = Signal()
+        m.d.comb += [
+            a_return.eq(self.sp_a_read_valid & (a_head < issued)),
+            b_return.eq(self.sp_b_read_valid & (b_head < issued)),
+        ]
+
+        # The oldest outstanding request can retire only when both ports have
+        # filled its slot.  An arriving value participates in this same clock.
+        a_for_retire = Signal()
+        b_for_retire = Signal()
+        a_ready = Signal()
+        b_ready = Signal()
+        have_request = Signal()
+        pair_ready = Signal()
+        m.d.comb += [
+            a_for_retire.eq(a_return & (a_head == retired)),
+            b_for_retire.eq(b_return & (b_head == retired)),
+            a_ready.eq(Array(a_ok)[retire_index] | a_for_retire),
+            b_ready.eq(Array(b_ok)[retire_index] | b_for_retire),
+            have_request.eq(retired < issued),
+            pair_ready.eq(have_request & a_ready & b_ready),
+        ]
+
+        # A retiring request frees its window slot in this clock, so the next
+        # request may be issued in the same clock.  That keeps the steady state
+        # at one k per clock when both ports return together.
+        issue_now = Signal()
+        m.d.comb += [
+            issue_now.eq(
+                running
+                & (issued < k_limit)
+                & ((issued - retired - pair_ready) < depth)
+            ),
+            self.sp_a_read_req.eq(issue_now),
+            self.sp_b_read_req.eq(issue_now),
+            self.sp_a_read_addr.eq(a_base + issued),
+            self.sp_b_read_addr.eq(b_base + issued),
+        ]
+
+        a_value = Signal(unsigned(cfg.sp_width))
+        b_value = Signal(unsigned(cfg.sp_width))
+        m.d.comb += [
+            a_value.eq(Mux(a_for_retire, self.sp_a_read_data, Array(a_data)[retire_index])),
+            b_value.eq(Mux(b_for_retire, self.sp_b_read_data, Array(b_data)[retire_index])),
+            self.out_valid.eq(pair_ready),
+            self.out_a_valid.eq(have_request & a_ready),
+            self.out_b_valid.eq(have_request & b_ready),
+        ]
+
+        # Unpack A data (one element per row) and B data (one per column).  The
+        # side that is ready exposes its own value even while the other is late.
         for i in range(total_rows):
-            m.d.comb += getattr(self, f"out_a_{i}").eq(0)
+            start_bit = i * cfg.input_bits
+            end_bit = start_bit + cfg.input_bits
+            m.d.comb += getattr(self, f"out_a_{i}").eq(
+                Mux(self.out_a_valid, a_value[start_bit:end_bit], 0)
+            )
         for j in range(total_cols):
-            m.d.comb += getattr(self, f"out_b_{j}").eq(0)
+            start_bit = j * cfg.weight_bits
+            end_bit = start_bit + cfg.weight_bits
+            m.d.comb += getattr(self, f"out_b_{j}").eq(
+                Mux(self.out_b_valid, b_value[start_bit:end_bit], 0)
+            )
 
-        with m.FSM(init="IDLE"):
-            with m.State("IDLE"):
-                m.d.comb += state.eq(STATE_IDLE)
+        last_retire = Signal()
+        m.d.comb += [
+            last_retire.eq(pair_ready & ((retired + 1) >= k_limit)),
+            self.done.eq((running & (k_limit == 0)) | last_retire),
+            self.busy.eq(running),
+            self.current_k.eq(retired[:16]),
+        ]
 
-                with m.If(self.start):
-                    m.d.sync += [
-                        k_count.eq(0),
-                        k_limit.eq(self.k_dim),
-                        a_base.eq(self.a_base_addr),
-                        b_base.eq(self.b_base_addr),
-                    ]
-                    m.next = "ISSUE"
+        # Accept a run when idle or in the clock the last one reports done (the
+        # host may keep the stream back-to-back).  Its request window starts
+        # empty, so no result from the previous run can appear as the new
+        # run's first one.
+        accept_start = Signal()
+        m.d.comb += accept_start.eq(self.start & (~running | self.done))
+        with m.If(accept_start):
+            m.d.sync += [
+                running.eq(1),
+                k_limit.eq(self.k_dim),
+                a_base.eq(self.a_base_addr),
+                b_base.eq(self.b_base_addr),
+                issued.eq(0),
+                retired.eq(0),
+                a_head.eq(0),
+                b_head.eq(0),
+            ]
+            for i in range(depth):
+                m.d.sync += [a_ok[i].eq(0), b_ok[i].eq(0)]
 
-            with m.State("ISSUE"):
-                m.d.comb += state.eq(STATE_ISSUE)
+        with m.Elif(running):
+            # A port's value lands in the slot of the request it answers, not in
+            # the oldest free slot: the two ports may be at different k.
+            for i in range(depth):
+                with m.If(a_return & (a_index == i)):
+                    m.d.sync += [a_data[i].eq(self.sp_a_read_data), a_ok[i].eq(1)]
+                with m.If(b_return & (b_index == i)):
+                    m.d.sync += [b_data[i].eq(self.sp_b_read_data), b_ok[i].eq(1)]
 
-                # Issue read requests for current k
-                # A: read row k (all elements packed in one read)
-                # B: read col k (all elements packed, already transposed in memory)
-                m.d.comb += [
-                    self.sp_a_read_req.eq(1),
-                    self.sp_a_read_addr.eq(a_base + k_count),
-                    self.sp_b_read_req.eq(1),
-                    self.sp_b_read_addr.eq(b_base + k_count),
-                ]
+            with m.If(a_return):
+                m.d.sync += a_head.eq(a_head + 1)
+            with m.If(b_return):
+                m.d.sync += b_head.eq(b_head + 1)
+            with m.If(issue_now):
+                m.d.sync += issued.eq(issued + 1)
 
-                # Go straight to OUTPUT and wait for the read data there. The
-                # scratchpad's read_valid is a one-cycle pulse `spad_read_delay`
-                # cycles after the request; a fixed-length wait state that
-                # exits after the pulse would miss it and hang.
-                m.next = "OUTPUT"
+            # Retiring clears the slots after any same-clock return has filled
+            # them, so a value cannot be consumed again by the next request.
+            with m.If(pair_ready):
+                m.d.sync += retired.eq(retired + 1)
+                for i in range(depth):
+                    with m.If(retire_index == i):
+                        m.d.sync += [a_ok[i].eq(0), b_ok[i].eq(0)]
 
-            with m.State("OUTPUT"):
-                m.d.comb += state.eq(STATE_OUTPUT)
-
-                # A and B are read with the same latency, so their valids align
-                with m.If(self.sp_a_read_valid & self.sp_b_read_valid):
-                    m.d.comb += self.out_valid.eq(1)
-
-                    # Unpack A data (one element per row)
-                    for i in range(total_rows):
-                        start_bit = i * cfg.input_bits
-                        end_bit = start_bit + cfg.input_bits
-                        m.d.comb += getattr(self, f"out_a_{i}").eq(
-                            self.sp_a_read_data[start_bit:end_bit]
-                        )
-
-                    # Unpack B data (one element per column)
-                    for j in range(total_cols):
-                        start_bit = j * cfg.weight_bits
-                        end_bit = start_bit + cfg.weight_bits
-                        m.d.comb += getattr(self, f"out_b_{j}").eq(
-                            self.sp_b_read_data[start_bit:end_bit]
-                        )
-
-                    # Check if done
-                    with m.If(k_count >= k_limit - 1):
-                        m.next = "DONE"
-                    with m.Else():
-                        m.d.sync += k_count.eq(k_count + 1)
-                        m.next = "ISSUE"
-
-            with m.State("DONE"):
-                m.d.comb += [
-                    state.eq(STATE_DONE),
-                    self.done.eq(1),
-                ]
-                m.next = "IDLE"
+            with m.If(self.done):
+                m.d.sync += running.eq(0)
 
         return m
 
