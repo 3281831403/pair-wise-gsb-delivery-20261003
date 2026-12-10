@@ -170,8 +170,65 @@ class BlindTransfer(Module):
 
 
 class GrayCounter(Module):
+    """Gray code counter with a configurable stepping direction and relocation.
+
+    The physical position (`q_binary`), the Gray code sent to the observer
+    (`q`) and the value that becomes the position after a step is accepted
+    (`q_next_binary` / `q_next`) are all derived from a single binary
+    position register. They therefore always describe the same position at
+    the same clock boundary, including when the direction is reversed while
+    the counter is held.
+
+    Parameters
+    ----------
+    width : int
+        Bit width of the counter.
+
+    Attributes
+    ----------
+    ce : Signal(), in
+        Count enable. When asserted with `reposition` low, the position
+        performs one normal step, in the selected direction, on the next
+        clock edge.
+    direction : Signal(), in
+        Stepping direction. High counts forward (binary position +1) and
+        low counts backward (binary position -1). It is sampled
+        combinationally, so changing it while `ce` is low never moves the
+        observed position and adds no delay to the following legal step.
+    reposition : Signal(), in
+        Relocation request. When asserted, `reposition_value` is loaded on
+        the next clock edge instead of performing a normal step. Relocation
+        takes priority over `ce` when both are asserted and is reported
+        separately from a normal step.
+    reposition_value : Signal(width), in
+        Binary position loaded when `reposition` is asserted.
+    accepted : Signal(), out
+        Combinational strobe. High during a cycle in which the next clock
+        edge accepts a normal step or a relocation, low when the position
+        is held. Re-reading an unchanged position thus still reveals whether
+        a movement was accepted in that cycle.
+    step_accepted : Signal(), out
+        High when a normal forward/backward step is accepted in this cycle.
+    reposition_accepted : Signal(), out
+        High when a relocation is accepted in this cycle.
+    q : Signal(width), out
+        Gray code of the current position.
+    q_binary : Signal(width), out
+        Binary value of the current position.
+    q_next : Signal(width), out
+        Gray code that is present on `q` after the next clock edge.
+    q_next_binary : Signal(width), out
+        Binary position that is present on `q_binary` after the next clock
+        edge.
+    """
     def __init__(self, width):
         self.ce = Signal()
+        self.direction = Signal(reset=1)
+        self.reposition = Signal()
+        self.reposition_value = Signal(width)
+        self.accepted = Signal()
+        self.step_accepted = Signal()
+        self.reposition_accepted = Signal()
         self.q = Signal(width)
         self.q_next = Signal(width)
         self.q_binary = Signal(width)
@@ -180,17 +237,24 @@ class GrayCounter(Module):
         ###
 
         self.comb += [
-            If(self.ce,
-                self.q_next_binary.eq(self.q_binary + 1)
+            self.q.eq(self.q_binary ^ self.q_binary[1:]),
+            self.step_accepted.eq(self.ce & ~self.reposition),
+            self.reposition_accepted.eq(self.reposition),
+            self.accepted.eq(self.ce | self.reposition),
+            If(self.reposition,
+                self.q_next_binary.eq(self.reposition_value)
+            ).Elif(self.ce,
+                If(self.direction,
+                    self.q_next_binary.eq(self.q_binary + 1)
+                ).Else(
+                    self.q_next_binary.eq(self.q_binary - 1)
+                )
             ).Else(
                 self.q_next_binary.eq(self.q_binary)
             ),
             self.q_next.eq(self.q_next_binary ^ self.q_next_binary[1:])
         ]
-        self.sync += [
-            self.q_binary.eq(self.q_next_binary),
-            self.q.eq(self.q_next)
-        ]
+        self.sync += self.q_binary.eq(self.q_next_binary)
 
 
 class GrayDecoder(Module):
