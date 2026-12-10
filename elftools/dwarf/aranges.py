@@ -63,8 +63,15 @@ class ARanges:
     def cu_offset_at_addr(self, addr: int) -> int | None:
         """ Given an address, get the offset of the CU it belongs to, where
             'offset' refers to the offset in the .debug_info section.
+
+            Returns None when no recorded range covers the address - also
+            when the table is empty (a valid section may contain only null
+            terminator entries) or the address is below every range.
         """
-        tup = self.entries[bisect_right(self.keys, addr) - 1]
+        i = bisect_right(self.keys, addr) - 1
+        if i < 0:
+            return None
+        tup = self.entries[i]
         if tup.begin_addr <= addr < tup.begin_addr + tup.length:
             return tup.info_offset
         else:

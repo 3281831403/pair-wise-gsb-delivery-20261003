@@ -4,6 +4,23 @@
 # Decode an address in an ELF file to find out which function it belongs to
 # and from which filename/line it comes in the original source file.
 #
+# An address is only attributed to a function or source line when the debug
+# information actually covers it:
+#
+# * A subprogram optimized into disjoint address intervals describes them
+#   with DW_AT_ranges; only the listed [begin, end) intervals count as
+#   covered, never the gaps between them. Otherwise the single
+#   [DW_AT_low_pc, DW_AT_high_pc) interval is used.
+# * A line-program row covers addresses up to the next row of its sequence;
+#   rows are terminated by an end_sequence row, so addresses past it or
+#   between sequences are not covered. Two sequences may describe the same
+#   source line with independent intervals.
+# * CUs without a line program still provide function (symbol) names, but
+#   no file/line is reported for them.
+#
+# Anything not covered is reported as ?? rather than guessed from the
+# closest record.
+#
 # Eli Bendersky (eliben@gmail.com)
 # This code is in the public domain
 #-------------------------------------------------------------------------------
@@ -11,6 +28,7 @@ import sys
 
 from elftools.common.utils import bytes2str
 from elftools.dwarf.descriptions import describe_form_class
+from elftools.dwarf.ranges import BaseAddressEntry
 from elftools.elf.elffile import ELFFile
 
 
@@ -30,20 +48,28 @@ def process_file(filename, address):
         funcname = decode_funcname(dwarfinfo, address)
         file, line = decode_file_line(dwarfinfo, address)
 
-        print('Function:', bytes2str(funcname))
-        print('File:', bytes2str(file))
-        print('Line:', line)
+        # Explicit unknown markers for addresses the debug information
+        # doesn't cover, instead of crashing or guessing.
+        print('Function:', bytes2str(funcname) if funcname is not None else '??')
+        print('File:', bytes2str(file) if file is not None else '??')
+        print('Line:', line if line is not None else '??')
 
 
 def decode_funcname(dwarfinfo, address):
     # Go over all DIEs in the DWARF information, looking for a subprogram
-    # entry with an address range that includes the given address. Note that
-    # this simplifies things by disregarding subprograms that may have
-    # split address ranges.
+    # entry with an address range that includes the given address.
     for CU in dwarfinfo.iter_CUs():
         for DIE in CU.iter_DIEs():
             try:
                 if DIE.tag == 'DW_TAG_subprogram':
+                    if 'DW_AT_ranges' in DIE.attributes:
+                        # The ranges alone define this subprogram's coverage;
+                        # a low/high PC pair may also be present as a mere
+                        # bounding box and must not cover the gaps.
+                        if _ranges_cover_address(dwarfinfo, CU, DIE, address):
+                            return DIE.attributes['DW_AT_name'].value
+                        continue
+
                     lowpc = DIE.attributes['DW_AT_low_pc'].value
 
                     # DWARF v4 in section 2.17 describes how to interpret the
@@ -69,12 +95,44 @@ def decode_funcname(dwarfinfo, address):
     return None
 
 
+def _ranges_cover_address(dwarfinfo, CU, DIE, address):
+    # Only the [begin, end) intervals listed in the subprogram's
+    # DW_AT_ranges are covered; the gaps between them belong to other code.
+    ranges_attr = DIE.attributes['DW_AT_ranges']
+    range_lists = dwarfinfo.range_lists()
+    if range_lists is None:
+        # No range data to confirm coverage with - don't claim the address.
+        return False
+
+    # Relative entries are resolved against a base address: the CU's
+    # DW_AT_low_pc by default, replaced by any base-address selection
+    # entries appearing in the list itself.
+    lowpc_attr = CU.get_top_DIE().attributes.get('DW_AT_low_pc')
+    base = lowpc_attr.value if lowpc_attr is not None else None
+    for entry in range_lists.get_range_list_at_offset(ranges_attr.value, CU):
+        if isinstance(entry, BaseAddressEntry):
+            base = entry.base_address
+        elif entry.is_absolute:
+            if entry.begin_offset <= address < entry.end_offset:
+                return True
+        elif base is not None:
+            begin = base + entry.begin_offset
+            if begin <= address < base + entry.end_offset:
+                return True
+    # No listed interval contains the address.
+    return False
+
+
 def decode_file_line(dwarfinfo, address):
     # Go over all the line programs in the DWARF information, looking for
     # one that describes the given address.
     for CU in dwarfinfo.iter_CUs():
         # First, look at line programs to find the file/line for the address
         lineprog = dwarfinfo.line_program_for_CU(CU)
+        if lineprog is None:
+            # A CU without a line program is a valid build; it just has no
+            # file/line information to confirm, so don't attribute any.
+            continue
         delta = 1 if lineprog.header.version < 5 else 0
         prevstate = None
         for entry in lineprog.get_entries():
