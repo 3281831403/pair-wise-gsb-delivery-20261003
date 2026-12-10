@@ -1,5 +1,12 @@
 from .MagicMemoryCL import MagicMemoryCL
 from .MagicMemoryFL import MagicMemoryFL
+from .CrossWordRead import (
+    CrossWordReadController,
+    CrossWordReadStatus,
+    NarrowCrossWordReadAdapter,
+    SamplingWordReadController,
+)
+from .SamplingCache import SamplingCache, SamplingCacheRTL
 from .mem_ifcs import (
     MemMasterIfcCL,
     MemMasterIfcFL,
