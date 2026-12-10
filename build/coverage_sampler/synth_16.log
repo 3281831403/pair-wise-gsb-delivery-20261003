@@ -1,0 +1,671 @@
+
+ /----------------------------------------------------------------------------\
+ |  yosys -- Yosys Open SYnthesis Suite                                       |
+ |  Copyright (C) 2012 - 2026  Claire Xenia Wolf <claire@yosyshq.com>         |
+ |  Distributed under an ISC-like license, type "license" to see terms        |
+ \----------------------------------------------------------------------------/
+ Yosys 0.71+211 (git sha1 bc7e35f27, Release, GNU /usr/bin/x86_64-w64-mingw32-g++ 15.2.1)
+<suppressed ~1 debug messages>
+
+-- Executing script file `build\coverage_sampler\synth_16.ys' --
+
+1. Executing Verilog-2005 frontend: F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v
+Parsing Verilog input from `F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v' to AST representation.
+Generating RTLIL representation for module `\coverage_sampler_16'.
+Successfully finished Verilog frontend.
+
+2. Executing SYNTH pass.
+
+2.1. Executing HIERARCHY pass (managing design hierarchy).
+
+2.1.1. Analyzing design hierarchy..
+Top module:  \coverage_sampler_16
+
+2.1.2. Analyzing design hierarchy..
+Top module:  \coverage_sampler_16
+Removed 0 unused modules.
+
+2.2. Executing PROC pass (convert processes to netlists).
+
+2.2.1. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Cleaned up 0 empty switches.
+
+2.2.2. Executing PROC_RMDEAD pass (remove dead branches from decision trees).
+Removed a total of 0 dead cases.
+
+2.2.3. Executing PROC_PRUNE pass (remove redundant assignments in processes).
+Removed 0 redundant assignments.
+Promoted 34 assignments to connections.
+
+2.2.4. Executing PROC_INIT pass (extract init attributes).
+
+2.2.5. Executing PROC_ARST pass (detect async resets in processes).
+
+2.2.6. Executing PROC_ROM pass (convert switches to ROMs).
+Converted 0 switches.
+
+2.2.7. Executing PROC_MUX pass (convert decision trees to multiplexers).
+Creating decoders for process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+
+2.2.8. Executing PROC_DLATCH pass (convert process syncs to latches).
+
+2.2.9. Executing PROC_DFF pass (convert process syncs to FFs).
+Creating register for signal `\coverage_sampler_16.\history_0' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$293' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_1' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$294' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_2' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$295' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_3' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$296' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_4' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$297' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_5' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$298' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_6' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$299' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_7' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$300' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_8' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$301' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_9' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$302' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_10' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$303' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_11' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$304' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_12' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$305' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_13' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$306' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_14' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$307' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\history_15' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$308' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\masked_count_reg' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$309' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\observation_count_reg' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$310' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_0' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$311' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_1' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$312' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_2' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$313' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_3' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$314' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_4' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$315' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_5' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$316' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_6' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$317' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_7' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$318' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_8' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$319' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_9' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$320' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_10' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$321' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_11' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$322' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_12' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$323' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_13' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$324' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_14' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$325' with positive edge clock.
+Creating register for signal `\coverage_sampler_16.\pending_15' using process `\coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+  created $dff cell `$procdff$326' with positive edge clock.
+
+2.2.10. Executing PROC_MEMWR pass (convert process memory writes to cells).
+
+2.2.11. Executing PROC_CLEAN pass (remove empty switches from decision trees).
+Removing empty process `coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:267$proc$164'.
+Cleaned up 0 empty switches.
+
+2.2.12. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+<suppressed ~3 debug messages>
+
+2.3. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.4. Executing CHECK pass (checking for obvious problems).
+Checking module coverage_sampler_16...
+Found and reported 0 problems.
+
+2.5. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+Removed 0 unused cells and 91 unused wires.
+<suppressed ~1 debug messages>
+
+2.6. Executing OPT pass (performing simple optimizations).
+
+2.6.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.6.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 325 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.6.3. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~103 debug messages>
+
+2.6.4. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.6.5. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 325 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.6.6. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.6.7. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.6.8. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.6.9. Finished fast OPT passes. (There is nothing left to do.)
+
+2.7. Executing FSM pass (extract and optimize FSM).
+
+2.7.1. Executing FSM_DETECT pass (finding FSMs in design).
+
+2.7.2. Executing FSM_EXTRACT pass (extracting FSM from design).
+
+2.7.3. Executing FSM_OPT pass (simple optimizations of FSMs).
+
+2.7.4. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.7.5. Executing FSM_OPT pass (simple optimizations of FSMs).
+
+2.7.6. Executing FSM_RECODE pass (re-assigning FSM state encoding).
+
+2.7.7. Executing FSM_INFO pass (dumping all available information on FSM cells).
+
+2.7.8. Executing FSM_MAP pass (mapping FSMs to basic logic).
+
+2.8. Executing OPT pass (performing simple optimizations).
+
+2.8.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.8.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 325 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.8.3. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~103 debug messages>
+
+2.8.4. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.8.5. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 325 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.8.6. Executing OPT_DFF pass (perform DFF optimizations).
+Adding SRST signal on $procdff$293 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:268$or$165_Y, Q = \history_0, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$327 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_0).
+Adding SRST signal on $procdff$294 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:269$or$167_Y, Q = \history_1, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$329 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_1).
+Adding SRST signal on $procdff$295 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:270$or$169_Y, Q = \history_2, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$331 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_2).
+Adding SRST signal on $procdff$296 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:271$or$171_Y, Q = \history_3, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$333 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_3).
+Adding SRST signal on $procdff$297 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:272$or$173_Y, Q = \history_4, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$335 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_4).
+Adding SRST signal on $procdff$298 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:273$or$175_Y, Q = \history_5, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$337 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_5).
+Adding SRST signal on $procdff$299 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:274$or$177_Y, Q = \history_6, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$339 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_6).
+Adding SRST signal on $procdff$300 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:275$or$179_Y, Q = \history_7, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$341 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_7).
+Adding SRST signal on $procdff$301 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:276$or$181_Y, Q = \history_8, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$343 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_8).
+Adding SRST signal on $procdff$302 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:277$or$183_Y, Q = \history_9, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$345 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_9).
+Adding SRST signal on $procdff$303 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:278$or$185_Y, Q = \history_10, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$347 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_10).
+Adding SRST signal on $procdff$304 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:279$or$187_Y, Q = \history_11, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$349 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_11).
+Adding SRST signal on $procdff$305 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:280$or$189_Y, Q = \history_12, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$351 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_12).
+Adding SRST signal on $procdff$306 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:281$or$191_Y, Q = \history_13, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$353 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_13).
+Adding SRST signal on $procdff$307 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:282$or$193_Y, Q = \history_14, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$355 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_14).
+Adding SRST signal on $procdff$308 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:283$or$195_Y, Q = \history_15, rval = 1'0).
+Adding EN signal on $auto$ff.cc:337:slice$357 ($sdff) from module coverage_sampler_16 (D = 1'1, Q = \history_15).
+Adding SRST signal on $procdff$309 ($dff) from module coverage_sampler_16 (D = \tmp1268 [15:0], Q = \masked_count_reg, rval = 16'0000000000000000).
+Adding SRST signal on $procdff$310 ($dff) from module coverage_sampler_16 (D = \tmp1264 [15:0], Q = \observation_count_reg, rval = 16'0000000000000000).
+Adding SRST signal on $procdff$311 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:286$or$201_Y, Q = \pending_0, rval = 1'0).
+Adding SRST signal on $procdff$312 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:287$or$207_Y, Q = \pending_1, rval = 1'0).
+Adding SRST signal on $procdff$313 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:288$or$213_Y, Q = \pending_2, rval = 1'0).
+Adding SRST signal on $procdff$314 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:289$or$219_Y, Q = \pending_3, rval = 1'0).
+Adding SRST signal on $procdff$315 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:290$or$225_Y, Q = \pending_4, rval = 1'0).
+Adding SRST signal on $procdff$316 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:291$or$231_Y, Q = \pending_5, rval = 1'0).
+Adding SRST signal on $procdff$317 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:292$or$237_Y, Q = \pending_6, rval = 1'0).
+Adding SRST signal on $procdff$318 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:293$or$243_Y, Q = \pending_7, rval = 1'0).
+Adding SRST signal on $procdff$319 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:294$or$249_Y, Q = \pending_8, rval = 1'0).
+Adding SRST signal on $procdff$320 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:295$or$255_Y, Q = \pending_9, rval = 1'0).
+Adding SRST signal on $procdff$321 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:296$or$261_Y, Q = \pending_10, rval = 1'0).
+Adding SRST signal on $procdff$322 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:297$or$267_Y, Q = \pending_11, rval = 1'0).
+Adding SRST signal on $procdff$323 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:298$or$273_Y, Q = \pending_12, rval = 1'0).
+Adding SRST signal on $procdff$324 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:299$or$279_Y, Q = \pending_13, rval = 1'0).
+Adding SRST signal on $procdff$325 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:300$or$285_Y, Q = \pending_14, rval = 1'0).
+Adding SRST signal on $procdff$326 ($dff) from module coverage_sampler_16 (D = $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:301$or$291_Y, Q = \pending_15, rval = 1'0).
+
+2.8.7. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+Removed 50 unused cells and 50 unused wires.
+<suppressed ~53 debug messages>
+
+2.8.8. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.8.9. Rerunning OPT passes. (Maybe there is more to do..)
+
+2.8.10. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~35 debug messages>
+
+2.8.11. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.8.12. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.8.13. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.8.14. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.8.15. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.8.16. Finished fast OPT passes. (There is nothing left to do.)
+
+2.9. Executing WREDUCE pass (reducing word size of cells).
+Removed top 3 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:171$eq$22 ($eq).
+Removed top 2 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:174$eq$25 ($eq).
+Removed top 2 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:177$eq$28 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:180$eq$31 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:183$eq$34 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:186$eq$37 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:189$eq$40 ($eq).
+Removed top 16 bits (of 17) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:248$add$145 ($add).
+Removed top 1 bits (of 17) from port Y of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:248$add$145 ($add).
+Removed top 16 bits (of 17) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:250$add$147 ($add).
+Removed top 1 bits (of 17) from port Y of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:250$add$147 ($add).
+Removed top 3 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:287$eq$203 ($eq).
+Removed top 2 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:288$eq$209 ($eq).
+Removed top 2 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:289$eq$215 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:290$eq$221 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:291$eq$227 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:292$eq$233 ($eq).
+Removed top 1 bits (of 4) from port B of cell coverage_sampler_16.$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:293$eq$239 ($eq).
+Removed top 1 bits (of 17) from wire coverage_sampler_16.tmp1268.
+Removed top 1 bits (of 17) from wire coverage_sampler_16.tmp1264.
+
+2.10. Executing PEEPOPT pass (run peephole optimizers).
+
+2.11. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+Removed 0 unused cells and 2 unused wires.
+<suppressed ~1 debug messages>
+
+2.12. Executing ALUMACC pass (create $alu and $macc cells).
+Extracting $alu and $macc cells in module coverage_sampler_16:
+  creating $macc model for $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:250$add$147 ($add).
+  creating $macc model for $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:248$add$145 ($add).
+  creating $alu model for $macc $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:248$add$145.
+  creating $alu model for $macc $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:250$add$147.
+  creating $alu cell for $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:250$add$147: $auto$alumacc.cc:578:replace_alu$379
+  creating $alu cell for $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:248$add$145: $auto$alumacc.cc:578:replace_alu$382
+  created 2 $alu and 0 $macc cells.
+
+2.13. Executing SHARE pass (SAT-based resource sharing).
+
+2.14. Executing OPT pass (performing simple optimizations).
+
+2.14.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.14.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.14.3. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~35 debug messages>
+
+2.14.4. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.14.5. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.14.6. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.14.7. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.14.8. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.14.9. Finished fast OPT passes. (There is nothing left to do.)
+
+2.15. Executing MEMORY pass.
+
+2.15.1. Executing OPT_MEM pass (optimize memories).
+Performed a total of 0 transformations.
+
+2.15.2. Executing OPT_MEM_PRIORITY pass (removing unnecessary memory write priority relations).
+Performed a total of 0 transformations.
+
+2.15.3. Executing OPT_MEM_FEEDBACK pass (finding memory read-to-write feedback paths).
+
+2.15.4. Executing MEMORY_BMUX2ROM pass (converting muxes to ROMs).
+
+2.15.5. Executing MEMORY_DFF pass (merging $dff cells to $memrd).
+
+2.15.6. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.15.7. Executing MEMORY_SHARE pass (consolidating $memrd/$memwr cells).
+
+2.15.8. Executing OPT_MEM_WIDEN pass (optimize memories where all ports are wide).
+Performed a total of 0 transformations.
+
+2.15.9. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.15.10. Executing MEMORY_COLLECT pass (generating $mem cells).
+
+2.16. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.17. Executing OPT pass (performing simple optimizations).
+
+2.17.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.17.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.17.3. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.17.4. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.17.5. Finished fast OPT passes.
+
+2.18. Executing MEMORY_MAP pass (converting memories to logic and flip-flops).
+
+2.19. Executing OPT pass (performing simple optimizations).
+
+2.19.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.19.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.19.3. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~35 debug messages>
+
+2.19.4. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+    Consolidated identical input bits for $mux cell $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:166$ternary$17:
+      Old ports: A=2'00, B=2'10, Y=$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:166$ternary$17_Y
+      New ports: A=1'0, B=1'1, Y=$F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:166$ternary$17_Y [1]
+      New connections: $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_16.v:166$ternary$17_Y [0] = 1'0
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 1 changes.
+
+2.19.5. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 275 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.19.6. Executing OPT_SHARE pass.
+
+2.19.7. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.19.8. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.19.9. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+<suppressed ~1 debug messages>
+
+2.19.10. Rerunning OPT passes. (Maybe there is more to do..)
+
+2.19.11. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~33 debug messages>
+
+2.19.12. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.19.13. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 274 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.19.14. Executing OPT_SHARE pass.
+
+2.19.15. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.19.16. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+Removed 0 unused cells and 1 unused wires.
+<suppressed ~1 debug messages>
+
+2.19.17. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.19.18. Rerunning OPT passes. (Maybe there is more to do..)
+
+2.19.19. Executing OPT_MUXTREE pass (detect dead branches in mux trees).
+Running muxtree optimizer on module \coverage_sampler_16..
+  Creating internal representation of mux trees.
+  Evaluating internal representation of mux trees.
+  Analyzing evaluation results.
+Removed 0 multiplexer ports.
+<suppressed ~33 debug messages>
+
+2.19.20. Executing OPT_REDUCE pass (consolidate $*mux and $reduce_* inputs).
+  Optimizing cells in module \coverage_sampler_16.
+Performed a total of 0 changes.
+
+2.19.21. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 274 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Removed a total of 0 cells.
+
+2.19.22. Executing OPT_SHARE pass.
+
+2.19.23. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.19.24. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+
+2.19.25. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+
+2.19.26. Finished fast OPT passes. (There is nothing left to do.)
+
+2.20. Executing TECHMAP pass (map to technology primitives).
+
+2.20.1. Executing Verilog-2005 frontend: F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v
+Parsing Verilog input from `F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v' to AST representation.
+Generating RTLIL representation for module `\_90_simplemap_bool_ops'.
+Generating RTLIL representation for module `\_90_simplemap_reduce_ops'.
+Generating RTLIL representation for module `\_90_simplemap_logic_ops'.
+Generating RTLIL representation for module `\_90_simplemap_compare_ops'.
+Generating RTLIL representation for module `\_90_simplemap_various'.
+Generating RTLIL representation for module `\_90_simplemap_registers'.
+Generating RTLIL representation for module `\_90_shift_ops_shr_shl_sshl_sshr'.
+Generating RTLIL representation for module `\_90_shift_shiftx'.
+Generating RTLIL representation for module `\_90_fa'.
+Generating RTLIL representation for module `\_90_lcu_brent_kung'.
+Generating RTLIL representation for module `\_90_alu'.
+Generating RTLIL representation for module `\_90_macc'.
+Generating RTLIL representation for module `\_90_alumacc'.
+Generating RTLIL representation for module `$__div_mod_u'.
+Generating RTLIL representation for module `$__div_mod_trunc'.
+Generating RTLIL representation for module `\_90_div'.
+Generating RTLIL representation for module `\_90_mod'.
+Generating RTLIL representation for module `$__div_mod_floor'.
+Generating RTLIL representation for module `\_90_divfloor'.
+Generating RTLIL representation for module `\_90_modfloor'.
+Generating RTLIL representation for module `\_90_pow'.
+Generating RTLIL representation for module `\_90_demux'.
+Generating RTLIL representation for module `\_90_lut'.
+Generating RTLIL representation for module `$connect'.
+Generating RTLIL representation for module `$input_port'.
+Successfully finished Verilog frontend.
+
+2.20.2. Continuing TECHMAP pass.
+Using template $paramod$2af30114e9bd4ccb04dad757b3f0a8f6bf0615b0\_90_alu for cells of type $alu.
+Using extmapper simplemap for cells of type $logic_not.
+Using extmapper simplemap for cells of type $mux.
+Using extmapper simplemap for cells of type $sdffe.
+Using extmapper simplemap for cells of type $and.
+Using extmapper simplemap for cells of type $eq.
+Using extmapper simplemap for cells of type $sdff.
+Using extmapper simplemap for cells of type $or.
+Using extmapper simplemap for cells of type $not.
+Using extmapper simplemap for cells of type $xor.
+Using template $paramod\_90_fa\WIDTH=32'00000000000000000000000000010000 for cells of type $fa.
+Using template $paramod\_90_lcu_brent_kung\WIDTH=32'00000000000000000000000000010000 for cells of type $lcu.
+Using extmapper simplemap for cells of type $pos.
+No more expansions possible.
+<suppressed ~633 debug messages>
+
+2.21. Executing OPT pass (performing simple optimizations).
+
+2.21.1. Executing OPT_EXPR pass (perform const folding).
+Optimizing module coverage_sampler_16.
+<suppressed ~391 debug messages>
+
+2.21.2. Executing OPT_MERGE pass (detect identical cells).
+Finding identical cells in module `\coverage_sampler_16'.
+Computing hashes of 595 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Computing hashes of 527 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+Computing hashes of 491 cells of `\coverage_sampler_16'.
+Finding duplicate cells in `\coverage_sampler_16'.
+<suppressed ~312 debug messages>
+Removed a total of 104 cells.
+
+2.21.3. Executing OPT_DFF pass (perform DFF optimizations).
+
+2.21.4. Executing OPT_CLEAN pass (remove unused cells and wires).
+Finding unused cells or wires in module \coverage_sampler_16..
+Removed 40 unused cells and 298 unused wires.
+<suppressed ~41 debug messages>
+
+2.21.5. Finished fast OPT passes.
+
+2.22. Executing HIERARCHY pass (managing design hierarchy).
+Attribute `top' found on module `coverage_sampler_16'. Setting top module to coverage_sampler_16.
+
+2.22.1. Analyzing design hierarchy..
+Top module:  \coverage_sampler_16
+
+2.22.2. Analyzing design hierarchy..
+Top module:  \coverage_sampler_16
+Removed 0 unused modules.
+
+2.23. Printing statistics.
+
+=== coverage_sampler_16 ===
+
+        +----------Local Count, excluding submodules.
+        | 
+      404 wires
+      713 wire bits
+      145 public wires
+      401 public wire bits
+       16 ports
+       98 port bits
+      451 cells
+      142   $_AND_
+       31   $_MUX_
+       73   $_NOT_
+      109   $_OR_
+       16   $_SDFFE_PP0P_
+       48   $_SDFF_PP0_
+       32   $_XOR_
+
+2.24. Executing CHECK pass (checking for obvious problems).
+Checking module coverage_sampler_16...
+Found and reported 0 problems.
+
+End of script. Logfile hash: ee1053a3e4
+Yosys 0.71+211 (git sha1 bc7e35f27, Release, GNU /usr/bin/x86_64-w64-mingw32-g++ 15.2.1)
+Time spent: 2% 17x opt_expr (0 sec), 2% 16x opt_clean (0 sec), ...

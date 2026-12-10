@@ -1,0 +1,733 @@
+.model netlist
+.inputs ys__n1 ys__n3 ys__n4 ys__n5 ys__n9 ys__n13 ys__n15 ys__n16 ys__n20 ys__n24 ys__n26 ys__n27 ys__n31 ys__n35 ys__n37 ys__n38 ys__n42 ys__n45 ys__n48 ys__n52 ys__n55 ys__n58 ys__n61 ys__n64 ys__n67 ys__n71 ys__n74 ys__n78 ys__n82 ys__n85 ys__n89 ys__n92 ys__n96 ys__n99 ys__n103 ys__n106 ys__n109 ys__n112 ys__n115 ys__n119 ys__n122 ys__n125 ys__n129 ys__n133 ys__n136 ys__n140 ys__n143 ys__n146 ys__n150 ys__n169 ys__n207 ys__n209 ys__n211 ys__n213 ys__n215 ys__n217 ys__n219 ys__n221 ys__n223 ys__n224 ys__n233 ys__n236 ys__n237 ys__n238 ys__n239 ys__n240 ys__n241 ys__n242 ys__n243 ys__n248 ys__n249 ys__n251 ys__n252
+.outputs ys__n2 ys__n10 ys__n14 ys__n21 ys__n25 ys__n32 ys__n36 ys__n43 ys__n47 ys__n50 ys__n51 ys__n53 ys__n56 ys__n59 ys__n63 ys__n66 ys__n70 ys__n73 ys__n77 ys__n80 ys__n84 ys__n87 ys__n91 ys__n94 ys__n98 ys__n101 ys__n102 ys__n104 ys__n107 ys__n110 ys__n114 ys__n117 ys__n121 ys__n124 ys__n128 ys__n131 ys__n135 ys__n138 ys__n142 ys__n145 ys__n149 ys__n152 ys__n257 ys__n259 ys__n263
+# ys__n0     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:173$and$146_Y
+# ys__n1     \tmp783
+# ys__n2     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:173$or$147_Y
+# ys__n3     \pending_6
+# ys__n4     \pending_7
+# ys__n5     \read_addr [0]
+# ys__n6     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$77_Y
+# ys__n7     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:173$not$145_Y
+# ys__n8     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:172$and$140_Y
+# ys__n9     \tmp768
+# ys__n10    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:172$or$141_Y
+# ys__n11    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:172$not$139_Y
+# ys__n12    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:171$and$134_Y
+# ys__n13    \tmp753
+# ys__n14    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:171$or$135_Y
+# ys__n15    \pending_4
+# ys__n16    \pending_5
+# ys__n17    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$78_Y
+# ys__n18    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:171$not$133_Y
+# ys__n19    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:170$and$128_Y
+# ys__n20    \tmp738
+# ys__n21    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:170$or$129_Y
+# ys__n22    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:170$not$127_Y
+# ys__n23    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:169$and$122_Y
+# ys__n24    \tmp723
+# ys__n25    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:169$or$123_Y
+# ys__n26    \pending_2
+# ys__n27    \pending_3
+# ys__n28    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$80_Y
+# ys__n29    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:169$not$121_Y
+# ys__n30    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:168$and$116_Y
+# ys__n31    \tmp708
+# ys__n32    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:168$or$117_Y
+# ys__n33    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:168$not$115_Y
+# ys__n34    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:167$and$110_Y
+# ys__n35    \tmp693
+# ys__n36    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:167$or$111_Y
+# ys__n37    \pending_0
+# ys__n38    \pending_1
+# ys__n39    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$81_Y
+# ys__n40    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:167$not$109_Y
+# ys__n41    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:166$and$104_Y
+# ys__n42    \tmp678
+# ys__n43    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:166$or$105_Y
+# ys__n44    $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:166$not$103_Y
+# ys__n45    \observation_count_reg [15]
+# ys__n46    $auto$alumacc.cc:578:replace_alu$198.CO [14]
+# ys__n47    \tmp855 [15]
+# ys__n48    \masked_count_reg [15]
+# ys__n49    $auto$alumacc.cc:578:replace_alu$195.CO [14]
+# ys__n50    \tmp859 [15]
+# ys__n51    \tmp853
+# ys__n52    \masked_count_reg [0]
+# ys__n53    \tmp859 [0]
+# ys__n54    $auto$alumacc.cc:578:replace_alu$195.CO [0]
+# ys__n55    \masked_count_reg [1]
+# ys__n56    \tmp859 [1]
+# ys__n57    $auto$alumacc.cc:578:replace_alu$195.CO [1]
+# ys__n58    \masked_count_reg [2]
+# ys__n59    \tmp859 [2]
+# ys__n60    $auto$alumacc.cc:578:replace_alu$195.CO [2]
+# ys__n61    \masked_count_reg [3]
+# ys__n62    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$603_Y
+# ys__n63    \tmp859 [3]
+# ys__n64    \masked_count_reg [4]
+# ys__n65    $auto$alumacc.cc:578:replace_alu$195.CO [3]
+# ys__n66    \tmp859 [4]
+# ys__n67    \masked_count_reg [5]
+# ys__n68    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$606_Y
+# ys__n69    $auto$alumacc.cc:578:replace_alu$195.CO [4]
+# ys__n70    \tmp859 [5]
+# ys__n71    \masked_count_reg [6]
+# ys__n72    $auto$alumacc.cc:578:replace_alu$195.CO [5]
+# ys__n73    \tmp859 [6]
+# ys__n74    \masked_count_reg [7]
+# ys__n75    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$609_Y
+# ys__n76    $auto$alumacc.cc:578:replace_alu$195.CO [6]
+# ys__n77    \tmp859 [7]
+# ys__n78    \masked_count_reg [8]
+# ys__n79    $auto$alumacc.cc:578:replace_alu$195.CO [7]
+# ys__n80    \tmp859 [8]
+# ys__n81    $auto$alumacc.cc:578:replace_alu$195.CO [8]
+# ys__n82    \masked_count_reg [9]
+# ys__n83    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$612_Y
+# ys__n84    \tmp859 [9]
+# ys__n85    \masked_count_reg [10]
+# ys__n86    $auto$alumacc.cc:578:replace_alu$195.CO [9]
+# ys__n87    \tmp859 [10]
+# ys__n88    $auto$alumacc.cc:578:replace_alu$195.CO [10]
+# ys__n89    \masked_count_reg [11]
+# ys__n90    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$615_Y
+# ys__n91    \tmp859 [11]
+# ys__n92    \masked_count_reg [12]
+# ys__n93    $auto$alumacc.cc:578:replace_alu$195.CO [11]
+# ys__n94    \tmp859 [12]
+# ys__n95    $auto$alumacc.cc:578:replace_alu$195.CO [12]
+# ys__n96    \masked_count_reg [13]
+# ys__n97    $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$618_Y
+# ys__n98    \tmp859 [13]
+# ys__n99    \masked_count_reg [14]
+# ys__n100   $auto$alumacc.cc:578:replace_alu$195.CO [13]
+# ys__n101   \tmp859 [14]
+# ys__n102   \tmp823
+# ys__n103   \observation_count_reg [0]
+# ys__n104   \tmp855 [0]
+# ys__n105   $auto$alumacc.cc:578:replace_alu$198.CO [0]
+# ys__n106   \observation_count_reg [1]
+# ys__n107   \tmp855 [1]
+# ys__n108   $auto$alumacc.cc:578:replace_alu$198.CO [1]
+# ys__n109   \observation_count_reg [2]
+# ys__n110   \tmp855 [2]
+# ys__n111   $auto$alumacc.cc:578:replace_alu$198.CO [2]
+# ys__n112   \observation_count_reg [3]
+# ys__n113   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$603_Y
+# ys__n114   \tmp855 [3]
+# ys__n115   \observation_count_reg [4]
+# ys__n116   $auto$alumacc.cc:578:replace_alu$198.CO [3]
+# ys__n117   \tmp855 [4]
+# ys__n118   $auto$alumacc.cc:578:replace_alu$198.CO [4]
+# ys__n119   \observation_count_reg [5]
+# ys__n120   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$606_Y
+# ys__n121   \tmp855 [5]
+# ys__n122   \observation_count_reg [6]
+# ys__n123   $auto$alumacc.cc:578:replace_alu$198.CO [5]
+# ys__n124   \tmp855 [6]
+# ys__n125   \observation_count_reg [7]
+# ys__n126   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$609_Y
+# ys__n127   $auto$alumacc.cc:578:replace_alu$198.CO [6]
+# ys__n128   \tmp855 [7]
+# ys__n129   \observation_count_reg [8]
+# ys__n130   $auto$alumacc.cc:578:replace_alu$198.CO [7]
+# ys__n131   \tmp855 [8]
+# ys__n132   $auto$alumacc.cc:578:replace_alu$198.CO [8]
+# ys__n133   \observation_count_reg [9]
+# ys__n134   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$612_Y
+# ys__n135   \tmp855 [9]
+# ys__n136   \observation_count_reg [10]
+# ys__n137   $auto$alumacc.cc:578:replace_alu$198.CO [9]
+# ys__n138   \tmp855 [10]
+# ys__n139   $auto$alumacc.cc:578:replace_alu$198.CO [10]
+# ys__n140   \observation_count_reg [11]
+# ys__n141   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$615_Y
+# ys__n142   \tmp855 [11]
+# ys__n143   \observation_count_reg [12]
+# ys__n144   $auto$alumacc.cc:578:replace_alu$198.CO [11]
+# ys__n145   \tmp855 [12]
+# ys__n146   \observation_count_reg [13]
+# ys__n147   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$618_Y
+# ys__n148   $auto$alumacc.cc:578:replace_alu$198.CO [12]
+# ys__n149   \tmp855 [13]
+# ys__n150   \observation_count_reg [14]
+# ys__n151   $auto$alumacc.cc:578:replace_alu$198.CO [13]
+# ys__n152   \tmp855 [14]
+# ys__n153   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$630_Y
+# ys__n154   $techmap$auto$alumacc.cc:578:replace_alu$198.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$627_Y
+# ys__n155   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$37_Y
+# ys__n156   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$40_Y
+# ys__n157   $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$630_Y
+# ys__n158   $techmap$auto$alumacc.cc:578:replace_alu$195.lcu.$F:\GSB\batches\lowlevel-formal-20261209\tools\cad\oss-cad-suite\bin\../share/yosys/techmap.v:241$and$627_Y
+# ys__n159   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$68_Y
+# ys__n160   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$71_Y
+# ys__n161   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:166$and$102_Y
+# ys__n162   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:167$and$108_Y
+# ys__n163   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:168$and$114_Y
+# ys__n164   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:169$and$120_Y
+# ys__n165   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:170$and$126_Y
+# ys__n166   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:171$and$132_Y
+# ys__n167   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:172$and$138_Y
+# ys__n168   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:173$and$144_Y
+# ys__n169   \read_valid
+# ys__n170   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:173$eq$143_Y
+# ys__n171   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:172$eq$137_Y
+# ys__n172   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:171$eq$131_Y
+# ys__n173   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:170$eq$125_Y
+# ys__n174   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:169$eq$119_Y
+# ys__n175   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:168$eq$113_Y
+# ys__n176   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:167$eq$107_Y
+# ys__n177   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:166$eq$101_Y
+# ys__n178   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$66_Y
+# ys__n179   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$67_Y
+# ys__n180   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$69_Y
+# ys__n181   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:143$or$70_Y
+# ys__n182   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$35_Y
+# ys__n183   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$36_Y
+# ys__n184   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$38_Y
+# ys__n185   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:135$or$39_Y
+# ys__n186   \tmp840 [0]
+# ys__n187   \tmp840 [1]
+# ys__n188   \tmp846 [0]
+# ys__n189   \tmp846 [1]
+# ys__n190   \tmp826 [0]
+# ys__n191   \tmp826 [1]
+# ys__n192   \tmp832 [0]
+# ys__n193   \tmp832 [1]
+# ys__n194   $auto$simplemap.cc:189:logic_reduce$431
+# ys__n195   $auto$simplemap.cc:277:simplemap_eqne$443
+# ys__n196   $auto$simplemap.cc:277:simplemap_eqne$460
+# ys__n197   $auto$simplemap.cc:277:simplemap_eqne$477
+# ys__n198   $auto$simplemap.cc:277:simplemap_eqne$494
+# ys__n199   $auto$simplemap.cc:277:simplemap_eqne$511
+# ys__n200   $auto$simplemap.cc:277:simplemap_eqne$528
+# ys__n201   $auto$simplemap.cc:277:simplemap_eqne$545
+# ys__n202   $auto$simplemap.cc:148:simplemap_reduce$479
+# ys__n203   $auto$rtlil.cc:3436:NotGate$1064
+# ys__n204   $auto$simplemap.cc:148:simplemap_reduce$462
+# ys__n205   $auto$simplemap.cc:148:simplemap_reduce$445
+# ys__n206   $auto$simplemap.cc:148:simplemap_reduce$496
+# ys__n207   \read_addr [2]
+# ys__n208   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$49_Y
+# ys__n209   \tmp704
+# ys__n210   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$52_Y
+# ys__n211   \tmp719
+# ys__n212   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$43_Y
+# ys__n213   \tmp674
+# ys__n214   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$46_Y
+# ys__n215   \tmp689
+# ys__n216   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$61_Y
+# ys__n217   \tmp764
+# ys__n218   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$64_Y
+# ys__n219   \tmp779
+# ys__n220   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$55_Y
+# ys__n221   \tmp734
+# ys__n222   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$and$58_Y
+# ys__n223   \tmp749
+# ys__n224   \sample_valid
+# ys__n225   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$57_Y
+# ys__n226   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$54_Y
+# ys__n227   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$63_Y
+# ys__n228   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$60_Y
+# ys__n229   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$45_Y
+# ys__n230   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$42_Y
+# ys__n231   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$51_Y
+# ys__n232   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:136$not$48_Y
+# ys__n233   \read_addr [1]
+# ys__n234   $auto$rtlil.cc:3436:NotGate$1056
+# ys__n235   $auto$rtlil.cc:3436:NotGate$1058
+# ys__n236   \channel_mask [2]
+# ys__n237   \channel_mask [3]
+# ys__n238   \channel_mask [0]
+# ys__n239   \channel_mask [1]
+# ys__n240   \channel_mask [6]
+# ys__n241   \channel_mask [7]
+# ys__n242   \channel_mask [4]
+# ys__n243   \channel_mask [5]
+# ys__n244   $auto$simplemap.cc:189:logic_reduce$204 [2]
+# ys__n245   $auto$simplemap.cc:189:logic_reduce$204 [3]
+# ys__n246   $auto$simplemap.cc:189:logic_reduce$204 [0]
+# ys__n247   $auto$simplemap.cc:189:logic_reduce$204 [1]
+# ys__n248   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$3_Y
+# ys__n249   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$2_Y
+# ys__n250   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$4_Y
+# ys__n251   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$6_Y
+# ys__n252   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$5_Y
+# ys__n253   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$7_Y
+# ys__n254   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$79_Y
+# ys__n255   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:150$ternary$82_Y
+# ys__n256   $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$8_Y
+# ys__n257   \tmp879
+# ys__n258   1'0
+# ys__n259   \read_status [1]
+# ys__n260   $auto$simplemap.cc:189:logic_reduce$209 [0]
+# ys__n261   $auto$simplemap.cc:189:logic_reduce$209 [1]
+# ys__n262   $auto$simplemap.cc:189:logic_reduce$212
+# ys__n263   \all_masked
+.names ys__n258
+.names ys__n4 ys__n7 ys__n0
+11 1
+.names ys__n0 ys__n1 ys__n2
+-1 1
+1- 1
+.names ys__n3 ys__n4 ys__n5 ys__n6
+1-0 1
+-11 1
+.names ys__n168 ys__n7
+0 1
+.names ys__n3 ys__n11 ys__n8
+11 1
+.names ys__n8 ys__n9 ys__n10
+-1 1
+1- 1
+.names ys__n167 ys__n11
+0 1
+.names ys__n16 ys__n18 ys__n12
+11 1
+.names ys__n12 ys__n13 ys__n14
+-1 1
+1- 1
+.names ys__n15 ys__n16 ys__n5 ys__n17
+1-0 1
+-11 1
+.names ys__n166 ys__n18
+0 1
+.names ys__n15 ys__n22 ys__n19
+11 1
+.names ys__n19 ys__n20 ys__n21
+-1 1
+1- 1
+.names ys__n165 ys__n22
+0 1
+.names ys__n27 ys__n29 ys__n23
+11 1
+.names ys__n23 ys__n24 ys__n25
+-1 1
+1- 1
+.names ys__n26 ys__n27 ys__n5 ys__n28
+1-0 1
+-11 1
+.names ys__n164 ys__n29
+0 1
+.names ys__n26 ys__n33 ys__n30
+11 1
+.names ys__n30 ys__n31 ys__n32
+-1 1
+1- 1
+.names ys__n163 ys__n33
+0 1
+.names ys__n38 ys__n40 ys__n34
+11 1
+.names ys__n34 ys__n35 ys__n36
+-1 1
+1- 1
+.names ys__n37 ys__n38 ys__n5 ys__n39
+1-0 1
+-11 1
+.names ys__n162 ys__n40
+0 1
+.names ys__n37 ys__n44 ys__n41
+11 1
+.names ys__n41 ys__n42 ys__n43
+-1 1
+1- 1
+.names ys__n161 ys__n44
+0 1
+.names ys__n150 ys__n151 ys__n46
+11 1
+.names ys__n45 ys__n46 ys__n47
+01 1
+10 1
+.names ys__n99 ys__n100 ys__n49
+11 1
+.names ys__n48 ys__n49 ys__n50
+01 1
+10 1
+.names ys__n159 ys__n160 ys__n51
+-1 1
+1- 1
+.names ys__n51 ys__n52 ys__n53
+01 1
+10 1
+.names ys__n51 ys__n52 ys__n54
+11 1
+.names ys__n55 ys__n54 ys__n56
+01 1
+10 1
+.names ys__n55 ys__n54 ys__n57
+11 1
+.names ys__n58 ys__n57 ys__n59
+01 1
+10 1
+.names ys__n58 ys__n57 ys__n60
+11 1
+.names ys__n61 ys__n58 ys__n62
+11 1
+.names ys__n61 ys__n60 ys__n63
+01 1
+10 1
+.names ys__n62 ys__n57 ys__n65
+11 1
+.names ys__n64 ys__n65 ys__n66
+01 1
+10 1
+.names ys__n67 ys__n64 ys__n68
+11 1
+.names ys__n64 ys__n65 ys__n69
+11 1
+.names ys__n67 ys__n69 ys__n70
+01 1
+10 1
+.names ys__n68 ys__n65 ys__n72
+11 1
+.names ys__n71 ys__n72 ys__n73
+01 1
+10 1
+.names ys__n74 ys__n71 ys__n75
+11 1
+.names ys__n71 ys__n72 ys__n76
+11 1
+.names ys__n74 ys__n76 ys__n77
+01 1
+10 1
+.names ys__n158 ys__n65 ys__n79
+11 1
+.names ys__n78 ys__n79 ys__n80
+01 1
+10 1
+.names ys__n78 ys__n79 ys__n81
+11 1
+.names ys__n82 ys__n78 ys__n83
+11 1
+.names ys__n82 ys__n81 ys__n84
+01 1
+10 1
+.names ys__n83 ys__n79 ys__n86
+11 1
+.names ys__n85 ys__n86 ys__n87
+01 1
+10 1
+.names ys__n85 ys__n86 ys__n88
+11 1
+.names ys__n89 ys__n85 ys__n90
+11 1
+.names ys__n89 ys__n88 ys__n91
+01 1
+10 1
+.names ys__n157 ys__n79 ys__n93
+11 1
+.names ys__n92 ys__n93 ys__n94
+01 1
+10 1
+.names ys__n92 ys__n93 ys__n95
+11 1
+.names ys__n96 ys__n92 ys__n97
+11 1
+.names ys__n96 ys__n95 ys__n98
+01 1
+10 1
+.names ys__n97 ys__n93 ys__n100
+11 1
+.names ys__n99 ys__n100 ys__n101
+01 1
+10 1
+.names ys__n155 ys__n156 ys__n102
+-1 1
+1- 1
+.names ys__n102 ys__n103 ys__n104
+01 1
+10 1
+.names ys__n102 ys__n103 ys__n105
+11 1
+.names ys__n106 ys__n105 ys__n107
+01 1
+10 1
+.names ys__n106 ys__n105 ys__n108
+11 1
+.names ys__n109 ys__n108 ys__n110
+01 1
+10 1
+.names ys__n109 ys__n108 ys__n111
+11 1
+.names ys__n112 ys__n109 ys__n113
+11 1
+.names ys__n112 ys__n111 ys__n114
+01 1
+10 1
+.names ys__n113 ys__n108 ys__n116
+11 1
+.names ys__n115 ys__n116 ys__n117
+01 1
+10 1
+.names ys__n115 ys__n116 ys__n118
+11 1
+.names ys__n119 ys__n115 ys__n120
+11 1
+.names ys__n119 ys__n118 ys__n121
+01 1
+10 1
+.names ys__n120 ys__n116 ys__n123
+11 1
+.names ys__n122 ys__n123 ys__n124
+01 1
+10 1
+.names ys__n125 ys__n122 ys__n126
+11 1
+.names ys__n122 ys__n123 ys__n127
+11 1
+.names ys__n125 ys__n127 ys__n128
+01 1
+10 1
+.names ys__n154 ys__n116 ys__n130
+11 1
+.names ys__n129 ys__n130 ys__n131
+01 1
+10 1
+.names ys__n129 ys__n130 ys__n132
+11 1
+.names ys__n133 ys__n129 ys__n134
+11 1
+.names ys__n133 ys__n132 ys__n135
+01 1
+10 1
+.names ys__n134 ys__n130 ys__n137
+11 1
+.names ys__n136 ys__n137 ys__n138
+01 1
+10 1
+.names ys__n136 ys__n137 ys__n139
+11 1
+.names ys__n140 ys__n136 ys__n141
+11 1
+.names ys__n140 ys__n139 ys__n142
+01 1
+10 1
+.names ys__n153 ys__n130 ys__n144
+11 1
+.names ys__n143 ys__n144 ys__n145
+01 1
+10 1
+.names ys__n146 ys__n143 ys__n147
+11 1
+.names ys__n143 ys__n144 ys__n148
+11 1
+.names ys__n146 ys__n148 ys__n149
+01 1
+10 1
+.names ys__n147 ys__n144 ys__n151
+11 1
+.names ys__n150 ys__n151 ys__n152
+01 1
+10 1
+.names ys__n141 ys__n134 ys__n153
+11 1
+.names ys__n126 ys__n120 ys__n154
+11 1
+.names ys__n182 ys__n183 ys__n155
+-1 1
+1- 1
+.names ys__n184 ys__n185 ys__n156
+-1 1
+1- 1
+.names ys__n90 ys__n83 ys__n157
+11 1
+.names ys__n75 ys__n68 ys__n158
+11 1
+.names ys__n178 ys__n179 ys__n159
+-1 1
+1- 1
+.names ys__n180 ys__n181 ys__n160
+-1 1
+1- 1
+.names ys__n169 ys__n177 ys__n161
+11 1
+.names ys__n169 ys__n176 ys__n162
+11 1
+.names ys__n169 ys__n175 ys__n163
+11 1
+.names ys__n169 ys__n174 ys__n164
+11 1
+.names ys__n169 ys__n173 ys__n165
+11 1
+.names ys__n169 ys__n172 ys__n166
+11 1
+.names ys__n169 ys__n171 ys__n167
+11 1
+.names ys__n169 ys__n170 ys__n168
+11 1
+.names ys__n201 ys__n170
+0 1
+.names ys__n200 ys__n171
+0 1
+.names ys__n199 ys__n172
+0 1
+.names ys__n198 ys__n173
+0 1
+.names ys__n197 ys__n174
+0 1
+.names ys__n196 ys__n175
+0 1
+.names ys__n195 ys__n176
+0 1
+.names ys__n194 ys__n177
+0 1
+.names ys__n190 ys__n191 ys__n178
+-1 1
+1- 1
+.names ys__n192 ys__n193 ys__n179
+-1 1
+1- 1
+.names ys__n186 ys__n187 ys__n180
+-1 1
+1- 1
+.names ys__n188 ys__n189 ys__n181
+-1 1
+1- 1
+.names ys__n42 ys__n35 ys__n182
+-1 1
+1- 1
+.names ys__n31 ys__n24 ys__n183
+-1 1
+1- 1
+.names ys__n20 ys__n13 ys__n184
+-1 1
+1- 1
+.names ys__n9 ys__n1 ys__n185
+-1 1
+1- 1
+.names ys__n220 ys__n221 ys__n186
+11 1
+.names ys__n222 ys__n223 ys__n187
+11 1
+.names ys__n216 ys__n217 ys__n188
+11 1
+.names ys__n218 ys__n219 ys__n189
+11 1
+.names ys__n212 ys__n213 ys__n190
+11 1
+.names ys__n214 ys__n215 ys__n191
+11 1
+.names ys__n208 ys__n209 ys__n192
+11 1
+.names ys__n210 ys__n211 ys__n193
+11 1
+.names ys__n206 ys__n207 ys__n194
+-1 1
+1- 1
+.names ys__n205 ys__n207 ys__n195
+-1 1
+1- 1
+.names ys__n204 ys__n207 ys__n196
+-1 1
+1- 1
+.names ys__n202 ys__n207 ys__n197
+-1 1
+1- 1
+.names ys__n206 ys__n203 ys__n198
+-1 1
+1- 1
+.names ys__n205 ys__n203 ys__n199
+-1 1
+1- 1
+.names ys__n204 ys__n203 ys__n200
+-1 1
+1- 1
+.names ys__n202 ys__n203 ys__n201
+-1 1
+1- 1
+.names ys__n234 ys__n235 ys__n202
+-1 1
+1- 1
+.names ys__n207 ys__n203
+0 1
+.names ys__n5 ys__n235 ys__n204
+-1 1
+1- 1
+.names ys__n234 ys__n233 ys__n205
+-1 1
+1- 1
+.names ys__n5 ys__n233 ys__n206
+-1 1
+1- 1
+.names ys__n224 ys__n232 ys__n208
+11 1
+.names ys__n224 ys__n231 ys__n210
+11 1
+.names ys__n224 ys__n230 ys__n212
+11 1
+.names ys__n224 ys__n229 ys__n214
+11 1
+.names ys__n224 ys__n228 ys__n216
+11 1
+.names ys__n224 ys__n227 ys__n218
+11 1
+.names ys__n224 ys__n226 ys__n220
+11 1
+.names ys__n224 ys__n225 ys__n222
+11 1
+.names ys__n243 ys__n225
+0 1
+.names ys__n242 ys__n226
+0 1
+.names ys__n241 ys__n227
+0 1
+.names ys__n240 ys__n228
+0 1
+.names ys__n239 ys__n229
+0 1
+.names ys__n238 ys__n230
+0 1
+.names ys__n237 ys__n231
+0 1
+.names ys__n236 ys__n232
+0 1
+.names ys__n5 ys__n234
+0 1
+.names ys__n233 ys__n235
+0 1
+.names ys__n242 ys__n243 ys__n244
+-1 1
+1- 1
+.names ys__n240 ys__n241 ys__n245
+-1 1
+1- 1
+.names ys__n238 ys__n239 ys__n246
+-1 1
+1- 1
+.names ys__n236 ys__n237 ys__n247
+-1 1
+1- 1
+.names ys__n248 ys__n249 ys__n233 ys__n250
+1-0 1
+-11 1
+.names ys__n251 ys__n252 ys__n233 ys__n253
+1-0 1
+-11 1
+.names ys__n17 ys__n6 ys__n233 ys__n254
+1-0 1
+-11 1
+.names ys__n39 ys__n28 ys__n233 ys__n255
+1-0 1
+-11 1
+.names ys__n253 ys__n250 ys__n207 ys__n256
+1-0 1
+-11 1
+.names ys__n255 ys__n254 ys__n207 ys__n257
+1-0 1
+-11 1
+.names ys__n256 ys__n258 ys__n257 ys__n259
+1-0 1
+-11 1
+.names ys__n246 ys__n247 ys__n260
+-1 1
+1- 1
+.names ys__n244 ys__n245 ys__n261
+-1 1
+1- 1
+.names ys__n260 ys__n261 ys__n262
+-1 1
+1- 1
+.names ys__n262 ys__n263
+0 1
+.end

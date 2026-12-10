@@ -10,6 +10,12 @@ Multiplexers
    :members:
    :exclude-members: MultiSelector
 
+Mask-Aware Coverage Sampler
+---------------------------
+
+.. automodule:: pyrtl.rtllib.coverage_sampler
+   :members:
+
 Adders
 ------
 

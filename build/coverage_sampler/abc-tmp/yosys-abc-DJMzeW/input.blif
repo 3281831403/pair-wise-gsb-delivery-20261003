@@ -1,0 +1,28 @@
+.model netlist
+.inputs ys__n3 ys__n4 ys__n5 ys__n7 ys__n8 ys__n10 ys__n11
+.outputs ys__n1 ys__n2 ys__n6
+# ys__n0     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:121$and$27_Y
+# ys__n1     \tmp749
+# ys__n2     \tmp753
+# ys__n3     \history_4
+# ys__n4     \history_5
+# ys__n5     \read_addr [0]
+# ys__n6     $F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v:102$ternary$3_Y
+# ys__n7     \sample_valid
+# ys__n8     \channel_mask [5]
+# ys__n9     $auto$simplemap.cc:277:simplemap_eqne$301
+# ys__n10    $auto$simplemap.cc:148:simplemap_reduce$239
+# ys__n11    $auto$rtlil.cc:3436:NotGate$1040
+.names ys__n7 ys__n8 ys__n0
+11 1
+.names ys__n9 ys__n1
+0 1
+.names ys__n0 ys__n1 ys__n2
+11 1
+.names ys__n3 ys__n4 ys__n5 ys__n6
+1-0 1
+-11 1
+.names ys__n10 ys__n11 ys__n9
+-1 1
+1- 1
+.end

@@ -1,0 +1,2 @@
+read_verilog F:/GSB/workspaces/midnight-personal-130-20261210/76769/build/coverage_sampler/coverage_sampler_8.v
+synth -top coverage_sampler_8

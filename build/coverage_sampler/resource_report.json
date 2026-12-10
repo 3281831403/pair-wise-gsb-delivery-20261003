@@ -1,0 +1,49 @@
+{
+  "reports": {
+    "16": {
+      "cell_counts": {
+        "$_AND_": 142,
+        "$_MUX_": 31,
+        "$_NOT_": 73,
+        "$_OR_": 109,
+        "$_SDFFE_PP0P_": 16,
+        "$_SDFF_PP0_": 48,
+        "$_XOR_": 32
+      },
+      "dff_cells": 64,
+      "iverilog_error": "The system cannot find the path specified.",
+      "iverilog_returncode": 255,
+      "latch_cells": {},
+      "total_cells": 451,
+      "verilog": "build\\coverage_sampler\\coverage_sampler_16.v",
+      "yosys_check_problems": 0,
+      "yosys_log": "build\\coverage_sampler\\synth_16.log"
+    },
+    "8": {
+      "cell_counts": {
+        "$_AND_": 94,
+        "$_MUX_": 15,
+        "$_NOT_": 39,
+        "$_OR_": 53,
+        "$_SDFFE_PP0P_": 8,
+        "$_SDFF_PP0_": 40,
+        "$_XOR_": 32
+      },
+      "dff_cells": 48,
+      "iverilog_error": "The system cannot find the path specified.",
+      "iverilog_returncode": 255,
+      "latch_cells": {},
+      "total_cells": 281,
+      "verilog": "build\\coverage_sampler\\coverage_sampler_8.v",
+      "yosys_check_problems": 0,
+      "yosys_log": "build\\coverage_sampler\\synth_8.log"
+    }
+  },
+  "scaling": {
+    "cell_growth_within_limit": true,
+    "cell_ratio_16_to_8": 1.604982206405694,
+    "dff_growth_within_limit": true,
+    "dff_ratio_16_to_8": 1.3333333333333333,
+    "limit": 2.5
+  }
+}
