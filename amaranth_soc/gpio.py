@@ -40,6 +40,13 @@ class PinMode(enum.Enum, shape=unsigned(2)):
     ALTERNATE = 0b11
 
 
+class PinInterface(wiring.PureInterface):
+    @property
+    def valid(self):
+        """Alias of :attr:`i_valid`."""
+        return self.i_valid
+
+
 class PinSignature(wiring.Signature):
     """GPIO pin signature.
 
@@ -51,13 +58,23 @@ class PinSignature(wiring.Signature):
         Output.
     oe : :class:`Signal`
         Output enable.
+    i_valid : :class:`Signal`
+        Input sample validity. A high level indicates that ``i`` was sampled while the pin was
+        not driven by this peripheral and that the sample is known not to be a readback of the
+        peripheral's own output.
+    valid : :class:`Signal`
+        Alias of :attr:`i_valid`, available on interfaces created by this signature.
     """
     def __init__(self):
         super().__init__({
             "i":  In(unsigned(1)),
             "o":  Out(unsigned(1)),
             "oe": Out(unsigned(1)),
+            "i_valid": Out(unsigned(1)),
         })
+
+    def create(self, *, path=None, src_loc_at=0):
+        return PinInterface(self, path=path, src_loc_at=1 + src_loc_at)
 
 
 class Peripheral(wiring.Component):
@@ -281,6 +298,9 @@ class Peripheral(wiring.Component):
 
         self._pin_count    = pin_count
         self._input_stages = input_stages
+        self._input_valid  = [
+            Signal(name=f"pin_{n}_input_valid") for n in range(pin_count)
+        ]
 
     @property
     def pin_count(self):
@@ -303,6 +323,18 @@ class Peripheral(wiring.Component):
         """
         return self._input_stages
 
+    @property
+    def input_valid(self):
+        """Input sample validity signals.
+
+        Returns
+        -------
+        :class:`list` of :class:`Signal`
+            One signal per GPIO pin, also available as ``i_valid`` and ``valid`` on the
+        corresponding :attr:`pins` member.
+        """
+        return self._input_valid
+
     def elaborate(self, platform):
         m = Module()
         m.submodules.bridge = self._bridge
@@ -310,6 +342,9 @@ class Peripheral(wiring.Component):
         connect(m, flipped(self.bus), self._bridge.bus)
 
         for n, pin in enumerate(self.pins):
+            mode     = self._mode.f.pin[n].data
+            output   = self._output.f.pin[n].data
+
             pin_i_sync = pin.i
             for stage in range(self.input_stages):
                 pin_i_sync_ff = Signal(reset_less=True, name=f"pin_{n}_i_sync_ff_{stage}")
@@ -319,32 +354,85 @@ class Peripheral(wiring.Component):
 
             m.d.comb += self._input.f.pin[n].r_data.eq(pin_i_sync)
 
-            with m.If(self._setclr.f.pin[n].set.w_stb & self._setclr.f.pin[n].set.w_data):
-                m.d.comb += self._output.f.pin[n].set.eq(1)
-            with m.If(self._setclr.f.pin[n].clr.w_stb & self._setclr.f.pin[n].clr.w_data):
-                m.d.comb += self._output.f.pin[n].clr.eq(1)
+            pin_drive    = Signal(name=f"pin_{n}_drive")
+            pin_drive_o  = Signal(name=f"pin_{n}_drive_o")
+            pin_release  = Signal(name=f"pin_{n}_released")
+            pin_oe_prev  = Signal(name=f"pin_{n}_oe_prev")
+            pin_oe       = Signal(name=f"pin_{n}_oe")
+            pin_valid    = self._input_valid[n]
 
-            with m.Switch(self._mode.f.pin[n].data):
+            # A push-pull output is only enabled once the line is observed at the level that
+            # this peripheral will drive. This prevents a drive conflict when an external
+            # device still owns the line during the direction handoff. Open-drain outputs
+            # keep their usual immediately-effective behavior: they only drive a low level,
+            # and waiting for an externally pulled-up line to become low would deadlock.
+            with m.If(mode == PinMode.PUSH_PULL):
+                with m.If(~pin_drive & (pin.i == output)):
+                    m.d.sync += pin_drive.eq(1)
+            with m.Else():
+                m.d.sync += pin_drive.eq(0)
+
+            # A release starts an input handoff. The input is not trustworthy until a value
+            # different from the last driven level has propagated through the synchronization
+            # stages (or the pin is driven again).
+            with m.If(pin_oe):
+                m.d.sync += [
+                    # Remember the level most recently driven by this peripheral. It is
+                    # used to distinguish an external takeover from a readback.
+                    pin_drive_o.eq(output),
+                    pin_release.eq(0),
+                ]
+            with m.Elif(pin_oe_prev & ~pin_oe):
+                m.d.sync += pin_release.eq(1)
+            with m.Elif(pin_release & (pin_i_sync != pin_drive_o)):
+                m.d.sync += pin_release.eq(0)
+
+            with m.Switch(mode):
                 with m.Case(PinMode.INPUT_ONLY):
                     m.d.comb += [
-                        pin.o .eq(self._output.f.pin[n].data),
+                        pin.o .eq(output),
                         pin.oe.eq(0),
+                        pin_oe.eq(0),
+                        self.alt_mode[n].eq(0),
                     ]
                 with m.Case(PinMode.PUSH_PULL):
+                    pin_pushpull_oe = pin_drive | (pin.i == output)
                     m.d.comb += [
-                        pin.o .eq(self._output.f.pin[n].data),
-                        pin.oe.eq(1),
+                        # While the handoff is pending, keep presenting the level that was
+                        # effective before the transition. The newly written value is not
+                        # effective until the line can safely be driven.
+                        pin.o .eq(Mux(pin_pushpull_oe, output, pin_drive_o)),
+                        pin.oe.eq(pin_pushpull_oe),
+                        pin_oe.eq(pin_pushpull_oe),
+                        self.alt_mode[n].eq(0),
                     ]
                 with m.Case(PinMode.OPEN_DRAIN):
                     m.d.comb += [
                         pin.o .eq(0),
-                        pin.oe.eq(~self._output.f.pin[n].data),
+                        pin.oe.eq(~output),
+                        pin_oe.eq(~output),
+                        self.alt_mode[n].eq(0),
                     ]
                 with m.Case(PinMode.ALTERNATE):
                     m.d.comb += [
-                        pin.o .eq(self._output.f.pin[n].data),
+                        pin.o .eq(output),
                         pin.oe.eq(0),
+                        pin_oe.eq(0),
+                        self.alt_mode[n].eq(1),
                     ]
-                    m.d.comb += self.alt_mode[n].eq(1)
+
+            m.d.comb += [
+                pin_valid.eq(
+                    ~pin_oe & ~pin_oe_prev &
+                    (~pin_release | (pin_i_sync != pin_drive_o))
+                ),
+                pin.i_valid.eq(pin_valid),
+            ]
+            m.d.sync += pin_oe_prev.eq(pin_oe)
+
+            with m.If(self._setclr.f.pin[n].set.w_stb & self._setclr.f.pin[n].set.w_data):
+                m.d.comb += self._output.f.pin[n].set.eq(1)
+            with m.If(self._setclr.f.pin[n].clr.w_stb & self._setclr.f.pin[n].clr.w_data):
+                m.d.comb += self._output.f.pin[n].clr.eq(1)
 
         return m
