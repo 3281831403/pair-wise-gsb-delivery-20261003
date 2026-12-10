@@ -11,10 +11,10 @@ Its commands are explained in [SPI memories in a nutshell](#spi-primer).
 |----------------------|-------------------------------------------------------------------|
 | Class | `LiteSPIMMAP` (`litespi/core/mmap.py`), built by `LiteSPI` when the PHY has a module |
 | Bus | Wishbone slave, 32-bit words, read-only by default |
-| Read command | The read command of the module, chosen at instantiation ([The SPI memory database](#modules)) |
+| Read command | A read command of the module, with its paired 24/32-bit form when both are listed ([The SPI memory database](#modules)) |
 | Phases | Opcode, address (24 or 32 bits), dummy (optional), data |
 | Bursts | Reads at consecutive addresses share one command while CS stays low |
-| End of a burst | Another address, a write, or 256 idle `sys` cycles |
+| End of a burst | Another address or address mode, a write, or 256 idle `sys` cycles |
 | Prefetch, cache | None inside the MMAP: the next word is clocked only when the bus asks for it |
 | Byte order | `mmap_endianness`, set to the CPU endianness by `add_spi_flash` |
 | Writes | `with_mmap_write`: `False` (default), `True` (SPI RAM), `"csr"` (flash, under software control) |
@@ -37,7 +37,8 @@ previous read skips the opcode, address and dummy phases while CS is still
 low.](mmap_fsm.svg)
 
 The phases take their lengths and widths from the module, as the table below shows. The opcode is
-always 8 bits; the address is 24 bits, or 32 bits for a read command whose name ends in `_4B`.
+always 8 bits; the address is 24 bits for the low 16 MiB and 32 bits above them when the module
+lists both forms of its read command.
 
 | Phase | States | Bits | Lines | DQ outputs |
 |---------|-----------------------|------------------------|----------------|---------|
@@ -50,10 +51,19 @@ The address is a byte address: four times the Wishbone word address. Reads are t
 aligned 32-bit words, and a byte or half-word load by the CPU fetches the whole word. The dummy
 phase is skipped when the dummy register is 0.
 
-The address phase sends only the low `addr_bits` bits. With a 3-byte read command, the MMAP
-reaches the first 16 MiB of the chip, and a larger region shows that part again above 16 MiB.
-The MMAP never sends the enter 4-byte mode command: a chip above 16 MiB needs a `_4B` read command
+The address phase sends the low 24 or 32 bits selected for this request. When the module lists
+only one address length, the MMAP keeps that command: requests that need more address bits than
+the command can carry end at the request boundary with a bus error and no SPI transfer. When the
+module lists the 3-byte and 4-byte forms of the read, the MMAP sends the 4-byte opcode from
+`0x1000000` upwards and the 3-byte opcode below it. It never sends the enter 4-byte mode command
+and keeps no chip-wide address mode: the two read opcodes can follow each other directly
 ([Inside a SPI NOR flash](#flash-primer)).
+
+A burst that reaches the boundary keeps the actual byte address and request order. The last word
+below 16 MiB completes the 3-byte command, then the next request starts a new 4-byte command at
+`0x1000000`; consecutive high words continue as one 4-byte burst. A later read back in the low
+region starts a 3-byte command. Consecutive low-region words keep the original burst path and
+still cost only their data phase.
 
 ## Bursts {#mmap-burst}
 
@@ -251,7 +261,7 @@ descriptions are in the [Register reference](#registers).
 | Read and write frontend | `litespi/core/mmap.py` | `LiteSPIMMAP` |
 | Burst timeout | `litespi/common.py` | `MMAP_DEFAULT_TIMEOUT` |
 | Instantiation | `litespi/__init__.py` | `LiteSPI`: `with_mmap`, `mmap_endianness`, `with_csr`, `with_mmap_write`, `mmap_cs_mask` |
-| Tests | `test/test_spi_mmap.py` | Reads, dummy cycles, 4-byte addresses, writes, byte selects, page boundaries |
+| Tests | `test/test_spi_mmap.py` | Reads, dummy cycles, 4-byte and dual-address reads, rejected high bits, writes, byte selects, page boundaries |
 
 Where to go next: [The register master](#master) for the other frontend, [Integration in a LiteX
 SoC](#integration) to map the flash in a SoC, [Performance](#performance) for simulated cycle

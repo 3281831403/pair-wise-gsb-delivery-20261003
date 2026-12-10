@@ -124,7 +124,7 @@ The constructor takes the following arguments:
 | Argument | Default | Role |
 |--------------------------|-------------|-------------------------------------------------------|
 | `default_read_cmd` | (required) | Read command of the MMAP; sets the widths of the module |
-| `read_cmds` | `None` | Other read commands, checked against the chip only |
+| `read_cmds` | `None` | Other read commands, checked against the chip; an explicitly listed 24/32-bit counterpart enables per-request address-mode selection |
 | `program_cmd` | `PP_1_1_1` | Program command, used by MMAP writes |
 | `erase_cmd` | `None` | Erase command to select among the erase commands |
 | `erase_commands` | `None` | Erase geometry, overriding the class attribute |

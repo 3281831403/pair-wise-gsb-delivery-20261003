@@ -53,6 +53,11 @@ class _ModelFlash(SpiNorFlashModule):
         Codes.READ_1_8_8      : 4,
     }
 
+class _DualAddressModelFlash(_ModelFlash):
+    total_size  = 2**24 + 256
+    page_size   = 256
+    total_pages = (total_size + page_size - 1) // page_size
+
 
 # Quad I/O simulation ------------------------------------------------------------------------------
 
@@ -91,8 +96,8 @@ class _SimSDRTristate:
 # DUT ----------------------------------------------------------------------------------------------
 
 class _LiteSPIFlashModelDUT(Module):
-    def __init__(self, opcode):
-        self.flash = flash = _ModelFlash(opcode)
+    def __init__(self, opcode, flash_cls=_ModelFlash):
+        self.flash = flash = flash_cls(opcode)
         init = list(range(128))
 
         if flash.bus_width == 1:
@@ -195,6 +200,29 @@ class TestLiteSPINORFlashModel(unittest.TestCase):
                 results, collisions = self._run_reads(opcode)
                 self.assertEqual(results, [0x00010203, 0x04050607, 0x40414243, 0xffffffff])
                 self.assertEqual(collisions, [])
+
+    def test_dual_address_mode_reads_above_16mib_through_real_phy(self):
+        dut     = _LiteSPIFlashModelDUT(Codes.READ_1_1_1, flash_cls=_DualAddressModelFlash)
+        results = []
+
+        def generator():
+            results.append((yield from dut.spi.bus.read(0)))
+            results.append((yield from dut.spi.bus.read(0x3fffff)))
+            results.append((yield from dut.spi.bus.read(0x400000)))
+            results.append((yield from dut.spi.bus.read(0x400001)))
+
+        special_overrides = {}
+        if dut.bus is not None:
+            _SimSDRTristate.bus = dut.bus
+            special_overrides[SDRTristate] = _SimSDRTristate
+
+        run_simulation(
+            dut,
+            [generator()],
+            special_overrides = special_overrides,
+        )
+
+        self.assertEqual(results, [0x00010203, 0xffffffff, 0xffffffff, 0xffffffff])
 
     def test_rejects_non_byte_initialization(self):
         flash = _ModelFlash(Codes.READ_1_1_1)

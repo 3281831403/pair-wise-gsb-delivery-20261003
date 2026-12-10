@@ -66,6 +66,12 @@ class LiteSPIMMAP(LiteXModule):
         and the status register is polled (RDSR, 0x05, until WIP reads 0) after it, before the next
         MMAP command and when the write burst ends. True (RAM) sends the program commands alone.
 
+    alternate_read_opcode : SpiNorFlashOpCode
+        Optional 24/32-bit counterpart of the module read command. When omitted, a counterpart
+        explicitly listed in the module ``read_cmds`` or ``supported_opcodes`` is used. The MMAP
+        then selects the 3-byte command below 16 MiB and the 4-byte command above it, per request.
+        Without a counterpart, requests that need unsupported high address bits end in ``bus.err``.
+
     Attributes
     ----------
     source : Endpoint(spi_core2phy_layout), out
@@ -86,7 +92,8 @@ class LiteSPIMMAP(LiteXModule):
     write_config : CSRStorage
         Optional register holding configuration bits for the write mode.
     """
-    def __init__(self, flash, clock_domain="sys", endianness="big", with_csr=True, with_write=False, cs_width=1, cs_mask=1):
+    def __init__(self, flash, clock_domain="sys", endianness="big", with_csr=True, with_write=False, cs_width=1, cs_mask=1,
+                 alternate_read_opcode=None, read_opcode_4b=None):
         self.source = source = stream.Endpoint(spi_core2phy_layout)
         self.sink   = sink   = stream.Endpoint(spi_phy2core_layout)
         self.bus    = bus    = wishbone.Interface(mode="rw" if with_write else "r")
@@ -96,7 +103,51 @@ class LiteSPIMMAP(LiteXModule):
         # Burst Control.
         burst_cs      = Signal()
         burst_adr     = Signal(len(bus.adr), reset_less=True)
+        burst_long    = Signal()
+        access_long   = Signal()
         self.burst_timeout = burst_timeout = WaitTimer(MMAP_DEFAULT_TIMEOUT)
+
+        if alternate_read_opcode is not None and read_opcode_4b is not None:
+            if alternate_read_opcode != read_opcode_4b:
+                raise ValueError("alternate_read_opcode and read_opcode_4b differ")
+        if alternate_read_opcode is None:
+            alternate_read_opcode = read_opcode_4b
+
+        read_mode, alternate_read_mode = spi_read_opcode_pair(flash, alternate_read_opcode)
+        mode_24 = read_mode if read_mode.addr_bits == 24 else alternate_read_mode
+        mode_32 = read_mode if read_mode.addr_bits == 32 else alternate_read_mode
+        self.read_mode           = read_mode
+        self.alternate_read_mode = alternate_read_mode
+
+        # The address mode is selected from the bus word address, one cycle before a command is
+        # started. No chip-wide mode state is kept: a 24-bit and a 32-bit read command may follow
+        # each other without a reconfiguration command.
+        byte_addr = Signal(32)
+        read_use_32 = Signal()
+        read_valid  = Signal()
+        self.comb += byte_addr.eq(Cat(Constant(0, 2), bus.adr))
+        if mode_24 is None:
+            self.comb += [
+                read_use_32.eq(1),
+                read_valid.eq(1),
+            ]
+        elif mode_32 is None:
+            self.comb += [
+                read_use_32.eq(0),
+                read_valid.eq(byte_addr[24:32] == 0),
+            ]
+        else:
+            self.comb += [
+                If(byte_addr[24:32] != 0,
+                    read_use_32.eq(1),
+                ).Else(
+                    read_use_32.eq(0),
+                ),
+                read_valid.eq(1),
+            ]
+
+        mode_24 = mode_24 if mode_24 is not None else read_mode
+        mode_32 = mode_32 if mode_32 is not None else read_mode
 
         write_mask = Signal(len(bus.sel))
 
@@ -160,6 +211,10 @@ class LiteSPIMMAP(LiteXModule):
         else:
             write = Constant(0)
 
+        # Set while a transfer sent to the PHY is waiting for its returned word. It lets a
+        # cancelled bus request drain that reply before releasing CS or reusing the PHY.
+        reply_pending = Signal()
+
         # Flash writes: WREN before each program command, WIP polling after it.
         flash_write = (with_write == "csr")
         if flash_write:
@@ -182,13 +237,22 @@ class LiteSPIMMAP(LiteXModule):
                 NextValue(byte_count, 0),
                 # On Bus Read access...
                 If(~bus.we,
-                    # If CS is still active, Bus address matches previous Burst address and previous access was reading:
-                    # Just continue the current Burst.
-                    If(burst_cs & (bus.adr == burst_adr) & ~write,
+                    # Unsupported high bits are rejected at the request boundary: never start a
+                    # command that would only reach a truncated low address.
+                    If(~read_valid,
+                        bus.err.eq(1),
+                        cs.eq(0),
+                        NextValue(burst_cs, 0),
+                    # If CS is still active, Bus address matches previous Burst address, previous
+                    # access was reading and the command uses the same address mode: just continue
+                    # the current Burst.
+                    ).Elif(burst_cs & (bus.adr == burst_adr) & ~write & (burst_long == read_use_32),
+                        NextValue(access_long, read_use_32),
                         NextState("BURST-REQ")
                     # Otherwise initialize a new Burst.
                     ).Else(
                         cs.eq(0),
+                        NextValue(access_long, read_use_32),
                         NextState("BURST-CMD")
                     ),
                 )
@@ -271,15 +335,33 @@ class LiteSPIMMAP(LiteXModule):
                 )
             )
 
+        def read_mode_constant(value):
+            return Constant(value, max(1, value.bit_length()))
+
+        def read_mode_mux(access, long_value, short_value):
+            return Mux(
+                access,
+                read_mode_constant(long_value),
+                read_mode_constant(short_value),
+            )
+
+        bus_active = bus.cyc & bus.stb
+
         fsm.act("BURST-CMD",
             cs.eq(1),
-            source.valid.eq(1),
-            source.data.eq(flash.read_opcode.code), # send command.
+            source.valid.eq(bus_active),
+            source.data.eq(read_mode_mux(access_long, mode_32.opcode.code, mode_24.opcode.code)), # send command.
             source.len.eq(cmd_bits),
-            source.width.eq(flash.cmd_width),
-            source.mask.eq(cmd_oe_mask[flash.cmd_width]),
-            NextValue(burst_adr, bus.adr),
-            If(source.ready,
+            source.width.eq(read_mode_mux(access_long, mode_32.cmd_width, mode_24.cmd_width)),
+            source.mask.eq(read_mode_mux(
+                access_long,
+                cmd_oe_mask[mode_32.cmd_width],
+                cmd_oe_mask[mode_24.cmd_width],
+            )),
+            If(~bus_active,
+                NextState("ABORT"),
+            ).Elif(source.ready,
+                NextValue(reply_pending, 1),
                 NextState("CMD-RET"),
             )
         )
@@ -297,20 +379,35 @@ class LiteSPIMMAP(LiteXModule):
             cs.eq(1),
             sink.ready.eq(1),
             If(sink.valid,
-                NextState("BURST-ADDR"),
+                NextValue(reply_pending, 0),
+                If(~bus_active,
+                    NextState("ABORT"),
+                ).Else(
+                    NextState("BURST-ADDR"),
+                ),
+            ).Elif(~bus_active,
+                NextState("ABORT"),
             )
         )
 
         fsm.act("BURST-ADDR",
             cs.eq(1),
-            source.valid.eq(1),
-            source.width.eq(flash.addr_width),
-            source.mask.eq(addr_oe_mask[flash.addr_width]),
+            source.valid.eq(bus_active),
+            source.width.eq(read_mode_mux(access_long, mode_32.addr_width, mode_24.addr_width)),
+            source.mask.eq(read_mode_mux(
+                access_long,
+                addr_oe_mask[mode_32.addr_width],
+                addr_oe_mask[mode_24.addr_width],
+            )),
             source.data.eq(Cat(byte_count, bus.adr)), # send address.
-            source.len.eq(flash.addr_bits),
-            NextValue(burst_cs, 1),
-            NextValue(burst_adr, bus.adr),
-            If(source.ready,
+            source.len.eq(read_mode_mux(access_long, mode_32.addr_bits, mode_24.addr_bits)),
+            If(~bus_active,
+                NextState("ABORT"),
+            ).Elif(source.ready,
+                NextValue(reply_pending, 1),
+                NextValue(burst_cs, 1),
+                NextValue(burst_adr, bus.adr),
+                NextValue(burst_long, access_long),
                 NextState("ADDR-RET"),
             )
         )
@@ -328,11 +425,18 @@ class LiteSPIMMAP(LiteXModule):
             cs.eq(1),
             sink.ready.eq(1),
             If(sink.valid,
-                If(spi_dummy_bits == 0,
-                    NextState("BURST-REQ"),
+                NextValue(reply_pending, 0),
+                If(~bus_active,
+                    NextState("ABORT"),
                 ).Else(
-                    NextState("DUMMY"),
+                    If(spi_dummy_bits == 0,
+                        NextState("BURST-REQ"),
+                    ).Else(
+                        NextState("DUMMY"),
+                    )
                 )
+            ).Elif(~bus_active,
+                NextState("ABORT"),
             )
         )
 
@@ -345,12 +449,15 @@ class LiteSPIMMAP(LiteXModule):
 
         fsm.act("DUMMY",
             cs.eq(1),
-            source.valid.eq(1),
-            source.width.eq(flash.addr_width),
+            source.valid.eq(bus_active),
+            source.width.eq(read_mode_mux(burst_long, mode_32.addr_width, mode_24.addr_width)),
             source.mask.eq(0),
             source.data.eq(dummy),
             source.len.eq(spi_dummy_len),
-            If(source.ready,
+            If(~bus_active,
+                NextState("ABORT"),
+            ).Elif(source.ready,
+                NextValue(reply_pending, 1),
                 NextState("DUMMY-RET"),
             )
         )
@@ -359,17 +466,27 @@ class LiteSPIMMAP(LiteXModule):
             cs.eq(1),
             sink.ready.eq(1),
             If(sink.valid,
-                NextState("BURST-REQ"),
+                NextValue(reply_pending, 0),
+                If(~bus_active,
+                    NextState("ABORT"),
+                ).Else(
+                    NextState("BURST-REQ"),
+                ),
+            ).Elif(~bus_active,
+                NextState("ABORT"),
             )
         )
 
         fsm.act("BURST-REQ",
             cs.eq(1),
-            source.valid.eq(1),
-            source.width.eq(flash.bus_width),
+            source.valid.eq(bus_active),
+            source.width.eq(read_mode_mux(burst_long, mode_32.data_width, mode_24.data_width)),
             source.len.eq(data_bits),
             source.mask.eq(0),
-            If(source.ready,
+            If(~bus_active,
+                NextState("ABORT"),
+            ).Elif(source.ready,
+                NextValue(reply_pending, 1),
                 NextState("BURST-DAT"),
             )
         )
@@ -379,8 +496,30 @@ class LiteSPIMMAP(LiteXModule):
             sink.ready.eq(1),
             bus.dat_r.eq({"big": sink.data, "little": reverse_bytes(sink.data)}[endianness]),
             If(sink.valid,
-                bus.ack.eq(1),
-                NextValue(burst_adr, burst_adr + 1),
+                NextValue(reply_pending, 0),
+                If(bus_active,
+                    bus.ack.eq(1),
+                    NextValue(burst_adr, burst_adr + 1),
+                    NextState("IDLE"),
+                ).Else(
+                    NextState("ABORT"),
+                )
+            ).Elif(~bus_active,
+                NextState("ABORT"),
+            )
+        )
+
+        fsm.act("ABORT",
+            cs.eq(reply_pending),
+            sink.ready.eq(reply_pending),
+            If(reply_pending,
+                If(sink.valid,
+                    NextValue(reply_pending, 0),
+                    NextValue(burst_cs, 0),
+                    NextState("IDLE"),
+                )
+            ).Else(
+                NextValue(burst_cs, 0),
                 NextState("IDLE"),
             )
         )

@@ -9,6 +9,8 @@ from migen.fhdl.specials import Tristate
 
 from litex.gen import *
 
+from litespi.common import spi_read_opcode_pair
+
 
 # Helpers ------------------------------------------------------------------------------------------
 
@@ -64,8 +66,10 @@ class LiteSPINORFlashModel(LiteXModule):
         cmd_width    = flash.cmd_width
         addr_width   = flash.addr_width
         data_width   = flash.bus_width
-        addr_bits    = flash.addr_bits
         dummy_cycles = flash.dummy_cycles if flash.fast_mode else 0
+        read_mode, alternate_read_mode = spi_read_opcode_pair(flash)
+        read_modes   = [mode for mode in [read_mode, alternate_read_mode] if mode is not None]
+        max_addr_bits = max(mode.addr_bits for mode in read_modes)
 
         if with_program:
             pp_cmd_width, pp_addr_width, pp_data_width = _opcode_widths(flash.program_opcode)
@@ -79,7 +83,8 @@ class LiteSPINORFlashModel(LiteXModule):
 
         if any(width not in [1, 2, 4, 8] for width in [cmd_width, addr_width, data_width]):
             raise ValueError("SPI NOR model phase widths must be 1, 2, 4, or 8")
-        if 8 % cmd_width or addr_bits % addr_width or 8 % data_width:
+        if any(8 % mode.cmd_width or mode.addr_bits % mode.addr_width or 8 % mode.data_width
+               for mode in read_modes):
             raise ValueError("SPI NOR model phase lengths must be divisible by their bus widths")
 
         # Normalize regular and split SPI pads to the flash-side DQ signals. DQ0 carries serial
@@ -169,9 +174,10 @@ class LiteSPINORFlashModel(LiteXModule):
 
         command       = Signal(8)
         command_next  = Signal(8)
-        address       = Signal(addr_bits)
-        address_next  = Signal(addr_bits)
-        phase_count   = Signal(max=max(addr_bits, 32 if with_program else 0, 8) + 1)
+        address       = Signal(max_addr_bits)
+        address_next  = Signal(max_addr_bits)
+        read_4b       = Signal()
+        phase_count   = Signal(max=max(max_addr_bits, 32 if with_program else 0, 8) + 1)
         dummy_count   = Signal(max=max(dummy_cycles, 1) + 1)
         data_count    = Signal(max=8)
         data_shift    = Signal(8)
@@ -181,6 +187,7 @@ class LiteSPINORFlashModel(LiteXModule):
         self.sync += If(pads.cs_n,
             command.eq(0),
             address.eq(0),
+            read_4b.eq(0),
             read_addr.eq(0),
             phase_count.eq(0),
             dummy_count.eq(0),
@@ -191,7 +198,7 @@ class LiteSPINORFlashModel(LiteXModule):
 
         self.comb += [
             command_next.eq(Cat(dq_i[:cmd_width], command)[:8]),
-            address_next.eq(Cat(dq_i[:addr_width], address)[:addr_bits]),
+            address_next.eq(Cat(dq_i[:addr_width], address)[:max_addr_bits]),
             dq_o.eq(0),
             dq_oe.eq(0),
         ]
@@ -257,11 +264,17 @@ class LiteSPINORFlashModel(LiteXModule):
         else:
             after_address = [NextState("DATA-LOAD")]
 
-        decode = [If(command_next == flash.read_opcode.code,
-            NextState("ADDRESS"),
-        ).Else(
-            NextState("IGNORE"),
-        )]
+        read_decode = None
+        for mode in reversed(read_modes):
+            branch = If(command_next == mode.opcode.code,
+                NextValue(read_4b, 1 if mode.addr_bits == 32 else 0),
+                NextState("ADDRESS"),
+            )
+            if read_decode is None:
+                read_decode = branch.Else(NextState("IGNORE"))
+            else:
+                read_decode = branch.Else(read_decode)
+        decode = [read_decode]
         if with_program:
             # Every command but RDSR is ignored while busy.
             decode = [If(command_next == 0x05,
@@ -293,7 +306,7 @@ class LiteSPINORFlashModel(LiteXModule):
         fsm.act("ADDRESS",
             If(clk_posedge,
                 NextValue(address, address_next),
-                If(phase_count == (addr_bits - addr_width),
+                If(phase_count == Mux(read_4b, 32 - addr_width, 24 - addr_width),
                     NextValue(phase_count, 0),
                     NextValue(read_addr, address_next),
                     *after_address,

@@ -58,10 +58,33 @@ class TestSPIMMAP(unittest.TestCase):
             Codes.PP_1_1_1_4B,
         ]
 
+    class DualAddressDummyChip(DummyChip):
+        total_size  =    33554432   # bytes
+        total_pages =      131072
+
+        supported_opcodes = [
+            Codes.READ_1_1_1,
+            Codes.READ_1_1_1_4B,
+            Codes.PP_1_1_1,
+        ]
+
+    class SingleAddressDummyChip(DualAddressDummyChip):
+        supported_opcodes = [
+            Codes.READ_1_1_1,
+            Codes.PP_1_1_1,
+        ]
+
+    class SingleFourByteAddressDummyChip(DummyChip):
+        supported_opcodes = [
+            Codes.READ_1_1_1_4B,
+            Codes.PP_1_1_1,
+        ]
+
     @staticmethod
     def _record_spi_transfers(dut, transfers, transfer_count=None, cycles=256, read_data=0):
         yield dut.sink.valid.eq(0)
         yield dut.source.ready.eq(1)
+        read_index = 0
 
         for _ in range(cycles):
             if (yield dut.source.valid):
@@ -74,7 +97,14 @@ class TestSPIMMAP(unittest.TestCase):
                 transfers.append(transfer)
                 yield
                 if transfer["len"] == 32 and transfer["mask"] == 0:
-                    yield dut.sink.data.eq(read_data)
+                    if callable(read_data):
+                        value = read_data(read_index)
+                    elif isinstance(read_data, (list, tuple)):
+                        value = read_data[read_index]
+                    else:
+                        value = read_data
+                    yield dut.sink.data.eq(value)
+                    read_index += 1
                 yield dut.sink.valid.eq(1)
                 yield
                 yield dut.sink.valid.eq(0)
@@ -109,6 +139,28 @@ class TestSPIMMAP(unittest.TestCase):
             yield dut.bus.we.eq(0)
 
         return acked, generator()
+
+    @staticmethod
+    def _read_with_timeout(dut, addr, result, cycles=64):
+        def generator():
+            yield dut.bus.adr.eq(addr)
+            yield dut.bus.we.eq(0)
+            yield dut.bus.cyc.eq(1)
+            yield dut.bus.stb.eq(1)
+            yield
+
+            for _ in range(cycles):
+                if (yield dut.bus.ack) or (yield dut.bus.err):
+                    result["ack"] = (yield dut.bus.ack)
+                    result["err"] = (yield dut.bus.err)
+                    break
+                yield
+
+            yield dut.bus.cyc.eq(0)
+            yield dut.bus.stb.eq(0)
+            yield
+
+        return generator()
 
     def test_spi_mmap_core_syntax(self):
         spi_mmap = LiteSPIMMAP(flash=self.DummyChip(Codes.READ_1_1_1, []))
@@ -600,6 +652,231 @@ class TestSPIMMAP(unittest.TestCase):
             {"data" : Codes.PP_1_1_1_4B.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
             {"data" : addr << 2,              "len" : 32, "width" : 1, "mask" : 0b0001},
             {"data" : data,                   "len" : 8,  "width" : 1, "mask" : 0b0001},
+        ])
+
+    def test_spi_mmap_single_4byte_mode_keeps_long_address_for_low_reads(self):
+        dut = LiteSPIMMAP(flash=self.SingleFourByteAddressDummyChip(Codes.READ_1_1_1_4B, []))
+
+        reads     = []
+        transfers = []
+
+        def wb_gen():
+            reads.append((yield from dut.bus.read(0x10)))
+
+        run_simulation(dut, [
+            wb_gen(),
+            self._record_spi_transfers(dut, transfers, transfer_count=3, read_data=0x55667788),
+        ])
+
+        self.assertEqual(reads, [0x55667788])
+        self.assertEqual(transfers, [
+            {"data" : Codes.READ_1_1_1_4B.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : 0x10 << 2,                "len" : 32, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                        "len" : 32, "width" : 1, "mask" : 0b0000},
+        ])
+
+    def test_spi_mmap_dual_address_mode_crosses_boundary_in_request_order(self):
+        dut = LiteSPIMMAP(flash=self.DualAddressDummyChip(Codes.READ_1_1_1, []))
+
+        low_last  = 0x3fffff
+        high_first = 0x400000
+        addresses = [low_last, high_first, high_first + 1, 0]
+        read_data = [0x11111111, 0x22222222, 0x33333333, 0x44444444]
+        reads     = []
+        transfers = []
+
+        def wb_gen():
+            for addr in addresses:
+                reads.append((yield from dut.bus.read(addr)))
+
+        run_simulation(dut, [
+            wb_gen(),
+            self._record_spi_transfers(
+                dut,
+                transfers,
+                transfer_count = 10,
+                cycles         = 512,
+                read_data      = read_data,
+            ),
+        ])
+
+        self.assertEqual(reads, read_data)
+        self.assertEqual(transfers, [
+            {"data" : Codes.READ_1_1_1.code,   "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : low_last << 2,           "len" : 24, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                       "len" : 32, "width" : 1, "mask" : 0b0000},
+            {"data" : Codes.READ_1_1_1_4B.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : high_first << 2,         "len" : 32, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                       "len" : 32, "width" : 1, "mask" : 0b0000},
+            {"data" : 0,                       "len" : 32, "width" : 1, "mask" : 0b0000},
+            {"data" : Codes.READ_1_1_1.code,   "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                       "len" : 24, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                       "len" : 32, "width" : 1, "mask" : 0b0000},
+        ])
+
+    def test_spi_mmap_single_address_mode_rejects_unsupported_high_bits(self):
+        dut = LiteSPIMMAP(flash=self.SingleAddressDummyChip(Codes.READ_1_1_1, []))
+
+        high_result = {}
+        low_read    = []
+        transfers   = []
+
+        def wb_gen():
+            yield from self._read_with_timeout(dut, 0x400000, high_result)
+            low_read.append((yield from dut.bus.read(0x10)))
+
+        run_simulation(dut, [
+            wb_gen(),
+            self._record_spi_transfers(dut, transfers, transfer_count=3, read_data=0x55667788),
+        ])
+
+        self.assertEqual(high_result, {"ack" : 0, "err" : 1})
+        self.assertEqual(low_read, [0x55667788])
+        self.assertEqual(transfers, [
+            {"data" : Codes.READ_1_1_1.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : 0x10 << 2,             "len" : 24, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                     "len" : 32, "width" : 1, "mask" : 0b0000},
+        ])
+
+    def test_spi_mmap_cancelled_request_before_accept_then_low_read(self):
+        dut = LiteSPIMMAP(flash=self.DualAddressDummyChip(Codes.READ_1_1_1, []))
+
+        transfers = []
+        result    = {}
+
+        def wb_gen():
+            # Start a read while the PHY cannot accept it.
+            yield dut.bus.adr.eq(0x3fffff)
+            yield dut.bus.we.eq(0)
+            yield dut.bus.cyc.eq(1)
+            yield dut.bus.stb.eq(1)
+            for _ in range(4):
+                yield
+            yield dut.bus.cyc.eq(0)
+            yield dut.bus.stb.eq(0)
+
+            # Wait for the controller to drop the cancelled command.
+            for _ in range(16):
+                if not (yield dut.source.valid):
+                    break
+                yield
+            yield
+
+            result["read"] = (yield from dut.bus.read(0x10))
+
+        def phy_gen():
+            yield dut.sink.valid.eq(0)
+            yield dut.source.ready.eq(0)
+            for _ in range(12):
+                yield
+            yield dut.source.ready.eq(1)
+
+            while True:
+                if (yield dut.source.valid):
+                    transfer = {
+                        "data"  : (yield dut.source.data),
+                        "len"   : (yield dut.source.len),
+                        "width" : (yield dut.source.width),
+                        "mask"  : (yield dut.source.mask),
+                    }
+                    transfers.append(transfer)
+                    yield
+                    if transfer["len"] == 32 and transfer["mask"] == 0:
+                        yield dut.sink.data.eq(0x99aabbcc)
+                    yield dut.sink.valid.eq(1)
+                    yield
+                    yield dut.sink.valid.eq(0)
+                    if len(transfers) == 3:
+                        break
+                else:
+                    yield
+
+            yield dut.sink.valid.eq(0)
+
+        run_simulation(dut, [wb_gen(), phy_gen()])
+
+        self.assertEqual(result, {"read" : 0x99aabbcc})
+        self.assertEqual(transfers, [
+            {"data" : Codes.READ_1_1_1.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : 0x10 << 2,             "len" : 24, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                     "len" : 32, "width" : 1, "mask" : 0b0000},
+        ])
+
+    def test_spi_mmap_cancelled_request_after_accept_drains_reply(self):
+        dut = LiteSPIMMAP(flash=self.DualAddressDummyChip(Codes.READ_1_1_1, []))
+
+        transfers = []
+        result    = {}
+        cancelled_ack = []
+
+        def wb_gen():
+            yield dut.bus.adr.eq(0x3fffff)
+            yield dut.bus.we.eq(0)
+            yield dut.bus.cyc.eq(1)
+            yield dut.bus.stb.eq(1)
+            for _ in range(3):
+                cancelled_ack.append((yield dut.bus.ack))
+                yield
+            yield dut.bus.cyc.eq(0)
+            yield dut.bus.stb.eq(0)
+            for _ in range(8):
+                yield
+
+            result["read"] = (yield from dut.bus.read(0x10))
+
+        def phy_gen():
+            yield dut.sink.valid.eq(0)
+            yield dut.source.ready.eq(1)
+
+            while not (yield dut.source.valid):
+                yield
+            transfers.append({
+                "data"  : (yield dut.source.data),
+                "len"   : (yield dut.source.len),
+                "width" : (yield dut.source.width),
+                "mask"  : (yield dut.source.mask),
+            })
+            yield
+
+            while (yield dut.bus.cyc):
+                yield
+            for _ in range(2):
+                yield
+
+            yield dut.sink.data.eq(0xdeadbeef)
+            yield dut.sink.valid.eq(1)
+            yield
+            yield dut.sink.valid.eq(0)
+
+            while True:
+                if (yield dut.source.valid):
+                    transfer = {
+                        "data"  : (yield dut.source.data),
+                        "len"   : (yield dut.source.len),
+                        "width" : (yield dut.source.width),
+                        "mask"  : (yield dut.source.mask),
+                    }
+                    transfers.append(transfer)
+                    yield
+                    if transfer["len"] == 32 and transfer["mask"] == 0:
+                        yield dut.sink.data.eq(0x99aabbcc)
+                    yield dut.sink.valid.eq(1)
+                    yield
+                    yield dut.sink.valid.eq(0)
+                    if len(transfers) == 4:
+                        break
+                else:
+                    yield
+
+        run_simulation(dut, [wb_gen(), phy_gen()])
+
+        self.assertEqual(cancelled_ack, [0, 0, 0])
+        self.assertEqual(result, {"read" : 0x99aabbcc})
+        self.assertEqual(transfers, [
+            {"data" : Codes.READ_1_1_1.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : Codes.READ_1_1_1.code, "len" : 8,  "width" : 1, "mask" : 0b0001},
+            {"data" : 0x10 << 2,             "len" : 24, "width" : 1, "mask" : 0b0001},
+            {"data" : 0,                     "len" : 32, "width" : 1, "mask" : 0b0000},
         ])
 
     def test_spi_mmap_big_endian_write_matches_read_byte_order(self):

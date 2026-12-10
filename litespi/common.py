@@ -4,6 +4,8 @@
 # Copyright (c) 2020 Antmicro <www.antmicro.com>
 # SPDX-License-Identifier: BSD-2-Clause
 
+from collections import namedtuple
+
 from migen import *
 from migen.genlib.cdc import MultiReg
 
@@ -35,6 +37,87 @@ MMAP_DEFAULT_TIMEOUT = 256
 
 
 # Helpers ------------------------------------------------------------------------------------------
+
+SpiReadMode = namedtuple("SpiReadMode", "opcode cmd_width addr_width data_width addr_bits")
+
+def _spi_read_opcode_name(opcode):
+    from litespi.opcodes import SpiNorFlashOpCodes
+    return SpiNorFlashOpCodes.name_from_value(SpiNorFlashOpCodes, opcode)
+
+def spi_read_mode(opcode):
+    """Return the phase widths and address length of a read opcode."""
+    from litespi.opcodes import SpiNorFlashOpCodes
+
+    name = _spi_read_opcode_name(opcode)
+    cfg  = SpiNorFlashOpCodes()
+    cfg.name = name
+    return SpiReadMode(
+        opcode     = opcode,
+        cmd_width  = int(cfg.cmd_width),
+        addr_width = int(cfg.addr_width),
+        data_width = int(cfg.data_width),
+        addr_bits  = 32 if name.endswith("_4B") else 24,
+    )
+
+def _spi_read_mode_base(name):
+    return name[:-3] if name.endswith("_4B") else name
+
+def spi_find_alternate_read_mode(primary_mode, candidates):
+    """Find the explicit 24/32-bit counterpart of a read opcode.
+
+    The counterpart must use the same command, address and data line widths. Only the address
+    length differs, so the MMAP can select it per request without changing the other phases.
+    """
+    primary_name = _spi_read_opcode_name(primary_mode.opcode)
+    primary_base = _spi_read_mode_base(primary_name)
+    for candidate in candidates:
+        if getattr(candidate, "code", None) == primary_mode.opcode.code:
+            continue
+        mode = spi_read_mode(candidate)
+        name = _spi_read_opcode_name(candidate)
+        if _spi_read_mode_base(name) != primary_base:
+            continue
+        if mode.addr_bits == primary_mode.addr_bits:
+            continue
+        if (mode.cmd_width, mode.addr_width, mode.data_width) != \
+           (primary_mode.cmd_width, primary_mode.addr_width, primary_mode.data_width):
+            continue
+        return mode
+    return None
+
+def spi_read_opcode_pair(flash, alternate_opcode=None):
+    """Return the primary read mode and, when explicitly available, its address-length
+    counterpart. A single-mode module returns ``None`` as the second mode."""
+    primary = spi_read_mode(flash.read_opcode)
+
+    explicit = alternate_opcode
+    if explicit is None:
+        for name in ["alternate_read_opcode", "read_opcode_4b"]:
+            explicit = getattr(flash, name, None)
+            if explicit is not None:
+                break
+
+    if explicit is not None:
+        alternate = spi_read_mode(explicit)
+        if alternate.addr_bits == primary.addr_bits:
+            return primary, None
+        if (alternate.cmd_width, alternate.addr_width, alternate.data_width) != \
+           (primary.cmd_width, primary.addr_width, primary.data_width):
+            raise ValueError("Alternate read opcode phases must match the primary read opcode")
+        if _spi_read_mode_base(_spi_read_opcode_name(alternate.opcode)) != \
+           _spi_read_mode_base(_spi_read_opcode_name(primary.opcode)):
+            raise ValueError("Alternate read opcode must be the 24/32-bit counterpart of the primary")
+        return primary, alternate
+
+    candidates = []
+    read_cmds = getattr(flash, "read_cmds", None)
+    supported = getattr(flash, "supported_opcodes", None)
+    if read_cmds:
+        candidates.extend(read_cmds)
+    if supported:
+        candidates.extend(supported)
+    alternate = spi_find_alternate_read_mode(primary, candidates)
+    return primary, alternate
 
 class ResyncReg(Module):
     def __init__(self, src, dst, clock_domain):

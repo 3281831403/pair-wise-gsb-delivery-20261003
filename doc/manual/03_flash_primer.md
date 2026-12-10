@@ -160,7 +160,12 @@ as the figure below shows, and offer one or more of three ways to send it:
 the fourth byte, A31-A24, to reach the second half, above `0x1000000`.](flash_4byte.svg)
 
 In LiteSPI, a read opcode whose name ends with `_4B`, such as `READ_1_1_4_4B`, makes the MMAP send
-4-byte addresses. Nothing in the core enters 4-byte mode or writes the extended address register.
+4-byte addresses. When the module explicitly lists both the 3-byte and 4-byte forms of its read
+command, such as `READ_1_1_1` and `READ_1_1_1_4B`, the MMAP selects between them per request: the
+first 16 MiB use the 3-byte form, above 16 MiB the 4-byte form. A module that lists only one form
+keeps using it for every access, and an access whose high address bits the selected form cannot
+carry ends with a bus error instead of a wrapped read. Nothing in the core enters 4-byte mode or
+writes the extended address register.
 The BIOS erases with the erase command of the module, a 4-byte opcode on the modules above 16 MiB
 that list one. It programs with the 4-byte Page Program (`0x12`) when the module is above 16 MiB
 and lists `PP_1_1_1_4B`, and with 3-byte addresses otherwise. With a 3-byte command, it refuses a
