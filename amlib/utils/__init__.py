@@ -16,6 +16,7 @@ from .nrziencoder     import NRZIEncoder
 from .shiftregister   import InputShiftRegister, OutputShiftRegister
 from .timer           import Timer
 from .fifo            import TransactionalizedFIFO
+from .timedrecorder   import PeriodicBoundaryRecorder, TimedEventRecorder, BoundaryReportRecorder
 
 __all__ = [
     'rising_edge_detected', 'falling_edge_detected', 'any_edge_detected',
@@ -25,7 +26,10 @@ __all__ = [
     'DividingCounter', 'SimpleClockDivider',
     'NRZIEncoder', 'InputShiftRegister', 'OutputShiftRegister',
     'Timer',
-    'TransactionalizedFIFO'
+    'TransactionalizedFIFO',
+    'PeriodicBoundaryRecorder',
+    'TimedEventRecorder',
+    'BoundaryReportRecorder',
 ]
 
 def _single_edge_detector(m, signal, *, domain, edge='rising'):

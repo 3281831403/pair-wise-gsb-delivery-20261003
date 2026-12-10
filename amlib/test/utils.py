@@ -43,6 +43,10 @@ def sync_test_case(process_function, *, domain="sync"):
 class GatewareTestCase(unittest.TestCase):
     domain = 'sync'
 
+    # Python 3.12 removed the long-deprecated camel-case assertion aliases.
+    assertEquals = unittest.TestCase.assertEqual
+    assertNotEquals = unittest.TestCase.assertNotEqual
+
     # Convenience property: if set, instantiate_dut will automatically create
     # the relevant fragment with FRAGMENT_ARGUMENTS.
     FRAGMENT_UNDER_TEST = None

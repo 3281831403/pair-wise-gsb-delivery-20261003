@@ -35,5 +35,7 @@ python3 -m unittest amlib.utils.cdc.StrobeStretcherTest
 python3 -m unittest amlib.utils.dividingcounter.DividingCounterTest
 python3 -m unittest amlib.utils.edgetopulse.EdgeToPulseTest
 python3 -m unittest amlib.utils.timer.TimerTest
+python3 -m unittest amlib.utils.timedrecorder.PeriodicBoundaryRecorderTest
+python3 -m unittest amlib.utils.timedrecorder.PeriodicBoundaryRecorderCycleTest
 python3 -m unittest amlib.utils.fifo.TransactionalizedFIFOTest
 

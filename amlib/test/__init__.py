@@ -9,7 +9,21 @@ import functools
 
 from amaranth import Elaboratable
 from amaranth.sim import Simulator
-from amaranth.compat import Module as CompatModule, run_simulation as compat_run_simulation
+
+try:
+    from amaranth.compat import Module as CompatModule, run_simulation as compat_run_simulation
+except ModuleNotFoundError:  # Amaranth >= 0.4 removed the legacy compatibility module.
+    from amaranth import Module as CompatModule
+
+    def compat_run_simulation(tb, process, vcd_name=None):
+        sim = Simulator(tb)
+        sim.add_clock(1e-8)
+        sim.add_sync_process(process)
+        if vcd_name is not None:
+            with sim.write_vcd(vcd_name):
+                sim.run()
+        else:
+            sim.run()
 
 from .utils import GatewareTestCase, sync_test_case
 

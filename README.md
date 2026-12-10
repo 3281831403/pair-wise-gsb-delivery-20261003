@@ -64,6 +64,8 @@ This library contains:
   * synchronizer
   * strobe stretcher
   * dividing counter
+  * timer
+  * periodic boundary recorder with fixed-width timestamped records
   * edge to pulse
   * edge detectors
   * linear feedback shift register (LFSR)
