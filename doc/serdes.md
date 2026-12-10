@@ -46,6 +46,29 @@ shows the selected configuration.
 Examples (8b10b, 20-bit): 125MHz refclk with CPLL for 1.25/2.5/5 Gbps, 156.25MHz refclk with QPLL
 for 3.125/6.25/10.3125 Gbps.
 
+### Reference monitoring
+
+`ReferenceClockMonitor` observes one or two reference clocks. The selection is an external input
+(`sel`) when the board muxes several references; each reference keeps its own counter and state, so
+switching the selected reference does not restart the other one.
+
+```python
+monitor = ReferenceClockMonitor(
+    refclks = [refclk0, refclk1],
+    sel     = refclk_sel,
+    lock    = [pll0.lock, pll1.lock],
+    dwell   = 1024, # sys clock cycles per measurement window.
+)
+```
+
+`monitor.observations` is a stream of `(value, source, locked, active, state, initial, sequence)`
+records. The `source` and `locked` fields identify which physical reference produced the value
+and its lock state at that sample. `initial` marks the first confirmed observation after a loss or
+a reference selection change; unconfirmed samples stay in `WAIT`/`LOST` and are never marked as a
+normal first sample. `observations.valid` distinguishes no new observation from a valid zero
+`value`. The selected reference status is also available as `monitor.status` (`monitor.add_csr()`
+exposes it through CSRs). The lock status is synchronized to sys in at most three sys clocks.
+
 ## Transceiver
 
 Xilinx transceivers share the same constructor:
