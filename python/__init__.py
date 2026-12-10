@@ -90,6 +90,29 @@ from .solve import Draw, \
 from .utils import x, y, z, dx, ds, grad, Grad, curl, div, Deviator, PyId, PyTrace, \
     PyDet, PyCross, PyCof, PyInv, PySym, PySkew, OuterProduct, PrivateSpace, Normalize, printonce
 
+from .thin_layer_integration import (
+    ElementRecord,
+    FluxProbe,
+    LayerGeometry,
+    LayerSpec,
+    QuadraturePlan,
+    QuadraturePlanCache,
+    ThinLayer,
+    ThinLayerIntegrator,
+    ThinLayerResult,
+    ThinLayerStudy,
+    ThinLayerQuadrature,
+    LayerFluxIntegrator,
+    build_band_plan,
+    build_partition_plan,
+    integrate_layer,
+    integrate_thin_layer_flux,
+    integrate_thin_layer,
+    integrate_whole_mesh,
+    measure_thin_layer_fluxes,
+    robust_integrate,
+)
+
 from . import solvers
 from . import preconditioners
 from . import timestepping
