@@ -1,0 +1,35 @@
+cycle time input request reqpos | o pos first first_data busy | boundary
+00   10  a5   0      0      | 00 0    1     00       0 | LOCK_FIRST
+01   20  a5   0      0      | 00 0    0     00       0 | 
+02   30  5a   0      0      | a5 0    0     00       0 | 
+03   40  a5   0      0      | a5 0    0     00       0 | 
+04   50  5a   0      0      | 5a 0    0     00       0 | 
+05   60  10   0      0      | a5 0    0     00       0 | 
+06   70  20   0      0      | 5a 0    0     00       0 | 
+07   80  30   0      0      | 10 0    0     00       0 | 
+08   90  40   0      0      | 20 0    0     00       0 | 
+09  100  50   1      3      | 30 0    0     00       1 | 
+10  110  60   1      6      | 40 0    0     00       1 | 
+11  120  70   1      0      | 0a 3    1     0a       1 | LOCK_FIRST
+12  130  80   0      0      | c1 6    1     c1       1 | LOCK_FIRST
+13  140  c3   0      0      | 70 0    1     70       0 | LOCK_FIRST
+14  150  3c   0      0      | 80 0    0     70       0 | 
+15  160  0f   0      0      | c3 0    0     70       0 | 
+16  170  f0   0      0      | 3c 0    0     70       0 | 
+17  180  a5   0      0      | 0f 0    0     70       0 | 
+18  190  5a   0      0      | f0 0    0     70       0 | 
+19  200  a5   0      0      | a5 0    0     70       0 | 
+20  210  5a   0      0      | 5a 0    0     70       0 | 
+21  220  a5   0      0      | a5 0    0     70       0 | 
+22  230  a5   0      0      | 5a 0    0     70       0 | 
+23  240  a5   0      0      | a5 0    0     70       0 | 
+24  250  a5   0      0      | a5 0    0     70       0 | 
+25  260  a5   1      0      | a5 0    0     70       1 | 
+26  270  a5   0      0      | a5 0    0     70       1 | 
+27  280  a5   0      0      | a5 0    1     a5       0 | LOCK_FIRST
+28  290  a5   0      0      | a5 0    0     a5       0 | 
+29  300  a5   0      0      | a5 0    0     a5       0 | 
+30  310  a5   0      0      | a5 0    0     a5       0 | 
+31  320  a5   0      0      | a5 0    0     a5       0 | 
+
+Key lock boundaries: cycle=11 t=120 pos=3 data=0x0a first_data=0x0a, cycle=12 t=130 pos=6 data=0xc1 first_data=0xc1, cycle=13 t=140 pos=0 data=0x70 first_data=0x70, cycle=27 t=280 pos=0 data=0xa5 first_data=0xa5
