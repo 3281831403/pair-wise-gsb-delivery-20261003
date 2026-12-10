@@ -93,6 +93,7 @@ from .utils import x, y, z, dx, ds, grad, Grad, curl, div, Deviator, PyId, PyTra
 from . import solvers
 from . import preconditioners
 from . import timestepping
+from .reaction import CalcReaction, ReactionResult
 from .solve_implementation import Solve
 
 try:
