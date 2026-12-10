@@ -43,10 +43,10 @@ class WriteBuffer(wiring.Component):
 
         storage = Array([Signal(self.request_layout, name=f"storage[{i}]") for i in range(self.depth)])
 
+        # A bit per storage entry that tells whether the FE address is
+        # currently buffered in that entry. Only valid entries are considered.
         addr_match_vec = Signal(unsigned(self.depth))
         for idx, el in enumerate(storage):
-            # Find out whether the requested address is in the FIFO or not
-            # only look at valid entries of the FIFO!!!
             m.d.comb += addr_match_vec[idx].eq(
                 (el.address == self.fe.address)
                 & (
@@ -58,23 +58,25 @@ class WriteBuffer(wiring.Component):
                     )
                 )
             )
+        addr_match_any = Signal()
+        m.d.comb += addr_match_any.eq(addr_match_vec.any())
         addr_match_idx = Signal(range(self.depth))
         m.d.comb += addr_match_idx.eq(one_hot_encode(m, addr_match_vec))
 
-        # Buffers for data read from FIFO
+        # Data returned by the backend is buffered so that it stays stable if
+        # the FE needs a few cycles to pick it up.
         read_data_buffer = Signal(unsigned(self.mem_signature.data_width))
         read_data_valid_buffer = Signal()
-        # Whether we're awaitng the response to a read request from the BE
+        # Whether we're awaiting the response to a read request from the BE.
         outstanding_be_read_response = Signal()
+
         with m.If(self.be.read_data_valid):
             m.d.sync += [
-                # clear outstanding response signal
                 outstanding_be_read_response.eq(0),
-                # put the BE read data into our buffer
                 read_data_buffer.eq(self.be.read_data),
                 read_data_valid_buffer.eq(1),
             ]
-        # Output the BE read data if we're awaiting a response from the BE, else output the buffered data
+
         with m.If(outstanding_be_read_response):
             m.d.comb += [
                 self.fe.read_data.eq(self.be.read_data),
@@ -86,14 +88,51 @@ class WriteBuffer(wiring.Component):
                 self.fe.read_data_valid.eq(read_data_valid_buffer),
             ]
 
+        # Flush handling. The buffer itself must be empty before a flush may
+        # reach the backend. Otherwise data could still be left behind after
+        # the flush completed.
+        flush_active = Signal()
+        flush_requested = Signal()
+        flush_done = Signal()
+        with m.If(self.fe.flush & ~flush_active):
+            m.d.sync += [
+                flush_active.eq(1),
+                flush_requested.eq(0),
+                flush_done.eq(0),
+            ]
+        with m.If(flush_active):
+            with m.If((level == 0) & ~outstanding_be_read_response):
+                with m.If(flush_done | self.be.flush_done):
+                    m.d.sync += [
+                        flush_active.eq(0),
+                        flush_requested.eq(0),
+                        flush_done.eq(1),
+                    ]
+                with m.Elif(~flush_requested):
+                    m.d.comb += self.be.flush.eq(1)
+                    with m.If(self.be.port_ready):
+                        m.d.sync += flush_requested.eq(1)
+        with m.Elif(self.fe.request_valid):
+            # A new data request supersedes an older flush completion.
+            m.d.sync += flush_done.eq(0)
+        m.d.comb += self.fe.flush_done.eq(
+            flush_done
+            | (
+                self.be.flush_done
+                & (level == 0)
+                & ~outstanding_be_read_response
+                & ~flush_active
+            )
+        )
+
         fe_read = self.fe.request_valid & ~self.fe.write_strobe.any()
         fe_write = self.fe.request_valid & self.fe.write_strobe.any()
         fifo_read = Signal()
         fifo_write = Signal()
 
         with m.If(~outstanding_be_read_response | self.be.read_data_valid):
-            # Accept new requests when we're not awaiting a response from the BE
-            with m.If(fe_read & ~addr_match_vec.any()):
+            # Accept new requests when we're not awaiting a response from the BE.
+            with m.If(fe_read & ~addr_match_any & ~flush_active):
                 # Send FE read request directly to BE, the requested address is not in the FIFO
                 m.d.comb += [
                     self.be.address.eq(self.fe.address),
@@ -102,51 +141,14 @@ class WriteBuffer(wiring.Component):
                     self.fe.port_ready.eq(self.be.port_ready),
                 ]
                 with m.If(self.be.port_ready):
-                    m.d.sync += outstanding_be_read_response.eq(1)
-            with m.Else():
-                with m.If(fe_read & addr_match_vec.any() & storage[addr_match_idx].write_strobe.all()):
-                    # Read request can be answered by buffer because the address is in the buffer and
-                    # the write strobe there is all ones
-                    # if the write strobe is not all ones, the read has to wait until that request has left the buffer
-                    m.d.comb += self.fe.port_ready.eq(1)
                     m.d.sync += [
-                        read_data_buffer.eq(storage[addr_match_idx].write_data),
-                        read_data_valid_buffer.eq(1),
+                        outstanding_be_read_response.eq(1),
+                        read_data_valid_buffer.eq(0),
                     ]
-                with m.Elif(self.fe.request_valid):
-                    # Elif we're receiving a request (any kind of write request OR a read request that we have only
-                    # partially buffered), we should clear the response buffer because that one contains false/unwanted
-                    # data and the FE should not think that its request got processed already
-                    m.d.sync += read_data_valid_buffer.eq(0)
-
-                with m.If(fe_write):
-                    with m.If(addr_match_vec.any() & ((~fifo_read) | (read_ptr != addr_match_idx))):
-                        # Write to an address thats already in the buffer and the element in
-                        # the buffer is not currently being sent to the main memory
-                        # Merge the two writes
-                        fifo_req = storage[addr_match_idx]
-                        # Merge write strobe
-                        m.d.sync += fifo_req.write_strobe.eq(fifo_req.write_strobe | self.fe.write_strobe)
-                        # Merge write data
-                        for idx, new_strobe_bit in enumerate(self.fe.write_strobe):
-                            new_byte = self.fe.write_data.word_select(idx, self.byte_size)
-                            data_byte_in_fifo = fifo_req.write_data.word_select(idx, self.byte_size)
-                            with m.If(new_strobe_bit):
-                                m.d.sync += data_byte_in_fifo.eq(new_byte)
-                        # Accept FE request
-                        m.d.comb += self.fe.port_ready.eq(1)
-                    with m.Elif((level != self.depth) | fifo_read):
-                        # Write to an address that is not already in the buffer and the buffer is not
-                        # yet full -> Put write into buffer
-                        m.d.comb += [self.fe.port_ready.eq(1), fifo_write.eq(1)]
-                        m.d.sync += [
-                            storage[write_ptr].address.eq(self.fe.address),
-                            storage[write_ptr].write_data.eq(self.fe.write_data),
-                            storage[write_ptr].write_strobe.eq(self.fe.write_strobe),
-                        ]
-
+            with m.Else():
                 with m.If(level > 0):
-                    # Send buffered request to BE
+                    # Send buffered request to BE. This request may only be
+                    # removed from the buffer when the BE actually accepts it.
                     req = storage[read_ptr]
                     m.d.comb += [
                         self.be.address.eq(req.address),
@@ -156,13 +158,74 @@ class WriteBuffer(wiring.Component):
                         fifo_read.eq(self.be.port_ready),
                     ]
 
-            # Update pointers
+                with m.If(
+                    fe_read
+                    & addr_match_any
+                    & storage[addr_match_idx].write_strobe.all()
+                    & ~flush_active
+                ):
+                    # The read can be answered by the buffer because the
+                    # addressed buffered write covers the complete word.
+                    # Partial writes have to leave the buffer first.
+                    m.d.comb += self.fe.port_ready.eq(1)
+                    m.d.sync += [
+                        read_data_buffer.eq(storage[addr_match_idx].write_data),
+                        read_data_valid_buffer.eq(1),
+                    ]
+                with m.Elif(self.fe.request_valid & ~flush_active):
+                    # Any new request invalidates the previously buffered
+                    # read response. The FE has acknowledged that response by
+                    # issuing a new request.
+                    m.d.sync += read_data_valid_buffer.eq(0)
+
+                    with m.If(fe_write):
+                        # A matching entry that is currently being presented
+                        # to the BE must not be modified. Doing so would
+                        # change the request while the BE has not accepted it
+                        # yet. If the head is accepted in this cycle, the new
+                        # write can instead use the freed slot.
+                        head_is_matching = addr_match_any & (addr_match_idx == read_ptr)
+                        with m.If(addr_match_any & (~head_is_matching | fifo_read)):
+                            # Merge into an entry that is not visible on the
+                            # BE interface (or into a head that is accepted
+                            # this cycle but must not be modified). If the
+                            # matching entry is the accepted head, insert a
+                            # fresh entry instead.
+                            with m.If(~head_is_matching):
+                                fifo_req = storage[addr_match_idx]
+                                m.d.sync += fifo_req.write_strobe.eq(
+                                    fifo_req.write_strobe | self.fe.write_strobe
+                                )
+                                for idx, new_strobe_bit in enumerate(self.fe.write_strobe):
+                                    new_byte = self.fe.write_data.word_select(idx, self.byte_size)
+                                    data_byte_in_fifo = fifo_req.write_data.word_select(idx, self.byte_size)
+                                    with m.If(new_strobe_bit):
+                                        m.d.sync += data_byte_in_fifo.eq(new_byte)
+                                m.d.comb += self.fe.port_ready.eq(1)
+                            with m.Else():
+                                m.d.comb += [self.fe.port_ready.eq(1), fifo_write.eq(1)]
+                                m.d.sync += [
+                                    storage[write_ptr].address.eq(self.fe.address),
+                                    storage[write_ptr].write_data.eq(self.fe.write_data),
+                                    storage[write_ptr].write_strobe.eq(self.fe.write_strobe),
+                                ]
+                        with m.Elif(~addr_match_any & ((level != self.depth) | fifo_read)):
+                            # Write to an address that is not already in the
+                            # buffer and the buffer is not full (or a slot is
+                            # freed in this cycle).
+                            m.d.comb += [self.fe.port_ready.eq(1), fifo_write.eq(1)]
+                            m.d.sync += [
+                                storage[write_ptr].address.eq(self.fe.address),
+                                storage[write_ptr].write_data.eq(self.fe.write_data),
+                                storage[write_ptr].write_strobe.eq(self.fe.write_strobe),
+                            ]
+
+            # Update pointers based on the actual handshakes.
             with m.If(fifo_write):
                 m.d.sync += write_ptr.eq(_incr(write_ptr, self.depth))
             with m.If(fifo_read):
                 m.d.sync += read_ptr.eq(_incr(read_ptr, self.depth))
 
-            # Update level
             with m.If(fifo_write & ~fifo_read):
                 m.d.sync += level.eq(level + 1)
             with m.If(~fifo_write & fifo_read):
