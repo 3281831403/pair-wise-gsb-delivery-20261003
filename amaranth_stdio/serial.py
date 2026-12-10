@@ -2,6 +2,7 @@ from amaranth import *
 from amaranth.lib import enum, data, wiring
 from amaranth.lib.wiring import In, Out, connect, flipped
 from amaranth.lib.cdc import FFSynchronizer
+from amaranth.lib.fifo import SyncFIFO
 from amaranth.utils import bits_for
 
 
@@ -55,6 +56,8 @@ class AsyncSerialRX(wiring.Component):
             Data bits per frame.
         parity : :class:`Parity`
             Parity mode.
+        depth : int
+            Number of received frames that can be buffered before they are read.
 
         Interface attributes
         --------------------
@@ -63,15 +66,15 @@ class AsyncSerialRX(wiring.Component):
         data : Signal, out
             Read data. Valid only when ``rdy`` is asserted.
         err.overflow : Signal, out
-            Error flag. A new frame has been received, but the previous one was not acknowledged.
+            Error flag. A new frame has been received, but all result slots were occupied.
         err.frame : Signal, out
             Error flag. The received bits do not fit in a frame.
         err.parity : Signal, out
             Error flag. The parity check has failed.
         rdy : Signal, out
-            Read strobe.
+            Read valid. Asserted while a received frame is available to read.
         ack : Signal, in
-            Read acknowledge. Must be held asserted while data can be read out of the receiver.
+            Read acknowledge. Consumes the frame currently presented on the read interface.
         i : Signal, in
             Serial input.
 
@@ -79,13 +82,14 @@ class AsyncSerialRX(wiring.Component):
         ------
         See :meth:`AsyncSerialRX.Signature.check_parameters`.
         """
-        def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none"):
+        def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", depth=2):
             self.check_parameters(divisor=divisor, divisor_bits=divisor_bits, data_bits=data_bits,
-                                  parity=parity)
+                                  parity=parity, depth=depth)
             self._divisor      = divisor
             self._divisor_bits = divisor_bits if divisor_bits is not None else bits_for(divisor)
             self._data_bits    = data_bits
             self._parity       = Parity(parity)
+            self._depth        = depth
 
             super().__init__({
                 "divisor": In(unsigned(self._divisor_bits), init=self._divisor),
@@ -97,7 +101,8 @@ class AsyncSerialRX(wiring.Component):
             })
 
         @classmethod
-        def check_parameters(cls, *, divisor, divisor_bits=None, data_bits=8, parity="none"):
+        def check_parameters(cls, *, divisor, divisor_bits=None, data_bits=8, parity="none",
+                             depth=2):
             """Validate signature parameters.
 
             Raises
@@ -111,12 +116,17 @@ class AsyncSerialRX(wiring.Component):
                 If ``data_bits`` is not an integer greater than or equal to 0.
             :exc:`ValueError`
                 If ``parity`` is not a :class:`Parity` member.
+            :exc:`TypeError`
+                If ``depth`` is not an integer greater than or equal to 1.
             """
             # The clock divisor must be >= 5 to keep the receiver FSM synchronized with its input
             # during a DONE->IDLE->BUSY transition.
             AsyncSerial.Signature._check_divisor(divisor, divisor_bits, min_divisor=5)
             if not isinstance(data_bits, int) or data_bits < 0:
                 raise TypeError(f"Data bits must be a non-negative integer, not {data_bits!r}")
+            if not isinstance(depth, int) or depth < 1:
+                raise TypeError(f"Depth must be an integer greater than or equal to 1, "
+                                f"not {depth!r}")
             # Raise a ValueError if parity is invalid.
             Parity(parity)
 
@@ -136,17 +146,22 @@ class AsyncSerialRX(wiring.Component):
         def parity(self):
             return self._parity
 
+        @property
+        def depth(self):
+            return self._depth
+
         def __eq__(self, other):
             """Compare signatures.
 
             Two signatures are equal if they have the same divisor value, divisor bits,
-            data bits, and parity.
+            data bits, parity, and depth.
             """
             return (isinstance(other, AsyncSerialRX.Signature) and
                     self.divisor == other.divisor and
                     self.divisor_bits == other.divisor_bits and
                     self.data_bits == other.data_bits and
-                    self.parity == other.parity)
+                    self.parity == other.parity and
+                    self.depth == other.depth)
 
         def __repr__(self):
             return f"AsyncSerialRX.Signature({self.members!r})"
@@ -163,6 +178,8 @@ class AsyncSerialRX(wiring.Component):
         Data bits per frame.
     parity : :class:`Parity`
         Parity mode.
+    depth : int
+        Number of received frames that can be buffered before they are read.
     pins : :class:`amaranth.lib.io.Pin`
         UART pins. Optional. See :class:`amaranth_boards.resources.UARTResource` for layout.
         If provided, the ``i`` port of the receiver is internally connected to ``pins.rx.i``.
@@ -171,9 +188,10 @@ class AsyncSerialRX(wiring.Component):
     ------
     See :meth:`AsyncSerialRX.Signature.check_parameters`.
     """
-    def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", pins=None):
+    def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", depth=2,
+                 pins=None):
         super().__init__(self.Signature(divisor=divisor, divisor_bits=divisor_bits,
-                                        data_bits=data_bits, parity=parity))
+                                        data_bits=data_bits, parity=parity, depth=depth))
         self._pins = pins
 
     def elaborate(self, platform):
@@ -182,6 +200,18 @@ class AsyncSerialRX(wiring.Component):
         timer = Signal.like(self.divisor)
         shreg = Signal(_FrameLayout(len(self.data), self.signature.parity))
         bitno = Signal(range(len(shreg.as_value())))
+        out_valid = Signal()
+        out_data = Signal(len(self.data))
+        out_frame = Signal()
+        out_parity = Signal()
+        overflow = Signal()
+        drop = Signal()
+
+        if self.signature.depth > 1:
+            fifo = SyncFIFO(width=len(self.data) + 2, depth=self.signature.depth - 1)
+            held_valid = Signal()
+            held_payload = Signal(len(self.data) + 2)
+            m.submodules.fifo = fifo
 
         if self._pins is not None:
             m.submodules += FFSynchronizer(self._pins.rx.i, self.i, init=1)
@@ -208,18 +238,69 @@ class AsyncSerialRX(wiring.Component):
                         m.next = "DONE"
 
             with m.State("DONE"):
-                with m.If(self.ack):
-                    m.d.sync += [
-                        self.data.eq(shreg.data),
-                        self.err.frame .eq(~((shreg.start == 0) & (shreg.stop == 1))),
-                        self.err.parity.eq(~(shreg.parity ==
-                                             self.signature.parity._compute_bit(shreg.data))),
-                    ]
-                m.d.sync += self.err.overflow.eq(~self.ack)
+                if self.signature.depth == 1:
+                    with m.If(~out_valid | self.ack):
+                        m.d.sync += [
+                            out_data.eq(shreg.data),
+                            out_frame.eq(~((shreg.start == 0) & (shreg.stop == 1))),
+                            out_parity.eq(~(shreg.parity ==
+                                            self.signature.parity._compute_bit(shreg.data))),
+                            out_valid.eq(1),
+                        ]
+                    with m.Else():
+                        m.d.comb += drop.eq(1)
+                else:
+                    m.d.comb += fifo.w_data.eq(
+                        Cat(shreg.data,
+                            ~((shreg.start == 0) & (shreg.stop == 1)),
+                            ~(shreg.parity ==
+                              self.signature.parity._compute_bit(shreg.data))))
+                    with m.If(~held_valid & fifo.w_rdy):
+                        m.d.comb += fifo.w_en.eq(1)
+                    with m.Elif(~held_valid & fifo.r_en):
+                        m.d.sync += [
+                            held_valid.eq(1),
+                            held_payload.eq(fifo.w_data),
+                        ]
+                    with m.Else():
+                        m.d.comb += drop.eq(1)
                 m.next = "IDLE"
 
-        with m.If(self.ack):
-            m.d.sync += self.rdy.eq(fsm.ongoing("DONE"))
+        if self.signature.depth > 1:
+            m.d.comb += fifo.r_en.eq((~out_valid | self.ack) & fifo.r_rdy)
+            with m.If(fifo.r_en):
+                m.d.sync += [
+                    out_data.eq(fifo.r_data[:len(self.data)]),
+                    out_frame.eq(fifo.r_data[len(self.data)]),
+                    out_parity.eq(fifo.r_data[len(self.data) + 1]),
+                    out_valid.eq(1),
+                ]
+            with m.Else():
+                with m.If(out_valid & self.ack):
+                    m.d.sync += out_valid.eq(0)
+            with m.If(held_valid & fifo.w_rdy):
+                m.d.comb += [
+                    fifo.w_en.eq(1),
+                    fifo.w_data.eq(held_payload),
+                ]
+                m.d.sync += held_valid.eq(0)
+        else:
+            with m.If(~(fsm.ongoing("DONE") & (~out_valid | self.ack))):
+                with m.If(out_valid & self.ack):
+                    m.d.sync += out_valid.eq(0)
+
+        with m.If(out_valid & self.ack):
+            m.d.sync += overflow.eq(0)
+        with m.If(drop):
+            m.d.sync += overflow.eq(1)
+
+        m.d.comb += [
+            self.data.eq(out_data),
+            self.err.frame.eq(out_frame),
+            self.err.parity.eq(out_parity),
+            self.err.overflow.eq(overflow),
+            self.rdy.eq(out_valid),
+        ]
 
         return m
 
@@ -417,9 +498,9 @@ class AsyncSerial(wiring.Component):
         ------
         See :meth:`AsyncSerial.Signature.check_parameters`.
         """
-        def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none"):
+        def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", depth=2):
             rx_sig = AsyncSerialRX.Signature(divisor=divisor, divisor_bits=divisor_bits,
-                                             data_bits=data_bits, parity=parity)
+                                             data_bits=data_bits, parity=parity, depth=depth)
             tx_sig = AsyncSerialTX.Signature(divisor=divisor, divisor_bits=divisor_bits,
                                              data_bits=data_bits, parity=parity)
 
@@ -445,7 +526,8 @@ class AsyncSerial(wiring.Component):
                                     f"{min_divisor_bits}, not {divisor_bits!r}")
 
         @classmethod
-        def check_parameters(cls, *, divisor, divisor_bits=None, data_bits=8, parity="none"):
+        def check_parameters(cls, *, divisor, divisor_bits=None, data_bits=8, parity="none",
+                             depth=2):
             """Validate signature parameters.
 
             Raises
@@ -461,7 +543,8 @@ class AsyncSerial(wiring.Component):
                 If ``parity`` is not a :class:`Parity` member.
             """
             AsyncSerialRX.Signature.check_parameters(divisor=divisor, divisor_bits=divisor_bits,
-                                                     data_bits=data_bits, parity=parity)
+                                                     data_bits=data_bits, parity=parity,
+                                                     depth=depth)
             AsyncSerialTX.Signature.check_parameters(divisor=divisor, divisor_bits=divisor_bits,
                                                      data_bits=data_bits, parity=parity)
 
@@ -481,17 +564,22 @@ class AsyncSerial(wiring.Component):
         def parity(self):
             return self.members["rx"].signature.parity
 
+        @property
+        def depth(self):
+            return self.members["rx"].signature.depth
+
         def __eq__(self, other):
             """Compare signatures.
 
             Two signatures are equal if they have the same divisor value, divisor bits,
-            data bits, and parity.
+            data bits, parity, and depth.
             """
             return (isinstance(other, AsyncSerial.Signature) and
                     self.divisor == other.divisor and
                     self.divisor_bits == other.divisor_bits and
                     self.data_bits == other.data_bits and
-                    self.parity == other.parity)
+                    self.parity == other.parity and
+                    self.depth == other.depth)
 
         def __repr__(self):
             return f"AsyncSerial.Signature({self.members!r})"
@@ -508,6 +596,8 @@ class AsyncSerial(wiring.Component):
         Data bits per frame.
     parity : :class:`Parity`
         Parity mode.
+    depth : int
+        Number of received frames that can be buffered before they are read.
     pins : :class:`amaranth.lib.io.Pin`
         UART pins. Optional. See :class:`amaranth_boards.resources.UARTResource` for layout.
         If provided, the ``rx.i`` and ``tx.o`` ports of the transceiver are internally connected
@@ -517,9 +607,10 @@ class AsyncSerial(wiring.Component):
     ------
     See :meth:`AsyncSerial.Signature.check_parameters`.
     """
-    def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", pins=None):
+    def __init__(self, *, divisor, divisor_bits=None, data_bits=8, parity="none", depth=2,
+                 pins=None):
         super().__init__(self.Signature(divisor=divisor, divisor_bits=divisor_bits,
-                                        data_bits=data_bits, parity=parity))
+                                        data_bits=data_bits, parity=parity, depth=depth))
         self._pins = pins
 
     def elaborate(self, platform):
@@ -528,7 +619,8 @@ class AsyncSerial(wiring.Component):
         rx = AsyncSerialRX(divisor=self.signature.divisor,
                            divisor_bits=self.signature.divisor_bits,
                            data_bits=self.signature.data_bits,
-                           parity=self.signature.parity)
+                           parity=self.signature.parity,
+                           depth=self.signature.depth)
         tx = AsyncSerialTX(divisor=self.signature.divisor,
                            divisor_bits=self.signature.divisor_bits,
                            data_bits=self.signature.data_bits,

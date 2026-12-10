@@ -39,6 +39,12 @@ class AsyncSerialRXSignatureTestCase(TestCase):
         self.assertEqual(sig.divisor_bits, 4)
         self.assertEqual(sig.data_bits, 8)
         self.assertEqual(sig.parity, Parity.NONE)
+        self.assertEqual(sig.depth, 2)
+
+    def test_depth(self):
+        sig = AsyncSerialRX.Signature(divisor=10, depth=4)
+        self.assertEqual(sig.depth, 4)
+        self.assertNotEqual(sig, AsyncSerialRX.Signature(divisor=10, depth=3))
 
     def test_eq(self):
         self.assertEqual(AsyncSerialRX.Signature(divisor=10, divisor_bits=8, data_bits=7, parity="even"),
@@ -92,6 +98,14 @@ class AsyncSerialRXSignatureTestCase(TestCase):
         with self.assertRaisesRegex(TypeError,
                 r"Data bits must be a non-negative integer, not -1"):
             AsyncSerialRX.Signature.check_parameters(divisor=10, data_bits=-1)
+
+    def test_wrong_depth(self):
+        with self.assertRaisesRegex(TypeError,
+                r"Depth must be an integer greater than or equal to 1, not 0"):
+            AsyncSerialRX.Signature(divisor=10, depth=0)
+        with self.assertRaisesRegex(TypeError,
+                r"Depth must be an integer greater than or equal to 1, not 0"):
+            AsyncSerialRX.Signature.check_parameters(divisor=10, depth=0)
 
     def test_wrong_parity(self):
         with self.assertRaisesRegex(ValueError, r"'foo' is not a valid Parity"):
@@ -194,10 +208,94 @@ class AsyncSerialRXTestCase(TestCase):
         async def testbench(ctx):
             self.assertFalse(ctx.get(dut.rdy))
             await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 1])
-            await self._rx_period(ctx, dut)
+            await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 1])
+            await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 1])
+            await ctx.tick().until(dut.err.overflow)
+            self.assertTrue(ctx.get(dut.rdy))
+            self.assertTrue(ctx.get(dut.err.overflow))
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_result_states(self):
+        dut = AsyncSerialRX(divisor=5)
+
+        async def testbench(ctx):
+            self.assertFalse(ctx.get(dut.rdy))
+            self.assertEqual(ctx.get(dut.data), 0)
+
+            ctx.set(dut.ack, 0)
+            await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 1])
+            await ctx.tick().until(dut.rdy)
+            self.assertTrue(ctx.get(dut.rdy))
+            self.assertEqual(ctx.get(dut.data), 0)
+            self.assertFalse(ctx.get(dut.err.frame))
+            self.assertFalse(ctx.get(dut.err.parity))
+
+            await ctx.tick().repeat(3)
+            self.assertTrue(ctx.get(dut.rdy))
+            self.assertEqual(ctx.get(dut.data), 0)
+            self.assertFalse(ctx.get(dut.err.frame))
+            self.assertFalse(ctx.get(dut.err.parity))
+
+            ctx.set(dut.ack, 1)
             await ctx.tick()
             self.assertFalse(ctx.get(dut.rdy))
-            self.assertTrue(ctx.get(dut.err.overflow))
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_result_buffer(self):
+        dut = AsyncSerialRX(divisor=5, depth=2)
+
+        async def testbench(ctx):
+            ctx.set(dut.ack, 0)
+
+            await self._rx_bits(ctx, dut, [0, 1,0,1,0,1,0,1,0, 1])
+            await self._rx_bits(ctx, dut, [0, 0,1,0,1,0,1,0,1, 1])
+            await ctx.tick().until(dut.rdy)
+            self.assertEqual(ctx.get(dut.data), 0x55)
+            await ctx.tick()
+            self.assertEqual(ctx.get(dut.data), 0x55)
+
+            ctx.set(dut.ack, 1)
+            await ctx.tick()
+            ctx.set(dut.ack, 0)
+            await ctx.tick().until(dut.rdy)
+            self.assertEqual(ctx.get(dut.data), 0xAA)
+
+        sim = Simulator(dut)
+        sim.add_clock(1e-6)
+        sim.add_testbench(testbench)
+        with sim.write_vcd(vcd_file="test.vcd"):
+            sim.run()
+
+    def test_adjacent_errors(self):
+        dut = AsyncSerialRX(divisor=5, parity="even", depth=2)
+
+        async def testbench(ctx):
+            ctx.set(dut.ack, 0)
+
+            await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 1, 1])
+            await self._rx_bits(ctx, dut, [0, 0,0,0,0,0,0,0,0, 0])
+            await ctx.tick().until(dut.rdy)
+            self.assertFalse(ctx.get(dut.err.frame))
+            self.assertTrue(ctx.get(dut.err.parity))
+            self.assertFalse(ctx.get(dut.err.overflow))
+
+            ctx.set(dut.ack, 1)
+            await ctx.tick()
+            ctx.set(dut.ack, 0)
+            await ctx.tick().until(dut.rdy)
+            self.assertTrue(ctx.get(dut.err.frame))
+            self.assertFalse(ctx.get(dut.err.parity))
+            self.assertFalse(ctx.get(dut.err.overflow))
 
         sim = Simulator(dut)
         sim.add_clock(1e-6)
