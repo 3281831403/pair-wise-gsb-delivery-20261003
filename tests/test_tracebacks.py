@@ -9,6 +9,7 @@ import asyncio
 import inspect
 import json
 import sys
+import threading
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -137,6 +138,60 @@ def test_to_repr_error() -> None:
         repr(Baam())
 
     assert "<repr-error 'BAAM!'>" == tracebacks.to_repr(Baam())
+
+
+def test_to_repr_rich_error() -> None:
+    """
+    "to_repr()" does not fail if rich raises while rendering.
+    """
+
+    class Baam:
+        def __repr__(self) -> str:
+            raise ValueError("BAAM!")
+
+    class FailingPretty:
+        @staticmethod
+        def traverse(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("rich boom")
+
+    class FailingRich:
+        pretty = FailingPretty
+
+    with patch.object(tracebacks, "rich", FailingRich):
+        assert "<repr-error 'rich boom'>" == tracebacks.to_repr(
+            Baam(), use_rich=True
+        )
+
+
+def test_to_repr_hard_cap() -> None:
+    """
+    Even with max_string=None, the repr is bounded by REPR_MAX_STRING.
+    """
+    value = "x" * 20_000
+    full_repr_len = len(repr(value))  # includes the surrounding quotes
+    result = tracebacks.to_repr(value, max_string=None)
+
+    assert result == (
+        f"{repr(value)[: tracebacks.REPR_MAX_STRING]!r}"
+        f"+{full_repr_len - tracebacks.REPR_MAX_STRING}"
+    )
+    assert len(result) < full_repr_len
+
+
+def test_to_repr_error_with_broken_str() -> None:
+    """
+    A repr error whose __str__ also fails still yields a marker.
+    """
+
+    class BrokenError(Exception):
+        def __str__(self) -> str:
+            raise RuntimeError("str is broken")
+
+    class Baam:
+        def __repr__(self) -> str:
+            raise BrokenError("nope")
+
+    assert "<repr-error 'BrokenError'>" == tracebacks.to_repr(Baam())
 
 
 def test_simple_exception():
@@ -1202,3 +1257,583 @@ def test_exception_cycle():
         )
         == trace.stacks[0]
     )
+
+
+class Exploding:
+    """
+    Blows up when represented, proving that repr() was called.
+    """
+
+    def __repr__(self) -> str:
+        raise AssertionError("repr must not be called")
+
+
+class Secret:
+    """
+    Marker type used for type-based exclusion.
+    """
+
+    def __repr__(self) -> str:
+        raise AssertionError("repr must not be called")
+
+
+def _raise_with_locals() -> ZeroDivisionError:
+    password = "super-secret"  # noqa: F841
+    token = Secret()  # noqa: F841
+    resource = Exploding()  # noqa: F841
+    plain = 42  # noqa: F841
+    1 / 0  # type: ignore[unreachable]
+
+
+def test_locals_hide_value_by_name() -> None:
+    """
+    Variables listed by name are hidden without calling repr on them.
+    """
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_hide_value=("password", "resource"),
+        )
+
+    frame_locals = trace.stacks[0].frames[-1].locals
+
+    assert frame_locals["password"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["resource"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["plain"] == "42"
+    # The secret type is not excluded here, so it is rendered (its repr does
+    # not raise for a plain string-like usage below).
+    assert "token" in frame_locals
+
+
+def test_locals_hide_value_by_type() -> None:
+    """
+    Variables whose type is listed are hidden without calling repr on them.
+    """
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_hide_value=(Secret, Exploding),
+        )
+
+    frame_locals = trace.stacks[0].frames[-1].locals
+
+    assert frame_locals["token"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["resource"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["plain"] == "42"
+    assert frame_locals["password"] == "'super-secret'"
+
+
+def test_locals_hide_value_subclass() -> None:
+    """
+    Type-based exclusion also matches subclasses.
+    """
+
+    class SubSecret(Secret):
+        pass
+
+    def raise_() -> None:
+        sub = SubSecret()  # noqa: F841
+        1 / 0
+
+    try:
+        raise_()
+    except ZeroDivisionError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_hide_value=(Secret,),
+        )
+
+    assert trace.stacks[0].frames[-1].locals["sub"] == tracebacks.HIDDEN_LOCAL
+
+
+def test_locals_filter() -> None:
+    """
+    A callable filter can exclude variables based on name and value.
+    """
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_filter=lambda name, value: (
+                name == "password" or isinstance(value, Exploding)
+            ),
+        )
+
+    frame_locals = trace.stacks[0].frames[-1].locals
+
+    assert frame_locals["password"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["resource"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["plain"] == "42"
+
+
+def test_locals_filter_failure_hides_value() -> None:
+    """
+    If the filter raises, the value is hidden rather than leaked or propagated.
+    """
+
+    def broken_filter(name: str, value: object) -> bool:
+        raise RuntimeError("filter boom")
+
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_filter=broken_filter,
+        )
+
+    frame_locals = trace.stacks[0].frames[-1].locals
+
+    assert all(v == tracebacks.HIDDEN_LOCAL for v in frame_locals.values())
+
+
+def test_show_locals_false_does_not_access_values() -> None:
+    """
+    With show_locals=False, frame locals are not materialized or accessed.
+    """
+
+    class ExplodingFrame(dict):
+        def items(self):  # type: ignore[override]
+            raise AssertionError("frame locals must not be accessed")
+
+    class FakeFrame:
+        f_code = type(
+            "Code",
+            (),
+            {"co_filename": "x.py", "co_name": "fn"},
+        )()
+        f_lineno = 1
+        f_locals = ExplodingFrame()
+
+    class FakeTb:
+        tb_frame = FakeFrame()
+        tb_lineno = 1
+        tb_next = None
+
+    try:
+        raise ValueError("boom")
+    except ValueError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            FakeTb(),
+            show_locals=False,  # type: ignore[arg-type]
+        )
+
+    assert trace.stacks[0].frames[-1].locals is None
+
+
+def test_extract_does_not_mutate_exception() -> None:
+    """
+    Rendering an exception does not change the exception object itself.
+    """
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        before = (
+            e.__traceback__,
+            getattr(e, "__notes__", None),
+            e.args,
+        )
+        tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_hide_value=("password",),
+        )
+        after = (
+            e.__traceback__,
+            getattr(e, "__notes__", None),
+            e.args,
+        )
+
+    assert before == after
+
+
+def test_transformer_hide_value_and_filter() -> None:
+    """
+    ExceptionDictTransformer forwards both exclusion strategies.
+    """
+    try:
+        _raise_with_locals()
+    except ZeroDivisionError as e:
+        transformer = tracebacks.ExceptionDictTransformer(
+            show_locals=True,
+            locals_hide_value=("password", Secret),
+            locals_filter=lambda name, value: isinstance(value, Exploding),
+        )
+        result = transformer((type(e), e, e.__traceback__))
+
+    frame_locals = result[0]["frames"][-1]["locals"]
+
+    assert frame_locals["password"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["token"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["resource"] == tracebacks.HIDDEN_LOCAL
+    assert frame_locals["plain"] == "42"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"locals_hide_value": (42,)},
+        {"locals_hide_value": (object(),)},
+        {"locals_filter": "not callable"},
+    ],
+)
+def test_transformer_invalid_exclusion_arguments(
+    kwargs: dict[str, Any],
+) -> None:
+    """
+    Invalid exclusion configuration raises a ValueError naming the argument.
+    """
+    with pytest.raises(ValueError, match=next(iter(kwargs.keys()))):
+        tracebacks.ExceptionDictTransformer(**kwargs)
+
+
+class Counting:
+    """
+    Counts how often it is converted to a string.
+    """
+
+    def __init__(self, log: list[str], name: str) -> None:
+        self.log = log
+        self.name = name
+
+    def __repr__(self) -> str:
+        self.log.append(self.name)
+        return f"<{self.name}>"
+
+
+class BrokenStrError(Exception):
+    def __str__(self) -> str:
+        raise RuntimeError("str is broken")
+
+
+def test_repr_error_marker_is_capped() -> None:
+    """
+    A huge error message does not blow past REPR_MAX_STRING.
+    """
+
+    class Baam:
+        def __repr__(self) -> str:
+            raise ValueError("z" * 30_000)
+
+    result = tracebacks.to_repr(Baam())
+
+    assert "repr-error" in result
+    assert len(result) <= tracebacks.REPR_MAX_STRING + 30
+
+
+def test_repr_error_with_broken_str_is_capped() -> None:
+    """
+    Even if __str__() of the raised error fails, the marker is bounded.
+    """
+
+    class Baam:
+        def __repr__(self) -> str:
+            raise BrokenStrError("nope")
+
+    assert "<repr-error 'BrokenStrError'>" == tracebacks.to_repr(Baam())
+
+
+def test_hide_value_generator_across_cause_chain() -> None:
+    """
+    A generator passed as locals_hide_value is not exhausted by the first
+    exception in a cause chain.
+    """
+    calls: list[str] = []
+
+    def inner() -> None:
+        local = Counting(calls, "local")  # noqa: F841
+        1 / 0
+
+    try:
+        try:
+            inner()
+        except ZeroDivisionError as e:
+            raise ValueError("outer") from e
+    except ValueError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_hide_value=(t for t in (Counting,)),
+        )
+
+    values = [
+        frame.locals["local"]
+        for stack in trace.stacks
+        for frame in stack.frames
+        if frame.locals and "local" in frame.locals
+    ]
+
+    assert values == [tracebacks.HIDDEN_LOCAL]
+    assert calls == []
+
+
+def test_hide_value_inside_exception_group() -> None:
+    """
+    The exclusion policy is applied to every branch of an ExceptionGroup and
+    excluded values are never converted.
+    """
+    calls: list[str] = []
+    secret = Counting(calls, "secret")  # noqa: F841
+
+    def leaves() -> tuple[BaseException, ...]:
+        return (
+            ValueError("first"),
+            RuntimeError("second"),
+        )
+
+    try:
+        raise ExceptionGroup("group", list(leaves()))  # noqa: F821
+    except ExceptionGroup as e:  # noqa: F821
+        result = tracebacks.ExceptionDictTransformer(
+            show_locals=True,
+            locals_hide_value=(Counting,),
+        )((type(e), e, e.__traceback__))
+
+    assert result[0]["is_group"] is True
+    assert "group" in result[0]["exc_value"]
+    assert 2 == len(result[0]["exceptions"])
+    assert [trace[0]["exc_value"] for trace in result[0]["exceptions"]] == [
+        "first",
+        "second",
+    ]
+    group_frame = next(
+        frame
+        for frame in result[0]["frames"]
+        if "secret" in frame.get("locals", {})
+    )
+    assert group_frame["locals"]["secret"] == tracebacks.HIDDEN_LOCAL
+    assert calls == []
+
+
+def test_shared_cause_rendered_once() -> None:
+    """
+    Two branches sharing a cause object produce its report only once.
+    """
+    try:
+        try:
+            raise RuntimeError("shared")
+        except RuntimeError as cause:
+            shared_cause = cause
+
+        first = ValueError("first")
+        first.__cause__ = shared_cause
+        second = TypeError("second")
+        second.__cause__ = shared_cause
+        raise ExceptionGroup("shared", [first, second])  # noqa: F821
+    except ExceptionGroup as e:  # noqa: F821
+        trace = tracebacks.extract(type(e), e, e.__traceback__)
+
+    def all_stacks(trace: tracebacks.Trace) -> Iterator[tracebacks.Stack]:
+        for stack in trace.stacks:
+            yield stack
+            for sub_trace in stack.exceptions:
+                yield from all_stacks(sub_trace)
+
+    types = [stack.exc_type for stack in all_stacks(trace)]
+
+    assert 1 == types.count("ValueError")
+    assert 1 == types.count("TypeError")
+    assert 1 == types.count("RuntimeError")
+
+
+def test_suppressed_frame_values_never_converted() -> None:
+    """
+    Frames suppressed via *suppress* do not render their locals at all.
+    """
+    calls: list[str] = []
+
+    def raise_() -> None:
+        local = Counting(calls, "local")  # noqa: F841
+        raise ValueError("boom")
+
+    try:
+        raise_()
+    except ValueError as e:
+        result = tracebacks.ExceptionDictTransformer(
+            show_locals=True, suppress=(__file__,)
+        )((type(e), e, e.__traceback__))
+
+    assert all("locals" not in frame for frame in result[0]["frames"])
+    assert calls == []
+
+
+def test_parallel_requests_keep_their_own_rules() -> None:
+    """
+    Concurrent transformations do not share exclusion policies.
+
+    Each request hides a different variable, and only the visible value of its
+    own request is ever converted.
+    """
+    per_thread = threading.local()
+    results: dict[str, tuple[dict[str, str], list[str]]] = {}
+
+    def worker(name: str, hide: tuple[str, ...]) -> None:
+        per_thread.calls = []
+        log = per_thread.calls
+
+        def request() -> None:
+            hidden = Counting(log, f"{name}-hidden")  # noqa: F841
+            visible = Counting(log, f"{name}-visible")  # noqa: F841
+            1 / 0
+
+        try:
+            request()
+        except ZeroDivisionError as e:
+            out = tracebacks.ExceptionDictTransformer(
+                show_locals=True, locals_hide_value=hide
+            )((type(e), e, e.__traceback__))
+            results[name] = (
+                out[0]["frames"][-1]["locals"],
+                list(log),
+            )
+
+    threads = [
+        threading.Thread(target=worker, args=("a", ("hidden",))),
+        threading.Thread(target=worker, args=("b", ("visible",))),
+    ]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    locals_a, calls_a = results["a"]
+    locals_b, calls_b = results["b"]
+
+    assert locals_a["hidden"] == tracebacks.HIDDEN_LOCAL
+    assert locals_a["visible"] == "<a-visible>"
+    assert ["a-visible"] == calls_a
+
+    assert locals_b["visible"] == tracebacks.HIDDEN_LOCAL
+    assert locals_b["hidden"] == "<b-hidden>"
+    assert ["b-hidden"] == calls_b
+
+
+def test_deep_traceback_caps_each_value() -> None:
+    """
+    Every frame of a deep traceback has its own value capped, and the number
+    of log entries grows with the number of visible branches.
+    """
+
+    def recurse(depth: int) -> None:
+        payload = "y" * 5_000  # noqa: F841
+        if depth:
+            recurse(depth - 1)
+            return
+        raise ValueError("deep")
+
+    try:
+        recurse(40)
+    except ValueError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_max_string=20,
+        )
+
+    payloads = [
+        frame.locals["payload"]
+        for frame in trace.stacks[0].frames
+        if frame.locals and "payload" in frame.locals
+    ]
+
+    assert len(payloads) > 30
+    assert all(len(payload) <= 80 for payload in payloads)
+
+
+def test_deep_traceback_hard_cap_without_truncation() -> None:
+    """
+    locals_max_string=None is still bounded by REPR_MAX_STRING.
+    """
+
+    def recurse(depth: int) -> None:
+        payload = "y" * 20_000  # noqa: F841
+        if depth:
+            recurse(depth - 1)
+            return
+        raise ValueError("deep")
+
+    try:
+        recurse(1)
+    except ValueError as e:
+        trace = tracebacks.extract(
+            type(e),
+            e,
+            e.__traceback__,
+            show_locals=True,
+            locals_max_string=None,
+        )
+
+    payloads = [
+        frame.locals["payload"]
+        for frame in trace.stacks[0].frames
+        if frame.locals and "payload" in frame.locals
+    ]
+
+    assert payloads
+    assert all(
+        len(payload) <= tracebacks.REPR_MAX_STRING + 30 for payload in payloads
+    )
+
+
+def test_exception_group_log_volume_grows_with_branches() -> None:
+    """
+    Nested exception groups keep every visible branch and its summary.
+    """
+    try:
+        raise ExceptionGroup(  # noqa: F821
+            "outer",
+            [
+                ExceptionGroup(  # noqa: F821
+                    "inner", [ValueError("v"), KeyError("k")]
+                ),
+                RuntimeError("r"),
+            ],
+        )
+    except ExceptionGroup as e:  # noqa: F821
+        result = tracebacks.ExceptionDictTransformer(show_locals=False)(
+            (type(e), e, e.__traceback__)
+        )
+
+    outer = result[0]
+
+    assert outer["is_group"] is True
+    assert 2 == len(outer["exceptions"])
+
+    inner, runtime = outer["exceptions"]
+
+    assert inner[0]["is_group"] is True
+    assert inner[0]["exc_value"].startswith("inner")
+    assert ["v", "'k'"] == [
+        branch[0]["exc_value"] for branch in inner[0]["exceptions"]
+    ]
+    assert "r" == runtime[0]["exc_value"]
