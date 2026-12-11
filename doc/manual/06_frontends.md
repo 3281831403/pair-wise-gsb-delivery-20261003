@@ -18,6 +18,7 @@ DMA engine, or to test the memory from gateware. The ports and their address map
 | DRAM FIFO | `LiteDRAMFIFO` | Large FIFOs in DRAM |
 | BIST | `LiteDRAMBISTGenerator`, `LiteDRAMBISTChecker` | Memory tests from gateware |
 | Port ECC | `LiteDRAMNativePortECC` | SECDED on any memory width |
+| Range guard | `RangeGuard`, `LiteDRAMRangeGuard` | Enforce an arbitrary (non-power-of-two) DDR mapping with per-item receipts |
 
 ## Native port {#fe-native-port}
 
@@ -273,6 +274,47 @@ codeword, to test the correction. `with_we_error_detection` adds `we_errors`, wh
 enables. The generator `ecc` option of a port builds this frontend; on an AXI port it also turns on
 read-modify-write.
 
+## Range guard {#fe-range-guard}
+
+`RangeGuard` checks every transfer item against a provided legal mapping window
+`[range_base, range_end)`. The boundary is an arbitrary exclusive address, so the usable DDR
+interval does not have to be aligned to a power of two or sized as one: a burst that starts inside
+the mapping but whose tail crosses `range_end` is classified from its real reachable range
+`[addr, addr + length * address_stride)`, never from its start address or a power-of-two mask.
+
+Each item is described by a `req` handshake (`we`, `addr`, `length`) and its write/read beats on
+`wdata`/`rdata`; the guarded DDR side is the beat channel `mem_cmd`/`mem_rdata`. The verdict is
+deterministic and selected by `policy`:
+
+| Code | Meaning | `reject` policy | `partial` policy |
+|------|---------|-----------------|------------------|
+| `CODE_OK` | Whole reachable range is inside the window | Forward all beats | Forward all beats |
+| `CODE_PARTIAL` | Only an overlapping part is valid | Not used | Forward the in-range beats (byte-lane masked at the boundary), absorb the rest |
+| `CODE_REJECTED` | No valid overlap / item not accepted | No downstream access; write beats absorbed, reads return zero | Same when there is no overlap |
+
+A tagged record (`id`, `code`, `reason`, `addr`, `reach_end`, `base`, `limit`, `total`,
+`accepted`, `complete`, `value`) is pushed into a fixed-depth circular register file
+(`status_depth`) one cycle after the request handshake, so an invalid verdict is visible within
+two cycles of determination. The `status` reader uses `valid`/`ready`: an empty queue
+(`status.valid == 0`, `status_empty == 1`) is distinct from a completed result whose value is
+zero (`valid == 1`, `value == 0`). Waiting for the reader does not allocate records and the store
+size stays `status_depth`; item ids keep each result bound to its request under arbitrary dwell
+times. Aggregate `cnt_ok`/`cnt_partial`/`cnt_rejected` counters make an out-of-range event
+observable even when a later legal write contains the same data as the old memory contents. A
+rejected item only produces its own record and never locks the bus or terminates later independent
+accesses; fully legal contiguous beats are forwarded at one beat per cycle.
+
+The external address ports keep `address_width` bits and the normal mapping; only the internal
+endpoint arithmetic is widened. All state is clocked and outputs are fully assigned, so the
+generated Verilog has no latches (checked with Yosys `PROC_DLATCH`/`stat`).
+
+`LiteDRAMRangeGuard` is the LiteDRAM-native integration: it exposes `upstream` and `downstream`
+`LiteDRAMNativePort` ports and checks each native word beat (word-addressed, `max_length=1`); its
+`guard.status` records carry the same receipts. The standalone `RangeGuard` is simulated in
+`test/test_range_guard.py` against a Python reference model and a beat memory, including random
+non-power-of-two ranges, dwell variation, same-value writes, error isolation, timing and
+latch/width checks.
+
 ## In the code {#fe-code}
 
 | Class | File |
@@ -287,6 +329,7 @@ read-modify-write.
 | `LiteDRAMFIFO` | `litedram/frontend/fifo.py` |
 | `LiteDRAMBISTGenerator`, `LiteDRAMBISTChecker` | `litedram/frontend/bist.py` |
 | `LiteDRAMNativePortECC` | `litedram/frontend/ecc.py` |
+| `RangeGuard`, `LiteDRAMRangeGuard` | `litedram/frontend/range_guard.py` |
 
 Where to go next: [Integration](#integration) to add ports in a SoC or a generated core,
 [Simulation and verification](#simulation) to test a master before hardware, [Debugging](#debugging)
