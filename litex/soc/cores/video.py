@@ -208,6 +208,12 @@ class VideoTimingGenerator(LiteXModule):
         # MMAP Control/Status Registers.
         self._enable      = CSRStorage(reset=1, description="Video Timing Generator enable.")
 
+        # Update strobe: writing 1 commits the programmed Horizontal/Vertical
+        # timing registers to the video clock domain as one coherent set.  The
+        # new timings take effect atomically on the next frame boundary (see
+        # the shadow/active register logic below), never mid-frame.
+        self._update      = CSRStorage(1, description="Apply timings at the next frame boundary.")
+
         self._hres        = CSRStorage(hbits, vt["h_active"],
             description="Horizontal active resolution.")
         self._hsync_start = CSRStorage(hbits, vt["h_active"] + vt["h_sync_offset"],
@@ -226,6 +232,10 @@ class VideoTimingGenerator(LiteXModule):
         self._vscan       = CSRStorage(vbits, vt["v_active"] + vt["v_blanking"] - 1,
             description="Vertical scan period.")
 
+        # Set while a programmed timing set is waiting for the next frame
+        # boundary; clears once the timings have been committed.
+        self._pending     = CSRStatus(description="Timing update pending at frame boundary.")
+
         # Video Timing Source
         self.source = source = stream.Endpoint(video_timing_layout)
 
@@ -235,47 +245,142 @@ class VideoTimingGenerator(LiteXModule):
         self.enable = enable = Signal()
         self.specials += MultiReg(self._enable.storage, enable)
 
-        # Resynchronize Horizontal Timings to Video clock domain.
-        self.hres        = hres        = Signal(hbits)
-        self.hsync_start = hsync_start = Signal(hbits)
-        self.hsync_end   = hsync_end   = Signal(hbits)
-        self.hscan       = hscan       = Signal(hbits)
-        self.specials += MultiReg(self._hres.storage,        hres)
-        self.specials += MultiReg(self._hsync_start.storage, hsync_start)
-        self.specials += MultiReg(self._hsync_end.storage,   hsync_end)
-        self.specials += MultiReg(self._hscan.storage,       hscan)
+        timing_signals = [
+            # (CSR storage,                       reset value)
+            (self._hres.storage,        vt["h_active"]),
+            (self._hsync_start.storage, vt["h_active"] + vt["h_sync_offset"]),
+            (self._hsync_end.storage,   vt["h_active"] + vt["h_sync_offset"] + vt["h_sync_width"]),
+            (self._hscan.storage,       vt["h_active"] + vt["h_blanking"] - 1),
+            (self._vres.storage,        vt["v_active"]),
+            (self._vsync_start.storage, vt["v_active"] + vt["v_sync_offset"]),
+            (self._vsync_end.storage,   vt["v_active"] + vt["v_sync_offset"] + vt["v_sync_width"]),
+            (self._vscan.storage,       vt["v_active"] + vt["v_blanking"] - 1),
+        ]
 
-        # Resynchronize Vertical Timings to Video clock domain.
-        self.vres        = vres        = Signal(vbits)
-        self.vsync_start = vsync_start = Signal(vbits)
-        self.vsync_end   = vsync_end   = Signal(vbits)
-        self.vscan       = vscan       = Signal(vbits)
-        self.specials += MultiReg(self._vres.storage,        vres)
-        self.specials += MultiReg(self._vsync_start.storage, vsync_start)
-        self.specials += MultiReg(self._vsync_end.storage,   vsync_end)
-        self.specials += MultiReg(self._vscan.storage,       vscan)
+        # Shadow timings: continuously mirror the CSR values in the video
+        # clock domain.  They are not used to generate the raster directly, so
+        # CPU writes landing in different video cycles cannot corrupt a frame.
+        shadow = []
+        for storage, reset_value in timing_signals:
+            shadow_sig = Signal(len(storage), reset=reset_value)
+            shadow.append(shadow_sig)
+            self.specials += MultiReg(storage, shadow_sig)
 
-        # Generate timings.
+        # Active timings: the single coherent set actually driving the raster.
+        # Updated atomically (all eight registers in one cycle) at a frame
+        # boundary, so every emitted frame belongs entirely to one mode.
+        active = [Signal(len(storage), reset=reset_value) for storage, reset_value in timing_signals]
+        (hres, hsync_start, hsync_end, hscan,
+         vres, vsync_start, vsync_end, vscan) = active
+        # Keep historical signal names available as module attributes.
+        self.hres, self.hsync_start, self.hsync_end, self.hscan = active[0:4]
+        self.vres, self.vsync_start, self.vsync_end, self.vscan = active[4:8]
+
+        # Resynchronize the update strobe to the video clock domain and turn
+        # it into a single-cycle rising-edge pulse.
+        update_d   = Signal()
+        update_p   = Signal()
+        self.specials += MultiReg(self._update.storage, update_d)
+        self.sync += update_p.eq(update_d)
+        update_pulse = update_d & ~update_p
+
+        # Pending latches a requested update and clears when the active set is
+        # committed, giving software a completion indication with a bounded
+        # latency (one frame at most once the pulse is in the video domain).
+        pending = Signal()
+        self.comb += self._pending.status.eq(pending)
+
+        # Frame boundary commit point.
+        #
+        # The frame-end slot is marked by the registered `source.last` strobe.
+        # Re-register it into a one-cycle service pulse: the pulse is high on
+        # the edge after the final slot has been emitted, while the active
+        # timing set still describes that completed frame.  The swap happens
+        # on that edge and arms `frame_restart`, which sends the FSM through a
+        # single IDLE cycle that re-initialises the counters on the new
+        # timings.  IDLE keeps `valid` asserted, so the output stream is never
+        # interrupted and the interface is not stalled or serialised.  The
+        # pulse only advances while valid & ready, so back-pressure freezes
+        # frame and commit together.
+        frame_end_pulse = Signal()
+        self.sync += frame_end_pulse.eq(source.valid & source.ready & source.last)
+        frame_end = frame_end_pulse
+        frame_restart = Signal()
+        self.frame_restart = frame_restart
+
+        # Horizontal / vertical active flags, also realigned on a frame commit.
         hactive = Signal()
         vactive = Signal()
+
+        # Commit policy:
+        # - Disabled (FSM held in IDLE): load the shadow set immediately on the
+        #   request pulse, so the first frame after (re-)enable already uses
+        #   the requested timings.  The load only happens on a request, so the
+        #   active reset values are never overwritten while the shadow
+        #   MultiRegs are still settling after reset.
+        # - Enabled: hold the request until the last emitted slot of the
+        #   current frame and atomically swap all eight registers there, so a
+        #   frame is never produced from two different timing sets.  frame_restart
+        #   is armed to re-initialise the FSM on the new timings.
+        self.sync += [
+            If(update_pulse,
+                pending.eq(1)
+            ),
+            If(~enable,
+                If(update_pulse,
+                    pending.eq(0),
+                    *[a.eq(s) for a, s in zip(active, shadow)]
+                )
+            ).Elif(frame_end & pending,
+                pending.eq(0),
+                frame_restart.eq(1),
+                *[a.eq(s) for a, s in zip(active, shadow)]
+            ).Elif(frame_restart,
+                # Held until the FSM services the realignment in IDLE.
+                frame_restart.eq(0)
+            )
+        ]
+
+        # Generate timings.
         fsm = FSM(reset_state="IDLE")
         fsm = ResetInserter()(fsm)
         self.fsm = fsm
         self.comb += fsm.reset.eq(~enable)
         fsm.act("IDLE",
+            # Keep the stream valid while re-initialising: a timing-driven
+            # restart passes through IDLE without interrupting the output.
+            source.valid.eq(1),
             NextValue(hactive, 0),
             NextValue(vactive, 0),
             NextValue(source.hres, hres),
             NextValue(source.vres, vres),
             NextValue(source.hcount,  0),
             NextValue(source.vcount,  0),
+            NextValue(source.hsync,   0),
+            NextValue(source.vsync,   0),
             NextState("RUN")
+        )
+        # Refresh the frame-level resolution fields on the first slot of every
+        # frame, so they always describe the timings of the frame in progress.
+        # Registered like `first`/`last`: the values captured while the
+        # (0, 0) slot is emitted are presented during the following slot.
+        self.sync += If(
+            source.valid & source.ready &
+            (source.hcount == 0) & (source.vcount == 0),
+            source.hres.eq(hres),
+            source.vres.eq(vres),
         )
         self.comb += source.de.eq(hactive & vactive) # DE when both HActive and VActive.
         self.sync += source.first.eq((source.hcount ==     0) & (source.vcount ==     0)),
         self.sync += source.last.eq( (source.hcount == hscan) & (source.vcount == vscan)),
         fsm.act("RUN",
             source.valid.eq(1),
+            # A timing commit completed at the frame end: take one IDLE cycle
+            # to re-initialise on the new timings.  Independent of ready so a
+            # stalled interface cannot skip the realignment.
+            If(frame_restart,
+                NextState("IDLE")
+            ),
             If(source.ready,
                 # Increment HCount.
                 NextValue(source.hcount, source.hcount + 1),

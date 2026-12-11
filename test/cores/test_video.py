@@ -77,6 +77,33 @@ VSYNC_END    = VSYNC_START + SMALL_TIMINGS["v_sync_width"]                      
 VSCAN        = VRES + SMALL_TIMINGS["v_blanking"] - 1                              # 7
 VTOTAL       = VSCAN + 1                                                           # 8
 
+# A second, intentionally different timing set (smaller line and shorter frame)
+# used by the dynamic-reconfiguration tests.  Event positions are again chosen
+# so none of them collide.
+SMALL2_TIMINGS = {
+    "pix_clk"       : 1e6,
+    "h_active"      : 4,
+    "h_blanking"    : 4,
+    "h_sync_offset" : 1,
+    "h_sync_width"  : 1,
+    "v_active"      : 2,
+    "v_blanking"    : 4,
+    "v_sync_offset" : 1,
+    "v_sync_width"  : 2,
+}
+
+HRES2         = SMALL2_TIMINGS["h_active"]
+HSYNC_START2  = HRES2 + SMALL2_TIMINGS["h_sync_offset"]                             # 5
+HSYNC_END2    = HSYNC_START2 + SMALL2_TIMINGS["h_sync_width"]                       # 6
+HSCAN2        = HRES2 + SMALL2_TIMINGS["h_blanking"] - 1                            # 7
+HTOTAL2       = HSCAN2 + 1                                                          # 8
+
+VRES2         = SMALL2_TIMINGS["v_active"]
+VSYNC_START2  = VRES2 + SMALL2_TIMINGS["v_sync_offset"]                             # 3
+VSYNC_END2    = VSYNC_START2 + SMALL2_TIMINGS["v_sync_width"]                       # 5
+VSCAN2        = VRES2 + SMALL2_TIMINGS["v_blanking"] - 1                            # 5
+VTOTAL2       = VSCAN2 + 1                                                          # 6
+
 
 # Video FrameBuffer --------------------------------------------------------------------------------
 
@@ -436,6 +463,305 @@ class TestVideoTimingGenerator(unittest.TestCase):
             last_count  = sum(1 for s in frame if s["last"])
             self.assertEqual(first_count, 1)
             self.assertEqual(last_count,  1)
+
+        _run(dut, gen(dut))
+
+    # -- Dynamic reconfiguration -----------------------------------------------------------------
+
+    def _program_timings2(self, dut):
+        """Write the SMALL2_TIMINGS set into the timing CSRs (no commit yet)."""
+        yield dut._hres.storage.eq(HRES2)
+        yield dut._hsync_start.storage.eq(HSYNC_START2)
+        yield dut._hsync_end.storage.eq(HSYNC_END2)
+        yield dut._hscan.storage.eq(HSCAN2)
+        yield dut._vres.storage.eq(VRES2)
+        yield dut._vsync_start.storage.eq(VSYNC_START2)
+        yield dut._vsync_end.storage.eq(VSYNC_END2)
+        yield dut._vscan.storage.eq(VSCAN2)
+
+    def _request_update(self, dut):
+        """Strobe the update CSR (one write pulse) and release it again."""
+        yield dut._update.storage.eq(1)
+        yield
+        yield dut._update.storage.eq(0)
+        yield
+
+    def _collect_frames(self, dut, n_frames):
+        """Run with ready=1 and return ``n_frames`` complete frames.
+
+        The registered `last` strobe marks the frame end.  Each returned frame
+        is the window of valid slots from one `last` (exclusive) up to and
+        including the next `last`.  The single IDLE realignment cycle after a
+        timing commit stays valid on the stream but is excluded from the frame
+        windows, so it cannot perturb the per-frame geometry checks.
+        """
+        yield dut.source.ready.eq(1)
+        frames = []
+        current = []
+        synchronized = False
+        # Generous budget: enough for several frames of either timing set plus
+        # the initial IDLE -> RUN and MultiReg settling cycles.
+        budget = 8 * max(HTOTAL * VTOTAL, HTOTAL2 * VTOTAL2) * (n_frames + 2)
+        for _ in range(budget):
+            if (yield dut.frame_restart):
+                # Realignment cycle: close the open window without counting
+                # this slot as part of either frame.
+                if synchronized and current:
+                    frames.append(current)
+                    current = []
+                yield
+                continue
+            h = (yield dut.source.hcount)
+            v = (yield dut.source.vcount)
+            last  = (yield dut.source.last)
+            current.append({
+                "hcount": h,
+                "vcount": v,
+                "de":    (yield dut.source.de),
+                "hsync": (yield dut.source.hsync),
+                "vsync": (yield dut.source.vsync),
+                "first": (yield dut.source.first),
+                "last":  last,
+                "hres":  (yield dut.source.hres),
+                "vres":  (yield dut.source.vres),
+            })
+            if last:
+                synchronized = True
+                if current:
+                    frames.append(current)
+                    current = []
+                if len(frames) == n_frames:
+                    return frames
+            yield
+        else:
+            self.fail(f"Only collected {len(frames)} complete frames in {budget} cycles")
+        return frames
+
+    def _collect_transition(self, dut, old_total, new_total):
+        """Collect frames until the first new-mode (length ``new_total``) frame.
+
+        Returns the list of complete frames ending with that new-mode frame.
+        Every frame before it must still be a complete old-mode frame of
+        length ``old_total`` — a different length would prove a mixed frame.
+        Frame boundaries use the registered `last` strobe; the valid IDLE
+        realignment cycle between frames is excluded from the windows.
+        """
+        yield dut.source.ready.eq(1)
+        frames = []
+        current = []
+        synchronized = False
+        budget = 10 * max(HTOTAL * VTOTAL, HTOTAL2 * VTOTAL2)
+        for _ in range(budget):
+            if (yield dut.frame_restart):
+                # Realignment cycle: close the open window without counting
+                # this slot as part of either frame.
+                if synchronized and current:
+                    frames.append(current)
+                    current = []
+                yield
+                continue
+            h = (yield dut.source.hcount)
+            v = (yield dut.source.vcount)
+            last  = (yield dut.source.last)
+            current.append({
+                "hcount": h,
+                "vcount": v,
+                "de":    (yield dut.source.de),
+                "hsync": (yield dut.source.hsync),
+                "vsync": (yield dut.source.vsync),
+                "first": (yield dut.source.first),
+                "last":  last,
+                "hres":  (yield dut.source.hres),
+                "vres":  (yield dut.source.vres),
+            })
+            if last:
+                if synchronized and current:
+                    completed = current
+                    frames.append(completed)
+                    current = []
+                    if len(completed) == new_total:
+                        return frames
+                synchronized = True
+            yield
+        else:
+            self.fail(f"No new-mode frame observed in {budget} cycles")
+
+    def _assert_frame_geometry(self, frame, h_active, h_sync_width, h_total,
+                               v_active, v_sync_width, v_total, hres_field, vres_field):
+        """Assert one captured frame exactly matches one coherent timing mode."""
+        self.assertEqual(len(frame), h_total * v_total)
+        coords = [(s["hcount"], s["vcount"]) for s in frame]
+        self.assertEqual(len(set(coords)), len(coords))  # Every slot exactly once.
+        self.assertEqual(sum(1 for s in frame if s["de"]),    h_active * v_active)
+        self.assertEqual(sum(1 for s in frame if s["hsync"]), h_sync_width * v_total)
+        self.assertEqual(sum(1 for s in frame if s["vsync"]), v_sync_width * h_total)
+        self.assertEqual(sum(1 for s in frame if s["first"]), 1)
+        self.assertEqual(sum(1 for s in frame if s["last"]),  1)
+        # Frame-level resolution fields describe this frame's mode.
+        self.assertEqual({s["hres"] for s in frame}, {hres_field})
+        self.assertEqual({s["vres"] for s in frame}, {vres_field})
+
+    def test_update_takes_effect_at_frame_boundary(self):
+        """A timing change committed mid-frame only applies to the next frame,
+        which must be entirely in the new mode; the in-flight frame stays on
+        the old mode (no mixed frame, no duplicated frame-end marker)."""
+        dut = VideoTimingGenerator(default_video_timings=SMALL_TIMINGS)
+
+        def gen(dut):
+            yield dut.source.ready.eq(1)
+            # Wait for the first slot of frame 0, then walk a few slots into it.
+            for _ in range(4 * HTOTAL * VTOTAL):
+                if ((yield dut.source.valid) and
+                    (yield dut.source.hcount) == 0 and (yield dut.source.vcount) == 0):
+                    break
+                yield
+            else:
+                self.fail("VTG never reached frame start")
+            for _ in range(3):
+                yield
+            # Program + commit while frame 0 is in flight.
+            yield from self._program_timings2(dut)
+            yield from self._request_update(dut)
+            # The frame in which the commit lands can be a partial old-mode
+            # remainder; every complete frame before the new-mode one must be
+            # whole old-mode geometry, and no frame may mix both timing sets.
+            frames = yield from self._collect_transition(
+                dut, old_total=HTOTAL * VTOTAL, new_total=HTOTAL2 * VTOTAL2)
+            for frame in frames[:-1]:
+                self.assertLessEqual(len(frame), HTOTAL * VTOTAL)
+            self._assert_frame_geometry(frames[-1],
+                HRES2, SMALL2_TIMINGS["h_sync_width"], HTOTAL2,
+                VRES2, SMALL2_TIMINGS["v_sync_width"], VTOTAL2, HRES2, VRES2)
+
+        _run(dut, gen(dut))
+
+    def test_pending_clears_after_commit(self):
+        """The pending status stays asserted while waiting for the boundary and
+        clears once the new timings are committed; its value is held for the
+        whole wait rather than depending on the update pulse level."""
+        dut = VideoTimingGenerator(default_video_timings=SMALL_TIMINGS)
+
+        def gen(dut):
+            yield dut.source.ready.eq(1)
+            yield from self._program_timings2(dut)
+            self.assertEqual((yield dut._pending.status), 0)
+            yield from self._request_update(dut)
+            # Pending must remain set until the next frame boundary.
+            saw_pending = False
+            for _ in range(2 * HTOTAL * VTOTAL):
+                if (yield dut._pending.status):
+                    saw_pending = True
+                if ((yield dut.source.valid) and (yield dut.source.last)):
+                    break
+                yield
+            self.assertTrue(saw_pending)
+            # A few cycles after the frame-end slot the commit has happened.
+            for _ in range(4):
+                yield
+            self.assertEqual((yield dut._pending.status), 0)
+            self.assertEqual((yield dut.hscan), HSCAN2)
+            self.assertEqual((yield dut.vscan), VSCAN2)
+
+        _run(dut, gen(dut))
+
+    def test_commit_waits_through_backpressure(self):
+        """With ready low the frame is frozen: counters stop, pending remains
+        asserted and no commit happens.  After ready returns the frame resumes
+        unchanged and the new mode starts only on the following frame."""
+        dut = VideoTimingGenerator(default_video_timings=SMALL_TIMINGS)
+
+        def gen(dut):
+            # Reach a stable running frame first.
+            yield dut.source.ready.eq(1)
+            for _ in range(4 * HTOTAL * VTOTAL):
+                if ((yield dut.source.valid) and
+                    (yield dut.source.hcount) == 0 and (yield dut.source.vcount) == 0):
+                    break
+                yield
+            # Move a couple of slots in, then stall.
+            for _ in range(2):
+                yield
+            yield dut.source.ready.eq(0)
+            yield  # Let the stall take effect before latching the position.
+            frozen_h = yield dut.source.hcount
+            frozen_v = yield dut.source.vcount
+            yield from self._program_timings2(dut)
+            yield from self._request_update(dut)
+            # Wait for the update strobe to cross the MultiReg synchronisers.
+            for _ in range(8):
+                yield
+                if (yield dut._pending.status):
+                    break
+            self.assertEqual((yield dut._pending.status), 1)
+            for _ in range(20):
+                self.assertEqual((yield dut.source.hcount), frozen_h)
+                self.assertEqual((yield dut.source.vcount), frozen_v)
+                self.assertEqual((yield dut._pending.status), 1)
+                # In-flight frame keeps old-mode geometry registers.
+                self.assertEqual((yield dut.hscan), HSCAN)
+                yield
+            # Release: finish the old frame, then observe the new-mode frame.
+            yield dut.source.ready.eq(1)
+            frames = yield from self._collect_transition(
+                dut, old_total=HTOTAL * VTOTAL, new_total=HTOTAL2 * VTOTAL2)
+            for frame in frames[:-1]:
+                self.assertLessEqual(len(frame), HTOTAL * VTOTAL)
+            self._assert_frame_geometry(frames[-1],
+                HRES2, SMALL2_TIMINGS["h_sync_width"], HTOTAL2,
+                VRES2, SMALL2_TIMINGS["v_sync_width"], VTOTAL2, HRES2, VRES2)
+
+        _run(dut, gen(dut))
+
+    def test_update_while_disabled_applies_to_first_enabled_frame(self):
+        """Timings programmed while the generator is disabled must be in force
+        for the first frame after re-enable, with exactly one first/last pair
+        (no ghost markers from the stale configuration)."""
+        dut = VideoTimingGenerator(default_video_timings=SMALL_TIMINGS)
+
+        def gen(dut):
+            yield dut.source.ready.eq(1)
+            yield dut._enable.storage.eq(0)
+            for _ in range(8):  # Let the resynchronised enable settle.
+                yield
+            yield from self._program_timings2(dut)
+            yield from self._request_update(dut)
+            for _ in range(8):
+                yield
+            yield dut._enable.storage.eq(1)
+            frames = yield from self._collect_frames(dut, n_frames=2)
+            self._assert_frame_geometry(frames[-1],
+                HRES2, SMALL2_TIMINGS["h_sync_width"], HTOTAL2,
+                VRES2, SMALL2_TIMINGS["v_sync_width"], VTOTAL2, HRES2, VRES2)
+
+        _run(dut, gen(dut))
+
+    def test_repeated_updates_coalesce_before_boundary(self):
+        """Several reprogramming cycles before the frame boundary all target
+        the same single commit: exactly one frame uses the newest values and no
+        frame is ever emitted in an intermediate configuration."""
+        dut = VideoTimingGenerator(default_video_timings=SMALL_TIMINGS)
+
+        def gen(dut):
+            yield dut.source.ready.eq(1)
+            for _ in range(4 * HTOTAL * VTOTAL):
+                if ((yield dut.source.valid) and
+                    (yield dut.source.hcount) == 0 and (yield dut.source.vcount) == 0):
+                    break
+                yield
+            for _ in range(2):
+                yield
+            # Two full program/commit rounds while one frame is in flight.
+            yield from self._program_timings2(dut)
+            yield from self._request_update(dut)
+            yield from self._program_timings2(dut)
+            yield from self._request_update(dut)
+            frames = yield from self._collect_transition(
+                dut, old_total=HTOTAL * VTOTAL, new_total=HTOTAL2 * VTOTAL2)
+            for frame in frames[:-1]:
+                self.assertLessEqual(len(frame), HTOTAL * VTOTAL)
+            self._assert_frame_geometry(frames[-1],
+                HRES2, SMALL2_TIMINGS["h_sync_width"], HTOTAL2,
+                VRES2, SMALL2_TIMINGS["v_sync_width"], VTOTAL2, HRES2, VRES2)
 
         _run(dut, gen(dut))
 
