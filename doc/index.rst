@@ -189,6 +189,14 @@ The source code and issue tracker for this package can be found on GitHub:
 Version history
 ===============
 
+* not yet released
+
+  * select the default JSON decoder (``orjson``/``ujson``/``json``) per
+    :py:class:`~jsonlines.Reader` instance at creation time instead of once
+    at module import time, so a backend that becomes available later is picked
+    up by new instances while running instances keep consistent decoding and
+    error semantics for their whole lifetime
+
 * 4.0.0, released at 2023-09-01
 
   * use ‘orjson’ or ‘ujson’ for reading if available

@@ -29,19 +29,6 @@ from typing import (
 
 import attr
 
-orjson: Optional[types.ModuleType]
-try:
-    import orjson
-except ImportError:
-    orjson = None
-
-ujson: Optional[types.ModuleType]
-try:
-    import ujson
-except ImportError:
-    ujson = None
-
-
 VALID_TYPES = {
     bool,
     dict,
@@ -81,14 +68,40 @@ TJSONValue = TypeVar("TJSONValue", bound=JSONValue)
 
 TRW = TypeVar("TRW", bound="ReaderWriterBase")
 
+
 # Default to using the fastest JSON library for reading, falling back to the
 # standard library (always available) if none are installed.
-if orjson is not None:
-    default_loads = orjson.loads
-elif ujson is not None:
-    default_loads = ujson.loads
-else:
-    default_loads = json.loads
+#
+# This selection happens per :class:`Reader` instance (at construction time),
+# not at module import time. That way a JSON backend that only becomes available
+# while the process is running (e.g. a plugin that is loaded later) is picked up
+# by newly created instances, while instances that are already running keep
+# using the same backend for their entire lifetime. Resolving only once per
+# instance also keeps the hot loop free of repeated backend probing, regardless
+# of how many lines are read.
+def select_default_loads() -> LoadsCallable:
+    """
+    Select the default JSON decoder callable available right now.
+
+    The fastest installed library is preferred (``orjson``, then
+    ``ujson``), falling back to the standard library :func:`json.loads`
+    when neither can be imported. The imports are attempted at call time
+    rather than at module import time, so backends that are installed or
+    provided dynamically after this module was imported are still found.
+    """
+    try:
+        import orjson
+    except ImportError:
+        pass
+    else:
+        return cast(LoadsCallable, orjson.loads)
+    try:
+        import ujson
+    except ImportError:
+        pass
+    else:
+        return cast(LoadsCallable, ujson.loads)
+    return json.loads
 
 
 # For writing, use the stdlib. Other packages may be faster but their behaviour
@@ -200,6 +213,15 @@ class Reader(ReaderWriterBase):
     decoder. If specified, it must be a callable that accepts a
     (unicode) string and returns the decoded object.
 
+    When no `loads` callable is given, a decoder is selected once, when
+    this instance is created: ``orjson`` is used when it can be imported,
+    then ``ujson``, falling back to the standard library ``json`` module.
+    This decision is fixed for the lifetime of the instance, so a backend
+    that becomes available (or unavailable) later does not change the
+    decoding or error semantics halfway through a stream. A newly created
+    instance always selects according to the backends available at that
+    moment.
+
     :param file_or_iterable: file-like object or iterable yielding lines as
         strings
     :param loads: custom json decoder callable
@@ -209,7 +231,13 @@ class Reader(ReaderWriterBase):
         typing.IO[str], typing.IO[bytes], Iterable[Union[str, bytes]]
     ]
     _line_iter: Iterator[Tuple[int, Union[bytes, str]]] = attr.ib(init=False)
-    _loads: LoadsCallable = attr.ib(default=default_loads, kw_only=True)
+    # The decoder is resolved exactly once, when this instance is constructed,
+    # and then stays fixed for its whole lifetime. This makes the decoding and
+    # error semantics consistent from the first line until the instance closes,
+    # even if the set of installed JSON libraries changes in the meantime.
+    _loads: LoadsCallable = attr.ib(
+        default=attr.Factory(select_default_loads), kw_only=True
+    )
 
     def __attrs_post_init__(self) -> None:
         if isinstance(self._file_or_iterable, io.IOBase):
